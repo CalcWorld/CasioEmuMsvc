@@ -54,6 +54,6 @@ node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-mu
 
 浏览器测试为 `node frontend/test/debug-ui.mjs`，需要 Playwright 和 Chromium。默认连接本地 18796，可用 EMU_URL 指定测试服务，CHROMIUM 指定可执行文件，CAPTURE 指定截图目录。
 
-运行 `node frontend/test/virtual-ui.mjs` 可验证虚拟滚动、内存编辑和背景取色。使用同样的浏览器配置，需要空闲的 FY528R 和 CY239FR。测试会修改 RAM、ROM 和 SP，请使用机型副本。
+运行 `node frontend/test/virtual-ui.mjs` 可验证虚拟滚动、内存编辑和背景取色。使用同样的浏览器配置，需要空闲的 FY528R、CY239FR 和 ELW550TG。测试会修改 RAM、ROM 和 SP，请使用机型副本。
 
 参见 [MessagePack 协议](../docs/protocol/native-v1.md)。

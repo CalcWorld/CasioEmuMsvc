@@ -185,8 +185,9 @@ async function download(){
       @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
       <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+hex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
       <b>{{hex(pc,5)}}</b><span :title="bytes">{{bytes}}</span>
-      <code><em>{{text.split(/\s/)[0]}}</em>{{text.slice(text.split(/\s/)[0].length)}}</code><button v-if="target>=0" @click.stop="move(target)">↗ {{to||hex(target)}}</button>
-      <strong v-if="symbol">{{symbol}}</strong>
+      <code :title="text"><em>{{text.split(/\s/)[0]}}</em>{{text.slice(text.split(/\s/)[0].length)}}</code>
+      <button :class="{empty:target<0}" :title="to" @click.stop="move(target)">{{target>=0?'↗ '+(to||hex(target)):''}}</button>
+      <strong>{{symbol}}</strong>
     </div>
     </template>
   </VirtualRows>

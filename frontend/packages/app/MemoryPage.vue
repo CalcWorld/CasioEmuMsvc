@@ -21,17 +21,19 @@ const changed=shallowRef(new Map<number,number>())
 const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
 const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
 const show=(v:number)=>!hexii.value?display(v):v===0?'  ':v===255?'##':char(v)==='.'?display(v):'.'+char(v)
+// Match GetCommonMemLabels declaration order, independent of the viewport.
 const spans=computed(()=>p.symbols.filter(l=>
-  mapped?l[0]==='Ram'||(l[0]==='SFR'&&l[2]<=512):name==='Rom'&&l[0]==='Code'))
+  mapped?l[0]==='Ram'||(l[0]==='SFR'&&l[2]<=512):name==='Rom'&&l[0]==='Code'
+).map((l,i)=>{
+  const from=mapped?l[1]:romOffset(l[1])
+  return {from,end:from+(mapped?l[2]:2),label:l[3],alternate:i%2===1}
+}))
 function romOffset(addr:number){
   if(p.caps.unit==='word')return addr*2
   if(addr>=0x70000&&addr<0x72000&&p.space[2]===0x60000)return addr-0x12000
   return addr
 }
-const symbol=(a:number)=>spans.value.find(l=>{
-  const from=mapped?l[1]:romOffset(l[1])
-  return from<=a&&a<from+(mapped?l[2]:2)
-})?.[3]
+const symbol=(a:number)=>spans.value.find(l=>l.from<=a&&a<l.end)
 function byte(a:number){
   const r=page.value
   return r?.data[a-r.at]
@@ -165,9 +167,10 @@ function edit(e:Event,a:number){
 }
 function cells(row:number){
   const from=base.value+row*cols.value
-  return Array.from({length:Math.min(cols.value,end.value-from)},(_,i)=>{
-    const a=from+i,v=byte(a),marker=pointers.value.get(a),label=symbol(a)
-    return {a,v,marker,label,title:[hex(a,5),marker,label].filter(Boolean).join(' · ')}
+  return Array.from({length:cols.value},(_,i)=>{
+    const a=from+i,valid=a<end.value
+    const v=valid?byte(a):undefined,marker=pointers.value.get(a),span=symbol(a),label=span?.label
+    return {a,v,valid,marker,label,alternate:span?.alternate,title:[hex(a,5),marker,label].filter(Boolean).join(' · ')}
   })
 }
 function codeAddress(){
@@ -194,7 +197,7 @@ function monitor(write:boolean){
     <button @click="options=!options">{{t('HexEditor.Options')}}</button>
     <button @click="menu=!menu">{{hex(sel,5)}} ⋯</button>
     <button v-if="!canWrite" @click="client.pause(true)">{{t('WatchWindow.Pause')}}</button>
-    <small>{{pointers.get(sel)}} {{symbol(sel)}}</small>
+    <small>{{pointers.get(sel)}} {{symbol(sel)?.label}}</small>
   </div>
   <div v-if="options" class="bar">
     <select v-model="cols"><option v-for="n in 29" :key="n" :value="n+3">{{t('HexEditor.ContextMenu.NCols').replace('%d',String(n+3))}}</option></select>
@@ -217,13 +220,14 @@ function monitor(write:boolean){
     <template #default="{row}">
       <div class="mem-row" v-for="items in [cells(row)]" :key="0">
         <b>{{hex(base+row*cols,5)}}</b>
-        <input v-for="({a,v,marker,label,title},k) in items" :key="k" :data-addr="a"
+        <input v-for="({a,v,valid,marker,label,alternate,title},k) in items" :key="k" :data-addr="valid?a:undefined"
+          class="hex-cell" :style="{visibility:valid?undefined:'hidden'}"
           :aria-label="name+' '+hex(a,5)" :readonly="!canWrite" :disabled="v===undefined" :maxlength="bits/4" spellcheck="false" autocomplete="off"
-          :class="{chosen:sel===a,dim:grey&&v===0,changed:changed.has(a),pointer:marker,marked:label}"
+          :class="{chosen:sel===a,dim:grey&&v===0,changed:changed.has(a),pointer:marker,marked:label,alternate}"
           :title="title" :value="editing===a?draft:v===undefined?'':show(v)"
           @focus="select($event,a)" @click="($event.target as HTMLInputElement).select()" @input="edit($event,a)" @blur="finish(a)"
           @keydown="key($event,a)" @contextmenu.prevent="sel=a;menu=true">
-        <span v-if="ascii"><i v-for="({a,v},k) in items" :key="k" :class="{changed:changed.has(a),chosen:sel===a}" @click="move(a,true)">{{v===undefined?' ':char(v)}}</i></span>
+        <span v-if="ascii"><i v-for="({a,v,valid},k) in items" :key="k" :style="{visibility:valid?undefined:'hidden'}" :class="{changed:changed.has(a),chosen:sel===a}" @click="move(a,true)">{{v===undefined?' ':char(v)}}</i></span>
       </div>
     </template>
   </VirtualRows>

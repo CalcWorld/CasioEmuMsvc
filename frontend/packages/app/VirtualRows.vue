@@ -5,25 +5,24 @@ const p=withDefaults(defineProps<{total:number,rowHeight?:number}>(),{rowHeight:
 const first=defineModel<number>('first',{required:true})
 const emit=defineEmits<{capacity:[number],beforeMove:[]}>()
 const root=ref<HTMLElement>(),rail=ref<HTMLElement>(),viewport=ref<HTMLElement>()
-const height=ref(0),fraction=ref(0)
+const height=ref(0)
 const capacity=computed(()=>Math.max(1,Math.floor(height.value/p.rowHeight)))
-const max=computed(()=>Math.max(0,p.total*p.rowHeight-height.value))
-const offset=computed(()=>first.value*p.rowHeight+fraction.value)
-const thumb=computed(()=>Math.min(height.value,Math.max(24,height.value**2/(p.total*p.rowHeight||1))))
+const slots=computed(()=>Math.min(p.total,capacity.value))
+const max=computed(()=>Math.max(0,p.total-capacity.value))
+const thumb=computed(()=>Math.min(height.value,Math.max(24,height.value*capacity.value/(p.total||1))))
 const travel=computed(()=>height.value-thumb.value)
-const y=computed(()=>max.value?travel.value*offset.value/max.value:0)
-const slots=computed(()=>Math.min(p.total,Math.ceil(height.value/p.rowHeight)+1))
-function seek(px:number){
-  const pos=Math.min(max.value,Math.max(0,px))
-  const row=Math.floor(pos/p.rowHeight)
-  if(row!==first.value)emit('beforeMove')
+const y=computed(()=>max.value?travel.value*first.value/max.value:0)
+
+// Slot indices are physical rows. Only the data offset changes during scrolling.
+function seek(index:number){
+  const row=Math.min(max.value,Math.max(0,Math.round(index)))
+  if(row===first.value)return
+  emit('beforeMove')
   first.value=row
-  fraction.value=pos%p.rowHeight
 }
 function reveal(row:number,align=false){
-  const pos=row*p.rowHeight
-  if(align || pos<offset.value)seek(pos)
-  else if(pos+p.rowHeight>offset.value+height.value)seek(pos+p.rowHeight-height.value)
+  if(align || row<first.value)seek(row)
+  else if(row>=first.value+capacity.value)seek(row-capacity.value+1)
 }
 defineExpose({reveal,root})
 const observer=new ResizeObserver(([entry])=>{
@@ -32,19 +31,22 @@ const observer=new ResizeObserver(([entry])=>{
 onMounted(()=>observer.observe(root.value!))
 onBeforeUnmount(()=>observer.disconnect())
 watch(capacity,n=>emit('capacity',n))
-watch([height,()=>p.total],()=>{if(height.value)seek(offset.value)})
+watch([height,()=>p.total],()=>{if(height.value)seek(first.value)})
 function key(e:KeyboardEvent){
   if(e.target instanceof HTMLInputElement || e.defaultPrevented)return
-  const h=p.rowHeight
-  const positions:Record<string,number>={Home:0,End:max.value,ArrowUp:offset.value-h,ArrowDown:offset.value+h,
-    PageUp:offset.value-capacity.value*h,PageDown:offset.value+capacity.value*h}
+  const row=first.value
+  const positions:Record<string,number>={Home:0,End:max.value,ArrowUp:row-1,ArrowDown:row+1,
+    PageUp:row-capacity.value,PageDown:row+capacity.value}
   if(e.key in positions){e.preventDefault();seek(positions[e.key])}
 }
 function wheel(e:WheelEvent){
   if(e.ctrlKey)return
-  const dx=e.shiftKey?e.deltaY:e.deltaX
-  if(dx)viewport.value!.scrollLeft+=dx
-  if(!e.shiftKey&&e.deltaY)seek(offset.value+e.deltaY*(e.deltaMode===1?p.rowHeight:e.deltaMode===2?height.value:1))
+  if(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)){
+    viewport.value!.scrollLeft+=e.deltaX||e.deltaY
+  }else if(e.deltaY){
+    const rows=e.deltaMode===1?e.deltaY:e.deltaMode===2?e.deltaY*capacity.value:e.deltaY/p.rowHeight
+    seek(first.value+Math.round(rows))
+  }
   e.preventDefault()
 }
 let drag:{id:number,origin:number,start:number}|undefined
@@ -54,7 +56,7 @@ function begin(e:PointerEvent){
   const el=rail.value!
   el.setPointerCapture(e.pointerId)
   if(e.target===el)seek((e.clientY-el.getBoundingClientRect().top-thumb.value/2)*max.value/travel.value)
-  drag={id:e.pointerId,origin:e.clientY,start:offset.value}
+  drag={id:e.pointerId,origin:e.clientY,start:first.value}
 }
 function slide(e:PointerEvent){
   if(drag?.id===e.pointerId && travel.value)seek(drag.start+(e.clientY-drag.origin)*max.value/travel.value)
@@ -62,27 +64,27 @@ function slide(e:PointerEvent){
 let touch:{x:number,y:number,top:number,left:number}|undefined
 function startTouch(e:TouchEvent){
   const t=e.touches[0]
-  touch=e.touches.length===1?{x:t.clientX,y:t.clientY,top:offset.value,left:viewport.value!.scrollLeft}:undefined
+  touch=e.touches.length===1?{x:t.clientX,y:t.clientY,top:first.value,left:viewport.value!.scrollLeft}:undefined
 }
 function pan(e:TouchEvent){
   if(!touch || e.touches.length!==1)return
   const t=e.touches[0]
   if(e.cancelable)e.preventDefault()
   viewport.value!.scrollLeft=touch.left+touch.x-t.clientX
-  seek(touch.top+touch.y-t.clientY)
+  seek(touch.top+(touch.y-t.clientY)/p.rowHeight)
 }
 </script>
 <template>
   <div ref="root" class="listing virtual" tabindex="0" @keydown="key" @wheel="wheel">
     <div class="virtual-window" ref="viewport" @touchstart.passive="startTouch" @touchmove="pan">
-      <div class="virtual-rows" :style="{transform:'translateY('+-fraction+'px)'}">
+      <div class="virtual-rows">
         <div v-for="n in slots" :key="n" :style="{height:rowHeight+'px'}">
           <slot v-if="first+n<=total" :row="first+n-1"/>
         </div>
       </div>
     </div>
     <div v-show="max>0" ref="rail" class="virtual-rail" role="scrollbar" aria-orientation="vertical"
-      :aria-valuemin="0" :aria-valuemax="max" :aria-valuenow="offset" @pointerdown="begin" @pointermove="slide"
+      :aria-valuemin="0" :aria-valuemax="max" :aria-valuenow="first" @pointerdown="begin" @pointermove="slide"
       @lostpointercapture="drag=undefined" @pointerup="drag=undefined" @pointercancel="drag=undefined">
       <div :style="{height:thumb+'px',transform:'translateY('+y+'px)'}"></div>
     </div>

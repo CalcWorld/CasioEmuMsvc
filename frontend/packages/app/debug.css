@@ -25,7 +25,10 @@
 .tools.code-view,.tools.mem-view {display:flex;flex-direction:column}
 .tools .listing {font:13px/24px Consolas,monospace;overflow:auto;min-height:125px;flex:1;border:1px solid #dae6e1;background:white;border-radius:6px;white-space:pre}
 .tools .op-line,.tools .mem-row {display:flex;width:max-content;min-width:100%;align-items:center}
-.tools .op-line {cursor:pointer;gap:10px}
+.tools .op-line {cursor:pointer;display:grid;grid-template-columns:3ch 5ch 10ch 32ch 16ch auto;gap:10px}
+.op-line > * {height:24px}
+.op-line .empty {visibility:hidden}
+.op-line code,.op-line button {white-space:pre;overflow:hidden;text-overflow:ellipsis;text-align:left}
 .op-line b,.mem-row b {color:#37756c}
 .op-line span {color:#627771;width:10ch}
 .op-line code {font:inherit;color:#243c52}
@@ -35,9 +38,8 @@
 .compact-bytes {display:none}
 @container (max-width:440px) {
   .compact-bytes {display:block;font:12px Consolas,monospace;margin-top:4px;color:#627771}
-  .tools .op-line {gap:5px}
+  .tools .op-line {gap:5px;grid-template-columns:3ch 5ch 32ch 16ch auto}
   .op-line span {display:none}
-  .op-line code {white-space:normal}
   .op-line em {display:inline-block;min-width:4ch}
 }
 .tools .op-line button {font:inherit;line-height:24px;background:transparent;color:#59807b;padding:0 6px}
@@ -45,19 +47,20 @@
 .op-line.chosen {background:#e3f3ef}
 .op-line.current {background:#fff1c9;box-shadow:inset 3px 0 #c2840d}
 .tools .mem-row b {padding:0 8px;position:sticky;left:0;background:#eff6f4}
-.tools .mem-row input[data-addr] {font:inherit;border:0;padding:0;width:3ch;text-align:center;border-radius:2px;background:none}
+.tools .mem-row input.hex-cell {font:inherit;flex:none;border:0;padding:0;width:3ch;text-align:center;border-radius:2px;background:none}
 .mem-row span {padding:0 10px;color:#516860}
 .tools .preview {margin:8px 0 0}
 .tools .trace-list {height:240px}
 .trace-row {display:grid;grid-template-columns:repeat(2,12ch) repeat(3,10ch) 5ch 8ch;align-items:center;height:32px;font:13px Consolas,monospace;overflow:hidden}
 .trace-row button {padding:2px;margin-right:6px}
 .watch-more .mem-view {height:clamp(265px,48vh,450px)}
-.tools .mem-row input[data-addr].marked {background:#d9edf7;color:#175676}
-.tools .mem-row input[data-addr].dim {color:#91a5a1}
-.tools .mem-row input[data-addr].pointer {background:#f9d192;color:#412912}
-.tools .mem-row input[data-addr].changed,.mem-row i.changed {background:#ffe2ce;color:#a73500;font-weight:700}
-.tools .mem-row input[data-addr].chosen,.mem-row i.chosen {box-shadow:inset 0 0 0 1px #137765;color:#005343}
-.tools .mem-row input[data-addr]:focus {background:#126e60;color:white}
+.tools .mem-row input.hex-cell.marked {background:#d9edf7;color:#175676}
+.tools .mem-row input.hex-cell.alternate {background:#d7f0df;color:#195c39}
+.tools .mem-row input.hex-cell.dim:where(:not(.marked)) {color:#91a5a1}
+.tools .mem-row input.hex-cell.pointer {background:#f9d192;color:#412912}
+.tools .mem-row input.hex-cell.changed,.mem-row i.changed {background:#ffe2ce;color:#a73500;font-weight:700}
+.tools .mem-row input.hex-cell.chosen,.mem-row i.chosen {box-shadow:inset 0 0 0 1px #137765;color:#005343}
+.tools .mem-row input.hex-cell:focus {background:#126e60;color:white}
 .mem-row i {display:inline-block;width:1ch;font-style:normal;text-align:center;cursor:pointer}
 .tools .mem-view,.tools .op-line,.tools .mem-row {line-height:24px}
 .tools .mem-view .preview code,.tools.mem-view .preview code {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

@@ -28,9 +28,10 @@ watch(offset,n=>{
   const r=records.value
   if(!r||Math.max(0,n-32)<r.at||Math.min(r.total,n+48)>r.at+r.rows.length)void refresh()
 })
+const emptyTrace=[-1,0,0,0,0,0,0]
 function traceRow(i:number){
   const r=records.value
-  return r?.rows[i-r.at]
+  return r?.rows[i-r.at]??emptyTrace
 }
 function resizeRange(event:Event){
   const field=event.target as HTMLInputElement
@@ -75,12 +76,11 @@ const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1]
     <div class="trace-row"><b>#</b><b>{{t('Web.Cycles')}}</b><b>PC</b><b>OP</b><b>→ PC</b><b>A</b><b>STATUS</b></div>
     <VirtualRows v-model:first="offset" class="trace-list" :total="records?.total??0" :row-height="32">
       <template #default="{row}">
-        <div class="trace-row" v-if="traceRow(row)">
-          <template v-for="[n,c,a,op,b,v,s] in [traceRow(row)!]" :key="0">
+        <div class="trace-row" v-for="[n,c,a,op,b,v,s] in [traceRow(row)]" :key="0"
+          :data-line="row" :style="{visibility:n<0?'hidden':undefined}">
             <span>{{n}}</span><span>{{c}}</span><button @click="emit('go','code',a)">{{hex(a)}}</button>
             <span>{{hex(op)}}</span><button @click="emit('go','code',b)">{{hex(b)}}</button>
             <span>{{hex(v)}}</span><span>{{hex(s)}}</span>
-          </template>
         </div>
       </template>
     </VirtualRows>
