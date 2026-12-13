@@ -1,0 +1,130 @@
+#pragma once
+#include "Emulator.hpp"
+#include "Chipset/Chipset.hpp"
+#include "Chipset/CPU.hpp"
+#include "Chipset/ePSCpu.h"
+#include "Chipset/T4xCore.hpp"
+#include <string>
+#include <vector>
+
+namespace casioemu {
+struct DebugRegister {
+	std::string name;
+	uint32_t value, mask;
+};
+struct CpuSnapshot {
+	std::string architecture;
+	std::vector<DebugRegister> registers;
+};
+
+// Call on the emulation thread between batches. No references into the CPU
+// escape a snapshot. A zero mask means a derived or transient register.
+class CpuDebugger {
+	Emulator& emu;
+
+	template<class Visit>
+	void visit(Visit add) const {
+		auto& chip = emu.chipset;
+		if (auto* ti = chip.t4x) {
+			const auto s = ti->Snapshot();
+			add("PC",s.pc,0xffff,[&](auto v){ ti->SetPc(uint16_t(v)); });
+			add("SP",((s.reg[9]&7)*16+(s.reg[8]&14))/2,0,[](auto){});
+			for (unsigned i=0; i<s.reg.size(); ++i)
+				add("R"+std::to_string(i),s.reg[i],15,[&](auto v){ ti->WriteDebugMemory(i,uint8_t(v)); });
+			return;
+		}
+		if (auto* eps = chip.epscpu) {
+			const auto s = eps->DebugSnapshot();
+			add("PC",s.program_counter,0xffffff,[&](auto v){ eps->SetPC(v); });
+			auto sfr = [&](const char* name, unsigned index) {
+				add(name,s.registers[index],255,[&](auto v){ eps->WriteDebugMemory(index,uint8_t(v)); });
+			};
+			sfr("ACC",0x0a);
+			sfr("STATUS",0x0f);
+			sfr("STKPTR",0x06);
+			sfr("FSR0",0x01); sfr("BSR0",0x02);
+			sfr("FSR1",0x04); sfr("BSR1",0x05);
+			sfr("FSR2",0x11); sfr("BSR2",0x12);
+			unsigned n=0;
+			for (int i : {1,4,17}) {
+				bool ram = (s.registers[i]&128)!=0;
+				add("INDF"+std::to_string(n++), (s.registers[i]&127) | (ram ? s.registers[i+1]<<7 : 0),
+					ram ? 0x7fff : 127, [&](auto v){
+						eps->WriteDebugMemory(i,(v&127)|(ram ? 128 : 0));
+						if (ram) eps->WriteDebugMemory(i+1,uint8_t(v>>7));
+					});
+			}
+			add("LCDAR",((s.registers[0x23]&3)<<8)|s.registers[0x22],1023,[&](auto v){
+				eps->WriteDebugMemory(0x22,uint8_t(v));
+				eps->WriteDebugMemory(0x23,(s.registers[0x23]&252)|(v>>8));
+			});
+			return;
+		}
+		auto& cpu = chip.cpu;
+		auto reg = [&](std::string name, CPU::RegisterStub& r, unsigned mask) {
+			add(name,r.raw,mask,[&](auto v){ r.raw = uint16_t(v); });
+		};
+		reg("PC",cpu.reg_pc,0xfffe);
+		reg("CSR",cpu.reg_csr,cpu.impl_csr_mask);
+		reg("SP",cpu.reg_sp,0xffff);
+		reg("EA",cpu.reg_ea,0xffff);
+		reg("LR",cpu.reg_lr,0xffff);
+		reg("LCSR",cpu.reg_lcsr,cpu.impl_csr_mask);
+		reg("PSW",cpu.reg_psw,255);
+		reg("DSR",cpu.reg_dsr,0);
+		for (unsigned i=0; i<16; ++i) reg("R"+std::to_string(i),cpu.reg_r[i],255);
+		for (unsigned i=0; i<16; i+=2)
+			add("ER"+std::to_string(i),cpu.reg_r[i].raw|(cpu.reg_r[i+1].raw<<8),0,[](auto){});
+		for (unsigned i=0; i<16; ++i) reg("CR"+std::to_string(i),cpu.reg_cr[i],255);
+		for (unsigned i=1; i<=3; ++i) {
+			reg("ELR"+std::to_string(i),cpu.reg_elr[i],0xffff);
+			reg("ECSR"+std::to_string(i),cpu.reg_ecsr[i],cpu.impl_csr_mask);
+			reg("EPSW"+std::to_string(i),cpu.reg_epsw[i],255);
+		}
+	}
+public:
+	explicit CpuDebugger(Emulator& emulator) : emu(emulator) {}
+	CpuSnapshot snapshot() const {
+		auto& chip = emu.chipset;
+		CpuSnapshot s;
+		s.architecture = chip.t4x ? "T4x" : chip.epscpu ? "ePS" :
+			chip.cpu.cpu_model == CPU::CM_NX_U16 ? "nX-U16" : "nX-U8";
+		visit([&](const std::string& name, uint32_t value, uint32_t mask, auto) {
+			s.registers.push_back({name,value,mask});
+		});
+		return s;
+	}
+	bool write(const std::string& target, uint32_t value) {
+		if (!emu.GetPaused()) return false;
+		bool ok = false;
+		visit([&](const std::string& name, uint32_t, uint32_t mask, auto set) {
+			if (name == target && mask && !(value & ~mask)) {
+				set(value);
+				ok = true;
+			}
+		});
+		return ok;
+	}
+	bool step() {
+		if (!emu.GetPaused()) return false;
+		auto& chip = emu.chipset;
+		if (auto* ti = chip.t4x) {
+			const auto count = ti->Snapshot().instructions;
+			ti->RequestStepInto();
+			return chip.StepTiMultiView() && ti->Snapshot().instructions == count+1;
+		}
+		if (auto* eps = chip.epscpu) {
+			const auto count = eps->DebugSnapshot().instruction_count;
+			eps->RequestStepInto();
+			chip.RunEpsFrame();
+			eps->CancelDebugRun();
+			return eps->DebugSnapshot().instruction_count == count+1;
+		}
+		// Include peripherals, clock dividers and pending interrupts. Bound the
+		// wait for a sleeping device, and never infer retirement from PC changes.
+		for (unsigned i=0; i<65536; ++i)
+			if (chip.TickNx()) return true;
+		return false;
+	}
+};
+}

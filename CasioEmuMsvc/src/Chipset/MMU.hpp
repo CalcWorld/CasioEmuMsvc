@@ -32,6 +32,12 @@ namespace casioemu
 		uint16_t ReadCode(size_t offset);
 		uint8_t ReadData(size_t offset, bool softwareRead = true);
 		void WriteData(size_t offset, uint8_t data, bool softwareWrite = true);
+		// Absolute debugger access bypasses DSR, unmapped warnings and CPU hooks.
+		MMURegion* DebugRegion(size_t offset) const {
+			if (offset >= 0x1000000) return nullptr;
+			auto* page = segment_dispatch[offset >> 16];
+			return page ? page[offset & 0xffff].region : nullptr;
+		}
 		size_t getRealOffset(size_t offset);
 
 

@@ -368,6 +368,8 @@ namespace casioemu {
 	Emulator::Emulator(ModelInfo def, bool paused, bool headless, std::string modelPath) : Paused(paused), argv_map(*new std::map<std::string, std::string>()), chipset(*new Chipset(*this)), m_step_requested(false), headless(headless) {
 		running = true;
 		model_path = modelPath.empty() ? argv_map["model"] : std::move(modelPath);
+		pause_on_mem_error = false;
+		tick_thread = nullptr;
 
 		ModelDefinition = def;
 

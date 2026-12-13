@@ -17,6 +17,16 @@ namespace casioemu {
 		void* userdata;
 		ReadFunction read;
 		WriteFunction write;
+		// A debugger read must not consume input. Keep the instance ABI unchanged.
+		inline static thread_local bool inspecting = false;
+		uint8_t Peek(size_t offset) {
+			struct Guard {
+				bool previous = inspecting;
+				~Guard() { inspecting = previous; }
+			} guard;
+			inspecting = true;
+			return read(this,offset);
+		}
 		bool setup_done;
 		Emulator* emulator;
 

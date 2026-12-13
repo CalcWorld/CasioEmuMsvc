@@ -99,6 +99,7 @@ namespace casioemu {
 		bool AddMemoryBreakpoint(const MemoryBreakpoint& breakpoint);
 		bool RemoveMemoryBreakpoint(uint32_t address, bool write);
 		void ClearMemoryBreakpoints();
+		void ClearMemoryBreakpointHits() { const std::lock_guard lock(mutex); memory_hits.clear(); }
 		std::vector<MemoryBreakpoint> MemoryBreakpoints() const;
 		uint64_t MemoryBreakpointsVersion() const;
 		std::vector<MemoryBreakpointHit> MemoryBreakpointHits(uint32_t address, bool write) const;

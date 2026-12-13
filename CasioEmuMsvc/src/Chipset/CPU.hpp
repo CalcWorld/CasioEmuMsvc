@@ -14,7 +14,7 @@ namespace casioemu {
 			size_t type_size;
 			std::string name;
 
-			uint16_t raw;
+			uint16_t raw{};
 		};
 
 		template <typename value_type>

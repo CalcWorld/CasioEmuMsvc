@@ -1,0 +1,237 @@
+<script setup lang="ts">
+import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
+import {address,hex,usePage,type Jump,type Panel} from './debug'
+import type {Space,MemoryPage} from '../sdk'
+import VirtualRows from './VirtualRows.vue'
+import {t} from './i18n'
+const p=defineProps<Panel & {space:Space,jump?:Jump,stack?:number}>()
+const emit=defineEmits<{go:[string,number,string?,boolean?]}>()
+const [name,,,bits,mapped]=p.space
+const cols=ref(innerWidth<520?8:16),ascii=ref(innerWidth>=520),grey=ref(true),upper=ref(true)
+const hexii=ref(false),preview=ref(true),type=ref('Uint8'),little=ref(true),options=ref(false)
+const input=ref(''),draft=ref(''),editing=ref(-1),menu=ref(false)
+const grid=ref<InstanceType<typeof VirtualRows>>()
+const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(20)
+const end=computed(()=>Math.min(p.space[1]+p.space[2],base.value+(p.stack??p.space[2])))
+const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
+const start=computed(()=>base.value+first.value*cols.value)
+const canWrite=computed(()=>p.frame.paused||p.caps.liveMemory)
+const page=shallowRef<MemoryPage & {at:number}>()
+const changed=shallowRef(new Map<number,number>())
+const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
+const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
+const show=(v:number)=>!hexii.value?display(v):v===0?'  ':v===255?'##':char(v)==='.'?display(v):'.'+char(v)
+const spans=computed(()=>p.symbols.filter(l=>
+  mapped?l[0]==='Ram'||(l[0]==='SFR'&&l[2]<=512):name==='Rom'&&l[0]==='Code'))
+function romOffset(addr:number){
+  if(p.caps.unit==='word')return addr*2
+  if(addr>=0x70000&&addr<0x72000&&p.space[2]===0x60000)return addr-0x12000
+  return addr
+}
+const symbol=(a:number)=>spans.value.find(l=>{
+  const from=mapped?l[1]:romOffset(l[1])
+  return from<=a&&a<from+(mapped?l[2]:2)
+})?.[3]
+function byte(a:number){
+  const r=page.value
+  return r?.data[a-r.at]
+}
+const pointers=computed(()=>{
+  const r=page.value,marks=new Map<number,string>()
+  if(r&&mapped){
+    if(r.sp!==undefined)marks.set(r.sp,'SP')
+    if(r.cursor!==undefined)marks.set(r.cursor,'▏')
+  }
+  if(r&&(name==='Rom'||name==='Flash')){
+    const shift=name==='Flash'&&!p.caps.advanced?0x80000:0
+    if(r.lr!==undefined)marks.set(romOffset(r.lr)-shift,'LR')
+    marks.set(romOffset(r.pc)-shift,'PC')
+  }
+  return marks
+})
+const types=['Uint8','Int8','Uint16','Int16','Uint32','Int32','BigUint64','BigInt64','Float32','Float64']
+const number=computed(()=>{
+  const r=page.value
+  if(!r)return '—'
+  const pos=sel.value-r.at,len=Number(type.value.match(/\d+/)?.[0])/8
+  if(pos<0||pos+len>r.data.length)return '—'
+  const view=new DataView(r.data.buffer,r.data.byteOffset,r.data.byteLength)
+  const bytes=Array.from(r.data.slice(pos,pos+len))
+  if(little.value)bytes.reverse()
+  return String(Reflect.get(view,'get'+type.value).call(view,pos,little.value))+'  ·  '+bytes.map(v=>hex(v)).join('')+'  ·  '+bytes.map(v=>v.toString(2).padStart(8,'0')).join(' ')
+})
+// Keep an overlapping read window around the visible cells. Never bind a
+// response to the current offset; its original address travels with it.
+const windowSize=computed(()=>Math.min(4096,Math.max(512,(capacity.value+3)*cols.value*3)))
+const {act,refresh,error}=usePage(p,async()=>{
+  const length=windowSize.value,requestedStart=start.value
+  const at=Math.max(base.value,Math.min(start.value-Math.floor(length/3),end.value-length))
+  const count=Math.min(end.value-at,length)
+  if(count<=0)return
+  const r=await p.client.tool('memory',name,at,count)
+  if(start.value>=at+count||start.value<at)return
+  const diff=new Map<number,number>(),now=performance.now()
+  r.data.forEach((v,i)=>{
+    const a=at+i,old=byte(a),time=changed.value.get(a)
+    if(old!==undefined&&old!==v)diff.set(a,now)
+    else if(time!==undefined && (p.frame.paused||now-time<1000))diff.set(a,time)
+  })
+  changed.value=diff
+  page.value={...r,at}
+  if(start.value!==requestedStart)ensure()
+  if(focusAfterRead>=0&&byte(focusAfterRead)!==undefined){
+    if(p.visible)focusCell(focusAfterRead)
+    focusAfterRead=-1
+  }
+})
+let scheduled=0,focusAfterRead=-1
+function ensure(){
+  const r=page.value,margin=Math.floor(windowSize.value/6)
+  if(!r || Math.max(base.value,start.value-margin)<r.at ||
+      Math.min(end.value,start.value+(capacity.value+2)*cols.value+margin)>r.at+r.data.length){
+    if(!scheduled)scheduled=requestAnimationFrame(()=>{scheduled=0;void refresh()})
+  }
+}
+onBeforeUnmount(()=>cancelAnimationFrame(scheduled))
+watch([start,capacity,end,cols],ensure)
+function focusCell(a:number){
+  void nextTick(()=>grid.value?.root?.querySelector<HTMLInputElement>('[data-addr="'+a+'"]')?.focus({preventScroll:true}))
+}
+function leave(){
+  const el=document.activeElement
+  if(el instanceof HTMLInputElement && grid.value?.root?.contains(el))el.blur()
+  focusAfterRead=-1
+}
+function move(a:number,focus=false){
+  if(a<base.value||a>=end.value){error.value='Web.Invalid';return}
+  const row=Math.floor((a-base.value)/cols.value)
+  sel.value=a
+  if(grid.value)grid.value.reveal(row,!focus)
+  else first.value=row
+  if(focus){
+    if(byte(a)!==undefined)focusCell(a)
+    else focusAfterRead=a
+  }
+  ensure()
+}
+watch(()=>p.jump,j=>{if(!p.stack&&j?.space===name)move(j.address)},{immediate:true})
+watch([()=>p.space[1],editing],([a,edit])=>{
+  if(p.stack&&edit<0&&base.value!==a){
+    const offset=sel.value-base.value
+    base.value=a;sel.value=Math.min(end.value-1,a+offset)
+    void refresh()
+  }
+})
+watch(cols,(n,old)=>grid.value?.reveal(Math.floor(first.value*old/n),true))
+let dirty=false
+watch(canWrite,()=>{editing.value=-1;leave()})
+function select(e:FocusEvent,a:number){
+  sel.value=a
+  menu.value=false
+  const v=byte(a)
+  if(!canWrite.value||v===undefined)return
+  dirty=false
+  editing.value=a
+  draft.value=display(v)
+  ;(e.target as HTMLInputElement).select()
+}
+function finish(a:number){
+  if(editing.value!==a)return
+  editing.value=-1
+  const text=draft.value
+  if(!dirty||!canWrite.value||!text || Number.parseInt(text,16)===byte(a))return
+  void act(()=>p.client.tool('poke',name,a,address(text,(1<<bits)-1)))
+}
+function key(e:KeyboardEvent,a:number){
+  const delta:Record<string,number>={ArrowUp:-cols.value,ArrowDown:cols.value,ArrowLeft:-1,ArrowRight:1,Enter:1,
+    PageDown:capacity.value*cols.value,PageUp:-capacity.value*cols.value,Home:base.value-a,End:end.value-1-a}
+  if(e.key==='Escape'){editing.value=-1;(e.target as HTMLInputElement).blur();return}
+  if(!(e.key in delta))return
+  e.preventDefault()
+  finish(a)
+  ;(e.target as HTMLInputElement).blur()
+  move(Math.min(end.value-1,Math.max(base.value,a+delta[e.key])),true)
+}
+function edit(e:Event,a:number){
+  if(editing.value!==a||!canWrite.value)return
+  dirty=true
+  const el=e.target as HTMLInputElement
+  draft.value=el.value=el.value.replace(/[^a-f0-9]/gi,'')
+  if(draft.value.length===bits/4){
+    finish(a)
+    el.blur()
+    if(a+1<end.value)move(a+1,true)
+  }
+}
+function cells(row:number){
+  const from=base.value+row*cols.value
+  return Array.from({length:Math.min(cols.value,end.value-from)},(_,i)=>{
+    const a=from+i,v=byte(a),marker=pointers.value.get(a),label=symbol(a)
+    return {a,v,marker,label,title:[hex(a,5),marker,label].filter(Boolean).join(' · ')}
+  })
+}
+function codeAddress(){
+  const a=sel.value
+  if(name==='Flash'&&!p.caps.advanced)return a+0x80000
+  if(name==='Rom'&&!p.caps.advanced&&a>=0x5e000&&a<0x60000)return a+0x12000
+  return Math.floor(a/(p.caps.unit==='word'&&!mapped?2:1))
+}
+function monitor(write:boolean){
+  const a=sel.value
+  void act(async()=>{
+    const points=await p.client.tool('points')
+    if(!points.memory.some(b=>b[0]===a&&b[1]===write))await p.client.tool('break',a,write,false,true,true,false,0,255,0)
+    menu.value=false;emit('go','points',a,'memory',write)
+  })
+}
+</script>
+<template>
+<component :is="stack?'div':'section'" :id="stack?undefined:'panel-'+name" :role="stack?undefined:'tabpanel'" :aria-labelledby="stack?undefined:'tab-'+name" class="tools mem-view">
+  <div class="bar">
+    <template v-if="!stack">
+      <form @submit.prevent="act(async()=>move(address(input)))"><input v-model="input" :placeholder="hex(sel,5)" size="7" maxlength="8" :aria-label="t('AddressWindow.Address')"><button>↵</button></form>
+    </template>
+    <button @click="options=!options">{{t('HexEditor.Options')}}</button>
+    <button @click="menu=!menu">{{hex(sel,5)}} ⋯</button>
+    <button v-if="!canWrite" @click="client.pause(true)">{{t('WatchWindow.Pause')}}</button>
+    <small>{{pointers.get(sel)}} {{symbol(sel)}}</small>
+  </div>
+  <div v-if="options" class="bar">
+    <select v-model="cols"><option v-for="n in 29" :key="n" :value="n+3">{{t('HexEditor.ContextMenu.NCols').replace('%d',String(n+3))}}</option></select>
+    <label><input type="checkbox" v-model="ascii">ASCII</label>
+    <label><input type="checkbox" v-model="hexii">HexII</label>
+    <label><input type="checkbox" v-model="grey">{{t('HexEditor.ContextMenu.GreyOutZeros')}}</label>
+    <label><input type="checkbox" v-model="upper">{{t('HexEditor.ContextMenu.UppercaseHex')}}</label>
+    <label><input type="checkbox" v-model="preview">{{t('HexEditor.ContextMenu.ShowDataPreview')}}</label>
+  </div>
+  <div v-if="menu" class="bar sub">
+    <template v-if="mapped">
+      <button @click="monitor(false)">{{t('HexEditors.ContextMenu.MonitorRead')}}</button>
+      <button @click="monitor(true)">{{t('HexEditors.ContextMenu.MonitorWrite')}}</button>
+      <button v-if="caps.locks" @click="emit('go','locks',sel)">{{t('Web.Locks')}}</button>
+    </template>
+    <button @click="emit('go','code',codeAddress())">{{t('Web.Code')}} ↗</button>
+    <button v-if="stack" @click="emit('go',name,sel)">{{name}} ↗</button>
+  </div>
+  <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total" @capacity="capacity=$event" @before-move="leave">
+    <template #default="{row}">
+      <div class="mem-row" v-for="items in [cells(row)]" :key="0">
+        <b>{{hex(base+row*cols,5)}}</b>
+        <input v-for="({a,v,marker,label,title},k) in items" :key="k" :data-addr="a"
+          :aria-label="name+' '+hex(a,5)" :readonly="!canWrite" :disabled="v===undefined" :maxlength="bits/4" spellcheck="false" autocomplete="off"
+          :class="{chosen:sel===a,dim:grey&&v===0,changed:changed.has(a),pointer:marker,marked:label}"
+          :title="title" :value="editing===a?draft:v===undefined?'':show(v)"
+          @focus="select($event,a)" @click="($event.target as HTMLInputElement).select()" @input="edit($event,a)" @blur="finish(a)"
+          @keydown="key($event,a)" @contextmenu.prevent="sel=a;menu=true">
+        <span v-if="ascii"><i v-for="({a,v},k) in items" :key="k" :class="{changed:changed.has(a),chosen:sel===a}" @click="move(a,true)">{{v===undefined?' ':char(v)}}</i></span>
+      </div>
+    </template>
+  </VirtualRows>
+  <div v-if="preview" class="bar preview">
+    <select v-model="type"><option v-for="v in types" :key="v">{{v}}</option></select>
+    <select v-model="little"><option :value="true">LE</option><option :value="false">BE</option></select>
+    <code>{{number}}</code>
+  </div>
+  <p v-if="error" role="alert">{{t(error)}}</p>
+</component>
+</template>

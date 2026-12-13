@@ -258,7 +258,23 @@ namespace casioemu {
 	}
 
 	bool Chipset::WriteTiCode(size_t address, std::span<const uint8_t> bytes) {
-		if (!t4x || !emulator.GetPaused() || address >= rom_data.size()) return false;
+		return emulator.GetPaused() && CommitTiCode(address, bytes);
+	}
+
+	// Serialize editor writes with StepTiMultiView, including debug-stack side
+	// effects and ROM notifications. Plugin writes still require a paused CPU.
+	void Chipset::WriteTiEditorMemory(unsigned address, uint8_t value) {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		if (t4x) t4x->WriteDebugMemory(address, value);
+	}
+
+	bool Chipset::WriteTiEditorCodeByte(size_t address, uint8_t value) {
+		const std::lock_guard execution_lock(emulator.access_mx);
+		return CommitTiCode(address, {&value, 1});
+	}
+
+	bool Chipset::CommitTiCode(size_t address, std::span<const uint8_t> bytes) {
+		if (!t4x || address >= rom_data.size()) return false;
 		const size_t count = std::min(bytes.size(), rom_data.size() - address);
 		if (!count) return false;
 		for (size_t i = 0; i < count; ++i) {
@@ -1213,8 +1229,10 @@ namespace casioemu {
 				emulator.SetPaused(true);
 			return;
 		}
-		// * TODO: decrement delay counter, return if it's not 0
+		TickNx();
+	}
 
+	bool Chipset::TickNx() {
 		const bool ti = emulator.hardware_id == HW_TI_MATH_PRINT;
 		if (real_hardware || ti) {
 			GenerateTickForClock();
@@ -1265,7 +1283,8 @@ namespace casioemu {
 				peripheral->TickAfterInterrupts();
 		}
 
-		if (run_mode == RM_RUN && SYSCLKTick)
+		const bool dispatched = run_mode == RM_RUN && SYSCLKTick && cpu.cpu_run_stat;
+		if (dispatched)
 			cpu.Next();
 
 		LSCLKTick = false;
@@ -1273,6 +1292,7 @@ namespace casioemu {
 		HSCLKTick = false;
 		SYSCLKTick = false;
 		OSCLKTick = false;
+		return dispatched;
 	}
 
 	void Chipset::RunTiMultiViewFrame() {

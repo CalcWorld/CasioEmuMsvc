@@ -89,7 +89,7 @@ namespace casioemu {
 				SetupROMRegion(regions[15], 0xf0000, 0x2000, 0x5E000, strict_memory, emulator);
 			}
 			else {
-				SetupROMRegion(regions[7], 0x70000, 0x2000, 0x70000, strict_memory, emulator);
+				SetupROMRegion(regions[7], 0x70000, 0x2000, 0x5E000, strict_memory, emulator);
 				SetupROMRegion(regions[9], 0x90000, 0x10000, 0x10000, strict_memory, emulator);
 				SetupROMRegion(regions[10], 0xa0000, 0x10000, 0x20000, strict_memory, emulator);
 				SetupROMRegion(regions[11], 0xb0000, 0x10000, 0x30000, strict_memory, emulator);

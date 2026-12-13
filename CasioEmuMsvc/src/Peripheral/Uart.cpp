@@ -48,7 +48,7 @@ namespace casioemu {
 			if ((uart_mod0 & 1) && uart_control) {
 				if (!input.empty()) {
 					uint8_t data = input.front();
-					input.pop();
+					if (!MMURegion::inspecting) input.pop();
 					return data;
 				}
 			}

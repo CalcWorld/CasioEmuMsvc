@@ -194,6 +194,10 @@ namespace casioemu {
 				}
 		}
 		int GetStatusAlphaCount() const override { return static_cast<int>(StatusCount()); }
+		const char* StatusSpriteName(int index) const override {
+			return index >= 0 && index < GetStatusAlphaCount()
+				? emulator.ModelDefinition.status_indicators[index].sprite_name.c_str() : nullptr;
+		}
 		void WriteStatusAlpha(uint8_t* out, int count) const override {
 			const std::lock_guard lock(response_mutex);
 			if (out && count > 0)

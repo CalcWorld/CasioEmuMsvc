@@ -335,6 +335,9 @@ namespace casioemu {
             std::fill(out, out + FRAME_WIDTH * FRAME_HEIGHT_WITH_STATUS_ROW * 4, 0);
         }
         int GetStatusAlphaCount() const override { return static_cast<int>(status_alpha.size()); }
+        const char* StatusSpriteName(int index) const override {
+            return index >= 0 && index < GetStatusAlphaCount() ? STATUS_SPRITE_NAMES[index] : nullptr;
+        }
         void WriteStatusAlpha(uint8_t* out, int max_len) const override {
             const std::lock_guard lock(response_mutex);
             if (!out || max_len <= 0) return;

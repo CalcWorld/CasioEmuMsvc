@@ -447,6 +447,7 @@
     <ClCompile Include="src\Gui\ThemeManager.cpp" />
     <ClCompile Include="src\Gui\AddressWindow.cpp" />
     <ClCompile Include="src\casioemu.cpp" />
+    <ClCompile Include="src\Server\WebServer.cpp" />
     <ClCompile Include="src\Chipset\Chipset.cpp" />
     <ClCompile Include="src\Chipset\CPU.cpp" />
     <ClCompile Include="src\Chipset\CPUArithmetic.cpp" />

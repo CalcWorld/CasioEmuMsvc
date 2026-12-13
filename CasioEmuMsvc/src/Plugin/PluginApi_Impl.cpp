@@ -2,6 +2,7 @@
 #include "Peripheral/OrdinaryLcdHistory.hpp"
 #include "FileDialog.hpp"
 #include "PluginApi.h"
+#include "API/DebugStack.hpp"
 #include "PluginMan.h"
 #include "SysDialog.h"
 #include <AddressWindow.h>
@@ -652,37 +653,7 @@ class PluginApi_Impl : public PluginApi {
 		}
 		std::vector<DebugStackFrameInfo> GetStackFrames() override {
 			auto lock = std::lock_guard(m_emu->access_mx);
-			std::vector<DebugStackFrameInfo> result;
-			if (auto* core = m_emu->chipset.t4x) {
-				const auto frames = core->StackFrames();
-				for (auto it = frames.rbegin(); it != frames.rend(); ++it)
-					result.push_back({it->pc, it->lr, it->sp, 0, 0, true, it->interrupt, lookup_symbol(it->pc, g_labels)});
-				return result;
-			}
-			if (auto* eps = m_emu->chipset.epscpu) {
-				const auto snapshot = eps->DebugSnapshot();
-				/* Innermost frame first, matching the legacy stack walk. */
-				for (size_t i = snapshot.stack_pointer; i-- > 0;) {
-					const uint32_t pc = snapshot.stack[i];
-					result.push_back({pc, 0, static_cast<uint32_t>(i), 0, 0, false, false, lookup_symbol(pc, g_labels)});
-				}
-				return result;
-			}
-			auto stack = m_emu->chipset.cpu.stack.get();
-			result.reserve(stack->size());
-			for (auto it = stack->rbegin(); it != stack->rend(); ++it) {
-				result.push_back({
-					it->new_pc,
-					it->lr,
-					it->sp,
-					it->er0,
-					it->er2,
-					it->lr_pushed,
-					it->is_jump,
-					lookup_symbol(it->new_pc, g_labels),
-				});
-			}
-			return result;
+			return casioemu::DebugStack(m_emu->chipset, [](uint32_t a){return lookup_symbol(a,g_labels);});
 		}
 		std::vector<DebugLabelInfo> GetLabels(const char* query, size_t limit) override {
 			std::string needle = query ? query : "";

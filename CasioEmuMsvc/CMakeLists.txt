@@ -313,6 +313,9 @@ else()
 endif()
 
 list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE})
+if(NOT EMSCRIPTEN AND NOT ANDROID)
+    list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
+endif()
 
 # target_sources(main PRIVATE ${MAIN_SOURCES})
 

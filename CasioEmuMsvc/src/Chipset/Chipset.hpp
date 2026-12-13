@@ -46,6 +46,7 @@ namespace casioemu {
 		RunMode run_mode;
 
 	private:
+		bool CommitTiCode(size_t address, std::span<const uint8_t> bytes);
 		std::forward_list<Peripheral*> peripherals;
 
 		/**
@@ -201,6 +202,7 @@ namespace casioemu {
 		void RemovePortInput(int, int);
 
 		void Tick();
+		bool TickNx(); // True only when the clock dispatched an instruction.
 		bool RunEpsFrame(uint32_t idle_timer_cycles = 0);
 		void EmulatorTick();
 		void Frame();
@@ -209,6 +211,8 @@ namespace casioemu {
 		void LoadStateAll(std::istream& is);
 		void PersistEpsRam();
 		bool ReloadRom(std::string& error);
+		void WriteTiEditorMemory(unsigned address, uint8_t value);
+		bool WriteTiEditorCodeByte(size_t address, uint8_t value);
 		bool WriteTiCode(size_t address, std::span<const uint8_t> bytes);
 		std::function<void()> on_rom_changed;
 

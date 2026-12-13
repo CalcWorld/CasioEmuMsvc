@@ -1,4 +1,6 @@
 #include "CodeViewer.hpp"
+#include "API/BranchTarget.hpp"
+#include "API/DebugStack.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Config.hpp"
@@ -179,35 +181,6 @@ CodeViewer::~CodeViewer() {
 	}
 }
 
-static bool Eps6800BranchTarget(casioemu::ePSCPU& cpu, uint32_t pc, uint16_t opcode, uint32_t& target) {
-	const uint16_t group = opcode & 0xff00u;
-	if ((opcode & 0xfff0u) == 0x0020u || (opcode & 0xfff0u) == 0x0030u) {
-		target = (static_cast<uint32_t>(opcode & 0x000fu) << 16) | cpu.ReadCodeWord(pc + 1);
-		return true;
-	}
-	if ((opcode & 0xf000u) == 0x3000u) {
-		target = opcode & 0x0fffu;
-		return true;
-	}
-	if ((opcode & 0xe000u) == 0xc000u || (opcode & 0xe000u) == 0xe000u) {
-		target = ((pc + 1) & ~0x1fffu) | (opcode & 0x1fffu);
-		return true;
-	}
-	if ((opcode & 0xf800u) == 0x5000u || (opcode & 0xf800u) == 0x5800u) {
-		target = ((pc + 1) & ~0xffffu) | cpu.ReadCodeWord(pc + 1);
-		return true;
-	}
-	switch (group) {
-	case 0x4700u: case 0x4800u: case 0x4900u:
-	case 0x5500u: case 0x5600u: case 0x5700u:
-	case 0x6000u:
-		target = ((pc + 1) & ~0xffffu) | cpu.ReadCodeWord(pc + 1);
-		return true;
-	default:
-		return false;
-	}
-}
-
 void CodeViewer::SetupHooks() {
 	SetupHook(on_instruction,
 		[&](casioemu::CPU& cup, InstructionEventArgs& iea) {
@@ -254,7 +227,6 @@ void SetDebugbreak(void) {
 
 void CodeViewer::PrepareDisasm() {
 	disasm_requested = true;
-	is_loaded.store(false, std::memory_order_release);
 	auto build_disasm = [this]() {
 		std::vector<CodeElem> new_codes;
 		if (auto* core = m_emu->chipset.t4x) {
@@ -463,6 +435,8 @@ void CodeViewer::PrepareDisasm() {
 	if (disasm_thread.joinable()) {
 		disasm_thread.join();
 	}
+	// The previous worker can publish its result until join() returns.
+	is_loaded.store(false, std::memory_order_release);
 	disasm_thread = std::thread(build_disasm);
 }
 
@@ -971,14 +945,15 @@ void CodeViewer::RenderCore() {
 			if (it != codes.end() && it->offset == address)
 				break_points[static_cast<int>(it - codes.begin())] = 1;
 		}
-		const auto pc = core->ProgramCounter();
+	}
+	if (m_emu->chipset.t4x || m_emu->chipset.epscpu) {
+		const auto pc = m_emu->chipset.t4x
+			? m_emu->chipset.t4x->ProgramCounter()
+			: m_emu->chipset.epscpu->ProgramCounter();
 		const bool paused = m_emu->GetPaused();
 		if (paused && (!core_was_paused || pc_cache != pc)) JumpTo(pc);
 		pc_cache = pc;
 		core_was_paused = paused;
-	}
-	else if (m_emu->chipset.epscpu) {
-		pc_cache = m_emu->chipset.epscpu->ProgramCounter();
 	}
 	ImVec2 sz;
 	h *= 10;
@@ -1209,12 +1184,9 @@ bool CodeViewer::RequestStepOut() {
 		m_emu->SetPaused(false);
 		return true;
 	}
-	auto stk = m_emu->chipset.cpu.stack.get();
-	if (stk->empty() || stk->back().is_jump)
-		return false;
-	trace_bp = stk->back().lr_pushed
-		? stk->back().lr
-		: (uint32_t)(m_emu->chipset.cpu.reg_lcsr << 16) | m_emu->chipset.cpu.reg_lr;
+	auto target = casioemu::DebugReturnAddress(m_emu->chipset.cpu);
+	if (!target) return false;
+	trace_bp = *target;
 	m_emu->SetPaused(false);
 	return true;
 }

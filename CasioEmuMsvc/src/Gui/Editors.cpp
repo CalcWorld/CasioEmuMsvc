@@ -179,7 +179,7 @@ std::vector<UIWindow*> GetEditors() {
 	if (m_emu->chipset.t4x) {
 		const char* names[] = {"T4x Registers (nibbles)", "T4x WRAM (nibbles)", "T4x DRAM (bytes)", "T4x ROM (bytes)"};
 		const size_t sizes[] = {64, 1024, 4096, m_emu->chipset.rom_data.size()};
-		const size_t bases[] = {0, 0x100, 0x1000, 0};
+		static constexpr size_t bases[] = {0, 0x100, 0x1000, 0};
 		for (unsigned space = 0; space < 4; ++space) {
 			auto* editor = new HexEditor(names[space], reinterpret_cast<void*>(static_cast<uintptr_t>(space)), sizes[space], bases[space]);
 			if (space == 3) editor->ContextMenuFn = nullptr; // ROM has execution breakpoints in CodeViewer.
@@ -191,15 +191,11 @@ std::vector<UIWindow*> GetEditors() {
 				return core->ReadCodeByte(static_cast<unsigned>(off));
 			};
 			editor->WriteFn = [](ImU8* data, size_t off, ImU8 value) {
-				if (!m_emu->GetPaused())
-					return;
-				auto* core = m_emu->chipset.t4x;
-				unsigned space = static_cast<unsigned>(reinterpret_cast<uintptr_t>(data));
-				if (space != 3)
-					core->WriteMemory(space, static_cast<unsigned>(off), value);
-				else {
-					m_emu->chipset.WriteTiCode(off, {&value, 1});
-				}
+				const unsigned space = static_cast<unsigned>(reinterpret_cast<uintptr_t>(data));
+				if (space == 3)
+					m_emu->chipset.WriteTiEditorCodeByte(off, value);
+				else
+					m_emu->chipset.WriteTiEditorMemory(static_cast<unsigned>(bases[space] + off), value);
 			};
 			windows.push_back(editor);
 		}

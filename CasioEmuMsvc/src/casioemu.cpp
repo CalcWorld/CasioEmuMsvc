@@ -190,6 +190,32 @@ int main(int argc, char* argv[]) {
 	SetConsoleOutputCP(65001);
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 #endif //  _WIN32
+
+	std::map<std::string, std::string> argv_map;
+	for (int ix = 1; ix != argc; ++ix) {
+		std::string key, value;
+		char* eq_pos = strchr(argv[ix], '=');
+		if (eq_pos) {
+			key = std::string(argv[ix], eq_pos);
+			value = eq_pos + 1;
+		}
+		else {
+			key = "model";
+			value = argv[ix];
+		}
+
+		if (argv_map.find(key) == argv_map.end())
+			argv_map[key] = value;
+		else
+			logger::Info("[argv][Info] #%i: key '%s' already set\n", ix, key.c_str());
+	}
+	bool headless = argv_map.count("headless") && argv_map.at("headless") != "0";
+#ifndef __ANDROID__
+	if (headless) {
+		extern int RunWebServer(const std::map<std::string, std::string>&, const char*);
+		return RunWebServer(argv_map, argv[0]);
+	}
+#endif
 #ifdef ENABLE_SENTRY
 	sentry_options_t* options = sentry_options_new();
 	sentry_options_set_dsn(options, "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");
@@ -248,25 +274,6 @@ int main(int argc, char* argv[]) {
 	}
 #endif
 
-	std::map<std::string, std::string> argv_map;
-	for (int ix = 1; ix != argc; ++ix) {
-		std::string key, value;
-		char* eq_pos = strchr(argv[ix], '=');
-		if (eq_pos) {
-			key = std::string(argv[ix], eq_pos);
-			value = eq_pos + 1;
-		}
-		else {
-			key = "model";
-			value = argv[ix];
-		}
-
-		if (argv_map.find(key) == argv_map.end())
-			argv_map[key] = value;
-		else
-			logger::Info("[argv][Info] #%i: key '%s' already set\n", ix, key.c_str());
-	}
-	bool headless = argv_map.find("headless") != argv_map.end();
 	std::shared_ptr<casioemu::ModelResourceStore> startup_resources;
 	int sdlFlags = SDL_INIT_VIDEO | SDL_INIT_TIMER;
 	if (SDL_Init(sdlFlags) != 0)

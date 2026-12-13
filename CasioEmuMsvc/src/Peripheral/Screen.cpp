@@ -623,11 +623,14 @@ namespace casioemu {
 #ifdef __EMSCRIPTEN__
 			auto state_lock = LockScreenState();
 			tick();
+#endif
 			if constexpr (IsEpsFamily(hardware_id)) {
+#ifndef __EMSCRIPTEN__
+				auto state_lock = LockScreenState();
+#endif
 				std::lock_guard<std::mutex> lock(eps_screen_alpha_mutex);
 				std::copy(eps_screen_ink_alpha.begin(), eps_screen_ink_alpha.end(), screen_ink_alpha);
 			}
-#endif
 		}
 		int GetFrameWidth() const override {
 			if constexpr (IsEpsFamily(hardware_id)) {
@@ -676,6 +679,12 @@ namespace casioemu {
 		}
 		int GetStatusAlphaCount() const override {
 			return std::max(0, SpriteCount() - 1);
+		}
+		const char* StatusSpriteName(int index) const override {
+			if (index < 0 || index >= GetStatusAlphaCount()) return nullptr;
+			if constexpr (IsEpsFamily(hardware_id))
+				return emulator.ModelDefinition.status_indicators[index].sprite_name.c_str();
+			else return sprite_bitmap[index + 1].name;
 		}
 		void WriteStatusAlpha(uint8_t* out, int max_len) const override {
 			if (!out || max_len <= 0) return;
