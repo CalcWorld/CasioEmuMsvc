@@ -4,6 +4,7 @@
 #include "API/NativeSession.hpp"
 #include "ModelConfig.h"
 #include "CoreProcess.hpp"
+#include "Subscriptions.hpp"
 #include <charconv>
 #include <csignal>
 #include <deque>
@@ -42,13 +43,13 @@ Json describe(const ModelInfo& model, const NativeSession& core) {
 	const auto& ink = model.ink_color;
 	return {"model", 1, model.model_name, rect(face.src), rect(face.dest), keys,
 		core.width, core.height, rect(pixel.src), rect(pixel.dest), icons,
-		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b}};
+		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b}, {{"subscriptions",true}}};
 }
 
 using Bytes = std::vector<uint8_t>;
 // Private worker link: normal messages start with a MessagePack array header.
 // Prefix directed replies with a channel, stripped before browser delivery.
-constexpr char directed = 'D';
+constexpr char directed = 'D', stream = 'S';
 struct Worker {
 	httplib::ws::WebSocketClient link;
 	std::mutex mutex;
@@ -58,6 +59,15 @@ struct Worker {
 	bool send(const Json& value) {
 		auto bytes = Json::to_msgpack(value);
 		return link.send(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	}
+
+	bool sendUpdate(uint64_t channel, uint8_t id, const Json& value) {
+		std::string packet(1,stream);
+		packet.append(reinterpret_cast<const char*>(&channel),sizeof(channel));
+		packet.push_back(static_cast<char>(id));
+		auto data=Json::to_msgpack(value);
+		packet.append(reinterpret_cast<const char*>(data.data()),data.size());
+		return link.send(packet.data(),packet.size());
 	}
 
 	bool debug(NativeSession& core, const Json& cmd) {
@@ -112,7 +122,8 @@ struct Worker {
 		std::thread input([this] { receive(); });
 		Bytes pixels, icons;
 		bool paused = false;
-		uint64_t seq = 0, next = 0, resetId = 0;
+		uint64_t seq = 0, lcdTick = 0, settleUntil = 0, resetId = 0;
+		Subscriptions subscriptions;
 		std::set<int> held;
 		std::array<Uint64,256> releaseAfter{};
 		std::deque<Json> pending;
@@ -134,6 +145,11 @@ struct Worker {
 			bool changed = version!=core.tools.version();
 			while (!pending.empty()) {
 				const auto& c = pending.front();
+				if (c[0]=="subscribe" || c[0]=="unsubscribe" || c[0]=="detach") {
+					subscriptions.configure(c);
+					pending.pop_front();
+					continue;
+				}
 				if (c[0] == "debug") {
 					if (!debug(core,c)) stopping = true;
 					if (version!=core.tools.version()) changed = true;
@@ -163,8 +179,11 @@ struct Worker {
 				pending.pop_front();
 				changed = true;
 			}
-			if (now >= next || changed) {
-				next = now + 33;
+			const auto tick = now*60/1000;
+			// LCD response can still settle after a pause or single step.
+			if (changed) settleUntil=now+500;
+			if (!seq || changed || (tick!=lcdTick && (!core.paused() || now<settleUntil))) {
+				lcdTick = tick;
 				core.capture();
 				if (changed || pixels != core.pixels || icons != core.status || paused != core.paused()) {
 					pixels = core.pixels;
@@ -173,6 +192,8 @@ struct Worker {
 					if (!send({"frame", ++seq, paused, Json::binary(pixels), Json::binary(icons), held, resetId, core.tools.version()})) break;
 				}
 			}
+			if (!subscriptions.publish(core,now,version!=core.tools.version(),
+				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
 			SDL_Delay(1);
 		}
 		link.close();
@@ -192,6 +213,7 @@ struct Instance {
 	std::shared_ptr<const std::string> latest;
 	struct Replies {
 		std::deque<std::string> packets;
+		std::map<uint8_t,std::string> updates; // Only the latest unsent snapshot per slot.
 		size_t outstanding = 0;
 	};
 	uint64_t nextChannel = 0;
@@ -223,12 +245,15 @@ struct Instance {
 		while (ws.read(raw) == httplib::ws::Binary) {
 			std::lock_guard lock(mutex);
 			if (hello.empty()) hello = std::move(raw);
-			else if (raw.size()>1+sizeof(uint64_t) && raw.front()==directed) {
+			else if (raw.size()>1+sizeof(uint64_t) && (raw.front()==directed || raw.front()==stream)) {
 				uint64_t channel;
 				std::memcpy(&channel,raw.data()+1,sizeof(channel));
 				auto it = channels.find(channel);
 				if (it == channels.end()) continue;
-				it->second.packets.emplace_back(raw.substr(1+sizeof(channel)));
+				if (raw.front()==stream) {
+					const auto id=static_cast<uint8_t>(raw[1+sizeof(channel)]);
+					it->second.updates[id]=raw.substr(2+sizeof(channel));
+				} else it->second.packets.emplace_back(raw.substr(1+sizeof(channel)));
 			}
 			else latest = std::make_shared<const std::string>(std::move(raw));
 			changed.notify_all();
@@ -271,24 +296,28 @@ struct Instance {
 			std::shared_ptr<const std::string> sent;
 			for (;;) {
 				std::unique_lock lock(mutex);
-				changed.wait(lock, [&] { return done || closing || latest != sent || !replies.packets.empty(); });
+				changed.wait(lock, [&] { return done || closing || latest != sent || !replies.packets.empty() || !replies.updates.empty(); });
 				if (done) return;
 				if (closing) {
 					lock.unlock();
 					ws.close();
 					return;
 				}
-				if (!replies.packets.empty()) {
-					auto reply = std::move(replies.packets.front());
-					replies.packets.pop_front();
-					--replies.outstanding;
-					lock.unlock();
-					if (!ws.send(reply.data(),reply.size())) return;
-					continue;
-				}
-				sent = latest;
+				// Never hold the instance lock during browser I/O. Drain one
+				// bounded batch so replies, display and streams all make progress.
+				std::deque<std::string> packets;
+				packets.swap(replies.packets);
+				replies.outstanding-=packets.size();
+				const bool display=sent!=latest;
+				sent=latest;
+				std::map<uint8_t,std::string> updates;
+				updates.swap(replies.updates);
 				lock.unlock();
-				if (!ws.send(sent->data(), sent->size())) return;
+				for (const auto& reply:packets)
+					if (!ws.send(reply.data(),reply.size())) return;
+				if (display && !ws.send(sent->data(),sent->size())) return;
+				for (const auto& [id,update]:updates)
+					if (!ws.send(update.data(),update.size())) return;
 			}
 		});
 		std::string raw;
@@ -306,6 +335,16 @@ struct Instance {
 				msg[1] <= 255 && msg[2].is_boolean()) key(held, msg[1], msg[2]);
 			else if (msg[0] == "release" && msg.size() == 1)
 				while (!held.empty()) key(held, *held.begin(), false);
+			else if (((msg[0]=="subscribe" && msg.size()>=5 && msg.size()<=8 &&
+				msg[2].is_number_unsigned() && msg[2]<=UINT32_MAX &&
+				msg[3].is_number_unsigned() && msg[3]>=1 && msg[3]<=60 && msg[4].is_string()) ||
+				(msg[0]=="unsubscribe" && msg.size()==2)) &&
+				msg[1].is_number_unsigned() && msg[1]<Subscriptions::slots) {
+				replies.updates.erase(msg[1].get<uint8_t>());
+				auto command=msg;
+				command.push_back(channel);
+				forward(command);
+			}
 			else if (msg[0] == "debug" && msg.size() >= 3 && msg[1].is_number_unsigned() &&
 				msg[1] <= UINT32_MAX && ((msg.size()>=4 && msg[2]=="tool" && msg[3].is_string()) || (msg.size()==3 && (msg[2]=="read" || msg[2]=="step")) ||
 				(msg.size()==5 && msg[2]=="write" && msg[3].is_string() &&
@@ -328,6 +367,7 @@ struct Instance {
 			std::lock_guard lock(mutex);
 			if (seen == generation)
 				while (!held.empty()) key(held, *held.begin(), false);
+			forward({"detach",channel});
 			done = true;
 		}
 		changed.notify_all();

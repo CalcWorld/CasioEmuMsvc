@@ -30,6 +30,10 @@ Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsv
 - 内嵌面板默认浮动。拖动标题栏移动，拖动右下角缩放，可折叠或停靠。独立窗口优先在模拟器旁打开，实际位置受浏览器和屏幕可用空间限制。弹窗被拦截时自动显示内嵌面板。
 - 输入事件即时发给原生端。硬件需要一定采样时间，原生端保留短按和两次独立按键之间的扫描间隔。组合键的按下状态可以重叠，固件对多键的响应随机型而异。
 
+## 实时刷新
+
+LCD 和状态栏按 60 Hz 采样。当前可见页的寄存器、PC、内存、断点和地址监视默认按 30 Hz 订阅，调用栈为 15 Hz，ePS 跟踪为 10 Hz。服务端只推送有变化的快照。暂停后写入和单步仍会更新。切换标签页、隐藏页面或断开连接会释放订阅。滚动时复用内存预读范围，ROM 和反汇编按需更新。
+
 ## CPU 调试
 
 「监视」对应桌面端 Watch 窗口的寄存器区域，提供暂停、继续、单步和复位。暂停后点击可写寄存器，输入不带 0x 的十六进制值，按 Enter 或移开焦点写入，按 Esc 取消。切换到「实例」标签页可查看机型、CPU 架构、运行状态、LCD 尺寸、帧序号和按键码。绿色标记最近一次操作改变的寄存器。点击单步执行一条指令并保持暂停。多个窗口共享同一核心，复位、写入和执行控制会影响全部窗口。
@@ -55,5 +59,7 @@ node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-mu
 浏览器测试为 `node frontend/test/debug-ui.mjs`，需要 Playwright 和 Chromium。默认连接本地 18796，可用 EMU_URL 指定测试服务，CHROMIUM 指定可执行文件，CAPTURE 指定截图目录。
 
 运行 `node frontend/test/virtual-ui.mjs` 可验证虚拟滚动、内存编辑和背景取色。使用同样的浏览器配置，需要空闲的 FY528R、CY239FR 和 ELW550TG。测试会修改 RAM、ROM 和 SP，请使用机型副本。
+
+使用 Node 22.6+ 运行 `node --experimental-strip-types frontend/test/subscriptions.mjs` 测试订阅。默认连接本地 18796，需独立的 ti30xb-svg 副本。测试会临时改写内存和 ROM、执行循环、断线重连并复位。
 
 参见 [MessagePack 协议](../docs/protocol/native-v1.md)。

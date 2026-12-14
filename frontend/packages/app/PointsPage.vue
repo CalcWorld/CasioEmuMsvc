@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref,shallowRef,watch} from 'vue'
-import {address,hex,usePage,type Jump,type Panel} from './debug'
+import {address,hex,usePage,useStream,type Jump,type Panel} from './debug'
 import type {DataPoint,ExecPoint,Hit,PointList} from '../sdk'
 import {t} from './i18n'
 const p=defineProps<Panel & {jump?:Jump}>()
@@ -8,17 +8,21 @@ const emit=defineEmits<{go:[string,number]}>()
 const data=shallowRef<PointList>(),hits=shallowRef<Hit[]>([]),selected=ref<DataPoint>()
 const mode=ref('memory'),input=ref(''),stop=ref(true),cmp=ref(0),sp=ref('')
 const {act,refresh,error}=usePage(p,async()=>{
-  const state=await p.client.tool('points')
+  const b=selected.value
+  if(mode.value!=='memory'||!b){hits.value=[];return}
+  const rows=await p.client.tool('hits',b[0],b[1])
+  if(selected.value?.[0]===b[0]&&selected.value[1]===b[1])hits.value=rows
+})
+useStream(p.client,'points',30,()=>p.visible?[]:undefined,state=>{
   if(data.value?.compare!==state.compare||data.value?.target!==state.target){
     cmp.value=state.compare;sp.value=hex(state.target)
   }
   data.value=state
-  if(mode.value==='memory'){
-    const b=state.memory.find(b=>b[0]===selected.value?.[0]&&b[1]===selected.value[1])??state.memory[0]
-    selected.value=b
-    hits.value=b?await p.client.tool('hits',b[0],b[1]):[]
-  }
-},650)
+  const prev=selected.value
+  const b=state.memory.find(b=>b[0]===prev?.[0]&&b[1]===prev[1])??state.memory[0]
+  selected.value=b
+  if(b?.[0]!==prev?.[0]||b?.[1]!==prev?.[1]||b?.[8]!==prev?.[8])void refresh()
+},error)
 watch(()=>p.jump,j=>{
   if(j?.space!=='points')return
   if(j.address>=0)input.value=hex(j.address)

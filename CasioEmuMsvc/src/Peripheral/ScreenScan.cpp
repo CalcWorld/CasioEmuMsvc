@@ -139,6 +139,22 @@ ordinary_lcd_history::PrepareResult State::PrepareOperation(
 void State::NoopWrite(void*) noexcept {}
 
 AdvanceResult State::Advance(uint64_t now_ms, Gate gate) {
+	if (MMURegion::inspecting) {
+		// A debugger window spanning the SFRs must not advance the scan
+		// clock, clamp the actual rate, or append a history event.
+		std::lock_guard<std::mutex> lock(mutex);
+		State preview;
+		preview.refresh_rate = refresh_rate;
+		preview.option1 = option1;
+		preview.option_enable = option_enable;
+		preview.last_report = last_report;
+		preview.active = active;
+		preview.gate_initialized = gate_initialized;
+		preview.time_initialized = time_initialized;
+		preview.last_time_ms = last_time_ms;
+		preview.observed_gate = observed_gate;
+		return preview.AdvanceLocked(now_ms, gate);
+	}
 	auto history_lock = LockHistory();
 	if constexpr (kEnableIndependentScanReport) {
 	if (auto* history = this->history.load(std::memory_order_acquire)) {

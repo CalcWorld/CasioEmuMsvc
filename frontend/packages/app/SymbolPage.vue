@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,shallowRef,computed,watch} from 'vue'
 import type {LockRow} from '../sdk'
-import {address,hex,usePage,type Jump,type Panel} from './debug'
+import {address,hex,useStream,useActions,type Jump,type Panel} from './debug'
 import {t} from './i18n'
 const p=defineProps<Panel & {tab:string,jump?:Jump}>()
 const emit=defineEmits<{go:[string,number]}>()
@@ -11,9 +11,8 @@ const groups=computed(()=>{
   return ['Code','Ram','SFR'].map(id=>({id,items:p.symbols.filter(([s,a,,name])=>id===s&&
     (hex(a).toLowerCase().includes(key)||name.toLowerCase().includes(key))).sort((a,b)=>a[1]-b[1])}))
 })
-const {act,error}=usePage(p,async()=>{
-  if(p.tab==='locks')rows.value=await p.client.tool('locks')
-})
+const {act,error}=useActions()
+useStream(p.client,'locks',30,()=>p.visible&&p.tab==='locks'?[]:undefined,data=>rows.value=data,error)
 watch(()=>p.jump,j=>{if(j?.space===p.tab)filter.value=hex(j.address)},{immediate:true})
 function change(a:number,action:string,v=0){
   void act(()=>p.client.tool('lock',a,action,v))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
-import {address,hex,usePage,type Jump,type Panel} from './debug'
+import {address,hex,usePage,useStream,type Jump,type Panel} from './debug'
 import type {CodePage} from '../sdk'
 import {t} from './i18n'
 import VirtualRows from './VirtualRows.vue'
@@ -32,6 +32,8 @@ const hint=computed(()=>{
   return text+(mode?' · '+help('AddrTitle')+' '+help('Addr'+mode):'')
 })
 const first=ref(0),capacity=ref(20)
+const livePC=ref<number>()
+const pcNow=computed(()=>p.frame.paused?page.value?.pc:livePC.value??page.value?.pc)
 const total=computed(()=>page.value?.total??0)
 const count=computed(()=>Math.min(512,Math.max(192,(capacity.value+3)*5)))
 let target:number|undefined,follow=true,epoch=0,scheduled=0
@@ -63,7 +65,8 @@ const {refresh,act,error}=usePage(p,async()=>{
     await nextTick()
     if(version===epoch)list.value?.reveal(result.index+Math.max(0,i-Math.floor(capacity.value/3)),true)
   }
-},0)
+})
+useStream(p.client,'position',30,()=>p.visible?[]:undefined,data=>livePC.value=data.pc,error)
 watch([first,capacity],ensure)
 function ensure(){
   const pg=page.value
@@ -157,7 +160,7 @@ async function download(){
       <button :disabled="!frame.paused" @click="control('free')">{{t('Web.Free')}}</button>
       <button :disabled="!frame.paused||selected<0" @click="control('to')">{{t('Web.ToCursor')}}</button>
     </template>
-    <button title="Ctrl+G" @click="current">PC {{page?hex(page.pc,5):''}}</button>
+    <button title="Ctrl+G" @click="current">PC {{pcNow!==undefined?hex(pcNow,5):''}}</button>
     <button @click="emit('go','points',selected,'execution')">BP {{page?.breaks.length}}</button>
     <small v-if="frame.paused && page?.reason">{{t('Web.'+page.reason)}}</small>
   </div>
@@ -181,7 +184,7 @@ async function download(){
   <VirtualRows ref="list" v-model:first="first" :total="total" @capacity="capacity=$event">
     <template #default="{row}">
     <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
-      :class="{chosen:selected===pc,current:pc===page?.pc}" @click="selected=pc;instruction=text"
+      :class="{chosen:selected===pc,current:pc===pcNow}" @click="selected=pc;instruction=text"
       @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
       <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+hex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
       <b>{{hex(pc,5)}}</b><span :title="bytes">{{bytes}}</span>

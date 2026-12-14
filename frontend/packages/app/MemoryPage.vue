@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
-import {address,hex,usePage,type Jump,type Panel} from './debug'
-import type {Space,MemoryPage} from '../sdk'
+import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} from './debug'
+import type {Space,LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
 import {t} from './i18n'
 const p=defineProps<Panel & {space:Space,jump?:Jump,stack?:number}>()
@@ -11,13 +11,14 @@ const cols=ref(innerWidth<520?8:16),ascii=ref(innerWidth>=520),grey=ref(true),up
 const hexii=ref(false),preview=ref(true),type=ref('Uint8'),little=ref(true),options=ref(false)
 const input=ref(''),draft=ref(''),editing=ref(-1),menu=ref(false)
 const grid=ref<InstanceType<typeof VirtualRows>>()
-const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(20)
+const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(0)
 const end=computed(()=>Math.min(p.space[1]+p.space[2],base.value+(p.stack??p.space[2])))
 const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
 const start=computed(()=>base.value+first.value*cols.value)
 const canWrite=computed(()=>p.frame.paused||p.caps.liveMemory)
-const page=shallowRef<MemoryPage & {at:number}>()
-const changed=shallowRef(new Map<number,number>())
+const page=shallowRef<LiveData['memory'] & {at:number}>()
+const position=shallowRef<LiveData['position']>()
+const changed=useHighlights<number>(()=>p.frame.paused,1000)
 const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
 const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
 const show=(v:number)=>!hexii.value?display(v):v===0?'  ':v===255?'##':char(v)==='.'?display(v):'.'+char(v)
@@ -44,7 +45,8 @@ const pointers=computed(()=>{
     if(r.sp!==undefined)marks.set(r.sp,'SP')
     if(r.cursor!==undefined)marks.set(r.cursor,'▏')
   }
-  if(r&&(name==='Rom'||name==='Flash')){
+  if(position.value){
+    const r=position.value
     const shift=name==='Flash'&&!p.caps.advanced?0x80000:0
     if(r.lr!==undefined)marks.set(romOffset(r.lr)-shift,'LR')
     marks.set(romOffset(r.pc)-shift,'PC')
@@ -65,37 +67,44 @@ const number=computed(()=>{
 // Keep an overlapping read window around the visible cells. Never bind a
 // response to the current offset; its original address travels with it.
 const windowSize=computed(()=>Math.min(4096,Math.max(512,(capacity.value+3)*cols.value*3)))
-const {act,refresh,error}=usePage(p,async()=>{
-  const length=windowSize.value,requestedStart=start.value
-  const at=Math.max(base.value,Math.min(start.value-Math.floor(length/3),end.value-length))
-  const count=Math.min(end.value-at,length)
-  if(count<=0)return
-  const r=await p.client.tool('memory',name,at,count)
-  if(start.value>=at+count||start.value<at)return
+const {act,error}=useActions()
+const windowRange=shallowRef<[string,number,number]>()
+let scheduled=0,focusAfterRead=-1
+useStream(p.client,'position',30,()=>p.visible&&(name==='Rom'||name==='Flash')?[]:undefined,
+  data=>position.value=data,error)
+useStream(p.client,'memory',30,()=>p.visible?windowRange.value:undefined,(r,[,at])=>{
   const diff=new Map<number,number>(),now=performance.now()
   r.data.forEach((v,i)=>{
     const a=at+i,old=byte(a),time=changed.value.get(a)
     if(old!==undefined&&old!==v)diff.set(a,now)
-    else if(time!==undefined && (p.frame.paused||now-time<1000))diff.set(a,time)
+    else if(time!==undefined)diff.set(a,time)
   })
   changed.value=diff
   page.value={...r,at}
-  if(start.value!==requestedStart)ensure()
   if(focusAfterRead>=0&&byte(focusAfterRead)!==undefined){
     if(p.visible)focusCell(focusAfterRead)
     focusAfterRead=-1
   }
-})
-let scheduled=0,focusAfterRead=-1
+},error)
+function updateRange(){
+  scheduled=0
+  if(!capacity.value)return
+  const length=windowSize.value
+  const at=Math.max(base.value,Math.min(start.value-Math.floor(length/3),end.value-length))
+  const count=Math.min(end.value-at,length)
+  if(count<=0)windowRange.value=undefined
+  else if(windowRange.value?.[1]!==at||windowRange.value[2]!==count)windowRange.value=[name,at,count]
+}
 function ensure(){
-  const r=page.value,margin=Math.floor(windowSize.value/6)
-  if(!r || Math.max(base.value,start.value-margin)<r.at ||
-      Math.min(end.value,start.value+(capacity.value+2)*cols.value+margin)>r.at+r.data.length){
-    if(!scheduled)scheduled=requestAnimationFrame(()=>{scheduled=0;void refresh()})
+  const range=windowRange.value,margin=Math.floor(windowSize.value/6)
+  if(!range || Math.max(base.value,start.value-margin)<range[1] ||
+      Math.min(end.value,start.value+(capacity.value+2)*cols.value+margin)>range[1]+range[2]){
+    if(!scheduled)scheduled=requestAnimationFrame(updateRange)
   }
 }
 onBeforeUnmount(()=>cancelAnimationFrame(scheduled))
-watch([start,capacity,end,cols],ensure)
+watch(start,ensure)
+watch([base,capacity,end,cols],updateRange,{immediate:true})
 function focusCell(a:number){
   void nextTick(()=>grid.value?.root?.querySelector<HTMLInputElement>('[data-addr="'+a+'"]')?.focus({preventScroll:true}))
 }
@@ -121,7 +130,6 @@ watch([()=>p.space[1],editing],([a,edit])=>{
   if(p.stack&&edit<0&&base.value!==a){
     const offset=sel.value-base.value
     base.value=a;sel.value=Math.min(end.value-1,a+offset)
-    void refresh()
   }
 })
 watch(cols,(n,old)=>grid.value?.reveal(Math.floor(first.value*old/n),true))
@@ -165,11 +173,21 @@ function edit(e:Event,a:number){
     if(a+1<end.value)move(a+1,true)
   }
 }
+// Resolve symbols only when the viewport moves, not on every CPU update.
+const visibleSymbols=computed(()=>{
+  const from=start.value,to=from+capacity.value*cols.value
+  const result=new Map<number,(typeof spans.value)[number]>()
+  for(const span of spans.value){
+    const last=Math.min(to,span.end)
+    for(let a=Math.max(from,span.from);a<last;a++)if(!result.has(a))result.set(a,span)
+  }
+  return result
+})
 function cells(row:number){
   const from=base.value+row*cols.value
   return Array.from({length:cols.value},(_,i)=>{
     const a=from+i,valid=a<end.value
-    const v=valid?byte(a):undefined,marker=pointers.value.get(a),span=symbol(a),label=span?.label
+    const v=valid?byte(a):undefined,marker=pointers.value.get(a),span=visibleSymbols.value.get(a),label=span?.label
     return {a,v,valid,marker,label,alternate:span?.alternate,title:[hex(a,5),marker,label].filter(Boolean).join(' · ')}
   })
 }

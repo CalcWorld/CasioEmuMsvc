@@ -256,6 +256,11 @@ public:
 		if (nx()) {on_instruction={};on_memory_read={};on_memory_write={};}
 		else if (chip.epscpu) {on_eps_instruction={};on_eps_memory_read={};on_eps_memory_write={};}
 	}
+	J position() const {
+		J result={{"pc",pc()}};
+		if (nx()) result["lr"]=(uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
+		return result;
+	}
 	uint64_t version() const {return sequence;}
 	void changed(std::string why="") {
 		++sequence;
@@ -373,8 +378,8 @@ public:
 			}
 			std::vector<uint8_t> data(std::min<size_t>(num(6,4096),s.base+s.size-a));
 			for (auto& byte:data) byte=cell(s,a++);
-			J result={{"data",J::binary(data)},{"pc",pc()}};
-			if (nx()) result["lr"]=(uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
+			auto result=position();
+			result["data"]=J::binary(std::move(data));
 			if (nx() && s.mapped) {
 				result["sp"]=chip.cpu.reg_sp.raw;
 				if (HasInputArea(emu.hardware_id))

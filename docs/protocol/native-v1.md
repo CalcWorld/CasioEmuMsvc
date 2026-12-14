@@ -18,7 +18,7 @@
 实例启动后连接同源 `/ws?id={id}`。每条二进制 WebSocket 消息为一个完整的 MessagePack 数组。服务端先发送机型描述，再推送最新完整帧。客户端可以忽略数组末尾新增字段。
 
 ```text
-["model",1,name,source,face,keys,width,height,pitch,pixel,icons,board,defs,ink]
+["model",1,name,source,face,keys,width,height,pitch,pixel,icons,board,defs,ink,features]
 ["frame",seq,paused,pixels,status,held,resetId,revision]
 ```
 
@@ -27,7 +27,7 @@
 - icons 中每项为 [src,dest,svg,name] 或 null。优先使用独立 SVG，缺失时从面板图按 src 裁剪，均绘于 dest。
 - pixels 为行优先的亮度字节，status 对应 icons 数组，均为 bin，每点 0 至 255，0 为透明。held 为原生端当前施加的按键码，resetId 在显式复位时递增。
 - revision 为实例级调试版本，旧服务缺少该字段时按 0 处理。执行控制、调试写入、断点配置及核心停止会使版本递增并触发帧。可以合并中间帧，收到新版本时重新获取当前页数据。命中记录由核心保留。
-- 通常每 33 ms 采样一次，有命令时提前采样。画面无变化且无输入时不发送。慢连接允许跳帧，重连后用新的机型描述和完整帧恢复。
+- LCD 和状态栏按 60 Hz 采样，按键、复位和调试版本变化时提前采样。画面无变化且无输入或调试事件时不发送。暂停后允许 500 ms 的屏幕响应时间。慢连接允许跳帧，重连后用新的机型描述和完整帧恢复。
 
 | 客户端消息 | 作用 |
 | --- | --- |
@@ -37,6 +37,37 @@
 | `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
 
 每条客户端命令最多 128 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+
+## 调试数据订阅
+
+机型描述末尾的 features.subscriptions 为 true 时支持下列消息。原有 debug 请求和应答仍可单独使用。
+
+```text
+["subscribe",slot,generation,hz,name,...args]
+["unsubscribe",slot]
+["update",slot,generation,revision,error,data]
+```
+
+- slot 为每条连接独立的 0–15 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。
+- hz 为 1–60 的整数。订阅后立即返回完整快照，其后仅在数据变化时发送完整快照。error 成功时为空字符串。工具不支持或范围无效时返回 invalid 和 null，并移除该订阅。消息结构错误、slot 或频率越界会断开连接。
+- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
+- 慢连接按 slot 合并待发快照，调试命令的独立应答不参与合并。取消订阅不撤回已经在途的消息。断开时回收连接的订阅，SDK 重连成功后重订仍有效的范围。浏览器隐藏或切走调试页时取消对应订阅。
+
+| name | args | data | 网页默认 Hz |
+| --- | --- | --- | --- |
+| cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 30 |
+| position | 无 | pc，按机型附加 lr | 30 |
+| memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 30 |
+| watch | 无 | 同 watch 工具，含调用栈 | 15 |
+| points | 无 | 同 points 工具。命中计数变化后按需读取 hits | 30 |
+| locks | 无 | 同 locks 工具 | 30 |
+| trace | 起始行号 | 同 trace 工具，仅 ePS | 10 |
+
+```ts
+const stop = client.subscribe('memory', 30, ['Ram', 0x9000, 1024],
+  snapshot => drawBytes(snapshot.data))
+stop() // 离开内存页时调用
+```
 
 ## CPU 调试
 

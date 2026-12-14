@@ -3,7 +3,7 @@ import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import type { Client, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
 import { t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
-import type { Jump } from './debug'
+import { useStream,useHighlights,type Jump } from './debug'
 import CodePage from './CodePage.vue'
 import MemoryPage from './MemoryPage.vue'
 import PointsPage from './PointsPage.vue'
@@ -14,9 +14,9 @@ import WatchExtra from './WatchExtra.vue'
 const props = defineProps<{client:Client, frame:Frame, model:Model, id:string, standalone:boolean}>()
 defineEmits<{pause:[],reset:[],separate:[]}>()
 const cpu = shallowRef<CpuState>()
-const editing = ref(''), draft = ref(''), error = ref(''), pending = ref(0)
+const editing = ref(''), draft = ref(''), error = ref('')
 const stepping = ref(false)
-const changed = shallowRef(new Set<string>())
+const changed = useHighlights<string>(()=>!!cpu.value?.paused,500)
 const caps=shallowRef<Capabilities>()
 const symbols=shallowRef<SymbolRow[]>([])
 const active=ref('watch')
@@ -30,7 +30,6 @@ const opened=ref(new Set<string>())
 function switchTab(tab:string) {
   active.value=tab
   opened.value.add(tab)
-  if (tab==='watch') refresh()
   void nextTick(()=>document.getElementById('tab-'+tab)?.scrollIntoView({block:'nearest',inline:'nearest'}))
 }
 function go(space:string,address:number,kind?:string,write?:boolean) {
@@ -68,52 +67,43 @@ const groups = computed(()=>{
   }
   return groups
 })
-let reading = false, disposed = false, timer:number
-async function request(...command:DebugCommand) {
-  const read = command[0]==='read'
-  if (read && (reading || pending.value)) return
-  if (command[0]==='step') stepping.value=true
-  if (read) reading=true
-  else pending.value++
-  try {
-    const result = await props.client.debug(...command)
-    if (disposed) return
-    const prev = cpu.value
-    if (prev && (!read || !result.paused || !prev.paused)) {
-      changed.value = new Set(result.registers.filter(([,value],i)=>prev.registers[i]?.[1]!==value).map(r=>r[0]))
-    }
-    cpu.value = result
-    if (!read || error.value==='Web.DebugFailed') {
-      error.value = result.error==='idle' ? 'Web.Idle' : result.error==='running' ? 'Web.PauseFirst' :
-        result.error ? 'Web.InvalidRegister' : ''
-    }
-  } catch { error.value='Web.DebugFailed' }
-  finally {
-    if (command[0]==='step') stepping.value=false
-    if (read) reading=false
-    else pending.value--
+let disposed=false
+function apply(result:CpuState,command=false){
+  const prev=cpu.value
+  cpu.value=result
+  if(!prev)return
+  const now=performance.now()
+  const updates=result.registers.filter(([,value],i)=>prev.registers[i]?.[1]!==value)
+  if(!result.paused||!prev.paused||command||updates.length){
+    const marks=new Map(result.paused?undefined:changed.value)
+    for(const [name] of updates)marks.set(name,now)
+    changed.value=marks
   }
 }
-function refresh() { if (!document.hidden && active.value==='watch') void request('read') }
-onMounted(()=>{
-  void init()
-  void request('read')
-  timer=window.setInterval(refresh,250)
-  document.addEventListener('visibilitychange',refresh)
-})
-onBeforeUnmount(()=>{
-  disposed=true
-  clearInterval(timer)
-  document.removeEventListener('visibilitychange',refresh)
-})
+useStream(props.client,'cpu',30,()=>active.value==='watch'?[]:undefined,
+  state=>apply({...state,error:''}),error)
+async function request(...command:DebugCommand){
+  if(command[0]==='step')stepping.value=true
+  try{
+    const result=await props.client.debug(...command)
+    if(disposed)return
+    apply(result,true)
+    error.value=result.error==='idle'?'Web.Idle':result.error==='running'?'Web.PauseFirst':
+      result.error?'Web.InvalidRegister':''
+  }catch{error.value='Web.DebugFailed'}
+  finally{
+    if(command[0]==='step')stepping.value=false
+  }
+}
+onMounted(init)
+onBeforeUnmount(()=>disposed=true)
 function cancel() {
   editing.value=''
   error.value=''
 }
 watch(()=>props.model,init)
-watch(()=>props.frame.revision,refresh)
 watch([()=>props.frame.paused,()=>props.frame.resetId],([pause,reset],[oldPause,oldReset])=>{
-  if (pause!==oldPause || reset!==oldReset) { cancel(); refresh() }
+  if (pause!==oldPause || reset!==oldReset) cancel()
 })
 let original = 0
 function edit(event:FocusEvent, [name,value,mask]:Register) {

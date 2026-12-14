@@ -47,7 +47,7 @@
 .op-line.chosen {background:#e3f3ef}
 .op-line.current {background:#fff1c9;box-shadow:inset 3px 0 #c2840d}
 .tools .mem-row b {padding:0 8px;position:sticky;left:0;background:#eff6f4}
-.tools .mem-row input.hex-cell {font:inherit;flex:none;border:0;padding:0;width:3ch;text-align:center;border-radius:2px;background:none}
+.tools .mem-row input.hex-cell {font:inherit;flex:none;border:0;padding:0;width:3ch;text-align:center;border-radius:0;background:none}
 .mem-row span {padding:0 10px;color:#516860}
 .tools .preview {margin:8px 0 0}
 .tools .trace-list {height:240px}

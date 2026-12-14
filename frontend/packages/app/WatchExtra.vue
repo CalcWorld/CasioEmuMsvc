@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref,shallowRef,computed,watch} from 'vue'
 import type {WatchState,Space} from '../sdk'
-import {hex,usePage,type Panel} from './debug'
+import {hex,useStream,useActions,type Panel} from './debug'
 import {t} from './i18n'
 import VirtualRows from './VirtualRows.vue'
 import MemoryPage from './MemoryPage.vue'
@@ -17,17 +17,14 @@ const ram=computed<Space|undefined>(()=>{
   if(!s||sp===undefined||sp<s[1]||sp>=s[1]+s[2])return
   return [s[0],sp,s[2]+s[1]-sp,s[3],s[4]]
 })
-const {act,refresh,error}=usePage(p,async()=>{
-  state.value=await p.client.tool('watch')
-  if(trace.value){
-    const at=Math.max(0,offset.value-96)
-    records.value={at,...await p.client.tool('trace',at)}
-  }
-})
+const {act,error}=useActions()
+useStream(p.client,'watch',15,()=>p.visible?[]:undefined,data=>state.value=data,error)
+const traceStart=ref(0)
 watch(offset,n=>{
-  const r=records.value
-  if(!r||Math.max(0,n-32)<r.at||Math.min(r.total,n+48)>r.at+r.rows.length)void refresh()
+  if(n<traceStart.value+32||n>=traceStart.value+208)traceStart.value=Math.max(0,n-96)
 })
+useStream(p.client,'trace',10,()=>p.visible&&trace.value?[traceStart.value]:undefined,
+  (data,[at])=>records.value={at,...data},error)
 const emptyTrace=[-1,0,0,0,0,0,0]
 function traceRow(i:number){
   const r=records.value
@@ -66,7 +63,7 @@ const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1]
         @change="resizeRange" @keydown.enter="($event.target as HTMLInputElement).blur()"></div>
     <MemoryPage v-if="show" v-bind="p" :space="ram" :stack="range" @go="(s,a,k,w)=>emit('go',s,a,k,w)"/>
   </details>
-  <details v-if="caps.trace" @toggle="trace=($event.target as HTMLDetailsElement).open;refresh()"><summary>{{t('Web.Trace')}}</summary>
+  <details v-if="caps.trace" @toggle="trace=($event.target as HTMLDetailsElement).open"><summary>{{t('Web.Trace')}}</summary>
     <div class="bar">
       <input type="checkbox" :checked="state.trace" @change="record(!state.trace,state.capacity)">
       <input type="number" min="1" max="65536" :key="state.capacity" :defaultValue="state.capacity" @change="record(state.trace,+($event.target as HTMLInputElement).value)">

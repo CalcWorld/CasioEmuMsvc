@@ -43,11 +43,22 @@ export type DebugTools = {
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
+export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'> & {
+  cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
+  memory:Omit<MemoryPage,'pc'|'lr'>
+}
+export type StreamArgs<K extends keyof LiveData> =
+  K extends 'memory' ? [space:string,start:number,count:number] :
+  K extends 'trace' ? [offset:number] : []
+type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void, fail:()=>void}
 type Argument = string|number|boolean
 
 export class Client {
   private socket?: WebSocket
   private retry?: ReturnType<typeof setTimeout>
+  private streaming?:boolean
+  private generation=0
+  private streams=new Map<number,Stream>()
   private requestId = 0
   private pending = new Map<number,(result?:CpuState)=>void>()
   onModel?: (model: Model) => void
@@ -63,7 +74,16 @@ export class Client {
       if (msg[0] === 'model') {
         const [, version, name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink] = msg
         if (version !== 1) { this.close(); this.onDisconnect?.(); return }
+        this.streaming=!!(msg[14] as {subscriptions?:boolean})?.subscriptions
+        for(const stream of this.streams.values())this.start(stream)
         this.onModel?.({ name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink } as Model)
+      } else if(msg[0]==='update'){
+        const [,id,generation,,error,value]=msg
+        const stream=this.streams.get(id as number)
+        if(stream && stream.generation===generation){
+          if(error)stream.fail()
+          else stream.receive(value)
+        }
       } else if (msg[0] === 'debug') {
         const [,id,error,paused,architecture,registers,data] = msg
         this.pending.get(id as number)?.({error,paused,architecture,registers,data} as CpuState)
@@ -73,6 +93,7 @@ export class Client {
       }
     }
     ws.onclose = () => {
+      this.streaming=undefined
       this.cancelRequests()
       this.onDisconnect?.()
       this.retry = setTimeout(() => this.connect(url), 1200)
@@ -80,12 +101,35 @@ export class Client {
   }
 
   close() {
+    this.streaming=undefined
     this.cancelRequests()
     clearTimeout(this.retry)
     if (this.socket) {
       this.socket.onclose = this.socket.onmessage = null
       this.socket.close()
       this.socket = undefined
+    }
+  }
+
+  private start(stream:Stream){
+    if(this.streaming)this.send(stream.packet)
+    else stream.fail()
+  }
+  subscribe<K extends keyof LiveData>(name:K,hz:number,args:StreamArgs<K>,
+    receive:(value:LiveData[K])=>void,fail:()=>void=()=>{}){
+    let id=0
+    while(this.streams.has(id))id++
+    if(id>=16 || !Number.isInteger(hz) || hz<1 || hz>60)throw RangeError('Invalid subscription')
+    const generation=this.generation=(this.generation+1)>>>0
+    const packet=['subscribe',id,generation,hz,name,...args]
+    if(encode(packet).length>128)throw RangeError('Subscription too long')
+    const stream:Stream={generation,packet,receive:value=>receive(value as LiveData[K]),fail}
+    this.streams.set(id,stream)
+    if(this.streaming!==undefined)this.start(stream)
+    return ()=>{
+      if(this.streams.get(id)!==stream)return
+      this.streams.delete(id)
+      if(this.streaming)this.send(['unsubscribe',id])
     }
   }
 
