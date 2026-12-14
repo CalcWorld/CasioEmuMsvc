@@ -52,7 +52,12 @@ function loadCustom(){return p.client.tool('ropCustomLoad',customText.value)}
 function addInjector(){injectors.value.push({address:'',data:''})}
 function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
 async function pasteInjector(index:number){
-  try{injectors.value[index].data=await navigator.clipboard.readText()}
+  const row=injectors.value[index]
+  if(!row)return
+  try{
+    const text=await navigator.clipboard.readText()
+    if(injectors.value.includes(row))row.data=text
+  }
   catch{error.value='Web.DebugFailed'}
 }
 function clearInjector(index:number){injectors.value[index].data=''}

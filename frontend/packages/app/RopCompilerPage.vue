@@ -23,7 +23,7 @@ const sourceEditor=ref<HTMLTextAreaElement>(),highlightLayer=ref<HTMLPreElement>
 const {act,error}=usePage(p,async()=>{
   const value=await p.client.tool('ropCompiler')
   state.value=value
-  if(!sourceDirty.value)source.value=value.source||defaultSource
+  if(!sourceDirty.value)source.value=value.source??defaultSource
   if(!baseDirty.value)baseText.value=value.base.toString(16).toUpperCase().padStart(5,'0')
 })
 const output=computed(()=>state.value?.bytes?Array.from(state.value.bytes,b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' '):'')
