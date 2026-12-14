@@ -1,0 +1,152 @@
+<script setup lang="ts">
+import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
+import {prepareDisplay,download} from '../renderer/capture'
+import type {Model,Hardware} from '../sdk'
+import {type Panel,useStream,useActions} from './debug'
+import {t,format} from './i18n'
+
+const p=defineProps<Panel & {model:Model,id:string}>()
+const hw=shallowRef<Hardware>()
+const {act,error}=useActions()
+const irq=ref(5),scale=ref(3),color=ref('#d6e3d6')
+const canvas=ref<HTMLCanvasElement>(),draw=shallowRef<Awaited<ReturnType<typeof prepareDisplay>>>()
+const recording=ref(false),count=ref(0)
+let recorder:MediaRecorder|undefined,frameTimer=0
+const mirror=shallowRef<HTMLCanvasElement>()
+useStream(p.client,'hardware',5,()=>p.visible?[]:undefined,d=>hw.value=d,error)
+function set(key:string,value:number){
+  void act(()=>p.client.tool('configure',key,value))
+}
+function setScale(e:Event){
+  const input=e.target as HTMLInputElement
+  scale.value=Math.min(12,Math.max(1,Math.round(+input.value)))
+  input.value=String(scale.value)
+}
+function slider(key:string,e:Event){
+  set(key,Number((e.target as HTMLInputElement).value))
+}
+async function reload(){
+  error.value=''
+  try{await p.client.tool('reload')}catch{error.value='Web.ReloadFailed'}
+}
+prepareDisplay(p.model,p.id).then(fn=>draw.value=fn).catch(()=>error.value='Web.CaptureFailed')
+watchEffect(()=>{
+  const c=canvas.value,other=mirror.value
+  if(!draw.value || !c || (!p.visible && !other && !recording.value))return
+  draw.value(c,p.frame,scale.value,color.value)
+  if(other){
+    if(!other.ownerDocument.defaultView || other.ownerDocument.defaultView.closed){mirror.value=undefined;return}
+    if(other.width!==c.width)other.width=c.width
+    if(other.height!==c.height)other.height=c.height
+    other.getContext('2d')!.drawImage(c,0,0)
+  }
+},{flush:'post'})
+function popout(){
+  const c=canvas.value!
+  const win=mirror.value?.ownerDocument.defaultView
+  if(win && !win.closed){win.focus();return}
+  const w=window.open('','_blank','popup,width='+Math.max(c.width,320)+',height='+Math.max(c.height,140))
+  if(!w){error.value='Web.CaptureFailed';return}
+  w.document.title=p.model.name+' · LCD'
+  w.document.body.style.cssText='margin:0;background:black;overflow:hidden'
+  const screen=w.document.createElement('canvas')
+  screen.style.cssText='width:100vw;height:100vh;object-fit:contain;image-rendering:pixelated'
+  w.document.body.append(screen)
+  w.addEventListener('pagehide',()=>{mirror.value=undefined},{once:true})
+  mirror.value=screen
+}
+function screenshot(){
+  canvas.value!.toBlob(blob=>{
+    if(blob)download(blob,p.model.name+'-'+Date.now()+'.png')
+    else error.value='Web.CaptureFailed'
+  })
+}
+function record(){
+  if(recorder){if(recorder.state!=='inactive')recorder.stop();return}
+  let stream:MediaStream|undefined
+  try{
+    const c=canvas.value!
+    const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype
+    stream=c.captureStream(manual?0:30)
+    const track=stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
+    const r=recorder=new MediaRecorder(stream)
+    const parts:Blob[]=[]
+    r.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
+    r.onerror=()=>error.value='Web.CaptureFailed'
+    r.onstop=()=>{
+      clearInterval(frameTimer)
+      stream?.getTracks().forEach(track=>track.stop())
+      recording.value=false
+      recorder=undefined
+      if(parts.length)download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm'))
+      else error.value='Web.CaptureFailed'
+    }
+    r.start(1000)
+    recording.value=true
+    count.value=0
+    // Continue to submit the still LCD when the native frame is unchanged.
+    frameTimer=window.setInterval(()=>{
+      if(r.state!=='recording')return
+      c.getContext('2d')!.drawImage(c,0,0)
+      if(manual)track.requestFrame()
+      count.value++
+    },1000/30)
+  }catch{
+    stream?.getTracks().forEach(track=>track.stop())
+    recorder=undefined
+    error.value='Web.CaptureFailed'
+  }
+}
+function close(){
+  if(recorder?.state==='recording')recorder.stop()
+  mirror.value?.ownerDocument.defaultView?.close()
+}
+window.addEventListener('pagehide',close)
+onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
+</script>
+<template>
+<section class="tools" id="panel-hardware" aria-labelledby="tab-hardware" role="tabpanel">
+  <div class="bar">
+    <button :disabled="!draw" @click="screenshot">{{t('ScreenshotBtn')}}</button>
+    <button :disabled="!draw" @click="popout">{{t('PopUpScreenBtn')}}</button>
+    <button :disabled="!draw" @click="record">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
+    <span v-if="recording">{{format('RecordStatus',count)}}</span>
+  </div>
+  <div class="bar">
+    <label>{{t('HwController.CaptureScale')}} <input v-memo="[scale,recording]" type="number" min="1" max="12" :disabled="recording" :value="scale" @change="setScale"></label>
+    <label>{{t('HwController.CaptureBackground')}} <input type="color" v-model="color"></label>
+  </div>
+  <canvas ref="canvas" v-show="draw"/>
+  <p v-if="error" role="alert">{{t(error)}}</p>
+  <template v-if="hw">
+    <div class="sliders sub" v-memo="[hw]">
+      <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="Math.log2(hw.cps)" @change="slider('cps',$event)">
+        <output :title="hw.cps+' CPS'">{{hw.reference?(hw.cps/1e6).toFixed(3)+'×':(hw.cps/1048576).toFixed(6)+' MHz'}}</output>
+      </label>
+      <template v-if="hw.threshold!==undefined">
+        <label>{{t('HwController.Value1')}}<input type="range" min="0" max="63" :value="hw.threshold" @change="slider('threshold',$event)"><output>{{hw.threshold}}</output></label>
+        <label>{{t('HwController.Value2')}}<input type="range" min="100" max="800" :value="Math.round(hw.brightness!*100)" @change="slider('brightness',$event)"><output>{{hw.brightness!.toFixed(2)}}</output></label>
+        <label>{{t('HwController.ScreenBufferSelect')}}<input type="range" min="0" max="2" :value="hw.buffer" @change="slider('buffer',$event)"><output>{{hw.buffer}}</output></label>
+      </template>
+    </div>
+    <div v-if="hw.pd!==undefined" class="bar sub">PD
+      <label v-for="n in 8" :key="n">{{8-n}}<input type="checkbox" :checked="!!(hw.pd & (1<<(8-n)))" @change="set('pd',hw.pd!^(1<<(8-n)))"></label>
+    </div>
+    <div class="bar">
+      <template v-if="hw.pd!==undefined">
+        <label>IRQ<input type="number" min="5" max="63" v-model.number="irq"></label>
+        <button :disabled="!Number.isInteger(irq)||irq<5||irq>63" @click="set('irq',irq)">{{t('HwController.Interrupt')}}</button>
+      </template>
+      <button @click="reload">{{t('HwController.HotReload')}}</button>
+    </div>
+  </template>
+</section>
+</template>
+<style scoped>
+canvas {max-width:100%;max-height:32vh;object-fit:contain;image-rendering:pixelated;display:block}
+.sliders {display:grid;gap:8px;margin-bottom:8px}
+.tools .sliders label {display:grid;grid-template-columns:minmax(66px,1fr) minmax(60px,1.25fr) 105px;max-width:580px}
+.sliders input {width:100%;max-width:none}
+output {text-align:right;font-variant-numeric:tabular-nums}
+.tools input[type=color] {width:3em;padding:0}
+</style>
