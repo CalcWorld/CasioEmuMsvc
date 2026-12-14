@@ -51,6 +51,11 @@ async function loadInput(){
 function loadCustom(){return p.client.tool('ropCustomLoad',customText.value)}
 function addInjector(){injectors.value.push({address:'',data:''})}
 function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
+async function pasteInjector(index:number){
+  try{injectors.value[index].data=await navigator.clipboard.readText()}
+  catch{error.value='Web.DebugFailed'}
+}
+function clearInjector(index:number){injectors.value[index].data=''}
 const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperCase().padStart(5,'0'):'—')
 </script>
 
@@ -66,7 +71,13 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
   <div v-else-if="active==='hex'" class="rop-form">
     <div v-for="(row,index) in injectors" :key="index" class="inject-row">
       <label>0x<input v-model="row.address" inputmode="text" :aria-label="t('Rop.Address')"></label>
-      <textarea v-model="row.data" rows="2" spellcheck="false" :aria-label="t('Rop.InjectHex')"></textarea>
+      <div class="inject-data">
+        <div class="inject-actions">
+          <button type="button" @click="pasteInjector(index)">{{t('Rop.Paste')}}</button>
+          <button type="button" @click="clearInjector(index)">{{t('Rop.Clear')}}</button>
+        </div>
+        <textarea v-model="row.data" rows="2" spellcheck="false" :aria-label="t('Rop.InjectHex')"></textarea>
+      </div>
       <button v-if="injectors.length>1" @click="removeInjector(index)">−</button>
     </div>
     <div class="bar"><button @click="addInjector">＋</button><button @click="run(inject)">{{t('Rop.Inject')}}</button></div>
@@ -98,6 +109,8 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
 .inject-row {display:grid;grid-template-columns:9em minmax(0,1fr) auto;gap:8px;align-items:start}
 .inject-row label {border:1px solid var(--line);padding:6px;background:var(--panel)}
 .inject-row label input {border:0;outline:0;background:transparent;width:6em;font:inherit}
+.inject-data {display:grid;gap:6px;min-width:0}
+.inject-actions {display:flex;gap:6px}
 .bar {display:flex;gap:8px;align-items:center}
 .rop-custom {display:flex;gap:8px;flex-wrap:wrap}
 output {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
