@@ -350,6 +350,7 @@ public:
 		if (op=="caps") {
 			J list=J::array();
 			for (auto& s:spaces) if(s.size) list.push_back({s.name,s.base,s.size,s.bits,s.mapped});
+			// SOLAR II has no supported Rop input area; keep its unusable Rop pages hidden.
 			return {{"spaces",list},{"labels",!chip.t4x},{"locks",!chip.t4x},{"trace",!!chip.epscpu},
 				{"hardware",true},{"snapshots",true},{"qr",nx()},
 				{"rop",nx() && HasInputArea(emu.hardware_id)},
