@@ -9,7 +9,7 @@ export function popupRect(host:Rect, screen:Rect) {
   const x = host.left + host.width + gap, y = host.top + host.height + gap
   const after = right - x, before = host.left - gap - screen.left
   const below = bottom - y, above = host.top - gap - screen.top
-  const w = Math.min(900,screen.width-frame)
+  const w = Math.min(1100,screen.width-frame)
   const h = Math.min(850,screen.height-toolbar)
   const onRight = after >= w+frame || after >= before
   const room = onRight ? after : before

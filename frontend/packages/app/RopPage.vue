@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import {computed,ref,shallowRef} from 'vue'
+import type {RopData} from '../sdk'
+import type {Panel} from './debug'
+import {useActions,useStream} from './debug'
+import {t} from './i18n'
+
+const p=defineProps<Panel>()
+const {act,error}=useActions()
+const data=shallowRef<RopData>()
+const active=ref('an')
+const anSize=ref(64)
+const inputText=ref('')
+const inputDirty=ref(false)
+const customText=ref('')
+const injectors=ref([{address:'',data:''}])
+
+useStream(p.client,'rop',10,()=>p.visible?[]:undefined,value=>{
+  data.value=value
+  if(!inputDirty.value) inputText.value=bytesToHex(value.input)
+},error)
+
+function bytesToHex(bytes:Uint8Array){return Array.from(bytes,b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' ')}
+function parseHex(text:string){
+  const clean=text.split(/\r?\n/).map(line=>line.split(';',1)[0]).join(' ').replace(/\s+/g,'').trim()
+  if(!clean || clean.length%2 || !/^[0-9a-f]+$/i.test(clean))throw Error('invalid')
+  return Uint8Array.from(clean.match(/../g)!,pair=>parseInt(pair,16))
+}
+function parseAddress(text:string){
+  const value=Number.parseInt(text.trim().replace(/^0x/i,''),16)
+  if(!Number.isInteger(value)||value<0)return NaN
+  return value
+}
+function run(fn:()=>Promise<unknown>){void act(fn)}
+function applyAn(){
+  const size=Math.max(0,Math.min(1024,Math.trunc(anSize.value)))
+  if(!Number.isInteger(size)){error.value='Web.Invalid';return}
+  run(()=>p.client.tool('ropInputAn',size))
+}
+async function inject(){
+  try{
+    const jobs=injectors.value.map(row=>({address:parseAddress(row.address),data:parseHex(row.data)}))
+    if(jobs.some(row=>!Number.isInteger(row.address)))throw Error('invalid')
+    for(const row of jobs) await p.client.tool('ropInject',row.address,row.data)
+  }catch{error.value='Web.Invalid';throw Error('invalid')}
+}
+async function loadInput(){
+  try{return p.client.tool('ropLoad',parseHex(inputText.value))}
+  catch{error.value='Web.Invalid';throw Error('invalid')}
+}
+function loadCustom(){return p.client.tool('ropCustomLoad',customText.value)}
+function addInjector(){injectors.value.push({address:'',data:''})}
+function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
+const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperCase().padStart(5,'0'):'—')
+</script>
+
+<template>
+<section class="tools rop-page" id="panel-rop" aria-labelledby="tab-rop" role="tabpanel">
+  <nav class="rop-tabs" role="tablist">
+    <button v-for="tab in [['an','Rop.XAnMode'],['hex','Rop.InjectHex'],['input','Rop.Input'],['custom','Rop.CustomInject']]" :key="tab[0]" :aria-selected="active===tab[0]" @click="active=tab[0]">{{t(tab[1])}}</button>
+  </nav>
+  <div v-if="active==='an'" class="rop-form">
+    <label>{{t('Rop.InputSize')}} <input v-model.number="anSize" type="number" min="0" max="1024" step="1"></label>
+    <button @click="applyAn">{{t('Rop.InputAn')}}</button>
+  </div>
+  <div v-else-if="active==='hex'" class="rop-form">
+    <div v-for="(row,index) in injectors" :key="index" class="inject-row">
+      <label>0x<input v-model="row.address" inputmode="text" :aria-label="t('Rop.Address')"></label>
+      <textarea v-model="row.data" rows="2" spellcheck="false" :aria-label="t('Rop.InjectHex')"></textarea>
+      <button v-if="injectors.length>1" @click="removeInjector(index)">−</button>
+    </div>
+    <div class="bar"><button @click="addInjector">＋</button><button @click="run(inject)">{{t('Rop.Inject')}}</button></div>
+  </div>
+  <div v-else-if="active==='input'" class="rop-form">
+    <label>{{t('Rop.Address')}} <output>0x{{inputAddress}}</output></label>
+    <textarea v-model="inputText" rows="6" spellcheck="false" @input="inputDirty=true"></textarea>
+    <div class="bar"><button @click="run(loadInput)">{{t('Rop.LoadToInputArea')}}</button><button @click="inputDirty=false;inputText=data?bytesToHex(data.input):''">{{t('Button.Refresh')}}</button></div>
+  </div>
+  <div v-else class="rop-form">
+    <textarea v-model="customText" rows="7" spellcheck="false" placeholder="name = { 0000 = &quot;AA BB&quot; }"></textarea>
+    <button @click="run(loadCustom)">{{t('Rop.ReloadCustomInjects')}}</button>
+    <div class="rop-custom" v-if="data?.custom.length">
+      <button v-for="item in data.custom" :key="item[0]" @click="run(()=>p.client.tool('ropCustomApply',item[0]))">{{item[0]}}</button>
+    </div>
+  </div>
+  <p v-if="error" role="alert">{{t(error)}}</p>
+</section>
+</template>
+
+<style scoped>
+.rop-tabs {display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:12px;overflow:auto}
+.rop-tabs button {border:0;border-bottom:3px solid transparent;border-radius:0;background:transparent;padding:8px 12px;white-space:nowrap}
+.rop-tabs button[aria-selected=true] {border-color:var(--accent);color:var(--accent);font-weight:600}
+.rop-form {display:grid;gap:10px;max-width:760px}
+.rop-form label {display:flex;align-items:center;gap:6px;color:var(--muted)}
+.rop-form input {width:8em}
+.rop-form textarea {width:100%;box-sizing:border-box;font:14px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;resize:vertical}
+.inject-row {display:grid;grid-template-columns:9em minmax(0,1fr) auto;gap:8px;align-items:start}
+.inject-row label {border:1px solid var(--line);padding:6px;background:var(--panel)}
+.inject-row label input {border:0;outline:0;background:transparent;width:6em;font:inherit}
+.bar {display:flex;gap:8px;align-items:center}
+.rop-custom {display:flex;gap:8px;flex-wrap:wrap}
+output {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
+</style>

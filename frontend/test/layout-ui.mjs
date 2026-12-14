@@ -40,7 +40,7 @@ async function drag(selector,dx,dy){
 }
 try{
   const tabs=await show('fx-5800p')
-  assert.deepEqual(tabs,'files hardware labels watch calls code points locks snapshots qr bitmap Rom Ram PRam Flash All instance'.split(' '))
+  assert.deepEqual(tabs,'files hardware labels watch calls code rop points locks ropCompiler snapshots qr bitmap Rom Ram PRam Flash All instance'.split(' '))
   await drag('.debug-bar strong',-140,70)
   await drag('.grip',70,50)
   const saved=await box()
@@ -59,7 +59,8 @@ try{
   assert.equal((await box()).width,450)
   await el('.debug-bar button').first().click()
   assert.deepEqual(await box(),saved)
-  await show('ELW550TG')
+  const eps=await show('ELW550TG')
+  assert.ok(!eps.includes('rop') && !eps.includes('ropCompiler'))
   assert.deepEqual(await box(),saved)
   await el('#tab-Ram').click()
   const cells=el('#panel-Ram input.hex-cell:enabled')
@@ -67,6 +68,8 @@ try{
   await cells.first().dragTo(cells.nth(2))
   await page.waitForTimeout(150)
   assert.deepEqual(writes,[])
+  const solar=await show('fx82SOLARII')
+  assert.ok(!solar.includes('rop') && !solar.includes('ropCompiler'))
   console.log('PASS menu, cursor, tabs, dock resizing, shared layout, hex drag')
 }finally{
   await browser.close()

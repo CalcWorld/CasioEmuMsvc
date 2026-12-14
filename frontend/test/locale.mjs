@@ -9,6 +9,7 @@ test('every native locale contains all UI strings used by the web app',()=>{
   const keys = new Set(['Localization.LanguageName','BitmapViewer.Width','BitmapViewer.PixelSize','BitmapViewer.BitOffset'])
   for (const file of readdirSync(app).filter(name=>name.endsWith('.vue'))) {
     const source = readFileSync(new URL(file,app),'utf8')
+    assert.doesNotMatch(source, /\saria-label="[^"]*\p{Script=Han}/u, file+' has an untranslated accessible name')
     for (const [,key] of source.matchAll(/'([A-Z]\w*\.\w+)'/g)) keys.add(key)
   }
   for(const key of ['ScreenshotBtn','PopUpScreenBtn','RecordStartBtn','RecordStopBtn','RecordStatus'])keys.add(key)

@@ -1,5 +1,6 @@
 // LibCompilerImGuiWindow.cpp
 #include "Compiler.h"
+#include "DatabaseParser.h"
 #include "Localization.h"
 #include "Models.h"
 #ifdef CASIOEMU_CORE_WEB
@@ -235,116 +236,25 @@ private:
 #endif
 
 	void loadDatabase(const std::string& path) {
-		db_ = lc::CommandDatabase();
-		dbCommandCount_ = 0;
-		dbDataLabelCount_ = 0;
 		dbLoadError_.clear();
-
+		std::ifstream file(path);
+		if (!file.is_open()) {
+			dbLoadError_ = g_local.Format("RopCompiler.DbOpenFailed", path.c_str());
+			databaseLoaded_ = false;
+			return;
+		}
 		try {
-			std::ifstream file(path);
-			if (!file.is_open()) {
-				dbLoadError_ = g_local.Format("RopCompiler.DbOpenFailed", path.c_str());
-				databaseLoaded_ = false;
-				return;
-			}
-
-			std::string line;
-			int lineNum = 0;
-			bool inBlockComment = false;
-
-			while (std::getline(file, line)) {
-				lineNum++;
-				// Trim whitespace
-				auto ltrim = [](std::string s) {
-					s.erase(s.begin(), std::find_if(s.begin(), s.end(),
-						[](unsigned char c) { return !std::isspace(c); }));
-					return s;
-				};
-				auto rtrim = [](std::string s) {
-					s.erase(std::find_if(s.rbegin(), s.rend(),
-						[](unsigned char c) { return !std::isspace(c); }).base(),
-						s.end());
-					return s;
-				};
-				auto trim = [&](std::string s) { return rtrim(ltrim(std::move(s))); };
-
-				line = trim(line);
-
-				if (line.empty())
-					continue;
-
-				// Handle block comments
-				if (inBlockComment) {
-					if (line.find("*/") != std::string::npos)
-						inBlockComment = false;
-					continue;
-				}
-				if (line.find("/*") != std::string::npos) {
-					if (line.find("*/") == std::string::npos)
-						inBlockComment = true;
-					continue;
-				}
-
-				// Handle line comments
-				size_t commentPos = line.find('#');
-				if (commentPos != std::string::npos) {
-					line = line.substr(0, commentPos);
-					line = trim(line);
-					if (line.empty())
-						continue;
-				}
-
-				// Parse address and name
-				// Format: address<whitespace>name  or  address<tab>name
-				std::istringstream iss(line);
-				std::string addrStr;
-				std::string name;
-				iss >> addrStr;
-				std::getline(iss, name);
-				addrStr = trim(addrStr);
-				name = trim(name);
-
-				if (addrStr.empty() || name.empty())
-					continue;
-
-				// Labels starting with '.' are sub-labels, skip
-				if (name.front() == '.')
-					continue;
-
-				// Parse address
-				uint32_t address = 0;
-				if (addrStr.starts_with("0x") || addrStr.starts_with("0X")) {
-					address = static_cast<uint32_t>(std::strtoul(addrStr.c_str() + 2, nullptr, 16));
-				}
-				else {
-					address = static_cast<uint32_t>(std::strtoul(addrStr.c_str(), nullptr, 16));
-				}
-
-				// Data labels start with "d_"
-				if (name.starts_with("d_")) {
-					try {
-						db_.addDataLabel(name.substr(2), static_cast<int>(address));
-						dbDataLabelCount_++;
-					}
-					catch (...) {
-						// Skip duplicates silently
-					}
-				}
-				else {
-					try {
-						db_.addCommand(static_cast<int>(address), name);
-						dbCommandCount_++;
-					}
-					catch (...) {
-						// Skip entries with illegal prefixes or duplicates
-					}
-				}
-			}
-
+			auto parsed = lcdb::parse(file);
+			db_ = std::move(parsed.database);
+			dbCommandCount_ = parsed.commands;
+			dbDataLabelCount_ = parsed.dataLabels;
 			databasePath_ = path;
 			databaseLoaded_ = true;
-		}
-		catch (const std::exception& e) {
+			outputBytes_.clear();
+			diagnosticsText_.clear();
+			editor_.SetErrorMarkers({});
+			lastCompileOk_ = true;
+		} catch (const std::exception& e) {
 			dbLoadError_ = e.what();
 			databaseLoaded_ = false;
 		}
@@ -430,6 +340,10 @@ private:
 					databasePath_.clear();
 					dbCommandCount_ = 0;
 					dbDataLabelCount_ = 0;
+					outputBytes_.clear();
+					diagnosticsText_.clear();
+					editor_.SetErrorMarkers({});
+					lastCompileOk_ = true;
 				}
 			}
 			ImGui::EndMenu();

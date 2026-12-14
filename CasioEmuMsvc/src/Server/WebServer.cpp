@@ -334,9 +334,17 @@ struct Instance {
 			if (raw.size() > 256*1024+128) break;
 			const auto msg = Json::from_msgpack(raw, true, false);
 			if (!msg.is_array() || msg.empty()) break;
-			if(raw.size()>128 && !(msg.size()==6 && msg[0]=="debug" && msg[2]=="tool" &&
-				((msg[3]=="snapshotChunk" && msg[5].is_binary()) ||
-				 (msg[3]=="snapshotSave" && msg[5].is_string() && raw.size()<=1024)))) break;
+			const bool largeTool = msg.size()>=5 && msg[0]=="debug" && msg[2]=="tool" &&
+				((msg[3]=="snapshotChunk" && msg.size()==6 && msg[5].is_binary()) ||
+				 (msg[3]=="snapshotSave" && msg.size()==6 && msg[5].is_string() && raw.size()<=1024) ||
+				 (msg[3]=="ropInject" && msg.size()==6 && msg[5].is_binary()) ||
+				 (msg[3]=="ropLoad" && msg.size()==5 && msg[4].is_binary()) ||
+				 (msg[3]=="ropCustomLoad" && msg.size()==5 && msg[4].is_string()) ||
+					 (msg[3]=="ropCompilerCompile" && (msg.size()==5 || msg.size()==6) && msg[4].is_string() &&
+						(msg.size()==5 || (msg[5].is_number_unsigned() && msg[5]<=0xffffff))) ||
+					 (msg[3]=="ropCompilerDatabaseLoad" && msg.size()==5 && msg[4].is_string()) ||
+					 (msg[3]=="ropCompilerDatabaseLoadNamed" && msg.size()==6 && msg[4].is_string() && msg[5].is_string()));
+			if(raw.size()>128 && !largeTool) break;
 			std::lock_guard lock(mutex);
 			if (closing) break;
 			if (seen != generation) {

@@ -6,7 +6,7 @@ const screen = {left:0,top:0,width:1440,height:900}
 const host = {left:100,top:30,width:460,height:800}
 
 test('debugger opens beside emulator and respects negative monitor origins',()=>{
-  assert.deepEqual(popupRect(host,{...screen,width:1920,height:1080}),{left:570,top:30,width:900,height:850})
+  assert.deepEqual(popupRect(host,{...screen,width:1920,height:1080}),{left:570,top:30,width:1100,height:850})
   assert.deepEqual(popupRect(host,screen),{left:570,top:0,width:854,height:810})
   const left = popupRect({...host,left:-500},{...screen,left:-1440})
   assert.equal(left.left+left.width+16,-510)

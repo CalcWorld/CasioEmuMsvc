@@ -26,7 +26,7 @@ export type CpuState = { error:string, paused:boolean, architecture:string, regi
 export type DebugCommand = ['read'] | ['step'] | ['write',string,number]
 
 export type Space = [name:string,base:number,size:number,bits:number,mapped:boolean]
-export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
+export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,rop:boolean,ropCompiler:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
 export type SymbolRow = [string,number,number,string]
 export type ExecPoint = [number,boolean,number,number]
 export type DataPoint = [number,boolean,boolean,boolean,boolean,number,number,number,number]
@@ -39,9 +39,14 @@ export type MemoryPage = {pc:number,lr?:number,data:Uint8Array,sp?:number,cursor
 export type LockRow = [number,number,boolean]
 type VariablePart = [address:number,value:string,hex:string]
 export type Hardware = {cps:number,reference:boolean,threshold?:number,brightness?:number,buffer?:number,pd?:number}
+export type RopPair = [address:number,data:Uint8Array]
+export type RopData = {base:number,size:number,input:Uint8Array,custom:[string,RopPair[]][]}
+export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,message:string}
+export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
 export type DebugTools = {
-  hardware:Hardware,configure:Hardware,reload:true,
+  hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropCustomLoad:true,ropCustomApply:true,
+  ropCompiler:RopCompilerData,ropCompilerCompile:RopCompilerData,ropCompilerDatabaseLoad:RopCompilerData,ropCompilerDatabaseLoadNamed:RopCompilerData,ropCompilerDatabaseUnload:RopCompilerData,ropCompilerClearOutput:RopCompilerData,ropCompilerInject:true,
   snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
   snapshotExport:number,snapshotRead:Uint8Array,snapshotChunk:number,snapshotImport:true,
   qr:{active:boolean,complete:boolean,version:number,data:Uint8Array,current:number,pages:number,partial:Uint8Array,
@@ -56,7 +61,7 @@ export type DebugTools = {
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
-export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'> & {
+export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'> & {
   cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
   memory:Omit<MemoryPage,'pc'|'lr'>
 }
@@ -189,7 +194,7 @@ export class Client {
         else reject(Error('Debug request interrupted'))
       })
       const packet=encode(['debug',id,...command])
-      const limit=op==='snapshotChunk'?262144+128:op==='snapshotSave'?1024:128
+      const limit=op==='snapshotChunk'?262144+128:op==='snapshotSave'?1024:(op==='ropInject'||op==='ropCustomLoad'||op==='ropCompilerCompile'||op==='ropCompilerDatabaseLoad'||op==='ropCompilerDatabaseLoadNamed'?262144+128:op==='ropLoad'?2048:128)
       if (packet.byteLength>limit) { this.pending.get(id)?.(); return }
       this.socket.send(packet)
     })

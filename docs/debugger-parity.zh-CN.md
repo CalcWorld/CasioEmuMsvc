@@ -2,7 +2,7 @@
 
 本文记录源码盘点结果和待验收项。以常规原生桌面构建为基准，入口见 [CreateDebuggerGuiWindows](../CasioEmuMsvc/src/Gui/Ui.cpp#L303) 和 [GetEditors](../CasioEmuMsvc/src/Gui/Editors.cpp#L177)。表中为各机型的并集，注册窗口不代表当前机型具备窗口内的全部能力。
 
-阶段 0–4 已接入监视、代码、断点、标签、地址、动态内存、变量、位图、函数调用、文件、硬件、快照和二维码页，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。阶段 5、拖拽停靠及标签拆分仍待实现。
+阶段 0–4 已接入监视、代码、断点、标签、地址、动态内存、变量、位图、函数调用、文件、硬件、快照和二维码页，Rop 和 Rop Compiler 仅部分接入，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。主题、插件、拖拽停靠及标签拆分仍待实现。
 
 已覆盖 Windows 原生构建、前端构建、WASM 核心构建、按硬件系列的协议测试及浏览器回归。尚未逐条验证全部 ROM 的指令帮助、外设读取副作用、实体触屏和插件运行时兼容性。网页对代码、内存、位图、调用记录和 ePS 跟踪使用虚拟滚动。nX、ePS 和 T4x 均支持运行中编辑内存。桌面仍保留窗口后端，已共享栈帧、返回地址和 ePS 分支目标计算。
 
@@ -26,8 +26,8 @@
 |QR Code 二维码 · QrCodeWindow.cpp|nX 原生|活动和完成状态、版本、长度、REAL ROM 进度、内容和历史展开、复制、打开链接|4|
 |Theme 主题 · Theme.cpp|全部，按平台细分|明暗、低性能模式、振动开关、缩放、语言及更新、背景、资源文件选择、自动取色与种子色、高级样式、保存。记录 Discord RPC 等宿主集成的可用性|5|
 |Plugin Manager 插件管理 · PluginLogWindow.cpp|常规原生构建|Loaded Plugins 显示 ID、名称、版本、作者和描述。Loader Log 区分级别、复制和清空。插件自行创建的窗口单独登记|5|
-|Rop · Injector.cpp|nX|逐项核对原有四个子页、编辑状态、多条目、剪贴板、自定义配置重载与结果反馈，按机型验证适用性|5|
-|Rop Compiler · [RopCompilerUI.cpp](../CasioEmuMsvc/src/Rop/RopCompilerUI.cpp)|nX 常规原生构建|核对源码编辑、数据库管理、编译诊断、输出多视图、复制、清空和与模拟器的既有联动|5|
+|Rop · Injector.cpp|有输入区的 nX|X "an" 输入、十六进制多条目注入、输入区编辑、自定义配置文本加载与按名称应用。核心校验地址和数据范围，网页用订阅回读输入区|部分接入，执行路径未验收|
+|Rop Compiler · [RopCompilerUI.cpp](../CasioEmuMsvc/src/Rop/RopCompilerUI.cpp)|有输入区的 nX|网页支持源码编辑、编译、十六进制输出、诊断、数据库文本加载和注入。可选择本地文件，输出提供两种文本视图。重新选择文件和清空文本只影响本地草稿，不会自动更改核心状态。桌面数据库重载和卸载、十六进制编辑视图、复制菜单以及快捷键尚未对齐|部分接入，执行路径未验收|
 
 TEST_BUILD 不注册 Snapshot、Plugin Manager 和 Rop Compiler。CASIOEMU_CORE_WEB 另有编译条件。HTML 连接原生服务时，以所连实例实际公布的功能为准。
 

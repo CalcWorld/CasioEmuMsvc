@@ -352,6 +352,8 @@ public:
 			for (auto& s:spaces) if(s.size) list.push_back({s.name,s.base,s.size,s.bits,s.mapped});
 			return {{"spaces",list},{"labels",!chip.t4x},{"locks",!chip.t4x},{"trace",!!chip.epscpu},
 				{"hardware",true},{"snapshots",true},{"qr",nx()},
+				{"rop",nx() && HasInputArea(emu.hardware_id)},
+				{"ropCompiler",nx() && HasInputArea(emu.hardware_id)},
 				{"variables",hasVariables()},{"bitmap",!chip.t4x},{"calls",true},{"files",emu.hardware_id==HW_FX_5800P},
 				{"liveMemory",true},{"advanced",!nx()},{"unit",nx()? "byte":"word"}};
 		}

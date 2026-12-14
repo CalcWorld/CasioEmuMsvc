@@ -16,6 +16,8 @@ import MemoryPage from './MemoryPage.vue'
 import PointsPage from './PointsPage.vue'
 import SymbolPage from './SymbolPage.vue'
 import WatchExtra from './WatchExtra.vue'
+import RopPage from './RopPage.vue'
+import RopCompilerPage from './RopCompilerPage.vue'
 
 
 const props = defineProps<{client:Client, frame:Frame, model:Model, id:string, standalone:boolean}>()
@@ -31,7 +33,7 @@ const jump=ref<Jump>()
 // Follow CreateDebuggerGuiWindows and GetEditors, then append the web-only tab.
 const tabs=computed(()=>{
   const c=caps.value
-  const order=['files','variables','hardware','labels','watch','calls','code','points','locks','snapshots','qr','bitmap'] as const
+  const order=['files','variables','hardware','labels','watch','calls','code','rop','points','locks','ropCompiler','snapshots','qr','bitmap'] as const
   const pages=order.filter(key=>key==='watch'||key==='code'||key==='points'||c?.[key])
   const spaces=c?.spaces.map(s=>s[0])??[]
   // ePS places Flash after Rom. The nX aggregate address space comes last.
@@ -40,7 +42,7 @@ const tabs=computed(()=>{
 })
 const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',
   variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
-  watch:'Web.Watch',code:'Web.Code',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
+  watch:'Web.Watch',code:'Web.Code',rop:'Web.Rop',ropCompiler:'Web.RopCompiler',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
 const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):tab
 const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,visible:active.value===tab})
 const opened=ref(new Set<string>())
@@ -170,7 +172,9 @@ function finish(event:Event, [name,current,mask]:Register) {
     <CallsPage v-if="opened.has('calls')" v-show="active==='calls'" v-bind="panel('calls')" @go="go"/>
     <FilesPage v-if="opened.has('files')" v-show="active==='files'" v-bind="panel('files')" @go="go"/>
     <CodePage v-if="opened.has('code')" v-show="active==='code'" v-bind="panel('code')" :jump="jump" @go="go" @pause="$emit('pause')"/>
+    <RopPage v-if="opened.has('rop')" v-show="active==='rop'" v-bind="panel('rop')"/>
     <PointsPage v-if="opened.has('points')" v-show="active==='points'" v-bind="panel('points')" :jump="jump" @go="go"/>
+    <RopCompilerPage v-if="opened.has('ropCompiler')" v-show="active==='ropCompiler'" v-bind="panel('ropCompiler')"/>
     <template v-for="space in caps.spaces" :key="space[0]">
       <MemoryPage v-if="opened.has(space[0])" v-show="active===space[0]" v-bind="panel(space[0])" :space="space" :jump="jump" @go="go"/>
     </template>

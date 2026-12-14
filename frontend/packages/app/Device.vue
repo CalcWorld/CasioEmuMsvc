@@ -168,8 +168,9 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="workspace" @pointerdown="menu=undefined" @contextmenu.prevent="contextMenu">
-    <div v-if="error || !model" class="message">{{ t(error || 'Web.Starting') }} <a href="/">{{ t('Web.Models') }}</a></div>
+    <div v-if="!model" class="message">{{ t(error || 'Web.Starting') }} <a href="/">{{ t('Web.Models') }}</a></div>
     <template v-else>
+      <div v-if="error" class="message connection-message">{{ t(error) }}</div>
       <section v-if="!debug" class="stage" :style="{backgroundColor}">
         <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
           <img ref="panel" :src="url" @load="loadFace" v-show="model.board" draggable="false" alt="">

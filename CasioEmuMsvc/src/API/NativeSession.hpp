@@ -67,6 +67,11 @@ public:
 		const auto op=cmd.at(3).get<std::string>();
 		if(op=="hardware") return devices.hardware();
 		if(op=="qr") return devices.qr();
+		if(op.starts_with("rop")) {
+			auto result=devices.rop(cmd);
+			if(op!="rop") tools.changed();
+			return result;
+		}
 		if(op=="snapshots") return devices.tree();
 		if(op=="configure"){
 			if(cmd.size()!=7 || !cmd[5].is_number_unsigned() || cmd[5]>UINT32_MAX)

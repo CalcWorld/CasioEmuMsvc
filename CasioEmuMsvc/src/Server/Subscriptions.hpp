@@ -24,7 +24,7 @@ class Subscriptions {
 			for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});
 			return {{"architecture",state.architecture},{"paused",core.paused()},{"registers",std::move(regs)}};
 		}
-		if(query.size()==5 && (name=="hardware" || name=="snapshots" || name=="qr"))
+		if(query.size()==5 && (name=="hardware" || name=="snapshots" || name=="qr" || name=="rop"))
 			return core.request(query);
 		if (name == "position" && query.size()==5) return core.tools.position();
 		// Never accept arbitrary commands (especially writes) as periodic reads.
@@ -71,7 +71,7 @@ public:
 			const auto [channel,id] = it->first;
 			auto& s = it->second;
 			const auto tick = now*s.hz/1000;
-			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
+			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr" && s.query[3]!="rop") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
 				(s.query[3]=="memory" && s.query[4]=="Rom"))) {
 				++it;
 				continue;

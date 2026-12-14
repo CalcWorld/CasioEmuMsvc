@@ -103,7 +103,7 @@ stop() // 离开内存页时调用
 
 |op|按顺序传入的参数|结果或行为|
 |---|---|---|
-|caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr 指示可用工具。liveMemory 表示运行时可写内存|
+|caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr、rop、ropCompiler 指示可用工具。liveMemory 表示运行时可写内存|
 |watch|无|完整 pc、停止原因 reason、栈、跟踪状态及各架构的计数或模式。栈从内到外，行格式为 [PC,LR 或 null,SP,类型,可选 ER0,可选 ER2]|
 |labels|无|[组,地址,长度,名称] 列表。Code 为代码地址，Ram 和 SFR 为数据地址|
 |code|位置,是否按地址定位,可选行数|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文|
@@ -124,6 +124,19 @@ stop() // 离开内存页时调用
 |configure|参数名,整数值|返回更新后的 hardware。cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|
 |reload|无|重新读入本机型 ROM，复位并使反汇编缓存失效。成功后保留原暂停状态并递增 resetId|
 |qr|无|active、complete、version、data、current、pages、partial、lengths、history。current 为当前页码，pages 为总页数，partial 是当前页内容，lengths 为各页字节数。历史项为 [ID,版本,内容]，内容和 data、partial 均为二进制|
+|rop|无|仅 nX 且有输入区的机型可用。返回 base、size、input 和 custom。input 是输入区前 1024 字节，custom 是 [名称,[[绝对地址,二进制数据],...]] 列表|
+|ropInputAn|输入区长度|以 X "an" 模式填充输入区并写入结束标记。长度范围为 0 至输入区上限减 2|
+|ropLoad|二进制数据|将数据写入输入区起始地址，最多覆盖输入区范围|
+|ropInject|绝对地址,二进制数据|将至多 65536 字节写入映射内存。地址和长度必须完全落在可用范围内|
+|ropCustomLoad|配置文本|解析 `name = { address = "AA BB" }` 形式的多个注入配置并替换当前列表|
+|ropCustomApply|配置名称|按名称应用已加载的注入配置|
+|ropCompiler|无|返回源码、编译输出、实际基址、请求基址、成功状态、结构化诊断、数据库状态、文件名以及命令/数据标签数量|
+|ropCompilerCompile|源码文本,可选基地址|编译 Rop Compiler DSL；未指定基地址时使用 `0x8154`。源码上限 256 KiB，`home:` 指令仍可覆盖请求基地址|
+|ropCompilerDatabaseLoad|数据库文本|加载地址和名称列表，支持命令行及 `d_` 数据标签。文本上限 256 KiB|
+|ropCompilerDatabaseLoadNamed|数据库文本,文件名|加载数据库并记录前端提供的文件名（仅文件名，不含本机路径）|
+|ropCompilerDatabaseUnload|无|卸载当前 Rop Compiler 数据库，同时使已有编译输出失效，不影响源码草稿|
+|ropCompilerClearOutput|无|清空编译输出和编译状态，不影响源码和数据库|
+|ropCompilerInject|无|将最近一次成功编译的输出写入编译基址|
 |snapshots|无|返回 [ID,父 ID,标签,Unix 秒,原始字节数,压缩字节数,预览字节数] 的数组|
 |snapshotSave|父 ID,标签|保存并返回新节点 ID。父 ID 为 0 时保存到根目录|
 |snapshotPreview|节点 ID|二进制预览。旧版为 BMP，新版以 4C 43 44 01 开头，后接与 frame 相同的 LCD 像素和状态图标透明度。长度为 0 时无预览|
