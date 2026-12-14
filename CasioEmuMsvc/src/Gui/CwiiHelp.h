@@ -166,11 +166,11 @@ namespace __temp_namesp_1456456 {
 		}
 		return dat;
 	}
-	inline std::string BCD2Str(const char* p) {
-		if (m_emu->hardware_id == casioemu::HW_TI_MATH_PRINT) {
+	inline std::string BCD2Str(const char* p, casioemu::HardwareId hardware = m_emu->hardware_id) {
+		if (hardware == casioemu::HW_TI_MATH_PRINT) {
 			return TiBCD2Str(p);
 		}
-		auto sz = casioemu::GetVariableSize(m_emu->hardware_id);
+		auto sz = casioemu::GetVariableSize(hardware);
 		auto type = (p[0] >> 4) & 0xF;
 		auto exp = p[sz - 2];
 		auto sign = p[sz - 1]; // 0xE == 14

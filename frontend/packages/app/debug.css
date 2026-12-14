@@ -22,7 +22,7 @@
 .tools .sub {padding:6px 0;border-bottom:1px solid #dde6e3}
 .tools summary {padding:8px 0;font-weight:600;cursor:pointer}
 .tools pre,.tools table {overflow:auto;display:block}
-.tools.code-view,.tools.mem-view {display:flex;flex-direction:column}
+.tools.analysis-view,.tools.code-view,.tools.mem-view {display:flex;flex-direction:column}
 .tools .listing {font:13px/24px Consolas,monospace;overflow:auto;min-height:125px;flex:1;border:1px solid #dae6e1;background:white;border-radius:6px;white-space:pre}
 .tools .op-line,.tools .mem-row {display:flex;width:max-content;min-width:100%;align-items:center}
 .tools .op-line {cursor:pointer;display:grid;grid-template-columns:3ch 5ch 10ch 32ch 16ch auto;gap:10px}
@@ -67,3 +67,9 @@
 .tools.mem-view .bar small {white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .tools.mem-view .preview {margin:6px 0 0}
 .tools.mem-view .preview code {flex:1}
+
+.tools .analysis-table {display:table;border-collapse:collapse;white-space:nowrap;width:100%}
+.analysis-table tbody th {width:1%;min-width:8em}
+.analysis-table :is(th,td) {text-align:left;padding:6px 10px;border-bottom:1px solid #dae6e1}
+.analysis-table tbody tr:nth-child(odd) {background:white}
+.tools .analysis-table button {padding:2px 5px}

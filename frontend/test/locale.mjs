@@ -6,11 +6,12 @@ import { parseLocale, matchLocale } from '../packages/app/locale.ts'
 test('every native locale contains all UI strings used by the web app',()=>{
   const dir = new URL('../../CasioEmuMsvc/locales/',import.meta.url)
   const app = new URL('../packages/app/',import.meta.url)
-  const keys = new Set(['Localization.LanguageName'])
+  const keys = new Set(['Localization.LanguageName','BitmapViewer.Width','BitmapViewer.PixelSize','BitmapViewer.BitOffset'])
   for (const file of readdirSync(app).filter(name=>name.endsWith('.vue'))) {
     const source = readFileSync(new URL(file,app),'utf8')
     for (const [,key] of source.matchAll(/'([A-Z]\w*\.\w+)'/g)) keys.add(key)
   }
+  for(const key of ['ScreenshotBtn','PopUpScreenBtn','RecordStartBtn','RecordStopBtn','RecordStatus'])keys.add(key)
   assert.ok(keys.size > 30)
   for (const file of readdirSync(dir).filter(name=>name.endsWith('.lc'))) {
     const messages = parseLocale(readFileSync(new URL(file,dir),'utf8'))

@@ -42,7 +42,7 @@ function render() {
 function loadFace() {
   const m = model.value
   if (!m || !panel.value?.naturalWidth) return
-  backgroundColor.value = panelBackground(panel.value,m)
+  backgroundColor.value = panelBackground(panel.value)
   prepared = prepareSprites(panel.value,m)
   if (face.value) face.value.getContext('2d')!.drawImage(panel.value,...m.source,...m.face)
   render()

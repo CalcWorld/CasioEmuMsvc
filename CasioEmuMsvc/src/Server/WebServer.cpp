@@ -75,7 +75,7 @@ struct Worker {
 		std::string error;
 		Json data;
 		if (op=="tool") {
-			try { data=core.tools.request(cmd); }
+			try { data=core.request(cmd); }
 			catch (const std::exception&) { error="invalid"; }
 		}
 		else if (op != "read" && !core.paused()) error = "running";
@@ -146,12 +146,20 @@ struct Worker {
 			while (!pending.empty()) {
 				const auto& c = pending.front();
 				if (c[0]=="subscribe" || c[0]=="unsubscribe" || c[0]=="detach") {
+					if(c[0]=="detach") core.devices.detach(c.back().get<uint64_t>());
 					subscriptions.configure(c);
 					pending.pop_front();
 					continue;
 				}
 				if (c[0] == "debug") {
 					if (!debug(core,c)) stopping = true;
+					if(core.restored){
+						core.restored=false;
+						held.clear();
+						releaseAfter.fill(0);
+						nextStroke=0;
+						++resetId;
+					}
 					if (version!=core.tools.version()) changed = true;
 					pending.pop_front();
 					continue;
@@ -179,6 +187,7 @@ struct Worker {
 				pending.pop_front();
 				changed = true;
 			}
+			core.tools.finishBatch();
 			const auto tick = now*60/1000;
 			// LCD response can still settle after a pause or single step.
 			if (changed) settleUntil=now+500;
@@ -322,9 +331,12 @@ struct Instance {
 		});
 		std::string raw;
 		while (ws.read(raw) == httplib::ws::Binary) {
-			if (raw.size() > 128) break;
+			if (raw.size() > 256*1024+128) break;
 			const auto msg = Json::from_msgpack(raw, true, false);
 			if (!msg.is_array() || msg.empty()) break;
+			if(raw.size()>128 && !(msg.size()==6 && msg[0]=="debug" && msg[2]=="tool" &&
+				((msg[3]=="snapshotChunk" && msg[5].is_binary()) ||
+				 (msg[3]=="snapshotSave" && msg[5].is_string() && raw.size()<=1024)))) break;
 			std::lock_guard lock(mutex);
 			if (closing) break;
 			if (seen != generation) {

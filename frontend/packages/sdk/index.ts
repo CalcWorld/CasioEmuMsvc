@@ -26,7 +26,7 @@ export type CpuState = { error:string, paused:boolean, architecture:string, regi
 export type DebugCommand = ['read'] | ['step'] | ['write',string,number]
 
 export type Space = [name:string,base:number,size:number,bits:number,mapped:boolean]
-export type Capabilities = {liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
+export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
 export type SymbolRow = [string,number,number,string]
 export type ExecPoint = [number,boolean,number,number]
 export type DataPoint = [number,boolean,boolean,boolean,boolean,number,number,number,number]
@@ -37,21 +37,36 @@ export type WatchState = {sp?:number,pc:number,stack:[number,number|null,number,
 export type CodePage = {rows:[number,string,string,number,string,string][],index:number,total:number,breaks:ExecPoint[],pc:number,reason:string}
 export type MemoryPage = {pc:number,lr?:number,data:Uint8Array,sp?:number,cursor?:number}
 export type LockRow = [number,number,boolean]
+type VariablePart = [address:number,value:string,hex:string]
+export type Hardware = {cps:number,reference:boolean,threshold?:number,brightness?:number,buffer?:number,pd?:number}
+export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
 export type DebugTools = {
+  hardware:Hardware,configure:Hardware,reload:true,
+  snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
+  snapshotExport:number,snapshotRead:Uint8Array,snapshotChunk:number,snapshotImport:true,
+  qr:{active:boolean,complete:boolean,version:number,data:Uint8Array,current:number,pages:number,partial:Uint8Array,
+    lengths:number[],history:[number,number,Uint8Array][]},
+  variables:{complex:boolean,rows:[string,VariablePart,VariablePart|null][]},
+  bitmap:Uint8Array,
+  files:{at:number,rows:[name:Uint8Array,address:number,length:number,folder:boolean,valid:boolean][]},
+  calls:{epoch:number,active:boolean,full:boolean,total:number,count:number,caller:number|null,callee:number|null,rows:[number,number][]},
+  callStack:string,callControl:true,
   caps:Capabilities, labels:SymbolRow[], watch:WatchState, points:PointList, hits:Hit[],
   code:CodePage, find:number|null, export:{text:string,total:number}, memory:MemoryPage,
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
-export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'> & {
+export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'> & {
   cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
   memory:Omit<MemoryPage,'pc'|'lr'>
 }
 export type StreamArgs<K extends keyof LiveData> =
+  K extends 'calls' ? [pc:number|null,offset:number] :
+  K extends 'bitmap'|'files' ? [address:number,count:number] :
   K extends 'memory' ? [space:string,start:number,count:number] :
   K extends 'trace' ? [offset:number] : []
 type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void, fail:()=>void}
-type Argument = string|number|boolean
+type Argument = string|number|boolean|null|Uint8Array
 
 export class Client {
   private socket?: WebSocket
@@ -142,11 +157,31 @@ export class Client {
     return reply.data as DebugTools[K]
   }
   debug(...command:DebugCommand) { return this.request(command) }
+  async exportSnapshots(root:number,descendants:boolean){
+    const size=await this.tool('snapshotExport',root,descendants)
+    const bytes=new Uint8Array(size)
+    for(let offset=0;offset<size;){
+      const part=await this.tool('snapshotRead',offset)
+      if(!part.length)throw Error('Empty snapshot block')
+      bytes.set(part,offset)
+      offset+=part.length
+    }
+    return bytes
+  }
+  async importSnapshots(bytes:Uint8Array){
+    if(!bytes.length || bytes.length>128*1024*1024)throw Error('invalid')
+    for(let i=0;i<bytes.length;i+=262144){
+      const end=Math.min(bytes.length,i+262144)
+      if(await this.tool('snapshotChunk',i,bytes.subarray(i,end))!==end)throw Error('Incomplete snapshot')
+    }
+    await this.tool('snapshotImport',bytes.length)
+  }
   private request(command:Argument[]):Promise<CpuState> {
     return new Promise((resolve,reject)=>{
       if (this.socket?.readyState !== WebSocket.OPEN) return reject(Error('Disconnected'))
       const id = this.requestId = (this.requestId+1) >>> 0
-      const timer = setTimeout(()=>this.pending.get(id)?.(),5000)
+      const op=command[0]==='tool'?String(command[1]):''
+      const timer = setTimeout(()=>this.pending.get(id)?.(),op.startsWith('snapshot')?30000:5000)
       this.pending.set(id,result=>{
         clearTimeout(timer)
         this.pending.delete(id)
@@ -154,7 +189,8 @@ export class Client {
         else reject(Error('Debug request interrupted'))
       })
       const packet=encode(['debug',id,...command])
-      if (packet.byteLength>128) { this.pending.get(id)?.(); return }
+      const limit=op==='snapshotChunk'?262144+128:op==='snapshotSave'?1024:128
+      if (packet.byteLength>limit) { this.pending.get(id)?.(); return }
       this.socket.send(packet)
     })
   }

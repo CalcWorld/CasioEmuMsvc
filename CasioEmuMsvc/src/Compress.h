@@ -24,7 +24,7 @@ inline std::vector<uint8_t> Inflate(const uint8_t* data, size_t compressedSize, 
     std::vector<uint8_t> out(originalSize);
     mz_ulong outSize = static_cast<mz_ulong>(originalSize);
     int ret = mz_uncompress(out.data(), &outSize, data, static_cast<mz_ulong>(compressedSize));
-    if (ret != MZ_OK)
+    if (ret != MZ_OK || outSize != originalSize)
         throw std::runtime_error("Compress::Inflate failed: " + std::to_string(ret));
     return out;
 }

@@ -18,7 +18,7 @@ struct SnapshotNode {
     int64_t  Timestamp = 0;    // UTC epoch seconds
     std::vector<uint8_t> CompressedState;   // deflated peripheral state blob
     uint64_t UncompressedStateSize = 0;
-    std::vector<uint8_t> PreviewPng;        // PNG screenshot bytes (not compressed again)
+    std::vector<uint8_t> PreviewPng;        // Desktop BMP or LCD v1 alpha planes
 
     void Write(std::ostream& os) const;
     void Read(std::istream& is);
@@ -36,7 +36,8 @@ public:
         casioemu::Emulator& emu,
         uint32_t parentId,
         const std::string& label,
-        bool capturePreview = true);
+        bool capturePreview = true,
+        std::vector<uint8_t> preview = {});
 
     // Restore the emulator to the state stored in node with given Id.
     void LoadSnapshot(casioemu::Emulator& emu, uint32_t id);
@@ -51,6 +52,8 @@ public:
     void ExportSubtree(const std::filesystem::path& path, uint32_t rootId) const;
 
     // Import nodes from a .snapshot file (merges into current tree).
+    void Import(std::istream& input);
+    void Export(std::ostream& output, uint32_t rootId, bool descendants) const;
     void ImportFromFile(const std::filesystem::path& path);
 
     // Delete a node (and all its descendants) by Id.

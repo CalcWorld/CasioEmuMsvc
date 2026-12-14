@@ -1,6 +1,8 @@
 #include "SnapshotWindow.h"
 #include "Snapshot.h"
 #include "Emulator.hpp"
+#include "Chipset/Chipset.hpp"
+#include "Peripheral/Screen.hpp"
 #include "Ui.hpp"
 #ifdef CASIOEMU_CORE_WEB
 #include "WebDebuggerGui.h"
@@ -83,18 +85,79 @@ void SnapshotWindow::ShowError(const std::string& msg) {
     m_ShowError = true;
 }
 
+// Native workers save alpha planes so a renderer is not required at save time.
+static SDL_Surface* RenderLcdPreview(casioemu::Emulator& emu, const std::vector<uint8_t>& bytes) {
+    using namespace casioemu;
+    auto* screen = emu.chipset.QueryInterface<IScreenFrameProvider>();
+    if (!screen) return nullptr;
+    const int w = emu.hardware_id == HW_ES_PLUS || emu.hardware_id == HW_FX_5800P ? 96 : screen->GetFrameWidth();
+    const int h = screen->GetFrameHeight() - (emu.hardware_id == HW_EPS6009 ? 0 : 1);
+    const auto count = screen->GetStatusAlphaCount();
+    if (bytes.size() != 4 + size_t(w) * h + count) return nullptr;
+    const auto& sprites = emu.ModelDefinition.sprites;
+    auto pixel = sprites.find("rsd_pixel");
+    SDL_Rect lcd{};
+    if (pixel != sprites.end()) {
+        lcd = pixel->second.src;
+        if (emu.ModelDefinition.board_path.empty()) {
+            auto pitch = pixel->second.dest;
+            lcd.w += (w-1)*(pitch.w ? pitch.w : lcd.w);
+            lcd.h += (h-1)*(pitch.h ? pitch.h : lcd.h);
+        }
+    }
+    auto bounds = lcd;
+    for (int i=0; i<count; ++i) {
+        const auto* name = screen->StatusSpriteName(i);
+        if (!name || !sprites.count(name)) continue;
+        SDL_Rect r = sprites.at(name).dest;
+        SDL_UnionRect(&bounds, &r, &bounds);
+    }
+    if (SDL_RectEmpty(&bounds)) return nullptr;
+    auto* surface = SDL_CreateRGBSurfaceWithFormat(0,bounds.w,bounds.h,32,SDL_PIXELFORMAT_RGBA32);
+    if (!surface) return nullptr;
+    SDL_FillRect(surface,nullptr,SDL_MapRGB(surface->format,214,227,214));
+    const auto ink = emu.ModelDefinition.ink_color;
+    if (lcd.w && lcd.h) {
+        for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+            const auto alpha = bytes[4+y*w+x];
+            if (!alpha) continue;
+            SDL_Rect r{lcd.x-bounds.x+x*lcd.w/w,lcd.y-bounds.y+y*lcd.h/h,
+                (x+1)*lcd.w/w-x*lcd.w/w,(y+1)*lcd.h/h-y*lcd.h/h};
+            auto blend=[&](int fg,int bg){return Uint8((fg*alpha+bg*(255-alpha))/255);};
+            SDL_FillRect(surface,&r,SDL_MapRGB(surface->format,blend(ink.r,214),blend(ink.g,227),blend(ink.b,214)));
+        }
+    }
+    if (auto* face=emu.interface_surface) {
+        Uint8 previous=255;
+        SDL_GetSurfaceAlphaMod(face,&previous);
+        for (int i=0;i<count;++i) {
+            auto* name=screen->StatusSpriteName(i);
+            if (!name || !sprites.count(name)) continue;
+            const auto& sprite=sprites.at(name);
+            SDL_Rect src=sprite.src,dest=sprite.dest;
+            dest.x-=bounds.x;
+            dest.y-=bounds.y;
+            SDL_SetSurfaceAlphaMod(face,bytes[4+w*h+i]);
+            SDL_BlitScaled(face,&src,surface,&dest);
+        }
+        SDL_SetSurfaceAlphaMod(face,previous);
+    }
+    return surface;
+}
+
 void SnapshotWindow::LoadPreview(const SnapshotNode& node) {
     if (m_Preview.NodeId == node.Id && m_Preview.Tex) return;
     m_Preview.Free();
     m_Preview.NodeId = node.Id;
     if (node.PreviewPng.empty() || !::renderer) return;
 
-    // Load BMP from memory using SDL_RWops
-    SDL_RWops* rw = SDL_RWFromConstMem(node.PreviewPng.data(),
-                                       static_cast<int>(node.PreviewPng.size()));
-    if (!rw) return;
-
-    SDL_Surface* surface = SDL_LoadBMP_RW(rw, 1); // closes rw
+    SDL_Surface* surface = nullptr;
+    const auto& bytes = node.PreviewPng;
+    if (bytes.size() >= 4 && bytes[0]=='L' && bytes[1]=='C' && bytes[2]=='D' && bytes[3]==1) {
+        surface = RenderLcdPreview(*::m_emu,bytes);
+    } else if (auto* rw = SDL_RWFromConstMem(bytes.data(),static_cast<int>(bytes.size()))) {
+        surface = SDL_LoadBMP_RW(rw,1);
+    }
     if (!surface) return;
 
     m_Preview.Tex    = SDL_CreateTextureFromSurface(::renderer, surface);

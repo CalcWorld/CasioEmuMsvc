@@ -1,5 +1,7 @@
 #pragma once
 #include "CpuDebugger.hpp"
+#include "CallRecorder.hpp"
+#include "Gui/CwiiHelp.h"
 #include "Disassembly.hpp"
 #include "DebugStack.hpp"
 #include "Chipset/MMU.hpp"
@@ -19,6 +21,7 @@ class DebugSession {
 	Emulator& emu;
 	Chipset& chip;
 	Disassembly code;
+	CallRecorder calls;
 	struct Space { std::string name; size_t base,size; int bits; bool mapped; };
 	std::vector<Space> spaces;
 	std::vector<Label> labels;
@@ -149,6 +152,56 @@ class DebugSession {
 		if (value>=0) b=uint8_t(value);
 		return b;
 	}
+	bool hasVariables() const {
+		const auto hw=emu.hardware_id;
+		return hw==HW_CLASSWIZ || hw==HW_CLASSWIZ_II || hw==HW_ES_PLUS;
+	}
+	J variables() {
+		require(hasVariables());
+		const auto hw=emu.hardware_id;
+		const bool complex=mapped(GetModeOffset(hw))==0xc4;
+		auto part=[&](uint32_t address) {
+			std::string bytes(GetVariableSize(hw),0);
+			for (auto& c:bytes) c=char(mapped(address++));
+			return J::array({address-bytes.size(),BCD2Str(bytes.data(),hw),ConvHex(bytes.data(),bytes.size())});
+		};
+		J rows=J::array();
+		for (const auto& v:GetVariableOffsets(hw)) {
+			if (complex && std::string_view(v.Name)=="PreAns") continue;
+			rows.push_back({v.Name,part(v.RealPartOffset),part(v.RealPartOffset+GetReImOffset(hw))});
+		}
+		if (hw==HW_CLASSWIZ_II) rows.push_back({"Theta",part(0xbdec),nullptr});
+		return {{"complex",complex},{"rows",std::move(rows)}};
+	}
+	J directory(uint32_t at,uint32_t count) {
+		require(emu.hardware_id==HW_FX_5800P);
+		const bool root=at==0;
+		const uint32_t stride=root?20:24;
+		if (root) { at=0x40060; count=10; }
+		require(at>=0x40000 && at<0x48000 && count<=(0x48000-at)/stride);
+		auto word=[&](uint32_t a){
+			uint32_t value=0;
+			for (unsigned i=0;i<4;i++) value|=uint32_t(mapped(a+i))<<(8*i);
+			return value;
+		};
+		J rows=J::array();
+		for (uint32_t i=0;i<count;i++) {
+			const auto a=at+stride*i;
+			std::vector<uint8_t> name;
+			for (unsigned k=0;k<11;k++) {
+				const auto ch=mapped(a+k);
+				if (!ch) break;
+				name.push_back(ch);
+			}
+			if (name.empty()) continue;
+			const auto ptr=word(a+12),length=word(a+16);
+			const bool folder=ptr>0x40000;
+			const auto address=folder?ptr:at+ptr;
+			const bool valid=address<0x48000 && (!folder || length<=(0x48000-address)/24);
+			rows.push_back({J::binary(std::move(name)),address,length,folder,valid});
+		}
+		return {{"at",at},{"rows",std::move(rows)}};
+	}
 	J stack() {
 		J frames=J::array();
 		for (auto& f:DebugStack(chip,[](uint32_t){return std::string{};})) {
@@ -261,6 +314,7 @@ public:
 		if (nx()) result["lr"]=(uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
 		return result;
 	}
+	void finishBatch() { calls.finishBatch(); }
 	uint64_t version() const {return sequence;}
 	void changed(std::string why="") {
 		++sequence;
@@ -297,7 +351,33 @@ public:
 			J list=J::array();
 			for (auto& s:spaces) if(s.size) list.push_back({s.name,s.base,s.size,s.bits,s.mapped});
 			return {{"spaces",list},{"labels",!chip.t4x},{"locks",!chip.t4x},{"trace",!!chip.epscpu},
+				{"hardware",true},{"snapshots",true},{"qr",nx()},
+				{"variables",hasVariables()},{"bitmap",!chip.t4x},{"calls",true},{"files",emu.hardware_id==HW_FX_5800P},
 				{"liveMemory",true},{"advanced",!nx()},{"unit",nx()? "byte":"word"}};
+		}
+		if (op=="variables") return variables();
+		if (op=="files") return directory(num(4),num(5));
+		if (op=="bitmap") {
+			require(!chip.t4x);
+			auto at=num(4,0xfffff);
+			std::vector<uint8_t> data(num(5,131073));
+			for (auto& byte:data) byte=mapped(at++ & 0xfffff);
+			return J::binary(std::move(data));
+		}
+		auto filter=[&](size_t i)->std::optional<uint32_t>{
+			if (q.at(i).is_null()) return std::nullopt;
+			return num(i);
+		};
+		if (op=="calls") return calls.page(filter(4),num(5));
+		if (op=="callStack") return calls.stack(num(4,UINT32_MAX),num(5),num(6));
+		if (op=="callControl") {
+			auto action=q.at(4).get<std::string>();
+			if (action=="start") calls.start(filter(5),filter(6));
+			else if (action=="stop") calls.stop();
+			else if (action=="clear") calls.clear();
+			else require(false);
+			changed();
+			return true;
 		}
 		if (op=="labels") {
 			J rows=J::array();

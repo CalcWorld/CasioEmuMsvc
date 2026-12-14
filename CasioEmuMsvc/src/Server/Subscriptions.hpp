@@ -24,6 +24,8 @@ class Subscriptions {
 			for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});
 			return {{"architecture",state.architecture},{"paused",core.paused()},{"registers",std::move(regs)}};
 		}
+		if(query.size()==5 && (name=="hardware" || name=="snapshots" || name=="qr"))
+			return core.request(query);
 		if (name == "position" && query.size()==5) return core.tools.position();
 		// Never accept arbitrary commands (especially writes) as periodic reads.
 		if (name == "memory" && query.size()==8 && query[4].is_string() &&
@@ -34,7 +36,8 @@ class Subscriptions {
 			result.erase("lr");
 			return result;
 		}
-		if ((query.size()==5 && (name=="watch" || name=="points" || name=="locks")) ||
+		if ((query.size()==5 && (name=="watch" || name=="points" || name=="locks" || name=="variables")) ||
+			(query.size()==7 && (name=="calls" || name=="files" || name=="bitmap")) ||
 			(query.size()==6 && name=="trace"))
 			return core.tools.request(query);
 		throw std::invalid_argument("invalid stream");
@@ -68,7 +71,7 @@ public:
 			const auto [channel,id] = it->first;
 			auto& s = it->second;
 			const auto tick = now*s.hz/1000;
-			if (!s.last.is_null() && !changed && (core.paused() || tick==s.tick ||
+			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
 				(s.query[3]=="memory" && s.query[4]=="Rom"))) {
 				++it;
 				continue;

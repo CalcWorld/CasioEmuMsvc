@@ -36,7 +36,7 @@ export function statusImage(xml: string) {
     xml.replace('<svg ', '<svg preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" '))
 }
 
-export function drawLcd(canvas: HTMLCanvasElement, m: Model, frame: Frame) {
+export function drawLcd(canvas: HTMLCanvasElement, m: Model, frame: Pick<Frame,'pixels'>) {
   const ctx = canvas.getContext('2d')!
   const [r,g,b] = m.ink
   const dx = m.board ? 1 : m.pitch[2] || m.pixel[2]
@@ -52,18 +52,14 @@ export function drawLcd(canvas: HTMLCanvasElement, m: Model, frame: Frame) {
   ctx.globalAlpha = 1
 }
 
-export function panelBackground(panel: HTMLImageElement, m: Model) {
+export function panelBackground(panel: HTMLImageElement) {
   const sample = document.createElement('canvas')
-  // The SVG viewport belongs to the face, not the LCD. A viewBox-only
-  // image can otherwise be letterboxed before its top-left pixel is read.
-  const [, , width, height] = m.source
-  sample.width = m.board ? width : 1
-  sample.height = m.board ? height : 1
+  sample.width = 500
+  sample.height = 500
   const ctx = sample.getContext('2d')!
-  if (m.board) ctx.drawImage(panel,0,0,width,height)
-  else ctx.drawImage(panel,-m.source[0],-m.source[1])
-  const [r,g,b,a] = ctx.getImageData(0,0,1,1).data
-  return a === 255 ? `rgb(${r}, ${g}, ${b})` : '#000'
+  ctx.drawImage(panel,0,0)
+  const [r,g,b] = ctx.getImageData(0,0,1,1).data
+  return `rgb(${r}, ${g}, ${b})`
 }
 
 // Older interfaces store white alpha masks alongside the face. Tint only

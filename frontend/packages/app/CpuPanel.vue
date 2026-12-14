@@ -4,6 +4,13 @@ import type { Client, CpuState, DebugCommand, Frame, Model, Register } from '../
 import { t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
 import { useStream,useHighlights,type Jump } from './debug'
+import HardwarePage from './HardwarePage.vue'
+import SnapshotPage from './SnapshotPage.vue'
+import QrPage from './QrPage.vue'
+import VariablesPage from './VariablesPage.vue'
+import BitmapPage from './BitmapPage.vue'
+import CallsPage from './CallsPage.vue'
+import FilesPage from './FilesPage.vue'
 import CodePage from './CodePage.vue'
 import MemoryPage from './MemoryPage.vue'
 import PointsPage from './PointsPage.vue'
@@ -22,8 +29,11 @@ const symbols=shallowRef<SymbolRow[]>([])
 const active=ref('watch')
 const jump=ref<Jump>()
 const tabs=computed(()=>['watch','code','points',...(caps.value?.spaces.map(s=>s[0])??[]),
-  ...(caps.value?.labels?['labels']:[]),...(caps.value?.locks?['locks']:[]),'instance'])
-const tabLabels:Record<string,string> = {watch:'Web.Watch',code:'Web.Code',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
+  ...(caps.value?.labels?['labels']:[]),...(caps.value?.locks?['locks']:[]),
+  ...(['variables','bitmap','calls','files','hardware','snapshots','qr'] as const).filter(key=>caps.value?.[key]),'instance'])
+const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',
+  variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
+  watch:'Web.Watch',code:'Web.Code',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
 const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):tab
 const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,visible:active.value===tab})
 const opened=ref(new Set<string>())
@@ -143,6 +153,13 @@ function finish(event:Event, [name,current,mask]:Register) {
   </select></label>
   </div>
   <template v-if="caps">
+    <HardwarePage v-if="opened.has('hardware')" v-show="active==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
+    <SnapshotPage v-if="opened.has('snapshots')" v-show="active==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
+    <QrPage v-if="opened.has('qr')" v-show="active==='qr'" v-bind="panel('qr')"/>
+    <VariablesPage v-if="opened.has('variables')" v-show="active==='variables'" v-bind="panel('variables')" @go="go"/>
+    <BitmapPage v-if="opened.has('bitmap')" v-show="active==='bitmap'" v-bind="panel('bitmap')" :jump="jump"/>
+    <CallsPage v-if="opened.has('calls')" v-show="active==='calls'" v-bind="panel('calls')" @go="go"/>
+    <FilesPage v-if="opened.has('files')" v-show="active==='files'" v-bind="panel('files')" @go="go"/>
     <CodePage v-if="opened.has('code')" v-show="active==='code'" v-bind="panel('code')" :jump="jump" @go="go" @pause="$emit('pause')"/>
     <PointsPage v-if="opened.has('points')" v-show="active==='points'" v-bind="panel('points')" :jump="jump" @go="go"/>
     <template v-for="space in caps.spaces" :key="space[0]">

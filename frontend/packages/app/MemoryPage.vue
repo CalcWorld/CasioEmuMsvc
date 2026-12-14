@@ -227,6 +227,7 @@ function monitor(write:boolean){
   </div>
   <div v-if="menu" class="bar sub">
     <template v-if="mapped">
+      <button v-if="caps.bitmap" @click="emit('go','bitmap',sel)">{{t('Web.Bitmap')}} ↗</button>
       <button @click="monitor(false)">{{t('HexEditors.ContextMenu.MonitorRead')}}</button>
       <button @click="monitor(true)">{{t('HexEditors.ContextMenu.MonitorWrite')}}</button>
       <button v-if="caps.locks" @click="emit('go','locks',sel)">{{t('Web.Locks')}}</button>

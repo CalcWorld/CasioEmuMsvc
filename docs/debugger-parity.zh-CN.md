@@ -2,9 +2,9 @@
 
 本文记录源码盘点结果和待验收项。以常规原生桌面构建为基准，入口见 [CreateDebuggerGuiWindows](../CasioEmuMsvc/src/Gui/Ui.cpp#L303) 和 [GetEditors](../CasioEmuMsvc/src/Gui/Editors.cpp#L177)。表中为各机型的并集，注册窗口不代表当前机型具备窗口内的全部能力。
 
-阶段 0–2 已接入监视、代码、断点、标签、地址和动态内存页，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。阶段 3–5、拖拽停靠及标签拆分仍待实现。
+阶段 0–4 已接入监视、代码、断点、标签、地址、动态内存、变量、位图、函数调用、文件、硬件、快照和二维码页，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。阶段 5、拖拽停靠及标签拆分仍待实现。
 
-已覆盖 Windows 原生构建、前端构建、WASM 核心构建、按硬件系列的协议测试及浏览器回归。尚未逐条验证全部 ROM 的指令帮助、外设读取副作用、实体触屏和插件运行时兼容性。网页对代码、内存和 ePS 跟踪使用虚拟滚动。nX、ePS 和 T4x 均支持运行中编辑内存。桌面仍保留窗口后端，已共享栈帧、返回地址和 ePS 分支目标计算。
+已覆盖 Windows 原生构建、前端构建、WASM 核心构建、按硬件系列的协议测试及浏览器回归。尚未逐条验证全部 ROM 的指令帮助、外设读取副作用、实体触屏和插件运行时兼容性。网页对代码、内存、位图、调用记录和 ePS 跟踪使用虚拟滚动。nX、ePS 和 T4x 均支持运行中编辑内存。桌面仍保留窗口后端，已共享栈帧、返回地址和 ePS 分支目标计算。
 
 ## 一、内置窗口对照
 
@@ -18,7 +18,7 @@
 |Labels 标签 · LabelViewer.cpp|非 T4x|通用符号与 SFR 分组、搜索、描述、复制地址、跳转。模型缺少 labels.txt 时保留仍可用的数据源|1–2|
 |Addrs 地址 · AddressWindow.cpp|非 T4x|添加地址、实时字节值、十六进制编辑、锁定和解锁、跳转。检查锁定时的读写行为，切走页面后锁定仍然有效|2|
 |Funcs 调用分析 · CallAnalysis.cpp|全部|开始、停止、清空，调用者和被调者独立过滤，按函数统计次数，展开单次调用查看地址、参数寄存器及当时的栈。区分历史现场和当前栈|3|
-|Variables 变量 · VariableWindow.cpp|nX，排除 SOLAR II|按机型变量表解码，显示实部、自动或固定显示虚部，切换原始十六进制和地址列，点击跳转。核对复数模式下 PreAns 和 ClassWiz II 的 Theta。变量表为空时不展示错误数值|3|
+|Variables 变量 · VariableWindow.cpp|有变量表的 ES PLUS、ClassWiz、ClassWiz II|按机型变量表解码，显示实部、自动或固定显示虚部，切换原始十六进制和地址列，点击跳转。核对复数模式下 PreAns 和 ClassWiz II 的 Theta。变量表为空时不展示错误数值|3|
 |Bitmap 位图 · BitmapViewer.cpp|非 T4x|十六进制及数值地址输入、位宽、像素大小、位偏移、上下键和翻页键浏览，核对末端地址和位序|3|
 |Files 文件 · 5800FileSystem.cpp|仅 fx-5800P|目录进入与返回、当前位置、条目名称与计数、悬停看地址、点击文件复制地址。原版范围为浏览|3|
 |Hardware 硬件 · HwController.cpp|全部，部分选项限 nX|LCD 截图、独立屏幕、录制启停与帧数、倍率、背景色、CPS 和实际频率或参考速度、ROM 热重载及错误反馈。nX 另有闪烁阈值、亮度、缓冲区选择、PD 位和中断|4|
@@ -49,8 +49,10 @@ TEST_BUILD 不注册 Snapshot、Plugin Manager 和 Rop Compiler。CASIOEMU_CORE_
 - 数值点击原位编辑，回车或失焦提交，Esc 取消。刷新不能覆盖草稿，跨页和双窗口切换不能重复提交。右键功能提供触屏菜单入口。提示放在悬停、焦点或错误反馈中。九种语言沿用仓库资源。
 - Code 聚焦时核对 F5、F10、F11、Shift+F11、Ctrl+G、Ctrl+F、F3、Esc。截图和录制核对 F12、Ctrl+F12。检查模拟器 F11 诊断、Ctrl+F11 复位与其他编辑器快捷键冲突。按焦点分发，浏览器保留的快捷键提供按钮和可替代按键。
 - 复用 [IDebugger](../CasioEmuMsvc/src/Plugin/PluginApi.h#L142) 和 [DebuggerTypes](../CasioEmuMsvc/src/Plugin/DebuggerTypes.h) 的语义。部分[插件实现](../CasioEmuMsvc/src/Plugin/PluginApi_Impl.cpp)直接引用 code_viewer、membp 等窗口对象。按阶段将相关逻辑移入实例级服务，桌面、插件和原生服务共享，保留插件兼容性。无界面运行不创建 ImGui 窗口。
-- [现有协议](protocol/native-v1.md)的调试命令只有 read、step、write，每条客户端命令限 128 字节，每连接最多 32 个未完成请求。先补能力查询、状态版本、停止原因和事件通知。小操作沿用请求应答，大范围读取分页，快照等大文件独立传输。协议、独立 TypeScript SDK 和测试同步更新。
+- [现有协议](protocol/native-v1.md)已支持能力查询、调试工具和订阅，普通客户端命令限 128 字节，快照标签和文件分块另计，每连接最多 32 个未完成请求。小操作沿用请求应答，大范围读取分页。快照由核心端保存与恢复。协议、独立 TypeScript SDK 和测试同步更新。
 - 原生端负责断点、锁定和记录。网页只订阅可见数据，隐藏页停止刷新，切页不停止记录。断点命中要保留现场，不能依赖 250 ms 轮询。内存查看须验证不会误触读断点或改变外设状态。复位、加载快照、改写代码或重载 ROM 后使相关缓存失效。断线重连恢复状态，不重放写入或单步。
+
+硬件、快照和二维码的服务接口见 [DeviceTools.hpp](../CasioEmuMsvc/src/API/DeviceTools.hpp)。[协议回归](../frontend/test/devices.mjs)覆盖机型专属控制、存档和重启，[多客户端测试](../frontend/test/device-sync.mjs)覆盖实例隔离、LCD 显存恢复和分块传输，[浏览器测试](../frontend/test/devices-ui.mjs)覆盖截图、独立屏幕、录像、快照树和二维码分段采集。二维码使用写入 FY528R 副本的两段已知数据验证。录像帧数按浏览器提交给录制流的画面计数。
 
 ## 四、分阶段交付与验收
 

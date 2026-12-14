@@ -18,6 +18,10 @@ export function t(key:string) {
   return messages[locale.value][key] ?? messages.en_US[key] ?? key
 }
 watchEffect(()=>{ document.documentElement.lang = locale.value.replace('_','-') })
+export function format(key:string,...args:(string|number)[]){
+  let i=0
+  return t(key).replace(/%(?:ll|z)?[sudi]/g,()=>String(args[i++]))
+}
 export function setLocale(id:string) {
   localStorage.setItem(storageKey,id)
   locale.value = id

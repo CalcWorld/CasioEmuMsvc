@@ -36,7 +36,7 @@
 | `["pause",true]` / `["pause",false]` | 暂停或继续，以帧内的 paused 确认状态 |
 | `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
 
-每条客户端命令最多 128 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+普通客户端命令最多 128 字节。snapshotSave 消息最多 1024 字节，snapshotChunk 消息最多 256 KiB 加 128 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
 
 ## 调试数据订阅
 
@@ -50,7 +50,7 @@
 
 - slot 为每条连接独立的 0–15 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。
 - hz 为 1–60 的整数。订阅后立即返回完整快照，其后仅在数据变化时发送完整快照。error 成功时为空字符串。工具不支持或范围无效时返回 invalid 和 null，并移除该订阅。消息结构错误、slot 或频率越界会断开连接。
-- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
+- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码为了确认稳定的页面数据继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
 - 慢连接按 slot 合并待发快照，调试命令的独立应答不参与合并。取消订阅不撤回已经在途的消息。断开时回收连接的订阅，SDK 重连成功后重订仍有效的范围。浏览器隐藏或切走调试页时取消对应订阅。
 
 | name | args | data | 网页默认 Hz |
@@ -61,6 +61,13 @@
 | watch | 无 | 同 watch 工具，含调用栈 | 15 |
 | points | 无 | 同 points 工具。命中计数变化后按需读取 hits | 30 |
 | locks | 无 | 同 locks 工具 | 30 |
+| hardware | 无 | 硬件参数，调试版本变化时复核 | 5 |
+| snapshots | 无 | 仅树节点元数据，调试版本变化时复核 | 2 |
+| qr | 无 | 当前二维码和历史，按需轮询 REAL ROM | 15 |
+| variables | 无 | 同 variables 工具 | 30 |
+| bitmap | 起始地址、字节数 | 同 bitmap 工具 | 30 |
+| files | 目录地址、条目数 | 同 files 工具 | 5 |
+| calls | 函数地址或 null、起始行号 | 同 calls 工具 | 10 |
 | trace | 起始行号 | 同 trace 工具，仅 ePS | 10 |
 
 ```ts
@@ -81,7 +88,7 @@ stop() // 离开内存页时调用
 ["debug",rid,error,paused,architecture,registers]
 ```
 
-前三行为请求，最后一行为响应。模拟线程按顺序执行命令并返回操作后的完整快照。响应只发到请求连接，独立排队，不参与显示帧合并。其他调试器可通过 read 获取新状态。SDK 对应接口为 `client.debug('read')`、`client.debug('step')` 和 `client.debug('write','R0',0x2a)`，返回 Promise。连接中断或 5 秒超时后请求失败，不自动重放写入或单步命令。
+前三行为请求，最后一行为响应。模拟线程按顺序执行命令并返回操作后的完整快照。响应只发到请求连接，独立排队，不参与显示帧合并。其他调试器可通过 read 获取新状态。SDK 对应接口为 `client.debug('read')`、`client.debug('step')` 和 `client.debug('write','R0',0x2a)`，返回 Promise。连接中断或超时后（普通操作 5 秒，快照操作 30 秒）请求失败，不自动重放写入或单步命令。
 
 - error 为空字符串表示成功。running 表示写入或单步时未暂停，invalid 表示寄存器不存在、只读或数值超出掩码，idle 表示未能完成单条指令。即使失败也返回当前状态。
 - registers 是 `[name,value,writableMask]` 的数组。name 区分大小写，数值和掩码均使用无符号整数。掩码为零表示只读，写入值在掩码之外的位必须全部为零。最终值以回读结果为准。
@@ -96,7 +103,7 @@ stop() // 离开内存页时调用
 
 |op|按顺序传入的参数|结果或行为|
 |---|---|---|
-|caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced 指示可用工具。liveMemory 表示运行时可写内存|
+|caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr 指示可用工具。liveMemory 表示运行时可写内存|
 |watch|无|完整 pc、停止原因 reason、栈、跟踪状态及各架构的计数或模式。栈从内到外，行格式为 [PC,LR 或 null,SP,类型,可选 ER0,可选 ER2]|
 |labels|无|[组,地址,长度,名称] 列表。Code 为代码地址，Ram 和 SFR 为数据地址|
 |code|位置,是否按地址定位,可选行数|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文|
@@ -113,7 +120,30 @@ stop() // 离开内存页时调用
 |clear|无|清除全部内存命中记录，保留断点配置|
 |locks|无|[地址,当前值,是否锁定] 列表|
 |lock|数据地址,动作,值|add 添加监视且保留已有锁，track 添加监视或解锁，freeze 锁定，write 更改跟踪或锁定的值，delete 移除。无须值时传 0，操作后返回列表|
+|hardware|无|cps 为每秒周期数，reference 为 true 时显示相对 1 MHz 的倍率。nX 另有 threshold、brightness、buffer、pd|
+|configure|参数名,整数值|返回更新后的 hardware。cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|
+|reload|无|重新读入本机型 ROM，复位并使反汇编缓存失效。成功后保留原暂停状态并递增 resetId|
+|qr|无|active、complete、version、data、current、pages、partial、lengths、history。current 为当前页码，pages 为总页数，partial 是当前页内容，lengths 为各页字节数。历史项为 [ID,版本,内容]，内容和 data、partial 均为二进制|
+|snapshots|无|返回 [ID,父 ID,标签,Unix 秒,原始字节数,压缩字节数,预览字节数] 的数组|
+|snapshotSave|父 ID,标签|保存并返回新节点 ID。父 ID 为 0 时保存到根目录|
+|snapshotPreview|节点 ID|二进制预览。旧版为 BMP，新版以 4C 43 44 01 开头，后接与 frame 相同的 LCD 像素和状态图标透明度。长度为 0 时无预览|
+|snapshotLoad|节点 ID|载入芯片和外设，释放按键，递增 resetId，保留成功加载前的运行或暂停状态|
+|snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
+|snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
+|snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
+|snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
+|snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
+|variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|
+|bitmap|起始地址,字节数|返回二进制数据，按 20 位地址回绕，最多 131073 字节。前端从高位到低位连续排列，行尾不补齐|
+|files|目录地址,条目数|仅 fx-5800P。根目录传 0,0，子目录使用上级返回的地址和计数。返回 at、rows，每行 [名称字节串,绝对地址,长度或条目数,是否目录,地址有效]|
+|callControl|动作,可选过滤参数|start 后跟调用者返回地址 LR 和被调用地址 PC，各自传 null 表示不限。start 清空旧记录。stop 停止并保留记录，clear 清空并保持当前录制状态。返回 true|
+|calls|函数地址或 null,起始行号|返回 epoch、active、full、caller、callee、total、count、rows。total 为所有调用次数，count 为当前列表行数。最多 256 行，从第 0 行起。null 查询按首次出现顺序返回 [PC,次数]，指定 PC 按发生顺序返回 [LR,参数]。nX 和 T4x 从低到高每字节存 R0 至 R3，ePS 存 ACC|
+|callStack|epoch,函数地址,该函数内的调用序号|返回调用时的栈文本。序号从 0 起。重新开始或清空会改变 epoch，旧请求返回 invalid|
 |record|启用,容量,清空|配置 ePS 跟踪缓冲区|
 |trace|倒序偏移|total 和最多 256 行 rows，每行 [指令计数,周期,PC,指令,下一 PC,A,STATUS]|
+
+快照树由原生实例持有，自动写入机型目录的 `snapshots.snapshot`。保存、加载、删除只发送命令，选中节点时单独取预览。显式导入导出才传输 .snapshot 文件。同一连接一次只处理一个文件，最大 128 MiB，断开时丢弃传输缓冲区。SDK 提供 `client.exportSnapshots(root,descendants)` 和 `client.importSnapshots(bytes)`。文件格式沿用桌面版，使用相同机型和 ROM 的快照。
+
+函数记录由实例持有，所有客户端共享。切页、取消订阅和断开连接都不会停止录制。最多保存 65536 条记录，调用栈文本合计上限为 32 MiB。下一条记录超限时保留已有记录并停止录制，full 变为 true。
 
 调试配置归实例所有。断开连接不移除断点、不解锁、不停止跟踪。重连后先查询能力及当前状态。代码地址与内存显示地址分开处理，例如 ePS 与 T4x 的 ROM 单元地址为代码字地址乘 2。请按空间基址和大小限制读写范围。

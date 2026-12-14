@@ -4,6 +4,7 @@
 #include "Peripheral/Keyboard.hpp"
 #include "Peripheral/Screen.hpp"
 #include "DebugSession.hpp"
+#include "DeviceTools.hpp"
 #include <stdexcept>
 #include <vector>
 
@@ -17,6 +18,8 @@ class NativeSession {
 public:
 	CpuDebugger debugger{emu};
 	DebugSession tools{emu};
+	DeviceTools devices{emu};
+	bool restored=false;
 	IScreenFrameProvider* screen;
 	std::vector<uint8_t> pixels, status;
 	int width, height;
@@ -58,6 +61,45 @@ public:
 			for (int x = 0; x < width; ++x)
 				pixels[y * width + x] = rgba[offset + 4 * x + 3];
 		screen->WriteStatusAlpha(status.data(), int(status.size()));
+	}
+
+	nlohmann::json request(const nlohmann::json& cmd) {
+		const auto op=cmd.at(3).get<std::string>();
+		if(op=="hardware") return devices.hardware();
+		if(op=="qr") return devices.qr();
+		if(op=="snapshots") return devices.tree();
+		if(op=="configure"){
+			if(cmd.size()!=7 || !cmd[5].is_number_unsigned() || cmd[5]>UINT32_MAX)
+				throw std::invalid_argument("invalid value");
+			devices.configure(cmd[4].get<std::string>(),cmd[5].get<uint32_t>());
+			tools.changed();
+			return devices.hardware();
+		}
+		if(op=="reload" || op=="snapshotLoad"){
+			try {
+				if(op=="reload") devices.reload();
+				else devices.snapshot(cmd);
+			} catch(...) { tools.changed(); throw; }
+			keyboard->ReleaseAll();
+			if(devices.nx()) emu.chipset.cpu.stack.get()->clear();
+			tools.reset();
+			restored=true;
+			return true;
+		}
+		if(op.starts_with("snapshot")){
+			std::vector<uint8_t> preview;
+			if(op=="snapshotSave"){
+				// Keep the original LCD and status alpha planes for frontend rendering.
+				capture();
+				preview={'L','C','D',1};
+				preview.insert(preview.end(),pixels.begin(),pixels.end());
+				preview.insert(preview.end(),status.begin(),status.end());
+			}
+			auto result=devices.snapshot(cmd,std::move(preview));
+			if(op=="snapshotSave" || op=="snapshotDelete" || op=="snapshotImport") tools.changed();
+			return result;
+		}
+		return tools.request(cmd);
 	}
 
 	void key(uint8_t code, bool down) { keyboard->PressCode(code, down); }

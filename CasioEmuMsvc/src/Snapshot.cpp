@@ -9,6 +9,8 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
+#include <unordered_set>
+#include <unordered_map>
 #include <sstream>
 #include <stdexcept>
 
@@ -114,7 +116,22 @@ std::vector<SnapshotNode> SnapshotManager::ReadNodes(std::istream& is) {
     for (uint64_t i = 0; i < count; ++i) {
         SnapshotNode n;
         n.Read(is);
+        if (!is || !n.Id || n.Id == UINT32_MAX || n.CompressedState.empty() || !n.UncompressedStateSize || n.UncompressedStateSize > 256ULL * 1024 * 1024)
+            throw std::runtime_error("Invalid snapshot node");
         nodes.push_back(std::move(n));
+    }
+    if (!is) throw std::runtime_error("Truncated snapshot");
+    std::unordered_map<uint32_t,uint32_t> parents;
+    for (const auto& n : nodes)
+        if (!parents.emplace(n.Id,n.ParentId).second) throw std::runtime_error("Duplicate snapshot ID");
+    // Older single-node and subtree files may refer to an external parent.
+    std::unordered_set<uint32_t> checked;
+    for (auto& n : nodes) {
+        if (!parents.count(n.ParentId)) n.ParentId = 0;
+        std::unordered_set<uint32_t> chain;
+        for (auto id=n.Id; id && parents.count(id) && !checked.count(id); id=parents.at(id))
+            if (!chain.insert(id).second) throw std::runtime_error("Cyclic snapshot tree");
+        checked.insert(chain.begin(),chain.end());
     }
     return nodes;
 }
@@ -212,7 +229,7 @@ uint32_t SnapshotManager::SaveSnapshot(
     casioemu::Emulator& emu,
     uint32_t parentId,
     const std::string& label,
-    bool capturePreview) {
+    bool capturePreview, std::vector<uint8_t> preview) {
     std::unique_lock transaction_lock(emu.access_mx);
     // Pause emulator during save
     bool wasPaused = emu.GetPaused();
@@ -229,7 +246,7 @@ uint32_t SnapshotManager::SaveSnapshot(
     auto compressed = Compress::Deflate(rawData, rawSize);
 
     // Capture screen preview
-    auto preview = capturePreview ? CaptureScreenPng(emu) : std::vector<uint8_t>{};
+    if (capturePreview) preview = CaptureScreenPng(emu);
 
     // Assign Id and timestamp
     SnapshotNode node;
@@ -316,17 +333,37 @@ void SnapshotManager::ExportSubtree(const std::filesystem::path& path, uint32_t 
 void SnapshotManager::ImportFromFile(const std::filesystem::path& path) {
     std::ifstream fs(path, std::ios::binary);
     if (!fs) throw std::runtime_error("Cannot open snapshot file: " + path.string());
-    auto nodes = ReadNodes(fs);
-    // Re-map Ids to avoid collisions
+    Import(fs);
+}
+
+void SnapshotManager::Export(std::ostream& output, uint32_t rootId, bool descendants) const {
+    if (!rootId) { WriteNodes(output, Nodes); return; }
+    auto nodes = descendants ? CollectSubtree(rootId) : std::vector<SnapshotNode>{};
+    if (!descendants)
+        for (const auto& node : Nodes) if (node.Id == rootId) nodes.push_back(node);
+    if (nodes.empty()) throw std::runtime_error("Snapshot not found");
+    nodes.front().ParentId = 0;
+    WriteNodes(output, nodes);
+}
+
+void SnapshotManager::Import(std::istream& input) {
+    auto nodes = ReadNodes(input);
+    if (nodes.empty() || nodes.size() + Nodes.size() > 100000 || nodes.size() >= UINT32_MAX - m_NextId)
+        throw std::runtime_error("Invalid snapshot count");
+    // Reject damaged archives before changing the persistent tree.
+    for (const auto& n : nodes)
+        Compress::Inflate(n.CompressedState.data(), n.CompressedState.size(), static_cast<size_t>(n.UncompressedStateSize));
+    // Map against the original IDs once. New IDs may overlap old ones.
+    std::unordered_map<uint32_t,uint32_t> ids;
+    auto next = m_NextId;
+    for (const auto& n : nodes) ids.emplace(n.Id,next++);
+    Nodes.reserve(Nodes.size()+nodes.size());
     for (auto& n : nodes) {
-        uint32_t newId = m_NextId++;
-        // Update children's parentId
-        for (auto& m : nodes) {
-            if (m.ParentId == n.Id) m.ParentId = newId;
-        }
-        n.Id = newId;
+        n.Id = ids.at(n.Id);
+        if (n.ParentId) n.ParentId = ids.at(n.ParentId);
         Nodes.push_back(std::move(n));
     }
+    m_NextId = next;
     FlushAutoSave();
 }
 
@@ -376,7 +413,11 @@ void SnapshotManager::FlushAutoSave() const {
     const auto parentPath = m_AutoSavePath.parent_path();
     if (!parentPath.empty()) std::filesystem::create_directories(parentPath);
 
-    std::ofstream fs(m_AutoSavePath, std::ios::binary);
-    if (!fs) throw std::runtime_error("Cannot open file for writing: " + m_AutoSavePath.string());
+    auto temp = m_AutoSavePath;
+    temp += ".tmp";
+    std::ofstream fs(temp, std::ios::binary);
+    fs.exceptions(std::ios::failbit | std::ios::badbit);
     WriteNodes(fs, Nodes);
+    fs.close();
+    std::filesystem::rename(temp, m_AutoSavePath);
 }

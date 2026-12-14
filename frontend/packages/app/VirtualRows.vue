@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 
-const p=withDefaults(defineProps<{total:number,rowHeight?:number}>(),{rowHeight:24})
+const p=withDefaults(defineProps<{total:number,rowHeight?:number,inset?:number}>(),{rowHeight:24,inset:0})
 const first=defineModel<number>('first',{required:true})
 const emit=defineEmits<{capacity:[number],beforeMove:[]}>()
 const root=ref<HTMLElement>(),rail=ref<HTMLElement>(),viewport=ref<HTMLElement>()
 const height=ref(0)
-const capacity=computed(()=>Math.max(1,Math.floor(height.value/p.rowHeight)))
+const capacity=computed(()=>Math.max(1,Math.floor((height.value-p.inset)/p.rowHeight)))
 const slots=computed(()=>Math.min(p.total,capacity.value))
 const max=computed(()=>Math.max(0,p.total-capacity.value))
 const thumb=computed(()=>Math.min(height.value,Math.max(24,height.value*capacity.value/(p.total||1))))
@@ -77,7 +77,8 @@ function pan(e:TouchEvent){
 <template>
   <div ref="root" class="listing virtual" tabindex="0" @keydown="key" @wheel="wheel">
     <div class="virtual-window" ref="viewport" @touchstart.passive="startTouch" @touchmove="pan">
-      <div class="virtual-rows">
+      <slot v-if="$slots.surface" name="surface" :count="capacity"/>
+      <div v-else class="virtual-rows">
         <div v-for="n in slots" :key="n" :style="{height:rowHeight+'px'}">
           <slot v-if="first+n<=total" :row="first+n-1"/>
         </div>

@@ -1380,17 +1380,13 @@ namespace casioemu {
 
 	void Chipset::LoadStateAll(std::istream& is) {
 		const std::lock_guard execution_lock(emulator.access_mx);
-		// TI peripherals restore independently. Keep a complete rollback image so
-		// a later validation failure cannot leave the CPU and LCD at different times.
-		if (emulator.hardware_id != HW_TI_MATH_PRINT && !t4x) {
-			LoadStateUnchecked(is);
-			return;
-		}
+		// A partial peripheral restore must not leave the CPU and LCD at
+		// different times, including when importing a different model's file.
 		std::ostringstream backup(std::ios::binary);
 		SaveStateAll(backup);
 		try {
 			LoadStateUnchecked(is);
-			if (!is) throw std::runtime_error("Truncated TI snapshot");
+			if (!is || is.rdbuf()->in_avail() > 0) throw std::runtime_error("Snapshot layout mismatch");
 		}
 		catch (...) {
 			std::istringstream restore(backup.str(), std::ios::binary);
