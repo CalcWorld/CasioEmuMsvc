@@ -124,7 +124,11 @@ function contextMenu(e:MouseEvent) {
   showMenu(e.clientX,e.clientY)
 }
 function showMenu(x:number,y:number) {
-  menu.value={left:Math.max(4,Math.min(x,innerWidth-264))+'px',top:Math.max(4,Math.min(y,innerHeight-290))+'px'}
+  menu.value={left:Math.max(4,Math.min(x,innerWidth-264))+'px',top:Math.max(4,y)+'px'}
+  nextTick(()=>{
+    const box=document.querySelector('.menu')?.getBoundingClientRect()
+    if(menu.value && box && box.bottom>innerHeight-4)menu.value.top=Math.max(4,innerHeight-box.height-4)+'px'
+  })
 }
 function pause() { input.release(); client.pause(!frame.value?.paused) }
 function reset() { input.release(); client.reset() }
@@ -193,14 +197,12 @@ onBeforeUnmount(() => {
           @pause="pause" @reset="reset" @separate="separate"/>
       </DebugPanel>
       <div v-if="menu" class="menu" :style="menu" @pointerdown.stop @click="menu=undefined">
-        <button @click="pause">{{ t(frame?.paused?'CodeViewer.Continue':'CodeViewer.Pause') }}</button>
-        <button @click="reset">{{ t('Web.Reset') }}</button>
+        <a href="/" target="_blank">{{ t('Web.Models') }}</a>
         <button @click="input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
           <button @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
           <button @click="separate">{{ t('Web.DebugWindow') }}</button>
         </template>
-        <a href="/" target="_blank">{{ t('Web.Models') }}</a>
       </div>
     </template>
   </main>

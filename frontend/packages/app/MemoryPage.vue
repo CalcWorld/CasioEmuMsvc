@@ -237,7 +237,7 @@ function monitor(write:boolean){
   </div>
   <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total" @capacity="capacity=$event" @before-move="leave">
     <template #default="{row}">
-      <div class="mem-row" v-for="items in [cells(row)]" :key="0">
+      <div class="mem-row" v-for="items in [cells(row)]" :key="0" @dragstart.prevent @dragover.prevent @drop.prevent>
         <b>{{hex(base+row*cols,5)}}</b>
         <input v-for="({a,v,valid,marker,label,alternate,title},k) in items" :key="k" :data-addr="valid?a:undefined"
           class="hex-cell" :style="{visibility:valid?undefined:'hidden'}"

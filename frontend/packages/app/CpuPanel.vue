@@ -28,9 +28,16 @@ const caps=shallowRef<Capabilities>()
 const symbols=shallowRef<SymbolRow[]>([])
 const active=ref('watch')
 const jump=ref<Jump>()
-const tabs=computed(()=>['watch','code','points',...(caps.value?.spaces.map(s=>s[0])??[]),
-  ...(caps.value?.labels?['labels']:[]),...(caps.value?.locks?['locks']:[]),
-  ...(['variables','bitmap','calls','files','hardware','snapshots','qr'] as const).filter(key=>caps.value?.[key]),'instance'])
+// Follow CreateDebuggerGuiWindows and GetEditors, then append the web-only tab.
+const tabs=computed(()=>{
+  const c=caps.value
+  const order=['files','variables','hardware','labels','watch','calls','code','points','locks','snapshots','qr','bitmap'] as const
+  const pages=order.filter(key=>key==='watch'||key==='code'||key==='points'||c?.[key])
+  const spaces=c?.spaces.map(s=>s[0])??[]
+  // ePS places Flash after Rom. The nX aggregate address space comes last.
+  if(spaces.includes('Regs') && spaces.includes('Flash'))spaces.splice(1,0,...spaces.splice(spaces.indexOf('Flash'),1))
+  return [...pages,...spaces.filter(name=>name!=='All'),...spaces.filter(name=>name==='All'),'instance']
+})
 const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',
   variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
   watch:'Web.Watch',code:'Web.Code',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
@@ -62,6 +69,8 @@ function navigateTabs(event:KeyboardEvent) {
 async function init(){
   try {
     caps.value=await props.client.tool('caps')
+    await nextTick()
+    document.getElementById('tab-'+active.value)?.scrollIntoView({block:'nearest',inline:'nearest'})
     if (caps.value.labels) symbols.value=await props.client.tool('labels')
   } catch {error.value='Web.DebugFailed'}
 }

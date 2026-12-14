@@ -5,54 +5,100 @@ import { t } from './i18n'
 
 const props = defineProps<{standalone:boolean}>()
 defineEmits<{close:[]}>()
-const floating = ref(!props.standalone && new URLSearchParams(location.search).get('debug')!=='docked')
+const storageKey='casioemu.debug.layout'
+const narrow=matchMedia('(max-width:690px)')
+const bottom=ref(narrow.matches)
+const layout={left:innerWidth-376,top:12,width:364,height:530,side:0,below:42,floating:true}
+try {
+  const saved=JSON.parse(localStorage.getItem(storageKey)??'{}')
+  for(const key of ['left','top','width','height','side','below'] as const)
+    if(Number.isFinite(saved[key]))layout[key]=saved[key]
+  if(typeof saved.floating==='boolean')layout.floating=saved.floating
+}catch{}
+const floating = ref(!props.standalone && new URLSearchParams(location.search).get('debug')!=='docked' && layout.floating)
 const folded = ref(false)
-const rect = ref(fitPanel({left:innerWidth-376,top:12,width:364,height:530},innerWidth,innerHeight,false))
+const rect = ref(fitPanel(layout,innerWidth,innerHeight,false))
+const side=ref(layout.side),below=ref(layout.below)
+const extent=computed(()=>bottom.value?below.value:side.value)
+function save(){
+  try{localStorage.setItem(storageKey,JSON.stringify({...layout,side:side.value,below:below.value,floating:floating.value}))}catch{}
+}
 const style = computed(()=>{
-  if (!floating.value) return
+  if (props.standalone) return
+  if (!floating.value) return {flexBasis:extent.value?extent.value+'%':'min(330px,45%)'}
   const {left,top,width,height} = rect.value
   return {left:left+'px',top:top+'px',width:width+'px',height:folded.value?'40px':height+'px'}
 })
 function fit() {
-  rect.value = fitPanel(rect.value,innerWidth,innerHeight,folded.value)
+  bottom.value=narrow.matches
+  rect.value = fitPanel(layout,innerWidth,innerHeight,folded.value)
+}
+function toggleDock(){
+  floating.value=!floating.value
+  folded.value=false
+  fit()
+  save()
 }
 function fold() {
   folded.value = !folded.value
   fit()
 }
-let drag: {id:number,x:number,y:number,start:typeof rect.value,resize:boolean} | undefined
-function begin(e:PointerEvent,resize=false) {
-  if (!floating.value || e.button!==0 || drag) return
+let drag: {id:number,x:number,y:number,start:typeof rect.value,mode:'move'|'resize'|'dock'} | undefined
+function begin(e:PointerEvent,mode:'move'|'resize'|'dock'='move') {
+  if ((!floating.value && mode!=='dock') || e.button!==0 || drag) return
   const handle = e.currentTarget as HTMLElement
   handle.setPointerCapture(e.pointerId)
-  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,start:rect.value,resize}
+  drag = {id:e.pointerId,x:e.clientX,y:e.clientY,start:mode==='dock'?handle.parentElement!.getBoundingClientRect():rect.value,mode}
 }
 function move(e:PointerEvent) {
   if (!drag || drag.id!==e.pointerId) return
-  const {start,x,y,resize} = drag
+  const {start,x,y,mode} = drag
   const dx=e.clientX-x, dy=e.clientY-y
-  const next = resize
+  if(mode==='dock'){
+    const size=bottom.value?start.height-dy:start.width-dx
+    const total=bottom.value?innerHeight:innerWidth
+    const target=bottom.value?below:side
+    target.value=Math.min(85,Math.max(Math.min(45,100*(bottom.value?160:260)/total),100*size/total))
+    return
+  }
+  const next = mode==='resize'
     ? {...start,width:Math.min(innerWidth-start.left,start.width+dx),height:Math.min(innerHeight-start.top,start.height+dy)}
     : {...start,left:start.left+dx,top:start.top+dy}
   rect.value = fitPanel(next,innerWidth,innerHeight,folded.value)
 }
 function end(e:PointerEvent) {
-  if (drag?.id===e.pointerId) drag=undefined
+  if (drag?.id!==e.pointerId)return
+  if(drag.mode!=='dock')Object.assign(layout,rect.value)
+  drag=undefined
+  save()
 }
 onMounted(()=>window.addEventListener('resize',fit))
 onBeforeUnmount(()=>window.removeEventListener('resize',fit))
 </script>
 
 <template>
-  <aside class="debug" @contextmenu.stop :class="{floating,standalone}" :style="style" :aria-label="t('Web.Debugger')"
+  <aside class="debug" @contextmenu.stop :class="{floating,standalone,docked:!floating&&!standalone}" :style="style" :aria-label="t('Web.Debugger')"
     @pointermove="move" @lostpointercapture="end" @pointerup="end" @pointercancel="end">
+    <div v-if="!standalone && !floating" class="splitter" role="separator" :aria-orientation="bottom?'horizontal':'vertical'"
+      :title="t('Web.Resize')" @pointerdown.prevent="begin($event,'dock')"></div>
     <div v-if="!standalone" class="debug-bar">
       <strong @pointerdown="begin($event)">{{ t('Web.Debugger') }}</strong>
       <button v-if="floating" :aria-expanded="!folded" @click="fold">{{ t(folded?'Web.Expand':'Web.Collapse') }}</button>
-      <button @click="floating=!floating; folded=false; fit()">{{ t(floating?'Web.Dock':'Web.Float') }}</button>
+      <button @click="toggleDock">{{ t(floating?'Web.Dock':'Web.Float') }}</button>
       <button :aria-label="t('Web.ClosePanel')" @click="$emit('close')">×</button>
     </div>
     <div v-if="!folded" class="debug-body"><slot/></div>
-    <div v-if="floating && !folded" class="grip" :title="t('Web.Resize')" @pointerdown="begin($event,true)"></div>
+    <div v-if="floating && !folded" class="grip" :title="t('Web.Resize')" @pointerdown="begin($event,'resize')"></div>
   </aside>
 </template>
+<style scoped>
+.docked {position:relative;flex-shrink:0;max-width:85%;min-width:min(260px,45%)}
+.splitter {position:absolute;z-index:2;inset:0 auto 0 -5px;width:10px;cursor:col-resize;touch-action:none}
+.splitter::after {content:"";position:absolute;inset:calc(50% - 24px) 3px;background:#89a8a0;border-radius:3px}
+.splitter:hover::after,.splitter:active::after {background:#116d61}
+@media(max-width:690px){
+  .docked {max-width:none;min-height:min(160px,45%);max-height:85%}
+  .splitter {inset:-5px 0 auto;width:auto;height:10px;cursor:row-resize}
+  .splitter::after {inset:3px calc(50% - 24px)}
+}
+</style>
