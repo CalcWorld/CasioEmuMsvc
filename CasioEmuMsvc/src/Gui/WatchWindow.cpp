@@ -1,3 +1,5 @@
+#include "API/DebugMemory.hpp"
+#include "API/ExecutionTools.hpp"
 #include "WatchWindow.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
@@ -19,36 +21,30 @@
 #include <stdlib.h>
 
 void WatchWindow::PrepareRX() {
-	auto eps = m_emu->chipset.epscpu;
-	if (eps) {
-		const auto snapshot = eps->DebugSnapshot();
-		const auto& regs = snapshot.registers;
-		snprintf(reg_pc, sizeof(reg_pc), "%05x", snapshot.program_counter);
-		const auto format_indirect = [](uint8_t fsr, uint8_t bsr, char* out, size_t out_size) {
-			if (fsr & 0x80)
-				snprintf(out, out_size, "%05x", (uint32_t)((bsr << 7) | (fsr & 0x7f)));
-			else
-				snprintf(out, out_size, "%02x(SFR)", (uint32_t)(fsr & 0x7f));
+	const auto view=casioemu::CpuDebugger(*m_emu).snapshot();
+	auto val=[&](std::string_view name){return view.value(name);};
+	if (m_emu->chipset.epscpu) {
+		snprintf(reg_pc,sizeof(reg_pc),"%05x",val("PC"));
+		auto show=[&](int i,char* out,size_t size) {
+			const auto name=std::to_string(i);
+			const auto address=val("INDF"+name);
+			snprintf(out,size,val("FSR"+name)&0x80?"%05x":"%02x(SFR)",address);
 		};
-		format_indirect(regs[0x01], regs[0x02], reg_lr, sizeof(reg_lr));
-		format_indirect(regs[0x04], regs[0x05], reg_ea, sizeof(reg_ea));
-		format_indirect(regs[0x11], regs[0x12], reg_ex1, sizeof(reg_ex1));
-		snprintf(reg_ex2, sizeof(reg_ex2), "%05x",
-			(static_cast<uint32_t>(regs[0x23] & 0x03) << 8) | regs[0x22]);
-		snprintf(reg_sp, sizeof(reg_sp), "%04x", snapshot.stack_pointer);
-		snprintf(reg_psw, sizeof(reg_psw), "%02x", regs[0x0f]);
-		snprintf(reg_dsr, sizeof(reg_dsr), "%02x", regs[0x02]);
-	}
-	else {
-		for (int i = 0; i < 16; i++) {
-            snprintf((char*)reg_rx[i], sizeof(reg_rx[i]), "%02x", m_emu->chipset.cpu.reg_r[i] & 0x0ff);
-		}
-        snprintf(reg_pc, sizeof(reg_pc), "%05x", (uint32_t)(m_emu->chipset.cpu.reg_csr << 16) | m_emu->chipset.cpu.reg_pc);
-        snprintf(reg_lr, sizeof(reg_lr), "%05x", (uint32_t)(m_emu->chipset.cpu.reg_lcsr << 16) | m_emu->chipset.cpu.reg_lr);
-        snprintf(reg_sp, sizeof(reg_sp), "%04x", m_emu->chipset.cpu.reg_sp | 0);
-        snprintf(reg_ea, sizeof(reg_ea), "%04x", m_emu->chipset.cpu.reg_ea | 0);
-        snprintf(reg_psw, sizeof(reg_psw), "%02x", m_emu->chipset.cpu.reg_psw | 0);
-        snprintf(reg_dsr, sizeof(reg_dsr), "%02x", m_emu->chipset.cpu.reg_dsr | 0);
+		show(0,reg_lr,sizeof(reg_lr));
+		show(1,reg_ea,sizeof(reg_ea));
+		show(2,reg_ex1,sizeof(reg_ex1));
+		snprintf(reg_ex2,sizeof(reg_ex2),"%05x",val("LCDAR"));
+		snprintf(reg_sp,sizeof(reg_sp),"%04x",val("STKPTR"));
+		snprintf(reg_psw,sizeof(reg_psw),"%02x",val("STATUS"));
+		snprintf(reg_dsr,sizeof(reg_dsr),"%02x",val("BSR0"));
+	} else {
+		for(int i=0;i<16;++i) snprintf(reinterpret_cast<char*>(reg_rx[i]),sizeof(reg_rx[i]),"%02x",val("R"+std::to_string(i)));
+		snprintf(reg_pc,sizeof(reg_pc),"%05x",(val("CSR")<<16)|val("PC"));
+		snprintf(reg_lr,sizeof(reg_lr),"%05x",(val("LCSR")<<16)|val("LR"));
+		snprintf(reg_sp,sizeof(reg_sp),"%04x",val("SP"));
+		snprintf(reg_ea,sizeof(reg_ea),"%04x",val("EA"));
+		snprintf(reg_psw,sizeof(reg_psw),"%02x",val("PSW"));
+		snprintf(reg_dsr,sizeof(reg_dsr),"%02x",val("DSR"));
 	}
 }
 
@@ -67,9 +63,7 @@ void WatchWindow::ShowRX() {
 		ImGui::TextUnformatted("ERn: ");
 		for (int i = 0; i < 16; i += 2) {
 			ImGui::SameLine();
-			uint16_t val = m_emu->chipset.cpu.reg_r[i + 1]
-							   << 8 |
-						   m_emu->chipset.cpu.reg_r[i];
+			uint16_t val = uint16_t(strtoul(reinterpret_cast<const char*>(reg_rx[i+1]),nullptr,16)<<8) | uint16_t(strtoul(reinterpret_cast<const char*>(reg_rx[i]),nullptr,16));
 			ImGui::Text("%04x ", val);
 		}
 	}
@@ -159,9 +153,7 @@ void WatchWindow::ModRX() {
 	ImGui::TextUnformatted("ERn: ");
 	for (int i = 0; i < 16; i += 2) {
 		ImGui::SameLine();
-		uint16_t val = m_emu->chipset.cpu.reg_r[i + 1]
-						   << 8 |
-					   m_emu->chipset.cpu.reg_r[i];
+		uint16_t val = uint16_t(strtoul(reinterpret_cast<const char*>(reg_rx[i+1]),nullptr,16)<<8) | uint16_t(strtoul(reinterpret_cast<const char*>(reg_rx[i]),nullptr,16));
 		ImGui::Text("%04x ", val);
 	}
 
@@ -186,52 +178,48 @@ void WatchWindow::ModRX() {
 }
 
 void WatchWindow::UpdateRX() {
-	if (auto* eps = m_emu->chipset.epscpu) {
-		const auto snapshot = eps->DebugSnapshot();
-		const auto set_indirect = [eps](uint32_t value, bool uses_ram, uint8_t fsr_addr, uint8_t bsr_addr) {
-			eps->WriteDebugMemory(fsr_addr, static_cast<uint8_t>((uses_ram ? 0x80 : 0) | (value & 0x7f)));
-			if (uses_ram)
-				eps->WriteDebugMemory(bsr_addr, static_cast<uint8_t>(value >> 7));
-		};
-		eps->SetPC(static_cast<uint32_t>(strtoul(reg_pc, nullptr, 16)));
-		set_indirect(static_cast<uint32_t>(strtoul(reg_lr, nullptr, 16)), (snapshot.registers[0x01] & 0x80) != 0, 0x01, 0x02);
-		set_indirect(static_cast<uint32_t>(strtoul(reg_ea, nullptr, 16)), (snapshot.registers[0x04] & 0x80) != 0, 0x04, 0x05);
-		set_indirect(static_cast<uint32_t>(strtoul(reg_ex1, nullptr, 16)), (snapshot.registers[0x11] & 0x80) != 0, 0x11, 0x12);
-		eps->WriteDebugMemory(0x06, static_cast<uint8_t>(strtoul(reg_sp, nullptr, 16)));
-		eps->WriteDebugMemory(0x0f, static_cast<uint8_t>(strtoul(reg_psw, nullptr, 16)));
-		const auto lcdar = static_cast<uint32_t>(strtoul(reg_ex2, nullptr, 16));
-		eps->WriteDebugMemory(0x22, static_cast<uint8_t>(lcdar & 0xff));
-		eps->WriteDebugMemory(0x23,
-			static_cast<uint8_t>((snapshot.registers[0x23] & 0xfc) | ((lcdar >> 8) & 0x03)));
+	const std::lock_guard lock(m_emu->access_mx);
+	casioemu::CpuDebugger debug(*m_emu);
+	const auto view=debug.snapshot();
+	auto write=[&](const std::string& key,const char* text) {
+		const auto value=static_cast<uint32_t>(strtoul(text,nullptr,16));
+		if (view.value(key)!=value) debug.write(key,value);
+	};
+	if (m_emu->chipset.epscpu) {
+		write("PC",reg_pc);
+		write("INDF0",reg_lr);
+		write("INDF1",reg_ea);
+		write("INDF2",reg_ex1);
+		write("STKPTR",reg_sp);
+		write("STATUS",reg_psw);
+		write("LCDAR",reg_ex2);
 		return;
 	}
-	for (int i = 0; i < 16; i++) {
-		m_emu->chipset.cpu.reg_r[i] = (uint8_t)strtol((char*)reg_rx[i], nullptr, 16);
-	}
-	auto pc = strtol((char*)reg_pc, nullptr, 16);
-	m_emu->chipset.cpu.reg_pc = (uint16_t)pc;
-	m_emu->chipset.cpu.reg_csr = pc >> 16;
-	pc = strtol((char*)reg_lr, nullptr, 16);
-	m_emu->chipset.cpu.reg_lr = (uint16_t)pc;
-	m_emu->chipset.cpu.reg_lcsr = pc >> 16;
-	m_emu->chipset.cpu.reg_ea = (uint16_t)strtol((char*)reg_ea, nullptr, 16);
-	m_emu->chipset.cpu.reg_sp = (uint16_t)strtol((char*)reg_sp, nullptr, 16);
-	m_emu->chipset.cpu.reg_psw = (uint16_t)strtol((char*)reg_psw, nullptr, 16);
+	for(int i=0;i<16;++i) write("R"+std::to_string(i),reinterpret_cast<const char*>(reg_rx[i]));
+	const auto pc=static_cast<uint32_t>(strtoul(reg_pc,nullptr,16));
+	const auto lr=static_cast<uint32_t>(strtoul(reg_lr,nullptr,16));
+	debug.write("PC",pc&0xffff);
+	debug.write("CSR",pc>>16);
+	debug.write("LR",lr&0xffff);
+	debug.write("LCSR",lr>>16);
+	write("EA",reg_ea);
+	write("SP",reg_sp);
+	write("PSW",reg_psw);
 }
 
 void WatchWindow::RenderCore() {
+	auto& debugger=casioemu::DebuggerFor(*m_emu);
 	if (auto* core = m_emu->chipset.t4x) {
 		const auto state = core->Snapshot();
 		ImGui::Text("T4x PC (word): %04X  SP: %02X", state.pc, ((state.reg[9] & 7) * 16 + (state.reg[8] & 14)) / 2);
 		ImGui::Text("Instructions: %llu  Cycles: %llu", static_cast<unsigned long long>(state.instructions), static_cast<unsigned long long>(state.cycles));
 		ImGui::Text("%s  Pending: %02X", state.halted ? "HALT" : "RUN", state.pending);
 		if (ImGui::Button(m_emu->GetPaused() ? "Continue" : "Pause")) {
-			if (m_emu->GetPaused()) core->RequestContinue(); else core->CancelDebugRun();
-			m_emu->SetPaused(!m_emu->GetPaused());
+			if (m_emu->GetPaused()) debugger.Run(casioemu::DebugRun::Continue); else debugger.Pause();
 		}
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!m_emu->GetPaused());
-		if (ImGui::Button("Step")) { core->RequestStepInto(); m_emu->chipset.StepTiMultiView(); }
+		if (ImGui::Button("Step")) debugger.Run(casioemu::DebugRun::StepInto);
 		ImGui::EndDisabled();
 		if (ImGui::BeginTable("T4xRegisters", 8, ImGuiTableFlags_Borders)) {
 			for (unsigned i = 0; i < 64; ++i) {
@@ -243,10 +231,11 @@ void WatchWindow::RenderCore() {
 		const auto stop = core->LastDebugStop();
 		if (stop.stopped()) ImGui::Text("Debug stop: %u at %04X", unsigned(stop.reason), stop.program_counter);
 		if (ImGui::CollapsingHeader("Call stack", ImGuiTreeNodeFlags_DefaultOpen)) {
-			const auto frames = core->StackFrames();
-			for (auto it = frames.rbegin(); it != frames.rend(); ++it) {
-				UIHelpers::ClickableAddress(it->pc, UIHelpers::JumpTarget::Code);
-				ImGui::SameLine(); ImGui::Text("%s return %04X SP %02X", it->interrupt ? "IRQ" : "CALL", it->lr, it->sp);
+			const auto frames = casioemu::DebugStack(m_emu->chipset,[](uint32_t){return std::string{};});
+			for (const auto& f:frames) {
+				UIHelpers::ClickableAddress(f.ProgramCounter,UIHelpers::JumpTarget::Code);
+				ImGui::SameLine();
+				ImGui::Text("%s return %04X SP %02X",f.IsJump ? "IRQ" : "CALL",f.LinkRegister,f.StackPointer);
 			}
 		}
 		return;
@@ -292,33 +281,28 @@ void WatchWindow::RenderCore() {
 		ImGui::Text("Instructions: %llu  Cycles: %llu",
 			static_cast<unsigned long long>(debug.instruction_count),
 			static_cast<unsigned long long>(debug.cycle_count));
-		if (ImGui::Checkbox("Trace", &eps_trace_enabled))
-			chipset.epscpu->EnableTrace(eps_trace_enabled);
+		auto traceOptions=debugger.TraceSettings();
+		int capacity=static_cast<int>(traceOptions.capacity);
+		bool active=traceOptions.enabled;
+		const bool flip=ImGui::Checkbox("Trace",&active);
 		ImGui::SameLine();
-		ImGui::SetNextItemWidth(100.0f);
-		if (ImGui::InputInt("Capacity", &eps_trace_capacity, 256, 1024)) {
-			eps_trace_capacity = std::clamp(eps_trace_capacity, 0, 65536);
-			chipset.epscpu->SetTraceCapacity(static_cast<size_t>(eps_trace_capacity));
-		}
+		const bool resize=ImGui::InputInt("Capacity",&capacity,256,1024);
 		ImGui::SameLine();
-		if (ImGui::Button("Clear trace"))
-			chipset.epscpu->ClearTrace();
+		const bool clear=ImGui::Button("Clear trace");
+		if (flip || resize || clear)
+			debugger.ConfigureTrace(active,static_cast<unsigned>(std::clamp(capacity,0,65536)),clear);
 	}
 	if (!m_emu->GetPaused()) {
 		ShowRX();
 		if (ImGui::Button("WatchWindow.Pause"_lc)) {
-			if (m_emu->chipset.epscpu)
-				m_emu->chipset.epscpu->CancelDebugRun();
-			m_emu->SetPaused(1);
+			debugger.Pause();
 		}
 	}
 	else {
 		ModRX();
 		UpdateRX();
 		if (ImGui::Button("WatchWindow.Continue"_lc)) {
-			if (m_emu->chipset.epscpu)
-				m_emu->chipset.epscpu->RequestContinue();
-			m_emu->SetPaused(0);
+			debugger.Run(casioemu::DebugRun::Continue);
 		}
 	}
 
@@ -334,71 +318,26 @@ void WatchWindow::RenderCore() {
 		ImGui::TableSetupColumn("ER2", ImGuiTableColumnFlags_WidthFixed, 40);
 		ImGui::TableSetupColumn("LR", ImGuiTableColumnFlags_WidthStretch, 1);
 		ImGui::TableHeadersRow();
-		if (chipset.epscpu) {
-			const auto snapshot = chipset.epscpu->DebugSnapshot();
-			for (size_t i = 0; i < snapshot.stack_pointer && i < snapshot.stack.size(); i++) {
-				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(lookup_symbol(snapshot.stack[i], g_labels).c_str());
-				ImGui::TableNextColumn();
-				UIHelpers::ClickableAddress(snapshot.stack[i]);
-				ImGui::TableNextColumn();
-				ImGui::Text("%04zX", i);
-				ImGui::TableNextColumn();
-				ImGui::Text("%04X", 0);
-				ImGui::TableNextColumn();
-				ImGui::Text("%04X", 0);
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted("");
-			}
+		const auto frames=[&] {
+			const std::lock_guard lock(m_emu->access_mx);
+			return casioemu::DebugStack(chipset,[](uint32_t a){return lookup_symbol(a,g_labels);});
+		}();
+		if (frames.empty() && !chipset.epscpu) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn();
+			ImGui::TextDisabled("No stack frames. Run or step to update stack trace.");
 		}
-		else {
-			auto stack = chipset.cpu.stack.get();
-			if (stack->empty()) {
-				ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::PushStyleColor(ImGuiCol_Text, UIHelpers::kColorMuted);
-				ImGui::TextUnformatted("No stack frames. Run or step to update stack trace.");
-				ImGui::PopStyleColor();
-				for (int col = 1; col < 6; ++col) {
-					ImGui::TableNextColumn();
-					ImGui::TextUnformatted("");
-				}
-			}
-			else {
-				class reverse_view {
-				public:
-					reverse_view(decltype(*stack)& vector1) : stk(vector1) {}
-					decltype(*stack)& stk;
-					auto begin() {
-						return stk.rbegin();
-					}
-					auto end() {
-						return stk.rend();
-					}
-				};
-				for (auto& frame : reverse_view{*stack}) {
-					ImGui::TableNextRow();
-					ImGui::TableNextColumn();
-					ImGui::TextUnformatted(lookup_symbol(frame.new_pc, g_labels).c_str());
-					ImGui::TableNextColumn();
-					UIHelpers::ClickableAddress(frame.new_pc);
-					ImGui::TableNextColumn();
-					ImGui::Text("%04X", frame.sp);
-					ImGui::TableNextColumn();
-					ImGui::Text("%04X", frame.er0);
-					ImGui::TableNextColumn();
-					ImGui::Text("%04X", frame.er2);
-					ImGui::TableNextColumn();
-					if (frame.lr_pushed) {
-						if (frame.lr == 0xffffff) {
-							ImGui::TextUnformatted("WatchWindow.LrDestroyed"_lc);
-						}
-						else {
-							ImGui::TextUnformatted(lookup_symbol(frame.lr, g_labels).c_str());
-						}
-					}
-				}
+		for (const auto& frame:frames) {
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(frame.Symbol.c_str());
+			ImGui::TableNextColumn(); UIHelpers::ClickableAddress(frame.ProgramCounter);
+			ImGui::TableNextColumn(); ImGui::Text("%04X",frame.StackPointer);
+			ImGui::TableNextColumn(); ImGui::Text("%04X",frame.Er0);
+			ImGui::TableNextColumn(); ImGui::Text("%04X",frame.Er2);
+			ImGui::TableNextColumn();
+			if (frame.LinkRegisterPushed) {
+				if (frame.LinkRegister==0xffffff) ImGui::TextUnformatted("WatchWindow.LrDestroyed"_lc);
+				else ImGui::TextUnformatted(lookup_symbol(frame.LinkRegister,g_labels).c_str());
 			}
 		}
 		ImGui::EndTable();
@@ -440,12 +379,12 @@ void WatchWindow::RenderCore() {
 	ImGui::TextUnformatted("WatchWindow.StackMemViewRange"_lc);
 	ImGui::SameLine();
 	ImGui::SliderInt("##range", &range, 64, 2048);
-	uint16_t offset = chipset.epscpu ? 0 : chipset.cpu.reg_sp & 0xffff;
+	uint16_t offset = chipset.epscpu ? 0 : casioemu::CpuDebugger(*m_emu).snapshot().value("SP") & 0xffff;
 	mem_editor.ReadFn = [](const ImU8* data, size_t off) -> ImU8 {
-		return me_mmu->ReadData((size_t)data + off);
+		return casioemu::PeekDebugByte(*m_emu,(size_t)data + off);
 	};
 	mem_editor.WriteFn = [](ImU8* data, size_t off, ImU8 d) {
-		return me_mmu->WriteData((size_t)data + off, d);
+		casioemu::EditDebugByte(*m_emu,(size_t)data + off,d);
 	};
 	auto rng = range;
 	if (rng + offset >= casioemu::GetRamBaseAddr(m_emu->hardware_id) + casioemu::GetRamSize(m_emu->hardware_id)) {

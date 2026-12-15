@@ -3,7 +3,6 @@
 #include "Chipset/Chipset.hpp"
 #include "Emulator.hpp"
 
-#include <SDL.h>
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -13,11 +12,6 @@
 #include <unordered_map>
 #include <sstream>
 #include <stdexcept>
-
-// --- Minimal inline PNG encoder (1-channel grayscale or RGBA) ---
-// We use a simple approach: write a BMP-like raw block, but since we need
-// something SDL can decode back, we use SDL_SaveBMP_RW to memory.
-// For the preview we encode as BMP stored in the vector.
 
 namespace {
 
@@ -153,74 +147,6 @@ void SnapshotManager::ReplaceNodes(std::vector<SnapshotNode> nodes) {
 // Screen capture helper
 // ============================================================
 
-std::vector<uint8_t> SnapshotManager::CaptureScreenPng(casioemu::Emulator& emu) {
-#ifdef CASIOEMU_CORE_WEB
-    (void)emu;
-    return {};
-#else
-    SDL_Renderer* renderer = emu.GetRenderer();
-    if (!renderer) return {};
-
-    int w = 0, h = 0;
-    SDL_GetRendererOutputSize(renderer, &w, &h);
-    if (w <= 0 || h <= 0) return {};
-
-    // Create surface to receive pixel data
-    SDL_Surface* surface = SDL_CreateRGBSurface(0, w, h, 32,
-        0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
-    if (!surface) return {};
-
-    if (SDL_RenderReadPixels(renderer, nullptr, surface->format->format,
-                             surface->pixels, surface->pitch) != 0) {
-        SDL_FreeSurface(surface);
-        return {};
-    }
-
-    // Scale down to ~200x100 for thumbnail (preserve aspect)
-    int targetW = 200, targetH = 0;
-    if (w > 0 && h > 0) {
-        targetH = static_cast<int>(static_cast<float>(h) * targetW / w);
-        if (targetH < 1) targetH = 1;
-    }
-    SDL_Surface* thumb = SDL_CreateRGBSurface(0, targetW, targetH, 32,
-        0x00FF0000, 0x0000FF00, 0x000000FF, 0xFF000000);
-    if (thumb) {
-        SDL_Rect dst = {0, 0, targetW, targetH};
-        SDL_BlitScaled(surface, nullptr, thumb, &dst);
-        SDL_FreeSurface(surface);
-        surface = thumb;
-    }
-
-    // Save as BMP to memory via SDL_RWops
-    SDL_RWops* rw = SDL_AllocRW();
-    if (!rw) { SDL_FreeSurface(surface); return {}; }
-
-    // Use a memory buffer via a custom RWops backed by std::vector
-    struct MemBuf { std::vector<uint8_t> data; size_t pos = 0; };
-    MemBuf buf;
-
-    SDL_RWops* mem = SDL_RWFromMem(nullptr, 0); // placeholder
-    SDL_FreeRW(rw);
-
-    // Simpler: just encode BMP to a in-memory SDL_RWops
-    // SDL doesn't expose RWFromMem writable easily without a fixed buffer.
-    // We'll allocate a large enough buffer.
-    size_t bmpBound = static_cast<size_t>(surface->w) * surface->h * 4 + 54 + 1024;
-    std::vector<uint8_t> bmpBuf(bmpBound, 0);
-    SDL_RWops* rwMem = SDL_RWFromMem(bmpBuf.data(), static_cast<int>(bmpBound));
-    if (!rwMem) { SDL_FreeSurface(surface); return {}; }
-
-    int saveResult = SDL_SaveBMP_RW(surface, rwMem, 0);
-    Sint64 written = SDL_RWtell(rwMem);
-    SDL_RWclose(rwMem);
-    SDL_FreeSurface(surface);
-
-    if (saveResult != 0 || written <= 0) return {};
-    bmpBuf.resize(static_cast<size_t>(written));
-    return bmpBuf;
-#endif
-}
-
 // ============================================================
 // Public API
 // ============================================================
@@ -232,7 +158,15 @@ uint32_t SnapshotManager::SaveSnapshot(
     bool capturePreview, std::vector<uint8_t> preview) {
     std::unique_lock transaction_lock(emu.access_mx);
     // Pause emulator during save
-    bool wasPaused = emu.GetPaused();
+    struct PauseGuard {
+        casioemu::Emulator& emu;
+        bool wasPaused;
+        bool active = true;
+        void Resume() {
+            if (active) { emu.SetPaused(wasPaused); active = false; }
+        }
+        ~PauseGuard() { Resume(); }
+    } pause{emu, emu.GetPaused()};
     emu.SetPaused(true);
 
     // Serialize peripheral + CPU state
@@ -246,7 +180,7 @@ uint32_t SnapshotManager::SaveSnapshot(
     auto compressed = Compress::Deflate(rawData, rawSize);
 
     // Capture screen preview
-    if (capturePreview) preview = CaptureScreenPng(emu);
+    if (capturePreview && makePreview) preview = makePreview(emu);
 
     // Assign Id and timestamp
     SnapshotNode node;
@@ -263,7 +197,7 @@ uint32_t SnapshotManager::SaveSnapshot(
     uint32_t newId = node.Id;
     Nodes.push_back(std::move(node));
 
-    emu.SetPaused(wasPaused);
+    pause.Resume();
     transaction_lock.unlock();
     FlushAutoSave();
     return newId;

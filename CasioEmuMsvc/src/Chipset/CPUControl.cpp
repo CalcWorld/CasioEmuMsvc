@@ -236,8 +236,8 @@ namespace casioemu {
 			// stack->clear();
 		}
 		stack->push_back(sf);
-		if (on_call_function)
-			on_call_function(*this, {sf.new_pc, (uint32_t)(reg_lcsr << 16 | reg_lr)});
+		const FunctionEventArgs event{sf.new_pc, (uint32_t)(reg_lcsr << 16 | reg_lr)};
+		emulator.debugEvents.call.Emit(*this, event);
 #endif
 	}
 

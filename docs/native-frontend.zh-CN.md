@@ -1,10 +1,10 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-已实现 HTML 选机、独立模拟器窗口、多个机型并行运行、HTTP 静态托管、WebSocket 控制和[多面板调试器](debugger-parity.zh-CN.md)。参见[启动步骤](../frontend/README.md)和[首版协议](protocol/native-v1.md)。桌面 ImGui 与网页共用实例、统一业务接口和无 SDL 构建仍是后续目标。
+已实现 HTML 选机、独立模拟器窗口、多个机型并行运行、HTTP 静态托管、WebSocket 控制和[多面板调试器](debugger-parity.zh-CN.md)。参见[启动步骤](../frontend/README.md)和[首版协议](protocol/native-v1.md)。独立原生服务与原生核心可以不编译、不链接 SDL 和 ImGui。默认桌面仍保留 ImGui。
 
 ## 一个原生程序，多种启动方式
 
-沿用现有原生可执行目标。核心、业务接口、协议和服务端先按代码模块组织，无需分别生成库或程序。保留现有 MSVC、CMake 和 WASM 构建路径，不占用已有的 WASM 目标名 CasioEmuCore。
+沿用现有原生可执行目标。核心由 CMake 构建为 CasioEmuNativeCore 静态库。默认桌面仍生成兼容的同一个可执行文件，按参数选择桌面、服务或工作进程。原生服务不占用已有的 WASM 目标名 CasioEmuCore。
 
 | 启动示例 | 行为 |
 | --- | --- |
@@ -16,11 +16,11 @@
 
 服务进程扫描机型并管理连接。由于原生显示、RAM 等模块仍有共享全局状态，每个运行中的机型通过同一可执行文件启动独立进程，以内部回环 WebSocket 连接服务。前端只使用一个端口。实例按机型目录复用，停止时先通知子进程退出，等待释放文件。各实例的内存、输入状态和暂停状态相互隔离，代价是额外的进程和本机消息转发。
 
-无窗口运行和移除图形库依赖分别验收。默认桌面发行版仍可能依赖 SDL 动态库。目前原生目标仍编译桌面渲染和输入适配代码，并链接 SDL 和 SDL_image。独立的无图形依赖服务端构建尚待实现。单程序指原生入口数量，模型、插件和网页资源可独立分发。
+无窗口运行不等于无图形依赖。默认桌面目标仍链接 SDL、SDL_image 和 ImGui，服务专用构建不会配置或编译这些依赖。参见[原生构建矩阵](native-build-matrix.zh-CN.md)。桌面和工作进程不会同时写同一目录的 RAM、Flash 和快照；要同时打开，请使用不同的机型目录副本。
 
 ## 无窗口运行与共享数据
 
-- [平台时钟](../CasioEmuMsvc/src/Platform/Clock.hpp)提供单调毫秒计数。原生服务队列负责最短按压时间，工作进程使用机型键码，跳过 SDL 键名映射、按键纹理和释放定时器。桌面与 WASM 仍使用各自的输入路径。
+- [平台时钟](../CasioEmuMsvc/src/Platform/Clock.hpp)提供单调毫秒计数。原生服务队列负责最短按压时间，工作进程使用机型键码。桌面和 WASM 适配器先将平台输入映射为机型键码，物理键矩阵与延迟释放由核心处理。
 - [蜂鸣器状态](../CasioEmuMsvc/src/Peripheral/BuzzerState.hpp)依据单调时间在读写寄存器时结算单次发声状态。桌面 SDL 和无界面服务共用周期、占空比、节奏及单次发声截止时间。复位清除发声状态。
 - 无界面服务无需音频设备。[模拟器页面](../frontend/packages/app/Device.vue)收到用户按键或指针操作后订阅蜂鸣器，通过 [Web Audio](../frontend/packages/renderer/buzzer.ts) 本地播放。离线或断开时静音，恢复时重新订阅。独立调试窗口不播放声音。多个已解锁音频的模拟器页面连接同一实例时会各自播放。
 - [浏览器音频测试](../frontend/test/buzzer-ui.mjs)使用 Playwright 和两个空闲的 ClassWiz 机型，检查音频采样、断线恢复和复位静音。

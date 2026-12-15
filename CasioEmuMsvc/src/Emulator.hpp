@@ -1,9 +1,11 @@
 #pragma once
+#include "Core/DebugEventBus.hpp"
+#include "Snapshot.h"
 #include "Config.hpp"
-#include <SDL.h>
-#include <SDL_image.h>
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -22,6 +24,7 @@ namespace casioemu {
 	class Chipset;
 	class CPU;
 	class MMU;
+	namespace platform { class ModelWriterLease; }
 
 	/**
 	 * A mutex that ensures that a thread cannot get the mutex right after it's released if there are another waiting thread.
@@ -39,24 +42,18 @@ namespace casioemu {
 		void unlock();
 	};
 
+	class DebugExecution;
+
 	class Emulator {
 	public:
-		SDL_Renderer* renderer = nullptr;
-		SDL_Surface* interface_surface = nullptr;
-		SDL_Texture* interface_texture = nullptr;
-		SDL_Texture* scaled_interface_texture = nullptr;
-		int scaled_interface_texture_w = 0;
-		int scaled_interface_texture_h = 0;
-		bool interface_is_svg = false;
-		std::string interface_svg_data;
 		unsigned int cycles_per_second;
 		unsigned int eps_timer1_source_hz = 0;
 		unsigned int timer_interval;
 		/* Written by SetClockSpeed (UI thread) and by TimerCallback (timer
 		 * thread); keep it atomic to avoid a data race. */
-		std::atomic<Uint64> frame_cycle_remainder{0};
-		std::atomic<Uint64> eps_timer1_cycle_remainder{0};
-		bool running;
+		std::atomic<std::uint64_t> frame_cycle_remainder{0};
+		std::atomic<std::uint64_t> eps_timer1_cycle_remainder{0};
+		std::atomic<bool> running{true};
 		std::atomic<bool> Paused;
 		bool headless = false;
 		std::atomic<bool> m_step_requested;
@@ -65,43 +62,35 @@ namespace casioemu {
 		std::shared_ptr<ModelResourceStore> model_resources;
 		bool pause_on_mem_error;
 
-#ifndef CASIOEMU_CORE_WEB
-		std::atomic<bool> screenshot_requested{};
-		std::atomic<bool> mirroring_requested{};
-		std::atomic<bool> recording_requested{};
-		std::atomic<bool> recording_stop_requested{};
-		std::atomic<bool> recording_active{};
-		std::atomic<unsigned int> recording_frame_count{};
-		std::atomic<int> capture_scale{3};
-		std::atomic<uint32_t> capture_background_rgb{0xd6e3d6};
-#endif
+	private:
+		std::thread tick_thread;
+		std::filesystem::path resource_root;
+		void Initialise();
 
-		std::thread* tick_thread;
-
-		SpriteInfo interface_background;
-		SDL_Rect emu_rect{};
-
-		/**
-		 * A bunch of internally used methods for encapsulation purposes.
-		 */
-		void LoadModelDefition();
+	public:
+		// Hosts consume optional physical effects; simulations never need a UI.
+		std::function<void(unsigned)> vibration;
+		void LoadModelDefinition();
 		void TimerCallback();
-		void SetupLuaAPI();
-		void SetupInternals();
-		void RunStartupScript();
+		void HostTick(std::uint64_t now);
+		void StartDesktopScheduler();
+		void StopScheduler();
 
 	public:
 		ModelInfo ModelDefinition{};
-		SDL_Window* window = nullptr;
 		Emulator(std::map<std::string, std::string>& argv_map, bool Paused = false,
-			std::shared_ptr<ModelResourceStore> resources = {});
+			std::shared_ptr<ModelResourceStore> resources = {}, std::filesystem::path resourceRoot = {});
 		Emulator(ModelInfo def, bool paused = false, bool headless = true, std::string modelPath = "");
 		~Emulator();
 
 		// Serializes execution with snapshot save/restore, including rollback.
 		FairRecursiveMutex access_mx;
-		HardwareId hardware_id;
-		std::map<std::string, std::string>& argv_map;
+		DebugEventBus debugEvents;
+		std::shared_ptr<DebugExecution> debugExecution;
+		SnapshotManager snapshots;
+		bool snapshotsLoaded = false;
+		HardwareId hardware_id{HW_ES_PLUS};
+		std::map<std::string, std::string> argv_map;
 
 		// private:
 	public:
@@ -117,12 +106,16 @@ namespace casioemu {
 		 * there's no drift.
 		 */
 		struct Cycles {
-			void Setup(Uint64 cycles_per_second, unsigned int timer_interval);
+			void Setup(std::uint64_t cycles_per_second, unsigned int timer_interval);
 			void Reset();
-			Uint64 GetDelta();
-			Uint64 ticks_now, cycles_emulated, cycles_per_second;
+			std::uint64_t GetDelta();
+			std::uint64_t ticks_now, cycles_emulated, cycles_per_second;
 			unsigned int timer_interval;
 		} cycles;
+	private:
+		std::unique_ptr<platform::ModelWriterLease> model_lease;
+		std::unique_ptr<Chipset> chipset_owner;
+	public:
 		/**
 		 * A reference to the emulator chipset. This object holds all CPU, MMU, memory and
 		 * peripheral state. The emulator interfaces with the chipset by issuing interrupts
@@ -137,21 +130,11 @@ namespace casioemu {
 		void HandleMemoryError();
 		void Shutdown();
 		void Tick();
-		/**
-		 * Called when SDL_WINDOWEVENT_EXPOSED event is received. Does not re-frame.
-		 */
-		void Repaint();
-		void Frame();
-		void WindowResize(int width, int height);
-		void ExecuteCommand(std::string command);
 		unsigned int GetCyclesPerSecond();
 		void SetClockSpeed(float speed);
 		bool GetPaused();
 		void SetPaused(bool paused);
 		void RequestStep();
-		void UIEvent(SDL_Event event);
-		SDL_Renderer* GetRenderer();
-		SDL_Texture* GetInterfaceTexture();
 		std::string GetModelFilePath(std::string relative_path) const;
 		bool HasModelResource(const std::string& name) const;
 		std::vector<std::uint8_t> ReadModelResource(const std::string& name) const;

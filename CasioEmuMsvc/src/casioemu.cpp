@@ -1,3 +1,5 @@
+#include "Desktop/Frontend.hpp"
+#include "Server/Arguments.hpp"
 #include "Config.hpp"
 #include "CrashHandler/CrashHandler.hpp"
 #include "Gui/PopUpDisplay.h"
@@ -190,31 +192,16 @@ int main(int argc, char* argv[]) {
 	CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 #endif //  _WIN32
 
-	std::map<std::string, std::string> argv_map;
-	for (int ix = 1; ix != argc; ++ix) {
-		std::string key, value;
-		char* eq_pos = strchr(argv[ix], '=');
-		if (eq_pos) {
-			key = std::string(argv[ix], eq_pos);
-			value = eq_pos + 1;
-		}
-		else {
-			key = "model";
-			value = argv[ix];
-		}
-
-		if (argv_map.find(key) == argv_map.end())
-			argv_map[key] = value;
-		else
-			logger::Info("[argv][Info] #%i: key '%s' already set\n", ix, key.c_str());
-	}
-	bool headless = argv_map.count("headless") && argv_map.at("headless") != "0";
-#ifndef __ANDROID__
+	auto argv_map = casioemu::ParseNativeArguments(argc, argv);
+	const bool headless = argv_map.contains("headless") && argv_map.at("headless") != "0";
 	if (headless) {
-		extern int RunWebServer(const std::map<std::string, std::string>&, const char*);
+#if !defined(__ANDROID__) && !defined(CASIOEMU_NO_NATIVE_SERVER)
 		return RunWebServer(argv_map, argv[0]);
-	}
+#else
+		std::fprintf(stderr, "This desktop build does not include the native server.\n");
+		return 2;
 #endif
+	}
 #ifdef ENABLE_SENTRY
 	sentry_options_t* options = sentry_options_new();
 	sentry_options_set_dsn(options, "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");
@@ -278,12 +265,10 @@ int main(int argc, char* argv[]) {
 	if (SDL_Init(sdlFlags) != 0)
 		PANIC("SDL_Init failed: %s\n", SDL_GetError());
 
+	struct SdlLifetime { ~SdlLifetime() { IMG_Quit(); SDL_Quit(); } } sdlLifetime;
 	int imgFlags = IMG_INIT_PNG;
 	if (IMG_Init(imgFlags) != imgFlags)
 		PANIC("IMG_Init failed: %s\n", IMG_GetError());
-	if (headless && argv_map["model"].empty()) {
-		PANIC("No model path supplied.\n");
-	}
 	if (argv_map["model"].empty()) {
 		auto selection = sui_loop();
 		argv_map["model"] = std::move(selection.model_path);
@@ -304,7 +289,21 @@ int main(int argc, char* argv[]) {
 	bool no_dbg = !argv_map["no_dbg"].empty();
 	desktopLowPerformance = [] { return ThemeManager::Instance().Settings().lowPerformanceMode; };
 	low_perf_ext = !argv_map["low_perf_ext"].empty();
-	Emulator emulator(argv_map, false, std::move(startup_resources));
+	std::filesystem::path resourceRoot;
+#ifdef __ANDROID__
+	if (const char* storage = SDL_AndroidGetExternalStoragePath()) resourceRoot = storage;
+#endif
+	std::unique_ptr<Emulator> instance;
+	try {
+		instance = std::make_unique<Emulator>(argv_map, false, std::move(startup_resources), std::move(resourceRoot));
+	} catch (const std::exception& error) {
+		std::fprintf(stderr, "Cannot start model: %s\n", error.what());
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CasioEmuMsvc", error.what(), nullptr);
+		DiscordRPC::Shutdown();
+		return 2;
+	}
+	auto& emulator = *instance;
+	DesktopFrontend frontend(emulator);
 	m_emu = &emulator;
 
 	// static std::atomic<bool> running(true);
@@ -313,7 +312,7 @@ int main(int argc, char* argv[]) {
 
 #ifdef __ANDROID__
 	TouchMouseTranslator touchTranslator(
-		SDL_GetWindowID(emulator.window),
+		SDL_GetWindowID(frontend.window),
 
 		[&](const SDL_Event& translatedEvent, TouchTarget target) {
 			if (target == TouchTarget::ImGui) {
@@ -321,7 +320,7 @@ int main(int argc, char* argv[]) {
 				return;
 			}
 
-			emulator.UIEvent(translatedEvent);
+			frontend.UIEvent(translatedEvent);
 		},
 
 		[&](float x, float y) -> bool {
@@ -340,14 +339,14 @@ int main(int argc, char* argv[]) {
 #endif
 	bool guiCreated = false;
 	auto frame_event = SDL_RegisterEvents(1);
-	bool busy = false;
-	bool running = true;
-	std::thread t3([&]() {
+	std::atomic_bool busy{false};
+	std::atomic_bool rendering{true};
+	std::thread renderTicker([&]() {
 		SDL_Event se{};
 		se.type = frame_event;
-		se.user.windowID = SDL_GetWindowID(emulator.window);
-		while (running) {
-			if (!busy)
+		se.user.windowID = SDL_GetWindowID(frontend.window);
+		while (rendering.load(std::memory_order_relaxed)) {
+			if (!busy.load(std::memory_order_relaxed))
 				SDL_PushEvent(&se);
 #ifdef __ANDROID__
 			SDL_Delay(40);
@@ -359,11 +358,20 @@ int main(int argc, char* argv[]) {
 #endif
 		}
 	});
-	t3.detach();
+	struct StopRenderTicker {
+		std::atomic_bool& running;
+		std::thread& thread;
+		void Stop() {
+			running.store(false, std::memory_order_relaxed);
+			if (thread.joinable()) thread.join();
+		}
+		~StopRenderTicker() { Stop(); }
+	} renderGuard{rendering, renderTicker};
 #ifdef DBG
 	if (!no_dbg) {
-		test_gui(&guiCreated, emulator.window, emulator.renderer);
-		background = IMG_Load("background.jpg");
+		test_gui(&guiCreated, frontend.window, frontend.renderer);
+		no_dbg = !guiCreated;
+		background = no_dbg ? nullptr : IMG_Load("background.jpg");
 		bg_txt = 0;
 		if (background) {
 			bg_txt = SDL_CreateTextureFromSurface(renderer, background);
@@ -372,21 +380,21 @@ int main(int argc, char* argv[]) {
 	}
 #endif
 #ifdef _WIN32
-	EnableDarkTitleBar(GetSDLWindowHandle(emulator.window));
+	EnableDarkTitleBar(GetSDLWindowHandle(frontend.window));
 #endif
-	SDL_ShowWindow(emulator.window);
-	SDL_RaiseWindow(emulator.window);
+	SDL_ShowWindow(frontend.window);
+	SDL_RaiseWindow(frontend.window);
 
 #if defined(_WIN32) || defined(__ANDROID__)
 	LoadPlugins();
 #endif
 	while (emulator.Running()) {
 		SDL_Event event{};
-		busy = false;
+		busy.store(false, std::memory_order_relaxed);
 		DiscordRPC::Update();
 		if (!SDL_PollEvent(&event))
 			continue;
-		busy = true;
+		busy.store(true, std::memory_order_relaxed);
 		if (event.type == frame_event) {
 			SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
 			SDL_RenderClear(renderer);
@@ -419,20 +427,20 @@ int main(int argc, char* argv[]) {
 			SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 			SDL_RenderFillRect(renderer, 0);
 #ifdef SINGLE_WINDOW
-			emulator.Frame();
+			frontend.Frame();
 			gui_loop();
 
 #ifdef __ANDROID__
 			touchTranslator.RenderDebug(renderer);
 #endif
 
-			SDL_RenderPresent(emulator.renderer);
+			SDL_RenderPresent(frontend.renderer);
 #else
 			if (!no_dbg) {
 				gui_loop();
 			}
-			emulator.Frame();
-			SDL_RenderPresent(emulator.renderer);
+			frontend.Frame();
+			SDL_RenderPresent(frontend.renderer);
 #endif
 			if (!no_dbg) {
 				ThemeManager::Instance().ProcessFontRebuild();
@@ -460,12 +468,15 @@ int main(int argc, char* argv[]) {
 		const Uint32 eventWindowId = GetEventWindowId(event);
 		if (IsScreenMirrorWindowEvent(event)) {
 			if (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) {
-				event.key.windowID = SDL_GetWindowID(emulator.window);
-				emulator.UIEvent(event);
+				event.key.windowID = SDL_GetWindowID(frontend.window);
+				frontend.UIEvent(event);
 			}
 			continue;
 		}
 		switch (event.type) {
+		case SDL_QUIT:
+			emulator.Shutdown();
+			break;
 		case SDL_WINDOWEVENT:
 			switch (event.window.event) {
 			case SDL_WINDOWEVENT_CLOSE:
@@ -473,12 +484,11 @@ int main(int argc, char* argv[]) {
 				// close event reaches the main loop. In that case SDL_GetWindowFromID
 				// can no longer identify it, so only close the application for one of
 				// the two actual application windows.
-				if ((!emulator.window || eventWindowId != SDL_GetWindowID(emulator.window)) &&
+				if ((!frontend.window || eventWindowId != SDL_GetWindowID(frontend.window)) &&
 					(!window || eventWindowId != SDL_GetWindowID(window))) {
 					break;
 				}
 				emulator.Shutdown();
-				std::exit(0);
 				break;
 			case SDL_WINDOWEVENT_RESIZED:
 				break;
@@ -513,17 +523,14 @@ int main(int argc, char* argv[]) {
 #endif
 			[[fallthrough]];
 		default:
-			emulator.UIEvent(event);
+			frontend.UIEvent(event);
 			break;
 		}
 	}
-	running = false;
-	if (t3.joinable()) {
-		t3.join();
-	}
-	if (bg_txt) {
-		SDL_DestroyTexture(bg_txt);
-	}
+	renderGuard.Stop();
+	SDL_DestroyTexture(bg_txt);
+	SDL_FreeSurface(background);
+	if (guiCreated) gui_cleanup();
 #ifdef ENABLE_SENTRY
 	sentry_close();
 #endif

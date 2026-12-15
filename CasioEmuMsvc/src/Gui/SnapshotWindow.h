@@ -1,6 +1,6 @@
 #pragma once
 #include "Ui.hpp"
-#include "Snapshot.h"
+#include "API/DebugSnapshots.hpp"
 #include <SDL.h>
 #include <filesystem>
 #include <string>
@@ -19,11 +19,9 @@ public:
     SnapshotWindow();
     ~SnapshotWindow();
     void RenderCore() override;
-    void DebugEnsureLoaded() { EnsureAutoSaveLoaded(); }
-    SnapshotManager& DebugManager() { return m_Manager; }
 
 private:
-    SnapshotManager m_Manager;
+    std::vector<casioemu::DebugSnapshotMetadata> m_Nodes;
     uint32_t        m_SelectedId = 0;     // currently selected node
     char            m_LabelBuf[256] = {}; // label input buffer
     SnapshotPreview m_Preview;
@@ -32,17 +30,16 @@ private:
     uint32_t        m_NodeToDelete = 0;
     double          m_LoadSuccessTime = 0.0;
     std::filesystem::path m_WebImportPath;
-    std::filesystem::path m_AutoSavePath;
 
     // Helpers
     void RenderToolbar();
     void RenderTree();
     void RenderTreeNode(uint32_t parentId, int depth);
     void RenderDetails();
-    void LoadPreview(const SnapshotNode& node);
+    void LoadPreview(uint32_t id, const std::vector<uint8_t>& bytes);
     void TryLoadPreview(uint32_t id);
     void CheckWebImportResult();
-    void EnsureAutoSaveLoaded();
+    void RefreshTree();
 
     void ShowError(const std::string& msg);
 };

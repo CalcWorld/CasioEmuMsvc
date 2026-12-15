@@ -1,3 +1,4 @@
+#include "API/DebugHardware.hpp"
 #include "QrCodeWindow.h"
 
 #include "Emulator.hpp"
@@ -25,8 +26,7 @@ QrCodeWindow::QrCodeWindow() : UIWindow("QR Code") {
 }
 
 void QrCodeWindow::RenderCore() {
-	m_emu->qr_code.Poll(*m_emu);
-	const auto qr = m_emu->qr_code.GetState();
+	const auto qr = casioemu::ReadDebugQr(*m_emu);
 	ImGui::Text("QrCode.StatusFmt"_lc, qr.Active ? "QrCode.Active"_lc : "QrCode.Inactive"_lc);
 	ImGui::SameLine();
 	ImGui::Text("QrCode.CompleteFmt"_lc, qr.Complete ? "QrCode.Yes"_lc : "QrCode.No"_lc);

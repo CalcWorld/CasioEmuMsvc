@@ -80,9 +80,9 @@ struct Worker {
 			catch (const std::exception&) { error="invalid"; }
 		}
 		else if (op != "read" && !core.paused()) error = "running";
-		else if (op == "step" && !core.debugger.step()) error = "idle";
+		else if (op == "step" && !core.step()) error = "idle";
 		else if (op == "write" && !core.debugger.write(cmd[3],cmd[4])) error = "invalid";
-		if (error.empty() && (op=="step" || op=="write")) core.tools.changed(op=="step"?"step":"");
+		if (error.empty() && (op=="step" || op=="write")) core.tools.changed();
 		const auto state = op=="tool" ? CpuSnapshot{} : core.debugger.snapshot();
 		Json regs = Json::array();
 		for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});

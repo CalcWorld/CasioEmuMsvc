@@ -3,7 +3,8 @@
 #include "Chipset/Chipset.hpp"
 #include "Peripheral/ScreenGate.hpp"
 #include "Peripheral/OrdinaryLcdHistory.hpp"
-#include "Snapshot.h"
+#include "DebugSnapshots.hpp"
+#include "DebugHardware.hpp"
 #include "../Rop/Compiler.h"
 #include "../Rop/DatabaseParser.h"
 #include "../../../McpPlugin/json.hpp"
@@ -20,8 +21,6 @@ namespace casioemu {
 class DeviceTools {
 	using J=nlohmann::json;
 	Emulator& emu;
-	SnapshotManager snapshots;
-	bool loaded=false;
 	struct Transfer { std::string bytes; bool uploading; };
 	std::map<uint64_t,Transfer> transfers;
 	struct RopCustom { std::string name; std::vector<std::pair<uint32_t,std::vector<uint8_t>>> pairs; };
@@ -41,13 +40,6 @@ class DeviceTools {
 	std::string compilerDbName;
 	static constexpr size_t chunk=256*1024, limit=128*1024*1024;
 	static void check(bool ok) { if(!ok) throw std::invalid_argument("invalid device request"); }
-	void open() {
-		if(loaded) return;
-		snapshots=SnapshotManager{};
-		snapshots.SetAutoSavePath(emu.GetModelFilePath("snapshots.snapshot"));
-		snapshots.LoadAutoSaveFile();
-		loaded=true;
-	}
 	static std::vector<uint8_t> decodeHex(const std::string& text) {
 		std::string clean;
 		for (const auto c:text) if (!std::isspace(static_cast<unsigned char>(c))) clean+=c;
@@ -234,50 +226,41 @@ class DeviceTools {
 	}
 public:
 	explicit DeviceTools(Emulator& owner):emu(owner){}
-	bool nx() const { return !emu.chipset.epscpu && !emu.chipset.t4x; }
+	bool nx() const { return HasNxDeviceControls(emu); }
 	void detach(uint64_t channel) { transfers.erase(channel); }
 	J hardware() const {
-		J d={{"cps",emu.cycles.cycles_per_second},{"reference",!!emu.chipset.t4x}};
-		if(nx()){
-			d["threshold"]=screen_gate::Get().flashing_threshold;
-			d["brightness"]=screen_flashing_brightness_coeff;
-			d["buffer"]=screen_buffer_select;
-			d["pd"]=emu.ModelDefinition.pd_value & 255;
+		const auto state=ReadDebugHardware(emu);
+		J d={{"cps",state.cycles_per_second},{"reference",state.reference_speed}};
+		if(state.nx_controls){
+			d["threshold"]=state.display.threshold;
+			d["brightness"]=state.display.brightness;
+			d["buffer"]=state.display.buffer;
+			d["pd"]=state.pd;
 		}
 		return d;
 	}
 	void configure(const std::string& name,uint32_t value) {
 		if(name=="cps"){
-			check(value>=1 && value<=28);
-			emu.cycles.Setup(Uint64(1)<<value,emu.cycles.timer_interval);
+			const auto hz=DebugClockFromExponent(value);
+			check(hz.has_value());
+			SetDebugClockHz(emu,*hz);
 			return;
 		}
-		check(nx());
-		if(name=="threshold" && value<=63) screen_gate::SetFlashingThreshold(value);
-		else if(name=="brightness" && value>=100 && value<=800){
-			ordinary_lcd_history::UntrackedChange change;
-			screen_flashing_brightness_coeff=value/100.f;
-		}
-		else if(name=="buffer" && value<=2){
-			ordinary_lcd_history::UntrackedChange change;
-			screen_buffer_select=int(value);
-		}
-		else if(name=="pd" && value<=255) emu.ModelDefinition.pd_value=value;
-		else if(name=="irq" && value>=5 && value<64) emu.chipset.RaiseMaskable(value);
+		using Control=HardwareDebugControl;
+		if(name=="threshold") check(SetDebugHardware(emu,Control::Threshold,value));
+		else if(name=="brightness") check(SetDebugHardware(emu,Control::Brightness,value/100.0));
+		else if(name=="buffer") check(SetDebugHardware(emu,Control::Buffer,value));
+		else if(name=="pd") check(SetDebugHardware(emu,Control::Pd,value));
+		else if(name=="irq") check(SetDebugHardware(emu,Control::Irq,value));
 		else check(false);
 	}
 	void reload() {
-		const bool paused=emu.GetPaused();
-		emu.SetPaused(true);
 		std::string error;
-		try { check(emu.chipset.ReloadRom(error)); }
-		catch(...) { emu.SetPaused(paused); throw; }
-		emu.SetPaused(paused);
+		check(DebugReloadRom(emu,error));
 	}
 	J qr() {
 		check(nx());
-		emu.qr_code.Poll(emu);
-		const auto s=emu.qr_code.GetState();
+		const auto s=ReadDebugQr(emu);
 		J history=J::array();
 		auto bin=[](const std::string& text){return J::binary(std::vector<uint8_t>(text.begin(),text.end()));};
 		for(const auto& h:s.History) history.push_back({h.Id,h.Version,bin(h.Data)});
@@ -285,15 +268,13 @@ public:
 			{"current",s.RealCurrentPage},{"pages",s.RealTotalPages},{"partial",bin(s.RealCurrentPageData)},
 			{"lengths",s.RealPageLengths},{"history",std::move(history)}};
 	}
-	J tree(){
-		open();
+	J tree() {
 		J rows=J::array();
-		for(const auto& n:snapshots.Nodes)
-			rows.push_back({n.Id,n.ParentId,n.Label,n.Timestamp,n.UncompressedStateSize,n.CompressedState.size(),n.PreviewPng.size()});
+		for (const auto& n:DebugSnapshotTree(emu))
+			rows.push_back({n.Id,n.ParentId,n.Label,n.Timestamp,n.UncompressedStateSize,n.CompressedSize,n.PreviewSize});
 		return rows;
 	}
 	J snapshot(const J& q,std::vector<uint8_t> preview={}) {
-		open();
 		const auto channel=q.back().get<uint64_t>();
 		const auto op=q.at(3).get<std::string>();
 		auto number=[&](size_t i){
@@ -326,44 +307,35 @@ public:
 			check(t.uploading && size==t.bytes.size());
 			std::istringstream in(std::move(t.bytes),std::ios::binary);
 			transfers.erase(channel);
-			loaded=false;
-			snapshots.Import(in);
-			loaded=true;
+			WithSnapshotTree(emu,[&](SnapshotManager& tree){ tree.Import(in); });
 			return true;
 		}
 		const auto id=number(4);
-		const auto& nodes=snapshots.Nodes;
-		auto it=std::find_if(nodes.begin(),nodes.end(),[id](auto& n){return n.Id==id;});
-		check((!id && (op=="snapshotSave" || op=="snapshotExport")) || it!=nodes.end());
-		if(op=="snapshotPreview") return J::binary(it->PreviewPng);
-		if(op=="snapshotExport"){
-			check(q.size()==7);
-			std::ostringstream out(std::ios::binary);
-			snapshots.Export(out,id,q[5].get<bool>());
-			auto bytes=std::move(out).str();
-			check(bytes.size()<=limit);
-			transfers[channel]={std::move(bytes),false};
-			return transfers[channel].bytes.size();
-		}
-		if(op=="snapshotLoad"){
-			snapshots.LoadSnapshot(emu,id);
-			emu.qr_code.Reset(false);
-			return true;
-		}
-		if(op=="snapshotDelete"){
-			loaded=false;
-			snapshots.DeleteNode(id);
-			loaded=true;
-			return true;
-		}
-		check(op=="snapshotSave" && q.size()==7 && q[5].is_string() && nodes.size()<100000);
-		const bool wasPaused=emu.GetPaused();
-		loaded=false;
-		try {
-			auto saved=snapshots.SaveSnapshot(emu,id,q[5].get<std::string>(),false,std::move(preview));
-			loaded=true;
-			return saved;
-		} catch(...) { emu.SetPaused(wasPaused); throw; }
+		return WithSnapshotTree(emu,[&](SnapshotManager& tree) -> J {
+			const auto& nodes=tree.Nodes;
+			auto it=std::find_if(nodes.begin(),nodes.end(),[id](auto& n){ return n.Id==id; });
+			check((!id && (op=="snapshotSave" || op=="snapshotExport")) || it!=nodes.end());
+			if(op=="snapshotPreview") return J::binary(it->PreviewPng);
+			if(op=="snapshotExport"){
+				check(q.size()==7);
+				std::ostringstream out(std::ios::binary);
+				tree.Export(out,id,q[5].get<bool>());
+				auto bytes=std::move(out).str();
+				check(bytes.size()<=limit);
+				transfers[channel]={std::move(bytes),false};
+				return transfers[channel].bytes.size();
+			}
+			if(op=="snapshotLoad"){
+				RestoreDebugSnapshot(emu,tree,id);
+				return true;
+			}
+			if(op=="snapshotDelete"){
+				tree.DeleteNode(id);
+				return true;
+			}
+			check(op=="snapshotSave" && q.size()==7 && q[5].is_string() && nodes.size()<100000);
+			return SaveDebugSnapshot(emu,tree,id,q[5].get<std::string>(),false,std::move(preview));
+		});
 	}
 };
 }

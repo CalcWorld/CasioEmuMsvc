@@ -1,6 +1,6 @@
 #include "ScreenOutput.hpp"
 #include "ScreenRenderSupport.hpp"
-#include "Emulator.hpp"
+#include "Desktop/Frontend.hpp"
 #include "Ext/Random.hpp"
 #include "Platform/ScreenMirror.hpp"
 #include "ModelInfo.h"
@@ -756,7 +756,7 @@ namespace casioemu {
 		for (size_t ix = 1; ix < source.sprite_info->size() && ix < source.sprite_available->size(); ++ix) {
 			if (!(*source.sprite_available)[ix])
 				continue;
-			spriteRects.push_back((*source.sprite_info)[ix].dest);
+			spriteRects.push_back(SdlRect((*source.sprite_info)[ix].dest));
 		}
 
 		layout = {};
@@ -842,7 +842,7 @@ namespace casioemu {
 					continue;
 				const int alpha_index = static_cast<int>(ix - 1);
 				SpriteInfo sprite = (*source.sprite_info)[ix];
-				sprite.dest = ToModelRect(ScaleScreenshotRect(sprite.dest, layout.capture_rect, layout.sx, layout.sy));
+				sprite.dest = ToModelRect(ScaleScreenshotRect(SdlRect(sprite.dest), layout.capture_rect, layout.sx, layout.sy));
 				const uint8_t alpha = Uint8(std::clamp(static_cast<int>(source.screen_ink_alpha[alpha_index]), 0, 255));
 				RenderModelSprite(renderer, source.interface_texture, &svg_texture_cache[ix], sprite, *source.ink_colour, alpha);
 			}
@@ -1146,7 +1146,7 @@ namespace casioemu {
 					continue;
 				const int alpha_index = static_cast<int>(ix - 1);
 				SpriteInfo sprite = (*source.sprite_info)[ix];
-				SDL_Rect dest = ScaleScreenshotRect(sprite.dest, capture_rect, sx, sy);
+				SDL_Rect dest = ScaleScreenshotRect(SdlRect(sprite.dest), capture_rect, sx, sy);
 				dest.x += content_rect.x;
 				dest.y += content_rect.y;
 				sprite.dest = ToModelRect(dest);
@@ -1174,7 +1174,7 @@ namespace casioemu {
 			std::vector<SDL_Rect> sprite_rects;
 			for (size_t ix = 1; ix < source.sprite_info->size() && ix < source.sprite_available->size(); ++ix) {
 				if ((*source.sprite_available)[ix])
-					sprite_rects.push_back((*source.sprite_info)[ix].dest);
+					sprite_rects.push_back(SdlRect((*source.sprite_info)[ix].dest));
 			}
 			return GetCaptureRect(sprite_rects, std::vector<SDL_Rect>{source.lcd_dest}, capture_rect);
 		}
@@ -1313,7 +1313,7 @@ namespace casioemu {
 		std::vector<SDL_Rect> spriteRects;
 		for (size_t ix = 1; ix < source.sprite_info->size() && ix < source.sprite_available->size(); ++ix) {
 			if ((*source.sprite_available)[ix])
-				spriteRects.push_back((*source.sprite_info)[ix].dest);
+				spriteRects.push_back(SdlRect((*source.sprite_info)[ix].dest));
 		}
 		if (!GetCaptureRect(spriteRects, std::vector<SDL_Rect>{source.lcd_dest}, captureRect)) {
 			return { 0, 0 };
@@ -1324,12 +1324,12 @@ namespace casioemu {
 
 #if !defined(__EMSCRIPTEN__) && !defined(CASIOEMU_CORE_WEB)
 struct ScreenOutput::Impl {
-	Emulator& emulator;
+	DesktopFrontend& emulator;
 	ScreenRecorder recorder;
 	ScreenMirror* mirror = nullptr;
 	ScreenMirrorComposer mirror_composer;
 
-	explicit Impl(Emulator& emu) : emulator(emu) {}
+	explicit Impl(DesktopFrontend& emu) : emulator(emu) {}
 	~Impl() {
 		Stop();
 	}
@@ -1344,12 +1344,12 @@ struct ScreenOutput::Impl {
 };
 #else
 struct ScreenOutput::Impl {
-	explicit Impl(Emulator&) {}
+	explicit Impl(DesktopFrontend&) {}
 	void Stop() {}
 };
 #endif
 
-ScreenOutput::ScreenOutput(Emulator& emulator)
+ScreenOutput::ScreenOutput(DesktopFrontend& emulator)
 	: impl(std::make_unique<Impl>(emulator)) {}
 
 ScreenOutput::~ScreenOutput() = default;

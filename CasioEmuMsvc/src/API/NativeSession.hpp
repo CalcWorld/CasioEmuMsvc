@@ -8,6 +8,7 @@
 #include "DebugSession.hpp"
 #include "DeviceTools.hpp"
 #include <stdexcept>
+#include <algorithm>
 #include <vector>
 
 namespace casioemu {
@@ -15,7 +16,6 @@ namespace casioemu {
 class NativeSession {
 	Emulator emu;
 	IKeyboardAutomation* keyboard;
-	std::vector<uint8_t> rgba;
 	uint64_t cpuTime, peripheralTime;
 public:
 	CpuDebugger debugger{emu};
@@ -37,14 +37,14 @@ public:
 		width = emu.hardware_id == HW_ES_PLUS || emu.hardware_id == HW_FX_5800P
 			? 96 : screen->GetFrameWidth();
 		height = screen->GetFrameHeight() - (emu.hardware_id == HW_EPS6009 ? 0 : 1);
-		if (width <= 0 || height <= 0) throw std::runtime_error("Invalid LCD dimensions");
-		rgba.resize(size_t(screen->GetFrameWidth()) * screen->GetFrameHeight() * 4);
+		if (width <= 0 || width > ScreenAlphaFrame::Stride || height <= 0 || screen->GetFrameHeight() > 66) throw std::runtime_error("Invalid LCD dimensions");
 		pixels.resize(size_t(width) * height);
 		status.resize(screen->GetStatusAlphaCount());
 		cpuTime = peripheralTime = casioemu::platform::Milliseconds();
 	}
 
 	void pump(uint64_t now) {
+		emu.HostTick(now);
 		for (int i = 0; i < 4 && now >= cpuTime + emu.timer_interval; ++i) {
 			emu.TimerCallback();
 			cpuTime += emu.timer_interval;
@@ -57,14 +57,15 @@ public:
 	}
 
 	void capture() {
-		screen->UpdateFrameAlpha();
-		screen->WriteFrameRgba(rgba.data(), 0, 0, 0);
-		const size_t stride = size_t(screen->GetFrameWidth()) * 4;
-		size_t offset = rgba.size() - height * stride;
-		for (int y = 0; y < height; ++y, offset += stride)
+		ScreenAlphaFrame frame;
+		screen->CaptureAlpha(frame);
+		const auto toByte = [](float alpha) { return uint8_t(std::clamp(int(alpha), 0, 255)); };
+		const size_t firstRow = screen->GetFrameHeight() - height;
+		for (int y = 0; y < height; ++y)
 			for (int x = 0; x < width; ++x)
-				pixels[y * width + x] = rgba[offset + 4 * x + 3];
-		screen->WriteStatusAlpha(status.data(), int(status.size()));
+				pixels[y * width + x] = frame.pixelLayer
+					? toByte(frame.alpha[(firstRow + y) * ScreenAlphaFrame::Stride + x]) : 0;
+		for (size_t i = 0; i < status.size(); ++i) status[i] = toByte(frame.alpha[i]);
 	}
 
 	nlohmann::json request(const nlohmann::json& cmd) {
@@ -89,9 +90,6 @@ public:
 				if(op=="reload") devices.reload();
 				else devices.snapshot(cmd);
 			} catch(...) { tools.changed(); throw; }
-			keyboard->ReleaseAll();
-			if(devices.nx()) emu.chipset.cpu.stack.get()->clear();
-			tools.reset();
 			restored=true;
 			return true;
 		}
@@ -113,8 +111,9 @@ public:
 
 	void key(uint8_t code, bool down) { keyboard->PressCode(code, down); }
 	bool paused() { return emu.GetPaused(); }
+	bool step() { return DebuggerFor(emu).Run(DebugRun::StepInto); }
 	void pause(bool value) { tools.pause(value); }
-	void reset() { keyboard->ReleaseAll(); emu.chipset.Reset(); tools.reset(); }
+	void reset() { keyboard->ReleaseAll(); emu.chipset.Reset(); }
 };
 }
 

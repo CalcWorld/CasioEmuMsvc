@@ -1,3 +1,4 @@
+#include "API/DebugMemory.hpp"
 #include "Editors.h"
 #include "CPU.hpp"
 #include "Chipset/Chipset.hpp"
@@ -25,16 +26,38 @@ namespace {
 	constexpr size_t kEpsFlashBaseByte = static_cast<size_t>(kEpsFlashBaseWord) * 2;
 }
 
-float ram_edit_ov[0x100000]{};
+// Write highlights are only UI presentation state. Do not paint them from the
+// CPU thread or retain a subscribing window when the debugger is detached.
+struct EditorVisualState {
+	std::vector<float> heat = std::vector<float>(0x100000);
+	std::mutex mutex;
+	std::vector<size_t> pending;
+	casioemu::DebugConnection writes;
+	void Mark(size_t address) {
+		if (address >= heat.size()) return;
+		const std::lock_guard lock(mutex);
+		if (pending.size()<16384) pending.push_back(address);
+	}
+	void Drain() {
+		std::vector<size_t> writes;
+		{
+			const std::lock_guard lock(mutex);
+			writes.swap(pending);
+		}
+		for (auto address:writes) heat[address]=255;
+	}
+};
+
 struct HexEditor : public UIWindow, public MemoryEditor {
 	void* data{};
 	size_t size{};
 	size_t display_base{};
+	bool mapped = false;
+	std::shared_ptr<EditorVisualState> visual;
 	bool open_popup = false;
 	size_t popup_p = 0;
 	HexEditor(const char* name, void* data, size_t size, size_t base) : UIWindow(name), data(data), size(size), display_base(base) {
 		flags = ImGuiWindowFlags_NoScrollbar;
-		this->ram_edit_ov = ::ram_edit_ov;
 		contextmenuuserdata = this;
 		ContextMenuFn = [](void* userdata, size_t where) {
 			((HexEditor*)userdata)->open_popup = true;
@@ -42,6 +65,7 @@ struct HexEditor : public UIWindow, public MemoryEditor {
 		};
 	}
 	void RenderCore() override {
+		if (visual) { visual->Drain(); ram_edit_ov=visual->heat.data(); }
 		this->DrawContents(data, size, display_base);
 		if (open_popup) {
 			ImGui::OpenPopup("ContextMenu");
@@ -68,12 +92,13 @@ struct SpansHexEditor : public UIWindow, public MemoryEditor {
 	void* data{};
 	size_t size{};
 	size_t display_base{};
+	bool mapped = false;
+	std::shared_ptr<EditorVisualState> visual;
 	std::vector<MarkedSpan> spans{};
 	bool open_popup = false;
 	size_t popup_p = 0;
 	SpansHexEditor(const char* name, void* data, size_t size, size_t base, std::vector<MarkedSpan> spans) : UIWindow(name), data(data), size(size), display_base(base), spans(spans) {
 		flags = ImGuiWindowFlags_NoScrollbar;
-		this->ram_edit_ov = ::ram_edit_ov;
 		contextmenuuserdata = this;
 		ContextMenuFn = [](void* userdata, size_t where) {
 			((SpansHexEditor*)userdata)->open_popup = true;
@@ -82,6 +107,7 @@ struct SpansHexEditor : public UIWindow, public MemoryEditor {
 		};
 	}
 	void RenderCore() override {
+		if (visual) { visual->Drain(); ram_edit_ov=visual->heat.data(); }
 		this->DrawContents(data, size, display_base, spans);
 		if (open_popup) {
 			ImGui::OpenPopup("ContextMenu");
@@ -104,11 +130,12 @@ struct SpansHexEditor : public UIWindow, public MemoryEditor {
 	}
 };
 inline auto MMU_Hex(auto he) {
+	he->mapped=true;
 	he->ReadFn = [](const ImU8* data, size_t off) -> ImU8 {
-		return me_mmu->ReadData((size_t)data + off, 0);
+		return casioemu::PeekDebugByte(*m_emu,(size_t)data + off);
 	};
 	he->WriteFn = [](ImU8* data, size_t off, ImU8 d) {
-		return me_mmu->WriteData((size_t)data + off, d, 0);
+		casioemu::EditDebugByte(*m_emu,(size_t)data + off,d);
 	};
 	return he;
 }
@@ -118,67 +145,60 @@ inline auto Highlight_Default(auto he) {
 			return true;
 		}
 		if (casioemu::HasInputArea(m_emu->hardware_id) &&
-			(size_t)(data + off) == casioemu::GetInputAreaOffset(m_emu->hardware_id) + *((unsigned char*)n_ram_buffer - casioemu::GetRamBaseAddr(m_emu->hardware_id) + casioemu::GetCursorOffset(m_emu->hardware_id))) {
+			(size_t)(data + off) == casioemu::GetInputAreaOffset(m_emu->hardware_id) + casioemu::PeekDebugByte(*m_emu,casioemu::GetCursorOffset(m_emu->hardware_id))) {
 			return true;
 		}
 		return false;
 	};
 	return he;
 }
-inline auto EPS_ROM_Hex(auto he) {
-	he->ReadFn = [](const ImU8*, size_t off) -> ImU8 {
-		if (!m_emu->chipset.epscpu)
-			return 0xff;
-		const auto word = m_emu->chipset.epscpu->ReadCodeWord(static_cast<uint32_t>(off / 2));
-		return static_cast<ImU8>((off & 1) ? word : (word >> 8));
+inline auto EPS_Code_Hex(auto he, bool flash) {
+	// The editor displays the high byte first. The v2 plugin projects the
+	// same words low byte first; its byte-addressed ABI is unchanged.
+	he->ReadFn = flash ? +[](const ImU8*, size_t off) -> ImU8 {
+		const std::lock_guard lock(m_emu->access_mx);
+		return casioemu::PeekEpsCodeByte(*m_emu->chipset.epscpu,kEpsFlashBaseByte+off);
+	} : +[](const ImU8*, size_t off) -> ImU8 {
+		const std::lock_guard lock(m_emu->access_mx);
+		return casioemu::PeekEpsCodeByte(*m_emu->chipset.epscpu,off);
 	};
-	he->WriteFn = [](ImU8*, size_t off, ImU8 value) {
-		auto* eps = m_emu->chipset.epscpu;
-		if (!eps)
-			return;
-		const uint32_t word_address = static_cast<uint32_t>(off / 2);
-		auto word = eps->ReadCodeWord(word_address);
-		word = (off & 1)
-			? static_cast<uint16_t>((word & 0xff00) | value)
-			: static_cast<uint16_t>((word & 0x00ff) | (static_cast<uint16_t>(value) << 8));
-		if (!eps->WriteCodeWord(word_address, word))
-			return;
-		eps->WriteRomImageWord(m_emu->chipset.rom_data, word_address, word);
+	he->WriteFn = flash ? +[](ImU8*, size_t off, ImU8 value) {
+		const std::lock_guard lock(m_emu->access_mx);
+		if (casioemu::EditEpsCodeByte(m_emu->chipset,kEpsFlashBaseByte+off,value,true))
+			m_emu->debugEvents.rom_changed.Emit();
+	} : +[](ImU8*, size_t off, ImU8 value) {
+		const std::lock_guard lock(m_emu->access_mx);
+		if (casioemu::EditEpsCodeByte(m_emu->chipset,off,value,false))
+			m_emu->debugEvents.rom_changed.Emit();
 	};
 	return he;
 }
-inline auto EPS_FLASH_Hex(auto he) {
+inline auto EPS_VRAM_Hex(auto he) {
 	he->ReadFn = [](const ImU8*, size_t off) -> ImU8 {
-		if (!m_emu->chipset.epscpu)
-			return 0xff;
-		const auto word = m_emu->chipset.epscpu->ReadCodeWord(
-			kEpsFlashBaseWord + static_cast<uint32_t>(off / 2));
-		return static_cast<ImU8>((off & 1) ? word : (word >> 8));
+		const std::lock_guard lock(m_emu->access_mx);
+		return m_emu->chipset.epscpu->ReadLcdMemory(off);
 	};
 	he->WriteFn = [](ImU8*, size_t off, ImU8 value) {
-		auto* eps = m_emu->chipset.epscpu;
-		if (!eps)
-			return;
-		const uint32_t flash_word_offset = static_cast<uint32_t>(off / 2);
-		const uint32_t word_address = kEpsFlashBaseWord + flash_word_offset;
-		auto word = eps->ReadCodeWord(word_address);
-		word = (off & 1)
-			? static_cast<uint16_t>((word & 0xff00) | value)
-			: static_cast<uint16_t>((word & 0x00ff) | (static_cast<uint16_t>(value) << 8));
-		if (!eps->WriteCodeWord(word_address, word))
-			return;
-		eps->WriteFlashImageWord(m_emu->chipset.flash_data, flash_word_offset, word);
+		const std::lock_guard lock(m_emu->access_mx);
+		m_emu->chipset.epscpu->WriteLcdMemory(off,value);
 	};
 	return he;
 }
 
-inline auto EPS_VRAM_Hex(auto he) {
-	he->ReadFn = [](const ImU8*, size_t off) -> ImU8 {
-		return m_emu->chipset.epscpu ? m_emu->chipset.epscpu->ReadLcdMemory(off) : 0xff;
+inline auto Image_Hex(HexEditor* he,bool flash) {
+	he->data=reinterpret_cast<void*>(static_cast<uintptr_t>(flash));
+	he->ReadFn=[](const ImU8* source,size_t at) -> ImU8 {
+		const std::lock_guard lock(m_emu->access_mx);
+		auto& image=source ? m_emu->chipset.flash_data : m_emu->chipset.rom_data;
+		return at<image.size()?image[at]:0xff;
 	};
-	he->WriteFn = [](ImU8*, size_t off, ImU8 value) {
-		if (m_emu->chipset.epscpu)
-			m_emu->chipset.epscpu->WriteLcdMemory(off, value);
+	he->WriteFn=[](ImU8* source,size_t at,ImU8 value) {
+		const std::lock_guard lock(m_emu->access_mx);
+		auto& image=source ? m_emu->chipset.flash_data : m_emu->chipset.rom_data;
+		if (at<image.size() && image[at]!=value) {
+			image[at]=value;
+			m_emu->debugEvents.rom_changed.Emit();
+		}
 	};
 	return he;
 }
@@ -210,23 +230,19 @@ std::vector<UIWindow*> GetEditors() {
 		}
 		return windows;
 	}
-	SetupHook(on_memory_write, [](casioemu::MMU& mmu, MemoryEventArgs& mea) {
-		if (mea.offset < 0x80000)
-			ram_edit_ov[mea.offset] = 255;
-	});
 	if (casioemu::IsEpsFamily(m_emu->hardware_id)) {
 		const size_t rom_display_bytes = m_emu->chipset.epscpu->RomFormat() == casioemu::Eps6800RomFormat::UnpackedNibbles
 											 ? m_emu->chipset.rom_data.size() / 2
 											 : m_emu->chipset.rom_data.size();
-		windows.push_back(EPS_ROM_Hex(new HexEditor{"Rom", nullptr, rom_display_bytes, 0}));
+		windows.push_back(EPS_Code_Hex(new HexEditor{"Rom", nullptr, rom_display_bytes, 0},false));
 		if (!m_emu->chipset.flash_data.empty())
-			windows.push_back(EPS_FLASH_Hex(new HexEditor{"Flash", nullptr, m_emu->chipset.flash_data.size(), kEpsFlashBaseByte}));
-		windows.push_back(MMU_Hex(new HexEditor{"Ram", nullptr, 0x2080, 0}));
+			windows.push_back(EPS_Code_Hex(new HexEditor{"Flash", nullptr, m_emu->chipset.flash_data.size(), kEpsFlashBaseByte},true));
+		windows.push_back(MMU_Hex(new HexEditor{"Ram", nullptr, m_emu->chipset.epscpu->DebugLinearMemorySize(), 0}));
 		windows.push_back(MMU_Hex(new HexEditor{"Regs", nullptr, 0x80, 0}));
 		windows.push_back(EPS_VRAM_Hex(new HexEditor{"VRam", nullptr, m_emu->chipset.epscpu->LcdRawSize(), 0}));
 	}
 	else {
-		windows.push_back(new HexEditor{"Rom", m_emu->chipset.rom_data.data(), m_emu->chipset.rom_data.size(), 0});
+		windows.push_back(Image_Hex(new HexEditor{"Rom", nullptr, m_emu->chipset.rom_data.size(), 0},false));
 		windows.push_back(
 			Highlight_Default(
 				MMU_Hex(
@@ -238,9 +254,18 @@ std::vector<UIWindow*> GetEditors() {
 						EditorLabels(m_emu->hardware_id)})));
 		if (m_emu->hardware_id == casioemu::HW_FX_5800P) {
 			windows.push_back(MMU_Hex(new SpansHexEditor{"PRam", (void*)0x40000, 0x8000, 0x40000, EditorLabels(m_emu->hardware_id)}));
-			windows.push_back(new HexEditor{"Flash", m_emu->chipset.flash_data.data(), m_emu->chipset.flash_data.size(), 0});
+			windows.push_back(Image_Hex(new HexEditor{"Flash", nullptr, m_emu->chipset.flash_data.size(), 0},true));
 		}
-		windows.push_back(MMU_Hex(new HexEditor{"All", 0, 0xfffff, 0}));
+		windows.push_back(MMU_Hex(new HexEditor{"All", 0, 0x100000, 0}));
+	}
+	auto visual=std::make_shared<EditorVisualState>();
+	visual->writes=m_emu->debugEvents.write.Subscribe([weak=std::weak_ptr(visual)]
+		(casioemu::MMU&,MemoryEventArgs& event) {
+		if (auto state=weak.lock()) state->Mark(event.offset);
+	});
+	for (auto* window:windows) {
+		if (auto* editor=dynamic_cast<HexEditor*>(window); editor&&editor->mapped) editor->visual=visual;
+		if (auto* editor=dynamic_cast<SpansHexEditor*>(window); editor&&editor->mapped) editor->visual=visual;
 	}
 	return windows;
 }

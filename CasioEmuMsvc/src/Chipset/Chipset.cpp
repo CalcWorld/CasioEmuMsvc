@@ -112,35 +112,35 @@ namespace casioemu {
 			epscpu->SetTimerCycleDivisor(divisor);
 		}
 		epscpu->SetDebugHooks(
-			[](uint32_t pc_before, uint32_t pc_after, uint8_t stack_pointer) {
+			[this](uint32_t pc_before, uint32_t pc_after, uint8_t stack_pointer) {
 				InstructionEventArgs args{pc_before, pc_after};
 				args.stack_pointer = stack_pointer;
-				RaiseEvent(on_eps_instruction, args);
+				emulator.debugEvents.eps_instruction.Emit(args);
 				return args.should_break;
 			},
-			[](uint32_t pc, uint32_t lr, bool call, uint32_t accumulator, const std::string& backtrace) {
+			[this](uint32_t pc, uint32_t lr, bool call, uint32_t accumulator, const std::string& backtrace) {
 				EpsFunctionEventArgs args{{pc, lr}, accumulator, backtrace};
 				if (call) {
-					RaiseEvent(on_eps_call_function, args);
+					emulator.debugEvents.eps_call.Emit(args);
 				}
 				else {
-					RaiseEvent(on_eps_function_return, args);
+					emulator.debugEvents.eps_returned.Emit(args);
 				}
 			},
-			[](uint32_t address, uint8_t& value, bool write) {
+			[this](uint32_t address, uint8_t& value, bool write) {
 				MemoryEventArgs args{address, false, value};
 				if (write) {
-					RaiseEvent(on_eps_memory_write, args);
+					emulator.debugEvents.eps_write.Emit(args);
 				}
 				else {
-					RaiseEvent(on_eps_memory_read, args);
+					emulator.debugEvents.eps_read.Emit(args);
 				}
 				value = args.value;
 				return args.handled;
 			},
 			[this](uint8_t index) {
 				InterruptEventArgs args{index};
-				RaiseEvent(on_eps_interrupt, *this, args);
+				emulator.debugEvents.eps_interrupt.Emit(*this, args);
 			});
 	}
 
@@ -253,6 +253,7 @@ namespace casioemu {
 		}
 
 		Reset();
+		emulator.debugEvents.rom_changed.Emit();
 		if (on_rom_changed) on_rom_changed();
 		error.clear();
 		return true;
@@ -282,6 +283,7 @@ namespace casioemu {
 			t4x->WriteCodeByte(static_cast<unsigned>(address + i), bytes[i]);
 			rom_data[address + i] = bytes[i];
 		}
+		emulator.debugEvents.rom_changed.Emit();
 		if (on_rom_changed) on_rom_changed();
 		return true;
 	}
@@ -847,14 +849,14 @@ namespace casioemu {
 		tiWait.cancel();
 		tiKey = 0;
 		if (t4x) {
-			RaiseEvent(on_reset, *this);
+			emulator.debugEvents.reset.Emit(*this);
 			t4x->Reset();
 			for (auto peripheral : peripherals) peripheral->Reset();
 			run_mode = RM_RUN;
 			return;
 		}
 		if (IsEpsFamily(emulator.hardware_id)) {
-			RaiseEvent(on_reset, *this);
+			emulator.debugEvents.reset.Emit(*this);
 			for (auto& peripheral : peripherals)
 				peripheral->Reset();
 			epscpu->Reset();
@@ -874,7 +876,7 @@ namespace casioemu {
 		SegmentAccess = false;
 		data_BLKCON = 0;
 
-		RaiseEvent(on_reset, *this);
+		emulator.debugEvents.reset.Emit(*this);
 
 		for (auto& peripheral : peripherals)
 			peripheral->Reset();
@@ -892,7 +894,7 @@ namespace casioemu {
 		if (IsEpsFamily(emulator.hardware_id)) {
 			InterruptEventArgs iea{};
 			iea.index = INT_BREAK;
-			RaiseEvent(on_brk, *this, iea);
+			emulator.debugEvents.breakpoint.Emit(*this, iea);
 			if (!iea.handled && epscpu)
 				epscpu->RequestBreak();
 			return;
@@ -904,7 +906,7 @@ namespace casioemu {
 
 		InterruptEventArgs iea{};
 		iea.index = INT_BREAK;
-		RaiseEvent(on_brk, *this, iea);
+		emulator.debugEvents.breakpoint.Emit(*this, iea);
 		if (iea.handled)
 			return;
 
@@ -989,7 +991,7 @@ namespace casioemu {
 
 		InterruptEventArgs iea{};
 		iea.index = INT_MASKABLE;
-		RaiseEvent(on_interrupt, *this, iea);
+		emulator.debugEvents.interrupt.Emit(*this, iea);
 		if (iea.handled)
 			return;
 
@@ -1012,7 +1014,7 @@ namespace casioemu {
 
 		InterruptEventArgs iea{};
 		iea.index = static_cast<uint8_t>(index); // this conversion is guaranteed
-		RaiseEvent(on_interrupt, *this, iea);
+		emulator.debugEvents.interrupt.Emit(*this, iea);
 		if (iea.handled)
 			return;
 
@@ -1215,11 +1217,6 @@ namespace casioemu {
 		}
 	}
 
-	void Chipset::Frame() {
-		for (auto peripheral : peripherals)
-			peripheral->Frame();
-	}
-
 	void Chipset::Tick() {
 		if (t4x) {
 			if (run_mode == RM_RUN) StepTiMultiView();
@@ -1309,12 +1306,12 @@ namespace casioemu {
 	bool Chipset::StepTiMultiView(unsigned instructions) {
 		const std::lock_guard execution_lock(emulator.access_mx);
 		try {
-			t4x->EnableFunctionEvents(bool(on_t4x_call_function) || bool(on_t4x_function_return));
+			t4x->EnableFunctionEvents(emulator.debugEvents.t4x_call.HasSubscribers() || emulator.debugEvents.t4x_returned.HasSubscribers());
 			t4x->RunBatch(instructions);
 			for (const auto& event : t4x->TakeFunctionEvents()) {
 				StandaloneFunctionEventArgs args{{event.frame.pc, event.frame.lr}, event.registers, event.backtrace};
-				if (event.call) { RaiseEvent(on_t4x_call_function, args); }
-				else { RaiseEvent(on_t4x_function_return, args); }
+				if (event.call) { emulator.debugEvents.t4x_call.Emit(args); }
+				else { emulator.debugEvents.t4x_returned.Emit(args); }
 			}
 			if (t4x->LastDebugStop().stopped()) emulator.SetPaused(true);
 			return true;
@@ -1348,10 +1345,10 @@ namespace casioemu {
 		}
 	}
 
-	void Chipset::UIEvent(SDL_Event event) {
+	void Chipset::HostTick(std::uint64_t now) {
 		const std::lock_guard execution_lock(emulator.access_mx);
-		for (auto peripheral : peripherals)
-			peripheral->UIEvent(event);
+		for (auto* peripheral : peripherals)
+			peripheral->HostTick(now);
 	}
 
 	void Chipset::SaveStateAll(std::ostream& os) {

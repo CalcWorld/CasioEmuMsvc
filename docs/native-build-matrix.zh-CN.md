@@ -1,0 +1,28 @@
+# CasioEmuMsvc 原生构建矩阵
+
+由原生 C++ 执行模拟。HTML 负责绘制、转发输入和调试命令，不使用 WASM 代替工作进程。原生核心 `CasioEmuNativeCore` 不链接桌面库。桌面窗口、ImGui、鼠标及触摸命中测试、声卡、截图、录制和镜像都在桌面适配层。
+
+|配置|结果|
+|---|---|
+|默认 `CASIOEMU_BUILD_DESKTOP=ON`、`CASIOEMU_BUILD_SERVER=ON`|Windows/Linux 继续使用一个兼容程序。不带参数打开桌面，`headless=1` 启动服务，服务用同一程序启动工作进程|
+|`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
+|`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
+|两个都关闭|无应用目标，CMake 明确拒绝|
+|Android、现有两种 Emscripten 目标|不编原生服务。保留 WASM 键盘 C ABI，由适配器映射到机型键码|
+
+纯服务示例：
+
+```sh
+cmake -S . -B build-server -DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON
+cmake --build build-server --config Release -j
+./build-server/CasioEmuMsvc/CasioEmuMsvc ws=8796 models=/path/to/models webroot=frontend/dist
+```
+
+服务的监听地址、WebSocket 协议和网页打包方式不变。测试请用机型目录副本；单目录只允许一个原生进程写状态。旧 SNAP v1 保持兼容，桌面 BMP 与网页 LCD 预览仍可互读。
+
+## 回归
+
+- 在没有 SDL、SDL_image、ImGui 源码、开发头文件和库的 Linux 环境，准备好核心依赖后，从空目录构建纯服务。检查编译依赖、链接 map、原生核心和服务端未剥离符号以及 ELF 动态依赖。
+- 安装前端依赖后，运行 `python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsvc --server-only --webroot frontend/dist`。它用临时目录中生成的 CWII、SVG、5800P 配置和全零测试 ROM 验证 HTTP/WS、键状态、快照、蜂鸣器和自动存盘，不访问用户机型。
+- Linux Ninja 桌面构建使用 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`。运行 `python3 CasioEmuMsvc/tests/desktop_render_smoke.py BUILD`，从原目标单独链接探针，在 SDL 离屏窗口中验证皮肤和 ImGui 实际绘制及按键，不更改发布程序。
+- Windows 和 WASM 按各自工具链构建。Linux 离屏测试不能替代 Windows 原生运行、Android 触摸或 WASM 运行回归。

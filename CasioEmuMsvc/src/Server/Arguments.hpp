@@ -1,0 +1,21 @@
+#pragma once
+#include <cstdio>
+#include <map>
+#include <string>
+
+int RunWebServer(const std::map<std::string, std::string>& args, const char* executable);
+
+namespace casioemu {
+	inline std::map<std::string, std::string> ParseNativeArguments(int argc, char** argv) {
+		std::map<std::string, std::string> args;
+		for (int i = 1; i < argc; ++i) {
+			std::string value(argv[i]);
+			const auto split = value.find('=');
+			auto key = split == std::string::npos ? std::string("model") : value.substr(0, split);
+			if (split != std::string::npos) value.erase(0, split + 1);
+			if (!args.emplace(key, std::move(value)).second)
+				std::fprintf(stderr, "[argv][Info] #%d: key '%s' already set\n", i, key.c_str());
+		}
+		return args;
+	}
+}

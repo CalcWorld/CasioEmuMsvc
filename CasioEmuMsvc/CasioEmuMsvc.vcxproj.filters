@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ClCompile Include="src\Gui\AddressWindow.cpp" />
@@ -63,8 +63,8 @@
     <ClCompile Include="src\Peripheral\OrdinaryLcdHistory.cpp" />
     <ClCompile Include="src\Peripheral\LcdTemporalReplay.cpp" />
     <ClCompile Include="src\Peripheral\ScreenScan.cpp" />
-    <ClCompile Include="src\Peripheral\ScreenOutput.cpp" />
-    <ClCompile Include="src\Peripheral\ScreenRenderSupport.cpp" />
+    <ClCompile Include="src\Desktop\ScreenOutput.cpp" />
+    <ClCompile Include="src\Desktop\ScreenRenderSupport.cpp" />
     <ClCompile Include="src\Peripheral\SolarIIScreen.cpp" />
     <ClCompile Include="src\Peripheral\StandbyControl.cpp" />
     <ClCompile Include="src\Peripheral\Timer.cpp" />
@@ -194,8 +194,8 @@
     <ClInclude Include="src\Peripheral\OrdinaryLcdHistory.hpp" />
     <ClInclude Include="src\Peripheral\ScreenScan.hpp" />
     <ClInclude Include="src\Peripheral\ScreenScanVisual.hpp" />
-    <ClInclude Include="src\Peripheral\ScreenOutput.hpp" />
-    <ClInclude Include="src\Peripheral\ScreenRenderSupport.hpp" />
+    <ClInclude Include="src\Desktop\ScreenOutput.hpp" />
+    <ClInclude Include="src\Desktop\ScreenRenderSupport.hpp" />
     <ClInclude Include="src\Peripheral\SolarIIScreen.hpp" />
     <ClInclude Include="src\Peripheral\StandbyControl.hpp" />
     <ClInclude Include="src\Peripheral\Timer.hpp" />

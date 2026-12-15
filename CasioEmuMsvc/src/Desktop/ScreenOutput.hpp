@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace casioemu {
-class Emulator;
+class DesktopFrontend;
 struct SpriteInfo;
 struct ColourInfo;
 struct ScreenOutputFrame {
@@ -26,7 +26,7 @@ struct ScreenOutputFrame {
 };
 class ScreenOutput {
 public:
-	explicit ScreenOutput(Emulator& emulator);
+	explicit ScreenOutput(DesktopFrontend& emulator);
 	~ScreenOutput();
 	ScreenOutput(const ScreenOutput&) = delete;
 	ScreenOutput& operator=(const ScreenOutput&) = delete;

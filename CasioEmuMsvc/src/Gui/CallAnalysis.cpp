@@ -1,13 +1,13 @@
 #include "CallAnalysis.h"
-#include "Chipset/CPU.hpp"
+#include "API/ExecutionTools.hpp"
 #include "Hooks.h"
 #include "Ui.hpp"
 #include "imgui/imgui.h"
 #include <Localization.h>
 
 struct CallAnalysis : public UIWindow {
-	std::mutex data_mutex;
-	bool is_call_recoding = false;
+	casioemu::Emulator& emu;
+	casioemu::CallRecorder& recorder;
 	bool check_caller = false;
 	std::string message;
 	char caller[260]{};
@@ -15,87 +15,23 @@ struct CallAnalysis : public UIWindow {
 	bool check_callee = false;
 	char callee[260]{};
 	uint32_t callee_v{};
-	class FunctionCall {
-	public:
-		uint32_t pc{};
-		uint32_t lr{};
-		uint32_t xr0{};
-		std::string stack{};
-	};
-	std::map<uint32_t, std::vector<FunctionCall>> funcs;
-	std::vector<FunctionCall> viewing_calls;
-	CallAnalysis() : UIWindow("Funcs") {
-		SetupHook(on_call_function, [this](casioemu::CPU& sender, const FunctionEventArgs& ea) {
-			const uint32_t xr0 = (static_cast<uint32_t>(sender.reg_r[3]) << 24) |
-				(static_cast<uint32_t>(sender.reg_r[2]) << 16) |
-				(static_cast<uint32_t>(sender.reg_r[1]) << 8) |
-				static_cast<uint32_t>(sender.reg_r[0]);
-			OnCallFunction(ea.pc, ea.lr, xr0, sender.GetBacktrace());
-		});
-		SetupHook(on_eps_call_function, [this](const EpsFunctionEventArgs& ea) {
-			OnCallFunction(ea.function.pc, ea.function.lr, ea.accumulator, ea.backtrace);
-		});
-		SetupHook(on_t4x_call_function, [this](const StandaloneFunctionEventArgs& ea) {
-			OnCallFunction(ea.function.pc, ea.function.lr, ea.accumulator, ea.backtrace);
-		});
-	}
-
-	void OnCallFunction(uint32_t pc, uint32_t lr, uint32_t xr0, const std::string& backtrace) {
-		std::lock_guard lock(data_mutex);
-		if (is_call_recoding) {
-			if (check_caller)
-				if (lr != caller_v)
-					return;
-
-			if (check_callee)
-				if (pc != callee_v)
-					return;
-
-			FunctionCall fc{};
-			fc.xr0 = xr0;
-			fc.pc = pc;
-			fc.lr = lr;
-			fc.stack = backtrace;
-			funcs[pc].push_back(fc);
-		}
-	}
-
-	void DebugStart(bool filterCaller, uint32_t callerAddress, bool filterCallee, uint32_t calleeAddress) {
-		std::lock_guard lock(data_mutex);
-		check_caller = filterCaller;
-		caller_v = callerAddress;
-		check_callee = filterCallee;
-		callee_v = calleeAddress;
-		funcs.clear();
-		is_call_recoding = true;
-	}
-
-	void DebugStop() {
-		std::lock_guard lock(data_mutex);
-		is_call_recoding = false;
-	}
-
-	void DebugClear() {
-		std::lock_guard lock(data_mutex);
-		funcs.clear();
-		viewing_calls.clear();
-		message.clear();
-	}
-
-	std::vector<DebugFunctionCallInfo> DebugList(uint32_t function) {
-		std::lock_guard lock(data_mutex);
-		std::vector<DebugFunctionCallInfo> result;
-		for (const auto& [address, calls] : funcs) {
-			if (function && function != address)
-				continue;
-			for (const auto& call : calls)
-				result.push_back({call.pc, call.lr, call.xr0, call.stack});
-		}
-		return result;
-	}
+	uint64_t view_epoch{};
+	std::vector<casioemu::CallRecorder::Call> viewing_calls;
+	CallAnalysis() : UIWindow("Funcs"), emu(*m_emu), recorder(casioemu::DebuggerFor(emu).Recorder()) {}
 
 	void RenderCore() override {
-		std::lock_guard lock(data_mutex);
+		std::vector<casioemu::CallRecorder::Group> funcs;
+		auto status = [&] {
+			const std::lock_guard lock(emu.access_mx);
+			for (size_t i=0; i<recorder.count({}); ++i) funcs.push_back(recorder.group(i));
+			return recorder.status();
+		}();
+		if (view_epoch != status.epoch) {
+			view_epoch = status.epoch;
+			viewing_calls.clear();
+			message.clear();
+		}
+		std::sort(funcs.begin(),funcs.end(),[](auto a, auto b){ return a.pc<b.pc; });
 		if (message.size()) {
 			if (ImGui::Button("CallAnalysis.Close"_lc)) {
 				message.clear();
@@ -104,13 +40,13 @@ struct CallAnalysis : public UIWindow {
 			ImGui::TextUnformatted(message.c_str());
 			return;
 		}
-		if (is_call_recoding) {
+		if (status.active) {
 			if (ImGui::Button("CallAnalysis.Stop"_lc)) {
-				is_call_recoding = false;
+				DebugStopCallRecording();
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("CallAnalysis.Clear"_lc)) {
-				funcs.clear();
+				DebugClearCallRecording();
 			}
 			ImGui::Separator();
 			
@@ -130,9 +66,9 @@ struct CallAnalysis : public UIWindow {
 					for (auto& func : funcs) {
 						ImGui::TableNextRow();
 						ImGui::TableNextColumn();
-						ImGui::TextUnformatted(lookup_symbol(func.first, g_labels).c_str());
+						ImGui::TextUnformatted(lookup_symbol(func.pc, g_labels).c_str());
 						ImGui::TableNextColumn();
-						ImGui::Text("%d", (int)func.second.size());
+						ImGui::Text("%d", (int)func.count);
 					}
 					ImGui::EndTable();
 				}
@@ -191,12 +127,11 @@ struct CallAnalysis : public UIWindow {
 				return;
 			}
 			if (ImGui::Button("CallAnalysis.StartRec"_lc)) {
-				is_call_recoding = true;
-				funcs.clear();
+				DebugStartCallRecording(check_caller,caller_v,check_callee,callee_v);
 			}
 			ImGui::SameLine();
 			if (ImGui::Button("CallAnalysis.Clear"_lc)) {
-				funcs.clear();
+				DebugClearCallRecording();
 			}
 			ImGui::Separator();
 			ImGui::TextUnformatted("CallAnalysis.Filters"_lc);
@@ -228,11 +163,12 @@ struct CallAnalysis : public UIWindow {
 						ImGui::TableNextRow();
 						ImGui::TableNextColumn();
 
-						if (ImGui::Button(lookup_symbol(func.first, g_labels).c_str())) {
-							viewing_calls = func.second;
+						if (ImGui::Button(lookup_symbol(func.pc, g_labels).c_str())) {
+							const std::lock_guard lock(emu.access_mx);
+							viewing_calls = recorder.list(func.pc);
 						}
 						ImGui::TableNextColumn();
-						ImGui::Text("%d", (int)func.second.size());
+						ImGui::Text("%d", (int)func.count);
 					}
 					ImGui::EndTable();
 				}
@@ -241,28 +177,33 @@ struct CallAnalysis : public UIWindow {
 	}
 };
 
-static CallAnalysis* g_callAnalysis = nullptr;
+UIWindow* CreateCallAnalysisWindow() { return new CallAnalysis(); }
 
-UIWindow* CreateCallAnalysisWindow() {
-	g_callAnalysis = new CallAnalysis();
-	return g_callAnalysis;
+void DebugStartCallRecording(bool filterCaller,uint32_t caller,bool filterCallee,uint32_t callee) {
+	if (!m_emu) return;
+	const std::lock_guard lock(m_emu->access_mx);
+	casioemu::DebuggerFor(*m_emu).Recorder().start(filterCaller ? std::optional(caller) : std::nullopt,
+		filterCallee ? std::optional(callee) : std::nullopt);
 }
-
-void DebugStartCallRecording(bool filterCaller, uint32_t caller, bool filterCallee, uint32_t callee) {
-	if (g_callAnalysis)
-		g_callAnalysis->DebugStart(filterCaller, caller, filterCallee, callee);
-}
-
 void DebugStopCallRecording() {
-	if (g_callAnalysis)
-		g_callAnalysis->DebugStop();
+	if (!m_emu) return;
+	const std::lock_guard lock(m_emu->access_mx);
+	casioemu::DebuggerFor(*m_emu).Recorder().stop();
 }
-
 void DebugClearCallRecording() {
-	if (g_callAnalysis)
-		g_callAnalysis->DebugClear();
+	if (!m_emu) return;
+	const std::lock_guard lock(m_emu->access_mx);
+	casioemu::DebuggerFor(*m_emu).Recorder().clear();
 }
-
 std::vector<DebugFunctionCallInfo> DebugGetFunctionCalls(uint32_t function) {
-	return g_callAnalysis ? g_callAnalysis->DebugList(function) : std::vector<DebugFunctionCallInfo>{};
+	std::vector<DebugFunctionCallInfo> result;
+	if (!m_emu) return result;
+	const std::lock_guard lock(m_emu->access_mx);
+	const auto& record=casioemu::DebuggerFor(*m_emu).Recorder();
+	auto add=[&](uint32_t pc) {
+		for (auto& c:record.list(pc)) result.push_back({c.pc,c.lr,c.xr0,std::move(c.stack)});
+	};
+	if (function) add(function);
+	else for (size_t i=0;i<record.count({});++i) add(record.group(i).pc);
+	return result;
 }

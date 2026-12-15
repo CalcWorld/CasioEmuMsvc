@@ -1,4 +1,5 @@
-﻿#include "5800Flash.h"
+#include "Platform/Clock.hpp"
+#include "5800Flash.h"
 #include "Chipset/MMU.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Emulator.hpp"
@@ -15,9 +16,11 @@ namespace casioemu {
 		MMURegion flash;
 		int flash_mode = 0;
 
-		static Uint32 SaveRamCallback(Uint32 interval, void* param) {
-			static_cast<Flash2*>(param)->SaveFlashData();
-			return interval;
+		std::uint64_t nextSave{};
+		void HostTick(std::uint64_t now) override {
+			if (!nextSave || now < nextSave) return;
+			nextSave = now + SAVE_INTERVAL_MS;
+			SaveFlashData();
 		}
 		Flash2(Emulator& emu) : casioemu::Peripheral(emu) {}
 
@@ -98,11 +101,12 @@ namespace casioemu {
 				emulator);
 
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
-			SDL_AddTimer(SAVE_INTERVAL_MS, SaveRamCallback, this);
+			nextSave = platform::Milliseconds() + SAVE_INTERVAL_MS;
 #endif
 		}
 
 		void Uninitialise() override {
+			nextSave = 0;
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
 			SaveFlashData();
 #endif

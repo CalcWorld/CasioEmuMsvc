@@ -1,4 +1,5 @@
-﻿#include "Spi.h"
+﻿#include <cstring>
+#include "Spi.h"
 #include "Peripheral.hpp"
 #include <MMURegion.hpp>
 #include <coroutine>

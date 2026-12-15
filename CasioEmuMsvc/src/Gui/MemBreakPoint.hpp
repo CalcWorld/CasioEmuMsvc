@@ -43,25 +43,17 @@ private:
 	int reg_compare_mode = 0;
 	
 	int target_sp = 0;
-	std::atomic<uint64_t> register_breakpoint_config{0};
 	uint64_t last_core_breakpoint_version{~0ull};
 
 	void DrawFindContent();
 
 	void DrawContent();
-	bool RegisterBreakpointTriggered(uint32_t value) const;
 	void UpdateRegisterBreakpointConfig();
 	void RefreshCoreBreakpoints();
 	void SyncCoreBreakpoints();
 
 public:
-	Breakpoints() : UIWindow("Breakpoints") {
-		SetupHooks();
-	}
-
-	void SetupHooks();
-
-	void TryTrigBp(uint32_t addr_edit, bool write);
+	Breakpoints() : UIWindow("Breakpoints") {}
 
 	void RenderCore() override;
 

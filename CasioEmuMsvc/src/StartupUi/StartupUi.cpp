@@ -1,3 +1,4 @@
+#include "Desktop/SdlGeometry.hpp"
 // ???
 #include <SDL_rect.h>
 #include "ModelConfig.h"
@@ -102,8 +103,8 @@ inline SDL_Renderer* renderer2;
 inline std::vector<UIWindow*>* windows2;
 
 void RenderClippedSprite(SDL_Renderer* renderer, SDL_Texture* texture, const casioemu::SpriteInfo& sprite) {
-	SDL_Rect srcRect = sprite.src;
-	SDL_Rect destRect = sprite.dest;
+	SDL_Rect srcRect = casioemu::SdlRect(sprite.src);
+	SDL_Rect destRect = casioemu::SdlRect(sprite.dest);
 
 	// Calculate the aspect ratio of src and dest
 	float aspectRatioSrc = (float)srcRect.w / (float)srcRect.h;

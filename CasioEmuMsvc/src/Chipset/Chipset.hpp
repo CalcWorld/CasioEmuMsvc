@@ -7,7 +7,6 @@
 
 #include "Peripheral/ExternalInterrupts.hpp"
 #include "Peripheral/IOPorts.hpp"
-#include <SDL.h>
 #include <condition_variable>
 #include <forward_list>
 #include <functional>
@@ -206,8 +205,7 @@ namespace casioemu {
 		bool TickNx(); // True only when the clock dispatched an instruction.
 		bool RunEpsFrame(uint32_t idle_timer_cycles = 0);
 		void EmulatorTick();
-		void Frame();
-		void UIEvent(SDL_Event event);
+		void HostTick(std::uint64_t now);
 		void SaveStateAll(std::ostream& os);
 		void LoadStateAll(std::istream& is);
 		void PersistEpsRam();

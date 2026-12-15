@@ -1,6 +1,5 @@
 #include "SolarIIScreen.hpp"
 #include "Screen.hpp"
-#include "ScreenRenderSupport.hpp"
 #include "LcdPlatform.hpp"
 #include "LcdResponse.hpp"
 #include "OrdinaryLcdHistory.hpp"
@@ -173,15 +172,10 @@ namespace casioemu {
         std::array<double, STATUS_BITS.size()> response_alpha{};
         std::chrono::steady_clock::time_point last_response_tick{};
         mutable std::mutex response_mutex;
-        std::array<SpriteInfo, STATUS_BITS.size()> status_sprite_info{};
-        std::array<bool, STATUS_BITS.size()> status_sprite_present{};
-        std::array<SvgSpriteTextureCache, STATUS_BITS.size()> status_svg_textures{};
+        std::shared_ptr<const ScreenLayout> layout;
         std::array<uint8_t, DISPLAY_STORAGE_LEN> display_data{};
         MMURegion region_display_control{}, region_display{};
         MMURegion region_range{}, region_mode{}, region_contrast{}, region_brightness{}, region_refresh_rate{};
-        SDL_Renderer* renderer{};
-        SDL_Texture* interface_texture{};
-        ColourInfo ink_colour{};
         uint8_t display_control = 0;
         uint8_t screen_range = 0, screen_mode = 0, screen_contrast = 0, screen_brightness = 0, screen_refresh_rate = 0;
 
@@ -208,25 +202,21 @@ namespace casioemu {
 
     public:
         using Peripheral::Peripheral;
-		~SolarIIScreen() override {
-			for (auto& texture : status_svg_textures)
-				texture.Reset();
-		}
-
         void Initialise() override {
-            renderer = emulator.GetRenderer();
-            interface_texture = emulator.GetInterfaceTexture();
-            ink_colour = emulator.ModelDefinition.ink_color;
-            status_sprite_present.fill(false);
-			for (auto& texture : status_svg_textures)
-				texture.Reset();
+            auto nextLayout = std::make_shared<ScreenLayout>();
+            nextLayout->sprites.resize(STATUS_SPRITE_NAMES.size() + 1);
+            nextLayout->present.assign(STATUS_SPRITE_NAMES.size() + 1, 0);
+            nextLayout->ink = emulator.ModelDefinition.ink_color;
+            nextLayout->pixelLayer = false;
+            nextLayout->captureOutput = false;
             for (size_t i = 0; i < STATUS_SPRITE_NAMES.size(); ++i) {
                 auto iter = emulator.ModelDefinition.sprites.find(STATUS_SPRITE_NAMES[i]);
                 if (iter == emulator.ModelDefinition.sprites.end())
                     continue;
-                status_sprite_info[i] = iter->second;
-                status_sprite_present[i] = true;
+                nextLayout->sprites[i + 1] = iter->second;
+                nextLayout->present[i + 1] = 1;
             }
+            layout = std::move(nextLayout);
 
             region_display_control.Setup(0xF800, 1, "SolarIIScreen/Control", &display_control, MMURegion::DefaultRead<uint8_t>, MMURegion::DefaultWrite<uint8_t>, emulator);
             region_display.Setup(
@@ -341,21 +331,15 @@ namespace casioemu {
             const int count = std::min(max_len, GetStatusAlphaCount());
             std::copy(status_alpha.begin(), status_alpha.begin() + count, out);
         }
-        void Frame() override {
-            if (!renderer || !interface_texture)
-                return;
-
+        void CaptureAlpha(ScreenAlphaFrame& out) override {
             const std::lock_guard lock(response_mutex);
             UpdateAlphaLocked();
-            SDL_SetTextureColorMod(interface_texture, ink_colour.r, ink_colour.g, ink_colour.b);
-            for (size_t i = 0; i < status_alpha.size(); ++i) {
-                if (!status_sprite_present[i])
-                    continue;
-                RenderModelSprite(renderer, interface_texture, &status_svg_textures[i], status_sprite_info[i], ink_colour, status_alpha[i]);
-            }
-            SDL_SetTextureAlphaMod(interface_texture, 255);
-            SDL_SetTextureColorMod(interface_texture, 255, 255, 255);
+            out.alpha.fill(0);
+            std::copy(status_alpha.begin(), status_alpha.end(), out.alpha.begin());
+            out.layout = layout;
+            out.pixelLayer = false;
         }
+
     };
 
 Peripheral* CreateSolarIIScreen(Emulator& emulator) {

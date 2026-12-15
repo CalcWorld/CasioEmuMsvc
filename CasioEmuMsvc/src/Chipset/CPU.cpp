@@ -406,7 +406,7 @@ namespace casioemu {
 		InstructionEventArgs iea{};
 		iea.pc_before = pc_before;
 		iea.pc_after = reg_csr << 16 | reg_pc;
-		RaiseEvent(on_instruction, *this, iea);
+		emulator.debugEvents.instruction.Emit(*this, iea);
 		if (iea.should_break) {
 			emulator.SetPaused(true);
 		}

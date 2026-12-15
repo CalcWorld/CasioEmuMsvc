@@ -1,8 +1,10 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
+#include <utility>
 #include <iosfwd>
 
 namespace casioemu {
@@ -29,6 +31,8 @@ struct SnapshotNode {
 class SnapshotManager {
 public:
     std::vector<SnapshotNode> Nodes;
+    using PreviewProvider = std::function<std::vector<uint8_t>(casioemu::Emulator&)>;
+    void SetPreviewProvider(PreviewProvider provider) { makePreview = std::move(provider); }
 
     // Save current emulator state as a child of parentId (0 = root).
     // Returns the new node's Id.
@@ -76,8 +80,7 @@ private:
     static constexpr uint32_t k_Magic   = 0x5041534e; // "SNAP"
     static constexpr uint32_t k_Version = 1;
 
-    // Capture the emulator screen as a PNG byte buffer.
-    static std::vector<uint8_t> CaptureScreenPng(casioemu::Emulator& emu);
+    PreviewProvider makePreview;
 
     // Write/read a set of nodes (used for both single and batch export).
     static void WriteNodes(std::ostream& os, const std::vector<SnapshotNode>& nodes);

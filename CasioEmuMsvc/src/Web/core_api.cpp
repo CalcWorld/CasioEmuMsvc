@@ -1,3 +1,6 @@
+#include "Platform/Clock.hpp"
+#include <unordered_map>
+#include "API/DebugHardware.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/MMU.hpp"
@@ -49,6 +52,7 @@ namespace {
 	constexpr const char* kFlashPath = "/tmp/casioemu_core/flash.bin";
 
 	std::unique_ptr<casioemu::Emulator> g_emulator;
+	std::unordered_map<int, std::uint8_t> g_sdl_keymap;
 	bool g_sdl_ready = false;
 	uint32_t g_cpu_time = 0;
 	Uint64 g_last_cpu_tick = 0;
@@ -126,6 +130,7 @@ namespace {
 	void PumpEmulationClock() {
 		if (!g_emulator || !g_emulator->Running()) return;
 		const Uint64 now = SDL_GetTicks64();
+		g_emulator->HostTick(casioemu::platform::Milliseconds());
 		if (g_last_cpu_tick == 0) {
 			g_last_cpu_tick = now;
 			g_last_emu_tick = now;
@@ -501,7 +506,7 @@ namespace {
 			}
 			else {
 				for (uint32_t i = 0; i < chunk; ++i) {
-					out[out_pos + i] = region->read(region, cur + i);
+					out[out_pos + i] = region->Peek(cur + i);
 				}
 			}
 			cur += chunk;
@@ -974,7 +979,8 @@ void WebDebuggerQueueDownload(const char* path, const char* name) {
 			EnsureSdl();
 			StopMainLoop();
 			GuiResetState();
-			g_emulator.reset();
+			g_sdl_keymap.clear();
+	g_emulator.reset();
 			if (!WriteRomFile(rom, len)) return -2;
 			if (has_flash && !WriteFlashFile(flash, flash_len)) return -4;
 			auto model = MakeWebModel(true, false, pd_value, model_type, legacy_ko != 0, len);
@@ -993,7 +999,8 @@ void WebDebuggerQueueDownload(const char* path, const char* name) {
 		}
 		catch (const std::exception& ex) {
 			printf("[CasioEmuCore][Error] %s\n", ex.what());
-			g_emulator.reset();
+			g_sdl_keymap.clear();
+	g_emulator.reset();
 			m_emu = nullptr;
 			return -3;
 		}
@@ -1058,7 +1065,8 @@ int casioemu_core_init_sim_rom(const uint8_t* rom, int len, int is_sample_rom, i
 		EnsureSdl();
 		StopMainLoop();
 		GuiResetState();
-		g_emulator.reset();
+		g_sdl_keymap.clear();
+	g_emulator.reset();
 		const auto hardware_id = HardwareIdFromCoreType(model_type);
 		auto normalized_rom = NormalizeSimulatorRomForWeb(rom, len, hardware_id);
 		if (!WriteRomFile(normalized_rom.data(), static_cast<int>(normalized_rom.size()))) return -2;
@@ -1074,7 +1082,8 @@ int casioemu_core_init_sim_rom(const uint8_t* rom, int len, int is_sample_rom, i
 	}
 	catch (const std::exception& ex) {
 		printf("[CasioEmuCore][Error] %s\n", ex.what());
-		g_emulator.reset();
+		g_sdl_keymap.clear();
+	g_emulator.reset();
 		m_emu = nullptr;
 		return -3;
 	}
@@ -1083,6 +1092,7 @@ int casioemu_core_init_sim_rom(const uint8_t* rom, int len, int is_sample_rom, i
 void casioemu_core_shutdown() {
 	StopMainLoop();
 	GuiResetState();
+	g_sdl_keymap.clear();
 	g_emulator.reset();
 	m_emu = nullptr;
 	me_mmu = nullptr;
@@ -1138,8 +1148,7 @@ int casioemu_core_qr_update() {
 		g_qr_data.clear();
 		return 0;
 	}
-	g_emulator->qr_code.Poll(*g_emulator);
-	const auto state = g_emulator->qr_code.GetState();
+	const auto state = casioemu::ReadDebugQr(*g_emulator);
 	g_qr_active = state.Active;
 	g_qr_version = state.Version;
 	g_qr_revision = state.Revision;
@@ -1176,7 +1185,8 @@ int casioemu_core_sdl_key_event(int keycode, int pressed) {
 	if (!g_emulator) return 1;
 	auto keyboard = g_emulator->chipset.QueryInterface<casioemu::IKeyboardAutomation>();
 	if (!keyboard) return 2;
-	keyboard->HandleKeycode(keycode, pressed != 0);
+	if (const auto key = g_sdl_keymap.find(keycode); key != g_sdl_keymap.end())
+		keyboard->ApplyKey(key->second, pressed != 0, false, keycode, false);
 	return 0;
 }
 
@@ -1185,7 +1195,8 @@ int casioemu_core_bind_sdl_key(int keycode, int kiko) {
 	auto keyboard = g_emulator->chipset.QueryInterface<casioemu::IKeyboardAutomation>();
 	if (!keyboard) return 2;
 	if (kiko < 0 || kiko > 0xFF) return 3;
-	keyboard->BindKeycode(keycode, static_cast<uint8_t>(kiko));
+	if (keyboard->StateOf(static_cast<uint8_t>(kiko)).valid)
+		g_sdl_keymap[keycode] = static_cast<uint8_t>(kiko);
 	return 0;
 }
 
@@ -1343,7 +1354,7 @@ int casioemu_core_save_snapshot() {
 		const std::filesystem::path snapshot_path = std::filesystem::path(kCoreDir) / "state.snapshot";
 		std::filesystem::create_directories(kCoreDir);
 		SnapshotManager manager;
-		const uint32_t id = manager.SaveSnapshot(*g_emulator, 0, "webemu");
+		const uint32_t id = casioemu::SaveDebugSnapshot(*g_emulator,manager,0,"webemu",true);
 		manager.ExportNode(snapshot_path, id);
 		std::ifstream in(snapshot_path, std::ios::binary);
 		if (!in) return 2;
@@ -1373,7 +1384,7 @@ int casioemu_core_load_snapshot(const uint8_t* in, int len) {
 		SnapshotManager manager;
 		manager.ImportFromFile(snapshot_path);
 		if (manager.Nodes.empty()) return 4;
-		manager.LoadSnapshot(*g_emulator, manager.Nodes.front().Id);
+		casioemu::RestoreDebugSnapshot(*g_emulator,manager,manager.Nodes.front().Id);
 		RefreshScreenProvider();
 		ResetClock();
 		return 0;

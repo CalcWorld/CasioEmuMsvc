@@ -1,8 +1,11 @@
 #pragma once
 #include <cstdint>
-#include <SDL_touch.h> // Required for SDL_FingerID
 
 namespace casioemu {
+	struct CalculatorKeyState {
+		bool valid{}, pressed{}, latched{};
+		std::int64_t owner{-1};
+	};
 	class Peripheral* CreateKeyboard(class Emulator& emu);
 
 	// Forward declaration if Button struct is not fully defined here
@@ -15,8 +18,11 @@ namespace casioemu {
 		virtual void ReleaseAll() = 0;
 		/// Press/release a button by raw kiko code byte (same encoding as ModelInfo::buttons[].kiko).
 		virtual void PressCode(uint8_t code, bool pressed) = 0;
-		/// Bind and drive buttons through SDL keycode semantics for headless web input.
-		virtual void BindKeycode(int keycode, uint8_t code) = 0;
-		virtual void HandleKeycode(int keycode, bool pressed) = 0;
+		// Frontends map their events and hit-test their panel, then send a
+		// calculator key code. Owner identifies a press, not a platform key.
+		virtual void ApplyKey(uint8_t code, bool down, bool latch, std::int64_t owner, bool matchOwner) = 0;
+		virtual CalculatorKeyState StateOf(uint8_t code) const = 0;
+		virtual void ToggleDiagnostics(bool reset) = 0;
+		virtual ~IKeyboardAutomation() = default;
 	};
 } // namespace casioemu

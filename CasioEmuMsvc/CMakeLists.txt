@@ -5,6 +5,8 @@ include(FetchContent)
 #set(CMAKE_MESSAGE_LOG_LEVEL NOTICE)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
+# Web CI configures this source directory directly, without the root options.
+option(CASIOEMU_BUILD_DESKTOP "Include SDL desktop/WASM presentation adapters" ON)
 option(CASIOEMU_WEB "Build the Emscripten/WebAssembly version" OFF)
 option(CASIOEMU_CORE_WEB "Build the Emscripten/WebAssembly core API" OFF)
 option(CASIOEMU_WEB_DEBUG_INFO "Enable heavier Emscripten runtime and source-map diagnostics" OFF)
@@ -29,6 +31,7 @@ set(TEMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/temp")
 set(GUI_FONT_SUBSET "${TEMP_DIR}/generated/fonts/CasioEmuGuiCJKSubset.otf")
 file(GLOB GUI_FONT_LOCALE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
+if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
 if(NOT DEFINED CASIOEMU_ONLINE_BUILD_KEY_ID AND DEFINED ENV{CASIOEMU_ONLINE_BUILD_KEY_ID})
     set(CASIOEMU_ONLINE_BUILD_KEY_ID "$ENV{CASIOEMU_ONLINE_BUILD_KEY_ID}")
 endif()
@@ -135,6 +138,8 @@ elseif(CMAKE_OSX_ARCHITECTURES MATCHES "arm64" AND CMAKE_OSX_ARCHITECTURES MATCH
 elseif(CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
     set(CASIOEMU_ONLINE_BUILD_ARCH "arm64")
 endif()
+endif()
+
 set(ONLINE_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${ONLINE_GENERATED_DIR}")
 execute_process(COMMAND git describe --tags --exact-match HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
@@ -157,11 +162,13 @@ endif()
 if(NOT CASIOEMU_GIT_COMMIT_DATE)
     set(CASIOEMU_GIT_COMMIT_DATE "1970-01-01")
 endif()
-configure_file(
-    "${SOURCE_DIR}/StartupUi/OnlineBuildConfig.h.in"
-    "${ONLINE_GENERATED_DIR}/OnlineBuildConfig.h"
-    @ONLY
-)
+if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+    configure_file(
+        "${SOURCE_DIR}/StartupUi/OnlineBuildConfig.h.in"
+        "${ONLINE_GENERATED_DIR}/OnlineBuildConfig.h"
+        @ONLY
+    )
+endif()
 configure_file(
     "${SOURCE_DIR}/git_info.h.in"
     "${ONLINE_GENERATED_DIR}/git_info.h"
@@ -191,7 +198,7 @@ else()
     message(STATUS "Web build: skipping AsmJit; the browser target uses the interpreter")
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
+if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "Disable Sentry shared lib" FORCE)
     set(SENTRY_BUILD_RUNTIMESTATIC ${BUILD_EXECUTABLE} CACHE BOOL "Static runtime for Sentry (MSVC /MT)" FORCE)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "Disable Sentry tests" FORCE)
@@ -200,27 +207,27 @@ if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
 endif()
 
 # Collect project include directories into a variable; will be applied to the target only (not globally)
-set(PROJECT_INCLUDE_DIRS
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${SOURCE_DIR}
-    ${SOURCE_DIR}/Chipset
-    ${SOURCE_DIR}/Chipset/EPS6800Core
-    ${SOURCE_DIR}/Containers
-    ${SOURCE_DIR}/CrashHandler
-    ${SOURCE_DIR}/Ext
-    ${SOURCE_DIR}/Ext/cam
-    ${SOURCE_DIR}/Gui
-    ${SOURCE_DIR}/Gui/imgui
-    ${SOURCE_DIR}/JitU8
-    ${SOURCE_DIR}/Rop
-    ${SOURCE_DIR}/Peripheral
-    ${SOURCE_DIR}/Plugin
-    ${SOURCE_DIR}/StartupUi
-    ${SOURCE_DIR}/locales
-    ${THIRD_PARTY_DIR}
-    ${ASMJIT_DIR}/src
-    ${MINIZ_DIR}
+set(CORE_INCLUDE_DIRS
+    "${SOURCE_DIR}"
+    "${SOURCE_DIR}/Chipset"
+    "${SOURCE_DIR}/Chipset/EPS6800Core"
+    "${SOURCE_DIR}/Containers"
+    "${SOURCE_DIR}/Ext"
+    "${SOURCE_DIR}/JitU8"
+    "${SOURCE_DIR}/Rop"
+    "${SOURCE_DIR}/Peripheral"
+    "${THIRD_PARTY_DIR}"
+    "${MINIZ_DIR}"
 )
+set(PROJECT_INCLUDE_DIRS ${CORE_INCLUDE_DIRS})
+if(CASIOEMU_BUILD_DESKTOP)
+    list(APPEND PROJECT_INCLUDE_DIRS
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${SOURCE_DIR}/CrashHandler" "${SOURCE_DIR}/Ext/cam"
+        "${SOURCE_DIR}/Gui" "${SOURCE_DIR}/Gui/imgui"
+        "${SOURCE_DIR}/Plugin" "${SOURCE_DIR}/StartupUi" "${SOURCE_DIR}/locales"
+    )
+endif()
 
 # find_library(SDL2 SDL2)
 
@@ -249,6 +256,34 @@ file(GLOB MAIN_SOURCES_PLUGIN "${SOURCE_DIR}/Plugin/*.cpp")
 file(GLOB MAIN_SOURCES_STARTUP CONFIGURE_DEPENDS "${SOURCE_DIR}/StartupUi/*.cpp")
 file(GLOB MAIN_SOURCES_WEB "${SOURCE_DIR}/Web/*.cpp")
 
+file(GLOB MAIN_SOURCES_DESKTOP CONFIGURE_DEPENDS "${SOURCE_DIR}/Desktop/*.cpp")
+if(NOT CASIOEMU_WEB)
+    find_package(Threads REQUIRED)
+    add_library(CasioEmuNativeCore STATIC
+        "${SOURCE_DIR}/Emulator.cpp"
+        "${SOURCE_DIR}/ModelConfig.cpp"
+        "${SOURCE_DIR}/ModelResourceStore.cpp"
+        "${SOURCE_DIR}/QrCode.cpp"
+        "${SOURCE_DIR}/Snapshot.cpp"
+        "${SOURCE_DIR}/SvgBoardModelLoader.cpp"
+        "${SOURCE_DIR}/Core/RuntimeState.cpp"
+        "${SOURCE_DIR}/Ext/Romu.cpp"
+        "${SOURCE_DIR}/Ext/U8Disas.cpp"
+        "${SOURCE_DIR}/Ext/ePSDisas.cpp"
+        ${MAIN_SOURCES_CHIPSET} ${MAIN_SOURCES_EPS6800_CORE}
+        ${MAIN_SOURCES_PERIPHERAL} ${MAIN_SOURCES_JIT}
+        ${MAIN_SOURCES_MINIZ} ${MAIN_SOURCES_TINYXML2}
+    )
+    set_target_properties(CasioEmuNativeCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(CasioEmuNativeCore BEFORE PUBLIC "${ONLINE_GENERATED_DIR}")
+    target_include_directories(CasioEmuNativeCore PUBLIC ${CORE_INCLUDE_DIRS})
+    target_link_libraries(CasioEmuNativeCore PUBLIC asmjit::asmjit Threads::Threads)
+    if(MSVC)
+        target_compile_options(CasioEmuNativeCore PRIVATE /utf-8 /Zm200 /bigobj)
+        target_compile_definitions(CasioEmuNativeCore PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+endif()
+
 if(CASIOEMU_WEB)
     list(FILTER MAIN_SOURCES_ROOT EXCLUDE REGEX "casioemu\\.cpp$")
     list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "SysDialog\\.cpp$")
@@ -267,6 +302,7 @@ if(CASIOEMU_WEB)
         ${MAIN_SOURCES_EXT_CAM}
         ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_WEB}
+        ${MAIN_SOURCES_DESKTOP}
     )
     if(CASIOEMU_CORE_WEB)
         list(APPEND MAIN_SOURCES
@@ -292,27 +328,29 @@ if(CASIOEMU_WEB)
             ${MAIN_SOURCES_ROP}
         )
     endif()
-else()
+elseif(CASIOEMU_BUILD_DESKTOP)
+    list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "(Romu|U8Disas|ePSDisas)\\.cpp$")
     set(MAIN_SOURCES
-        ${MAIN_SOURCES_ROOT}
-        ${MAIN_SOURCES_MINIZ}
-        ${MAIN_SOURCES_TINYXML2}
-        ${MAIN_SOURCES_CHIPSET}
+        "${SOURCE_DIR}/casioemu.cpp"
+        "${SOURCE_DIR}/sdl_win32_extra.cpp"
         ${MAIN_SOURCES_CRASH}
         ${MAIN_SOURCES_EXT}
         ${MAIN_SOURCES_EXT_CAM}
         ${MAIN_SOURCES_GUI}
         ${MAIN_SOURCES_ROP}
         ${MAIN_SOURCES_IMGUI}
-        ${MAIN_SOURCES_JIT}
-        ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_PLUGIN}
         ${MAIN_SOURCES_STARTUP}
+        ${MAIN_SOURCES_DESKTOP}
     )
+else()
+    set(MAIN_SOURCES "${SOURCE_DIR}/Server/main.cpp")
 endif()
 
-list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp")
-if(NOT EMSCRIPTEN AND NOT ANDROID)
+if(CASIOEMU_WEB)
+    list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp")
+endif()
+if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
 endif()
 
@@ -328,11 +366,11 @@ if(BUILD_EXECUTABLE)
         set(TARGET_NAME "CasioEmuMsvc")
     endif()
     
-    if(WIN32)
+    if(WIN32 AND CASIOEMU_BUILD_DESKTOP)
         set(WIN_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Resource.rc)
     endif()
 
-    if(APPLE)
+    if(APPLE AND CASIOEMU_BUILD_DESKTOP)
         set(MAC_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/icon.icns)
         set_source_files_properties(${MAC_RESOURCES} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
         add_executable(${TARGET_NAME} MACOSX_BUNDLE ${MAIN_SOURCES} ${WIN_RESOURCES} ${MAC_RESOURCES})
@@ -377,11 +415,19 @@ if(CASIOEMU_CORE_WEB)
     add_dependencies(${TARGET_NAME} CasioEmuGuiFontSubset)
 endif()
 
+if(NOT CASIOEMU_WEB)
+    target_link_libraries(${TARGET_NAME} PRIVATE CasioEmuNativeCore)
+    if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WITH_NATIVE_SERVER)
+        set_source_files_properties("${SOURCE_DIR}/casioemu.cpp" PROPERTIES
+            COMPILE_DEFINITIONS CASIOEMU_NO_NATIVE_SERVER)
+    endif()
+endif()
+
 # Apply include dirs to target (scoped) to reduce global includes and compiler parsing
 target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
 target_include_directories(${TARGET_NAME} BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
 
-if(NOT CASIOEMU_WEB)
+if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
     FetchContent_Declare(monocypher
         GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
         GIT_TAG ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f
@@ -490,6 +536,10 @@ if(CASIOEMU_WEB)
         )
         set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".html")
     endif()
+elseif(NOT CASIOEMU_BUILD_DESKTOP)
+    if(WIN32)
+        target_link_libraries(${TARGET_NAME} PRIVATE ws2_32 winmm)
+    endif()
 elseif(BUILD_EXECUTABLE)
     target_link_libraries(${TARGET_NAME} PRIVATE
         SDL2::SDL2
@@ -572,7 +622,7 @@ else()
     endif()
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
+if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     target_include_directories(${TARGET_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/discord-rpc/include)
     target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc sentry::sentry)
 endif()
@@ -592,7 +642,7 @@ if(ANDROID)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
         ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db || ${CMAKE_COMMAND} -E true)
-elseif(BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
+elseif(CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${TARGET_NAME}>/locales)
     foreach(FILE_PATH ${LOCALE_FILES})
@@ -614,7 +664,7 @@ if(NOT WIN32 AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB AND NOT APPLE)
     endif()
 endif()
 
-if(NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
+if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     if(TARGET crashpad_handler)
         add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

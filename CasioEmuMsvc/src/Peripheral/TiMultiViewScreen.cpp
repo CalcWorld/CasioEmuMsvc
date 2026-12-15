@@ -7,8 +7,6 @@
 #include "OrdinaryLcdHistory.hpp"
 #include "Peripheral.hpp"
 #include "Screen.hpp"
-#include "ScreenOutput.hpp"
-#include "ScreenRenderSupport.hpp"
 #include "TiLcdTarget.hpp"
 #include "LcdResponse.hpp"
 #include "LcdPlatform.hpp"
@@ -32,16 +30,10 @@ namespace casioemu {
 		std::array<float, 192 * (Height + 1)> target{};
 		mutable std::mutex response_mutex;
 		uint64_t last_ns = 0, generation = 0;
-		std::vector<SpriteInfo> sprites;
-		std::vector<uint8_t> present;
-		ScreenOutput output;
-		std::vector<SvgSpriteTextureCache> status_textures;
-#ifndef CASIOEMU_CORE_WEB
-		PixelScreenTexture pixel_texture;
-#endif
+		std::shared_ptr<const ScreenLayout> layout;
 
 	public:
-		explicit TiMultiViewScreen(Emulator& emulator) : Peripheral(emulator), output(emulator) { clock_type = CLOCK_STOPPED; }
+		explicit TiMultiViewScreen(Emulator& emulator) : Peripheral(emulator) { clock_type = CLOCK_STOPPED; }
 		void Initialise() override {
 			if constexpr (lcd_platform::kNativeTemporalSupport) emulator.chipset.t4x->EnableDisplayHistory();
 			const auto& indicators = emulator.ModelDefinition.status_indicators;
@@ -50,27 +42,25 @@ namespace casioemu {
 			for (const auto& indicator : indicators)
 				if (indicator.byte_offset >= T4xCore::LcdBytes - T4xCore::BodyBytes || indicator.bit > 7)
 					throw std::runtime_error("MultiView status bit is outside the LCD status area.");
-			if (emulator.headless) return;
-			sprites.resize(StatusCount() + 1);
-			present.assign(StatusCount() + 1, 0);
-			status_textures.resize(StatusCount());
-			sprites[0] = emulator.ModelDefinition.sprites.at("rsd_pixel");
-			present[0] = 1;
+			auto nextLayout = std::make_shared<ScreenLayout>();
+			nextLayout->sprites.resize(StatusCount() + 1);
+			nextLayout->present.assign(StatusCount() + 1, 0);
+			nextLayout->ink = emulator.ModelDefinition.ink_color;
+			nextLayout->width = Width;
+			nextLayout->height = Height;
+			if (auto pixel = emulator.ModelDefinition.sprites.find("rsd_pixel"); pixel != emulator.ModelDefinition.sprites.end()) {
+				nextLayout->sprites[0] = pixel->second;
+				nextLayout->present[0] = 1;
+				nextLayout->lcd = pixel->second.dest;
+			}
 			for (size_t i = 0; i < StatusCount(); ++i) {
 				auto it = emulator.ModelDefinition.sprites.find(indicators[i].sprite_name);
 				if (it != emulator.ModelDefinition.sprites.end()) {
-					sprites[i + 1] = it->second;
-					present[i + 1] = 1;
+					nextLayout->sprites[i + 1] = it->second;
+					nextLayout->present[i + 1] = 1;
 				}
 			}
-		}
-		void Uninitialise() override {
-			output.Stop();
-			for (auto& texture : status_textures)
-				texture.Reset();
-#ifndef CASIOEMU_CORE_WEB
-			pixel_texture.Reset();
-#endif
+			layout = std::move(nextLayout);
 		}
 		void* QueryInterface(const char* name) override {
 			if (std::strcmp(name, typeid(IScreenFrameProvider).name()) == 0)
@@ -201,30 +191,14 @@ namespace casioemu {
 				for (int i = 0; i < std::min(count, GetStatusAlphaCount()); ++i)
 					out[i] = static_cast<uint8_t>(std::clamp(static_cast<int>(alpha[i]), 0, 255));
 		}
-		void Frame() override {
+		void CaptureAlpha(ScreenAlphaFrame& out) override {
 			const std::lock_guard lock(response_mutex);
 			UpdateAlphaLocked();
-			ScreenOutputFrame frame{};
-			frame.renderer = emulator.GetRenderer();
-			frame.interface_texture = emulator.GetInterfaceTexture();
-			frame.interface_surface = emulator.interface_surface;
-			frame.sprite_info = &sprites;
-			frame.sprite_available = &present;
-			frame.ink_colour = &emulator.ModelDefinition.ink_color;
-			frame.screen_ink_alpha = alpha.data();
-			frame.logical_width = Width;
-			frame.logical_height = Height;
-			frame.lcd_dest = sprites[0].dest;
-			for (size_t i = 0; i < StatusCount(); ++i) {
-				const auto opacity = static_cast<uint8_t>(std::clamp(static_cast<int>(alpha[i]), 0, 255));
-				if (present[i + 1] && opacity)
-					RenderModelSprite(frame.renderer, frame.interface_texture, &status_textures[i], sprites[i + 1], *frame.ink_colour, opacity);
-			}
-#ifndef CASIOEMU_CORE_WEB
-			pixel_texture.Render(frame.renderer, frame.lcd_dest, Width, Height, *frame.ink_colour, alpha.data());
-#endif
-			output.Render(frame);
+			std::copy(alpha.begin(), alpha.end(), out.alpha.begin());
+			out.layout = layout;
+			out.pixelLayer = true;
 		}
+
 	};
 	Peripheral* CreateTiMultiViewScreen(Emulator& emulator) { return new TiMultiViewScreen(emulator); }
 } // namespace casioemu

@@ -128,7 +128,7 @@ namespace casioemu {
 		if (softwareRead) {
 			MemoryEventArgs mea{};
 			mea.offset = static_cast<uint32_t>(offset);
-			RaiseEvent(on_memory_read, *this, mea);
+			emulator.debugEvents.read.Emit(*this, mea);
 			if (mea.handled)
 				return mea.value;
 		}
@@ -202,7 +202,7 @@ namespace casioemu {
 			MemoryEventArgs mea{};
 			mea.offset = static_cast<uint32_t>(offset);
 			mea.value = data;
-			RaiseEvent(on_memory_write, *this, mea);
+			emulator.debugEvents.write.Emit(*this, mea);
 			if (mea.handled)
 				return;
 		}

@@ -1,3 +1,4 @@
+#include "Desktop/Frontend.hpp"
 #include "SnapshotWindow.h"
 #include "Snapshot.h"
 #include "Emulator.hpp"
@@ -19,10 +20,6 @@
 #include <sstream>
 #include <string>
 #include "Localization.h"
-
-namespace {
-constexpr const char* kSnapshotAutoSaveFileName = "snapshots.snapshot";
-}
 
 // ============================================================
 // Helpers
@@ -55,11 +52,6 @@ static std::filesystem::path WebSnapshotImportPath() {
 }
 #endif
 
-static std::filesystem::path SnapshotAutoSavePath() {
-    if (!::m_emu) return {};
-    return ::m_emu->GetModelFilePath(kSnapshotAutoSaveFileName);
-}
-
 static void RequestSnapshotFsSync() {
 #ifdef CASIOEMU_CORE_WEB
     WebDebuggerRequestFsSync();
@@ -69,6 +61,17 @@ static void RequestSnapshotFsSync() {
 // ============================================================
 // SnapshotWindow
 // ============================================================
+
+static uint32_t SaveSnapshotWithUiPreview(casioemu::Emulator& emu,uint32_t parent,const std::string& label) {
+    return casioemu::WithSnapshotTree(emu,[&](SnapshotManager& tree) {
+        tree.SetPreviewProvider([](casioemu::Emulator& owner) {
+            if (auto* frontend=casioemu::DesktopFrontend::For(owner))
+                return frontend->CaptureSnapshotPreview();
+            return std::vector<uint8_t>{};
+        });
+        return casioemu::SaveDebugSnapshot(emu,tree,parent,label,true);
+    });
+}
 
 SnapshotWindow::SnapshotWindow()
     : UIWindow("Snapshot"/*"SnapshotWindow.Title"_lc*/) { // Reminder here: don't localize ImGui window titles as they are linked to imgui presistent storage key
@@ -98,7 +101,7 @@ static SDL_Surface* RenderLcdPreview(casioemu::Emulator& emu, const std::vector<
     auto pixel = sprites.find("rsd_pixel");
     SDL_Rect lcd{};
     if (pixel != sprites.end()) {
-        lcd = pixel->second.src;
+        lcd = casioemu::SdlRect(pixel->second.src);
         if (emu.ModelDefinition.board_path.empty()) {
             auto pitch = pixel->second.dest;
             lcd.w += (w-1)*(pitch.w ? pitch.w : lcd.w);
@@ -109,7 +112,7 @@ static SDL_Surface* RenderLcdPreview(casioemu::Emulator& emu, const std::vector<
     for (int i=0; i<count; ++i) {
         const auto* name = screen->StatusSpriteName(i);
         if (!name || !sprites.count(name)) continue;
-        SDL_Rect r = sprites.at(name).dest;
+        SDL_Rect r = casioemu::SdlRect(sprites.at(name).dest);
         SDL_UnionRect(&bounds, &r, &bounds);
     }
     if (SDL_RectEmpty(&bounds)) return nullptr;
@@ -127,14 +130,15 @@ static SDL_Surface* RenderLcdPreview(casioemu::Emulator& emu, const std::vector<
             SDL_FillRect(surface,&r,SDL_MapRGB(surface->format,blend(ink.r,214),blend(ink.g,227),blend(ink.b,214)));
         }
     }
-    if (auto* face=emu.interface_surface) {
+    if (auto* frontend=casioemu::DesktopFrontend::For(emu); frontend && frontend->interface_surface) {
+        auto* face = frontend->interface_surface;
         Uint8 previous=255;
         SDL_GetSurfaceAlphaMod(face,&previous);
         for (int i=0;i<count;++i) {
             auto* name=screen->StatusSpriteName(i);
             if (!name || !sprites.count(name)) continue;
             const auto& sprite=sprites.at(name);
-            SDL_Rect src=sprite.src,dest=sprite.dest;
+            SDL_Rect src=casioemu::SdlRect(sprite.src),dest=casioemu::SdlRect(sprite.dest);
             dest.x-=bounds.x;
             dest.y-=bounds.y;
             SDL_SetSurfaceAlphaMod(face,bytes[4+w*h+i]);
@@ -145,14 +149,13 @@ static SDL_Surface* RenderLcdPreview(casioemu::Emulator& emu, const std::vector<
     return surface;
 }
 
-void SnapshotWindow::LoadPreview(const SnapshotNode& node) {
-    if (m_Preview.NodeId == node.Id && m_Preview.Tex) return;
+void SnapshotWindow::LoadPreview(uint32_t id, const std::vector<uint8_t>& bytes) {
+    if (m_Preview.NodeId == id && m_Preview.Tex) return;
     m_Preview.Free();
-    m_Preview.NodeId = node.Id;
-    if (node.PreviewPng.empty() || !::renderer) return;
+    m_Preview.NodeId = id;
+    if (bytes.empty() || !::renderer) return;
 
     SDL_Surface* surface = nullptr;
-    const auto& bytes = node.PreviewPng;
     if (bytes.size() >= 4 && bytes[0]=='L' && bytes[1]=='C' && bytes[2]=='D' && bytes[3]==1) {
         surface = RenderLcdPreview(*::m_emu,bytes);
     } else if (auto* rw = SDL_RWFromConstMem(bytes.data(),static_cast<int>(bytes.size()))) {
@@ -167,9 +170,8 @@ void SnapshotWindow::LoadPreview(const SnapshotNode& node) {
 }
 
 void SnapshotWindow::TryLoadPreview(uint32_t id) {
-    for (const auto& n : m_Manager.Nodes)
-        if (n.Id == id) { LoadPreview(n); return; }
-    m_Preview.Free();
+    if (::m_emu) LoadPreview(id,casioemu::DebugSnapshotPreview(*::m_emu,id));
+    else m_Preview.Free();
 }
 
 void SnapshotWindow::CheckWebImportResult() {
@@ -184,7 +186,7 @@ void SnapshotWindow::CheckWebImportResult() {
         return;
     }
     try {
-        m_Manager.ImportFromFile(importPath);
+        casioemu::ImportDebugSnapshots(*::m_emu,importPath);
         RequestSnapshotFsSync();
     } catch (const std::exception& e) {
         ShowError(e.what());
@@ -192,19 +194,16 @@ void SnapshotWindow::CheckWebImportResult() {
 #endif
 }
 
-void SnapshotWindow::EnsureAutoSaveLoaded() {
-    const auto path = SnapshotAutoSavePath();
-    if (path.empty() || path == m_AutoSavePath) return;
-
-    m_AutoSavePath = path;
-    m_Manager = SnapshotManager();
-    m_Manager.SetAutoSavePath(path);
-    m_SelectedId = 0;
-    m_Preview.Free();
+void SnapshotWindow::RefreshTree() {
     try {
-        m_Manager.LoadAutoSaveFile();
+        m_Nodes = ::m_emu ? casioemu::DebugSnapshotTree(*::m_emu)
+                          : std::vector<casioemu::DebugSnapshotMetadata>{};
+        if (m_SelectedId && std::none_of(m_Nodes.begin(),m_Nodes.end(),[&](const auto& n){return n.Id==m_SelectedId;})) {
+            m_SelectedId=0;
+            m_Preview.Free();
+        }
     } catch (const std::exception& e) {
-        ShowError(e.what());
+        if (m_ErrorMsg != e.what()) ShowError(e.what());
     }
 }
 
@@ -220,8 +219,8 @@ void SnapshotWindow::RenderToolbar() {
     if (ImGui::Button("SnapshotWindow.Save"_lc)) {
         try {
             std::string lbl(m_LabelBuf);
-            if (lbl.empty()) lbl = std::string("SnapshotWindow.SnapshotPrefix"_lc) + std::to_string(m_Manager.Nodes.size() + 1);
-            uint32_t newId = m_Manager.SaveSnapshot(*::m_emu, m_SelectedId, lbl);
+            if (lbl.empty()) lbl = std::string("SnapshotWindow.SnapshotPrefix"_lc) + std::to_string(m_Nodes.size() + 1);
+            uint32_t newId = SaveSnapshotWithUiPreview(*::m_emu,m_SelectedId,lbl);
             RequestSnapshotFsSync();
             m_SelectedId = newId;
             TryLoadPreview(newId);
@@ -238,7 +237,7 @@ void SnapshotWindow::RenderToolbar() {
     if (!hasSelected) ImGui::BeginDisabled();
     if (ImGui::Button("SnapshotWindow.Load"_lc)) {
         try {
-            m_Manager.LoadSnapshot(*::m_emu, m_SelectedId);
+            casioemu::RestoreDebugSnapshot(*::m_emu, m_SelectedId);
             m_LoadSuccessTime = ImGui::GetTime();
         } catch (const std::exception& e) {
             ShowError(e.what());
@@ -269,12 +268,12 @@ void SnapshotWindow::RenderToolbar() {
 #ifdef CASIOEMU_CORE_WEB
             try {
                 auto path = WebSnapshotExportPath("snapshot.snapshot");
-                m_Manager.ExportNode(path, exportId);
+                casioemu::ExportDebugSnapshots(*::m_emu,path,exportId);
                 WebDebuggerQueueDownload(path.string().c_str(), "snapshot.snapshot");
             } catch (const std::exception& e) { ShowError(e.what()); }
 #else
             SystemDialogs::SaveFileDialog("snapshot.snapshot", [this, exportId](std::filesystem::path path) {
-                try { m_Manager.ExportNode(path, exportId); }
+                try { casioemu::ExportDebugSnapshots(*::m_emu,path,exportId); }
                 catch (const std::exception& e) { ShowError(e.what()); }
             });
 #endif
@@ -291,12 +290,12 @@ void SnapshotWindow::RenderToolbar() {
 #ifdef CASIOEMU_CORE_WEB
             try {
                 auto path = WebSnapshotExportPath("snapshot.snapshot");
-                m_Manager.ExportSubtree(path, exportId);
+                casioemu::ExportDebugSnapshots(*::m_emu,path,exportId,true);
                 WebDebuggerQueueDownload(path.string().c_str(), "snapshot.snapshot");
             } catch (const std::exception& e) { ShowError(e.what()); }
 #else
             SystemDialogs::SaveFileDialog("snapshot.snapshot", [this, exportId](std::filesystem::path path) {
-                try { m_Manager.ExportSubtree(path, exportId); }
+                try { casioemu::ExportDebugSnapshots(*::m_emu,path,exportId,true); }
                 catch (const std::exception& e) { ShowError(e.what()); }
             });
 #endif
@@ -310,12 +309,12 @@ void SnapshotWindow::RenderToolbar() {
 #ifdef CASIOEMU_CORE_WEB
         try {
             auto path = WebSnapshotExportPath("snapshots.snapshot");
-            m_Manager.ExportAll(path);
+            casioemu::ExportDebugSnapshots(*::m_emu,path);
             WebDebuggerQueueDownload(path.string().c_str(), "snapshots.snapshot");
         } catch (const std::exception& e) { ShowError(e.what()); }
 #else
         SystemDialogs::SaveFileDialog("snapshots.snapshot", [this](std::filesystem::path path) {
-            try { m_Manager.ExportAll(path); }
+            try { casioemu::ExportDebugSnapshots(*::m_emu,path); }
             catch (const std::exception& e) { ShowError(e.what()); }
         });
 #endif
@@ -329,7 +328,7 @@ void SnapshotWindow::RenderToolbar() {
         WebDebuggerQueueOpenFile(m_WebImportPath.string().c_str(), "snapshot.snapshot");
 #else
         SystemDialogs::OpenFileDialog([this](std::filesystem::path path) {
-            try { m_Manager.ImportFromFile(path); }
+            try { casioemu::ImportDebugSnapshots(*::m_emu,path); }
             catch (const std::exception& e) { ShowError(e.what()); }
             RequestSnapshotFsSync();
         });
@@ -351,12 +350,12 @@ void SnapshotWindow::RenderToolbar() {
 // ============================================================
 
 void SnapshotWindow::RenderTreeNode(uint32_t parentId, int depth) {
-    for (const auto& node : m_Manager.Nodes) {
+    for (const auto& node : m_Nodes) {
         if (node.ParentId != parentId) continue;
 
         bool isRoot = (node.ParentId == 0);
         bool hasChildren = false;
-        for (const auto& c : m_Manager.Nodes)
+        for (const auto& c : m_Nodes)
             if (c.ParentId == node.Id && c.Id != node.Id) { hasChildren = true; break; }
 
         std::string displayLabel = node.Label.empty()
@@ -384,7 +383,7 @@ void SnapshotWindow::RenderTreeNode(uint32_t parentId, int depth) {
                     try {
                         std::string lbl(m_LabelBuf);
                         if (lbl.empty()) lbl = std::string("SnapshotWindow.ChildOf"_lc) + std::to_string(node.Id);
-                        uint32_t newId = m_Manager.SaveSnapshot(*::m_emu, node.Id, lbl);
+                        uint32_t newId = SaveSnapshotWithUiPreview(*::m_emu,node.Id,lbl);
                         RequestSnapshotFsSync();
                         m_SelectedId = newId;
                         TryLoadPreview(newId);
@@ -394,7 +393,7 @@ void SnapshotWindow::RenderTreeNode(uint32_t parentId, int depth) {
             }
             if (ImGui::MenuItem("SnapshotWindow.LoadThis"_lc)) {
                 if (::m_emu) {
-                    try { m_Manager.LoadSnapshot(*::m_emu, node.Id); }
+                    try { casioemu::RestoreDebugSnapshot(*::m_emu, node.Id); }
                     catch (const std::exception& e) { ShowError(e.what()); }
                 }
             }
@@ -417,7 +416,7 @@ void SnapshotWindow::RenderTree() {
     float width = ImGui::GetContentRegionAvail().x * 0.35f;
     if (width < 250.0f) width = 250.0f; // min width
     ImGui::BeginChild("##snap_tree", ImVec2(width, 0), true);
-    if (m_Manager.Nodes.empty()) {
+    if (m_Nodes.empty()) {
         ImGui::TextDisabled("%s", "SnapshotWindow.NoSnapshots"_lc);
     } else {
         RenderTreeNode(0, 0);
@@ -433,8 +432,8 @@ void SnapshotWindow::RenderDetails() {
     ImGui::BeginChild("##snap_detail", ImVec2(0, 0), false);
 
     // Find selected node
-    const SnapshotNode* sel = nullptr;
-    for (const auto& n : m_Manager.Nodes)
+    const casioemu::DebugSnapshotMetadata* sel = nullptr;
+    for (const auto& n : m_Nodes)
         if (n.Id == m_SelectedId) { sel = &n; break; }
 
     if (!sel) {
@@ -464,8 +463,8 @@ void SnapshotWindow::RenderDetails() {
     ImGui::Text("SnapshotWindow.SavedFmt"_lc, FormatTimestamp(sel->Timestamp).c_str());
     ImGui::Text("SnapshotWindow.StateFmt"_lc,
                 static_cast<size_t>(sel->UncompressedStateSize),
-                sel->CompressedState.size());
-    ImGui::Text("SnapshotWindow.PreviewFmt"_lc, sel->PreviewPng.size());
+                sel->CompressedSize);
+    ImGui::Text("SnapshotWindow.PreviewFmt"_lc, sel->PreviewSize);
 
     if (ImGui::GetTime() - m_LoadSuccessTime < 3.0) {
         ImGui::Spacing();
@@ -480,8 +479,8 @@ void SnapshotWindow::RenderDetails() {
 // ============================================================
 
 void SnapshotWindow::RenderCore() {
-    EnsureAutoSaveLoaded();
     CheckWebImportResult();
+    RefreshTree();
     RenderToolbar();
 
     // Error popup
@@ -499,7 +498,7 @@ void SnapshotWindow::RenderCore() {
     if (ImGui::BeginPopupModal("Delete Confirmation", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("Are you sure you want to delete this snapshot?");
         if (m_NodeToDelete != 0) {
-            for (const auto& node : m_Manager.Nodes) {
+            for (const auto& node : m_Nodes) {
                 if (node.Id == m_NodeToDelete) {
                     ImGui::TextDisabled("Snapshot: %s", node.Label.empty() ? (std::string("Node ") + std::to_string(node.Id)).c_str() : node.Label.c_str());
                     break;
@@ -509,7 +508,8 @@ void SnapshotWindow::RenderCore() {
         ImGui::Separator();
         if (ImGui::Button("Button.Positive"_lc, ImVec2(120, 0))) {
             if (m_NodeToDelete != 0) {
-                m_Manager.DeleteNode(m_NodeToDelete);
+                try { casioemu::DeleteDebugSnapshot(*::m_emu,m_NodeToDelete); }
+                catch (const std::exception& e) { ShowError(e.what()); }
                 RequestSnapshotFsSync();
                 if (m_SelectedId == m_NodeToDelete) {
                     m_SelectedId = 0;

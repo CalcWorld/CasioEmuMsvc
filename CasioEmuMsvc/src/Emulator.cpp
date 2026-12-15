@@ -4,8 +4,8 @@
 #include "Logger.hpp"
 #include "ModelConfig.h"
 #include "ModelInfo.h"
-#include "RendererBackend.h"
-#include <SDL.h>
+#include "Platform/Clock.hpp"
+#include "Platform/ModelWriterLease.hpp"
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -84,465 +84,110 @@ namespace casioemu {
 			return descriptor ? descriptor->timer_interval_ms : 20;
 		}
 
-		bool HasSvgExtension(const std::string& path) {
-			const auto ext = std::filesystem::path(path).extension().string();
-			if (ext.size() != 4)
-				return false;
-			return (ext[0] == '.') &&
-				(ext[1] == 's' || ext[1] == 'S') &&
-				(ext[2] == 'v' || ext[2] == 'V') &&
-				(ext[3] == 'g' || ext[3] == 'G');
-		}
-
-		std::string ReadBinaryFile(const std::string& path) {
-			std::ifstream stream(path, std::ios::binary);
-			if (!stream)
-				return {};
-			return {std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
-		}
-
-		SDL_Texture* CreateSizedSvgTexture(SDL_Renderer* renderer, const std::string& svg, int width, int height) {
-			if (!renderer || svg.empty() || width <= 0 || height <= 0)
-				return nullptr;
-			SDL_RWops* rw = SDL_RWFromConstMem(svg.data(), static_cast<int>(svg.size()));
-			if (!rw)
-				return nullptr;
-			SDL_Surface* surface = IMG_LoadSizedSVG_RW(rw, width, height);
-			SDL_RWclose(rw);
-			if (!surface) {
-				SDL_Log("[Emulator][Warn] IMG_LoadSizedSVG_RW failed for interface SVG: %s", IMG_GetError());
-				return nullptr;
-			}
-			SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-			SDL_FreeSurface(surface);
-			if (texture)
-				SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
-			return texture;
-		}
-
-		SDL_Renderer* TryCreateRendererWithTargetTexture(SDL_Window* window, const std::string& driver_label, std::string& errors) {
-			struct RendererAttempt {
-				Uint32 flags;
-				const char* label;
-			};
-			const RendererAttempt attempts[] = {
-				{SDL_RENDERER_ACCELERATED | SDL_RENDERER_TARGETTEXTURE, "accelerated target texture"},
-				{SDL_RENDERER_TARGETTEXTURE, "target texture"},
-				{0, "default"}
-			};
-
-			for (const auto& attempt : attempts) {
-				SDL_ClearError();
-				SDL_Renderer* result = SDL_CreateRenderer(window, -1, attempt.flags);
-				if (!result) {
-					errors += driver_label;
-					errors += ", ";
-					errors += attempt.label;
-					errors += ": ";
-					errors += SDL_GetError();
-					errors += "\n";
-					continue;
-				}
-
-				SDL_RendererInfo info{};
-				if (SDL_GetRendererInfo(result, &info) == 0 && (info.flags & SDL_RENDERER_TARGETTEXTURE)) {
-					SDL_Log("[Emulator][Info] Using SDL renderer '%s' (%s, %s, flags=0x%x)",
-						info.name ? info.name : "unknown",
-						driver_label.c_str(),
-						attempt.label,
-						info.flags);
-					return result;
-				}
-
-				errors += driver_label;
-				errors += ", ";
-				errors += attempt.label;
-				errors += ": renderer does not support target textures\n";
-				SDL_DestroyRenderer(result);
-			}
-
-			return nullptr;
-		}
-
-		SDL_Renderer* CreateRendererWithTargetTexture(SDL_Window* window) {
-			const char* initial_hint_value = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
-			const std::string initial_hint = initial_hint_value ? initial_hint_value : "";
-			const std::string initial_label = initial_hint.empty() ? "current renderer hint" : "renderer hint '" + initial_hint + "'";
-			std::string errors;
-
-			SDL_Renderer* result = TryCreateRendererWithTargetTexture(window, initial_label, errors);
-			if (result)
-				return result;
-
-			if (!initial_hint.empty()) {
-				SDL_SetHint(SDL_HINT_RENDER_DRIVER, nullptr);
-				result = TryCreateRendererWithTargetTexture(window, "SDL default renderer selection", errors);
-				if (result)
-					return result;
-			}
-
-			if (initial_hint != "software") {
-				SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-				result = TryCreateRendererWithTargetTexture(window, "software renderer hint", errors);
-				if (result)
-					return result;
-			}
-
-			if (initial_hint.empty())
-				SDL_SetHint(SDL_HINT_RENDER_DRIVER, nullptr);
-			else
-				SDL_SetHint(SDL_HINT_RENDER_DRIVER, initial_hint.c_str());
-			SDL_SetError("No SDL renderer with target texture support is available.\n%s", errors.c_str());
-			return nullptr;
-		}
 	}
 
-	Emulator::Emulator(std::map<std::string, std::string>& _argv_map, bool _paused, std::shared_ptr<ModelResourceStore> resources)
-		: Paused(_paused), model_resources(std::move(resources)), argv_map(_argv_map), chipset(*new Chipset(*this)), m_step_requested(false) {
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-
-		running = true;
+	Emulator::Emulator(std::map<std::string, std::string>& args, bool paused,
+		std::shared_ptr<ModelResourceStore> resources, std::filesystem::path resourceRoot)
+		: Paused(paused), m_step_requested(false), model_resources(std::move(resources)),
+		  resource_root(std::move(resourceRoot)), argv_map(args),
+		  chipset_owner(std::make_unique<Chipset>(*this)), chipset(*chipset_owner) {
 		model_path = argv_map["model"];
-
-		LoadModelDefition();
-
-		int hardware_id = ModelDefinition.hardware_id;
-		if (hardware_id < HW_MIN || hardware_id > HW_MAX)
-			PANIC("Unknown hardware id %d\n", hardware_id);
-		this->hardware_id = (HardwareId)hardware_id;
-		const bool full_spd = !ShouldLimitSpeed(ModelDefinition);
-		if (!full_spd) {
-			cycles_per_second = GetLimitedCyclesPerSecond(hardware_id);
-		}
-		else {
-			cycles_per_second = 1024 * 1024 * 8;
-		}
-		if (IsEpsFamily(hardware_id)) {
-			cycles_per_second = GetEpsCyclesPerSecond(ModelDefinition);
-			eps_timer1_source_hz = GetEpsTimer1SourceHz(ModelDefinition);
-		}
-		if (hardware_id == HW_TI_MULTI_VIEW) cycles_per_second = 1000000; // Microsecond scheduling, as in the reference JS.
-		timer_interval = GetTimerInterval(hardware_id);
-
-		cycles.Setup(cycles_per_second, timer_interval);
-		chipset.Setup();
-
-		BatteryVoltage = 1.5;
-		SolarPanelVoltage = 1.5;
-
-		interface_background = ModelDefinition.sprites["rsd_interface"];
-		if (interface_background.dest.x != 0 || interface_background.dest.y != 0)
-			PANIC("rsd_interface must have dest x and y coordinate zero\n");
-
-		auto width = interface_background.dest.w;
-		auto height = interface_background.dest.h;
-		try {
-			std::size_t pos;
-
-			auto width_iter = argv_map.find("width");
-			if (width_iter != argv_map.end()) {
-				width = std::stoi(width_iter->second, &pos, 0);
-				if (pos != width_iter->second.size())
-					PANIC("width parameter has extraneous trailing characters\n");
-			}
-
-			auto height_iter = argv_map.find("height");
-			if (height_iter != argv_map.end()) {
-				height = std::stoi(height_iter->second, &pos, 0);
-				if (pos != height_iter->second.size())
-					PANIC("height parameter has extraneous trailing characters\n");
-			}
-		}
-		catch (std::invalid_argument const&) {
-			PANIC("invalid width/height parameter\n");
-		}
-		catch (std::out_of_range const&) {
-			PANIC("out of range width/height parameter\n");
-		}
-		SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
-		window = SDL_CreateWindow(
-			std::string(ModelDefinition.model_name).c_str(),
-			SDL_WINDOWPOS_UNDEFINED,
-			SDL_WINDOWPOS_UNDEFINED,
-			width, height,
-			SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
-		if (!window)
-			PANIC("SDL_CreateWindow failed: %s\n", SDL_GetError());
-		SetPreferredRendererDriverHint();
-		renderer = CreateRendererWithTargetTexture(window);
-		if (!renderer)
-			PANIC("SDL_CreateRenderer failed: %s\n", SDL_GetError());
-
-		interface_is_svg = HasSvgExtension(ModelDefinition.interface_path);
-		if (model_resources) {
-			const auto interface_data = ReadModelResource(ModelDefinition.interface_path);
-			if (interface_is_svg) interface_svg_data.assign(interface_data.begin(), interface_data.end());
-			SDL_RWops* rw = SDL_RWFromConstMem(interface_data.data(), static_cast<int>(interface_data.size()));
-			interface_surface = rw ? IMG_Load_RW(rw, 1) : nullptr;
-		}
-		else {
-			const auto interface_path = GetModelFilePath(ModelDefinition.interface_path);
-			if (interface_is_svg) interface_svg_data = ReadBinaryFile(interface_path);
-			interface_surface = IMG_Load(interface_path.c_str());
-		}
-		if (!interface_surface)
-			PANIC("IMG_Load failed: %s\n", IMG_GetError());
-		interface_texture = SDL_CreateTextureFromSurface(renderer, interface_surface);
-
-		SetupInternals();
-		cycles.Reset();
-		// EPS reset clears CPU/SFR state but preserves its RAM image. Do this before
-		// the worker starts so firmware sees a clean reset with the restored RAM.
-		if (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW)
-			chipset.Reset();
-		if ((IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW) && argv_map.find("paused") != argv_map.end())
-			SetPaused(true);
-		#ifdef __EMSCRIPTEN__
-		tick_thread = nullptr;
-		#else
-		const bool limit_spd = ShouldLimitSpeed(ModelDefinition);
-		if (limit_spd) {
-			tick_thread = new std::thread([this] {
-				auto iteration_end = std::chrono::steady_clock::now();
-				while (1) {
-					{
-						// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-						if (!Running())
-							break;
-						TimerCallback();
-					}
-
-					iteration_end += std::chrono::milliseconds(timer_interval);
-					auto now = std::chrono::steady_clock::now();
-					if (iteration_end > now)
-						std::this_thread::sleep_until(iteration_end);
-					else // in case the computer is not fast enough or Paused
-						iteration_end = now;
-				}
-				});
-		}
-		else {
-			tick_thread = new std::thread([this] {
-				while (1) {
-					{
-						const std::lock_guard execution_lock(access_mx);
-						if (!Running())
-							break;
-						if (!Paused)
-							Tick();
-					}
-				}
-				});
-			SDL_AddTimer(
-				25,
-				[](Uint32 interval, void* param) -> Uint32 {
-					auto emu = ((Emulator*)param);
-					emu->chipset.EmulatorTick();
-					return interval;
-				},
-				this);
-		}
-		if (!ModelDefinition.real_hardware && limit_spd) {
-			SDL_AddTimer(
-				25,
-				[](Uint32 interval, void* param) -> Uint32 {
-					auto emu = ((Emulator*)param);
-					emu->chipset.EmulatorTick();
-					return interval;
-				},
-				this);
-		}
-		#endif
-
-		RunStartupScript();
-
-		if (!IsEpsFamily(hardware_id) && hardware_id != HW_TI_MULTI_VIEW)
-			chipset.Reset();
-
-		if (argv_map.find("paused") != argv_map.end())
-			SetPaused(true);
-
-		pause_on_mem_error = argv_map.find("pause_on_mem_error") != argv_map.end();
+		pause_on_mem_error = argv_map.contains("pause_on_mem_error");
+		LoadModelDefinition();
+		Initialise();
+		if (argv_map.contains("paused")) SetPaused(true);
 	}
 
-	Emulator::Emulator(ModelInfo def, bool paused, bool headless, std::string modelPath) : Paused(paused), argv_map(*new std::map<std::string, std::string>()), chipset(*new Chipset(*this)), m_step_requested(false), headless(headless) {
-		running = true;
-		model_path = modelPath.empty() ? argv_map["model"] : std::move(modelPath);
-		pause_on_mem_error = false;
-		tick_thread = nullptr;
+	Emulator::Emulator(ModelInfo def, bool paused, bool noPresentation, std::string modelPath)
+		: Paused(paused), headless(noPresentation), m_step_requested(false),
+		  model_path(std::move(modelPath)), pause_on_mem_error(false),
+		  ModelDefinition(std::move(def)), chipset_owner(std::make_unique<Chipset>(*this)),
+		  chipset(*chipset_owner) {
+		Initialise();
+	}
 
-		ModelDefinition = def;
-
-		int hardware_id = ModelDefinition.hardware_id;
-		if (hardware_id < HW_MIN || hardware_id > HW_MAX)
-			PANIC("Unknown hardware id %d\n", hardware_id);
-		this->hardware_id = (HardwareId)hardware_id;
-		const bool full_spd = !ShouldLimitSpeed(ModelDefinition);
-		if (!full_spd) {
-			cycles_per_second = GetLimitedCyclesPerSecond(hardware_id);
-		}
-		else {
-			cycles_per_second = 1024 * 1024 * 8;
-		}
+	void Emulator::Initialise() {
+		const auto id = ModelDefinition.hardware_id;
+		if (id < HW_MIN || id > HW_MAX)
+			PANIC("Unknown hardware id %d\n", id);
+		hardware_id = static_cast<HardwareId>(id);
+		cycles_per_second = ShouldLimitSpeed(ModelDefinition)
+			? GetLimitedCyclesPerSecond(id) : 1024 * 1024 * 8;
 		if (IsEpsFamily(hardware_id)) {
 			cycles_per_second = GetEpsCyclesPerSecond(ModelDefinition);
 			eps_timer1_source_hz = GetEpsTimer1SourceHz(ModelDefinition);
 		}
-		if (hardware_id == HW_TI_MULTI_VIEW) cycles_per_second = 1000000; // Microsecond scheduling, as in the reference JS.
-		timer_interval = GetTimerInterval(hardware_id);
-
+		if (hardware_id == HW_TI_MULTI_VIEW) cycles_per_second = 1000000;
+		timer_interval = GetTimerInterval(id);
+#ifndef __EMSCRIPTEN__
+		if (!model_path.empty() && !model_resources)
+			model_lease = std::make_unique<platform::ModelWriterLease>(resource_root / std::filesystem::path(model_path));
+#endif
 		cycles.Setup(cycles_per_second, timer_interval);
-		chipset.Setup();
-
 		BatteryVoltage = 1.5;
 		SolarPanelVoltage = 1.5;
-		if (!headless) {
-			interface_background = ModelDefinition.sprites["rsd_interface"];
-			if (interface_background.dest.x != 0 || interface_background.dest.y != 0)
-				PANIC("rsd_interface must have dest x and y coordinate zero\n");
-
-			auto width = interface_background.dest.w;
-			auto height = interface_background.dest.h;
-			try {
-				std::size_t pos;
-
-				auto width_iter = argv_map.find("width");
-				if (width_iter != argv_map.end()) {
-					width = std::stoi(width_iter->second, &pos, 0);
-					if (pos != width_iter->second.size())
-						PANIC("width parameter has extraneous trailing characters\n");
-				}
-
-				auto height_iter = argv_map.find("height");
-				if (height_iter != argv_map.end()) {
-					height = std::stoi(height_iter->second, &pos, 0);
-					if (pos != height_iter->second.size())
-						PANIC("height parameter has extraneous trailing characters\n");
-				}
-			}
-			catch (std::invalid_argument const&) {
-				PANIC("invalid width/height parameter\n");
-			}
-			catch (std::out_of_range const&) {
-				PANIC("out of range width/height parameter\n");
-			}
-			SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
-			window = SDL_CreateWindow(
-				std::string(ModelDefinition.model_name).c_str(),
-				SDL_WINDOWPOS_UNDEFINED,
-				SDL_WINDOWPOS_UNDEFINED,
-				width, height,
-				SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
-			if (!window)
-				PANIC("SDL_CreateWindow failed: %s\n", SDL_GetError());
-			SetPreferredRendererDriverHint();
-			renderer = CreateRendererWithTargetTexture(window);
-			if (!renderer)
-				PANIC("SDL_CreateRenderer failed: %s\n", SDL_GetError());
-
-			interface_is_svg = HasSvgExtension(ModelDefinition.interface_path);
-			const auto interface_path = GetModelFilePath(ModelDefinition.interface_path);
-			if (interface_is_svg) interface_svg_data = ReadBinaryFile(interface_path);
-			interface_surface = IMG_Load(interface_path.c_str());
-			if (!interface_surface)
-				PANIC("IMG_Load failed: %s\n", IMG_GetError());
-			interface_texture = SDL_CreateTextureFromSurface(renderer, interface_surface);
-		}
-		SetupInternals();
+		chipset.Setup();
+		chipset.SetupInternals();
 		cycles.Reset();
-		// EPS reset clears CPU/SFR state but preserves its RAM image. Do this before
-		// the worker starts so firmware sees a clean reset with the restored RAM.
-		if (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MULTI_VIEW)
-			chipset.Reset();
-		if (!headless) {
-		#ifdef __EMSCRIPTEN__
-			tick_thread = nullptr;
-		#else
-			const bool limit_spd = ShouldLimitSpeed(ModelDefinition);
-			if (limit_spd) {
-				tick_thread = new std::thread([this] {
-					auto iteration_end = std::chrono::steady_clock::now();
-					while (1) {
-						{
-							// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-							if (!Running())
-								break;
-							TimerCallback();
-						}
-
-						iteration_end += std::chrono::milliseconds(timer_interval);
-						auto now = std::chrono::steady_clock::now();
-						if (iteration_end > now)
-							std::this_thread::sleep_until(iteration_end);
-						else // in case the computer is not fast enough or Paused
-							iteration_end = now;
-					}
-					});
-			}
-			else {
-				tick_thread = new std::thread([this] {
-					while (1) {
-						{
-							const std::lock_guard execution_lock(access_mx);
-							if (!Running())
-								break;
-							if (!Paused)
-								Tick();
-						}
-					}
-					});
-				SDL_AddTimer(
-					25,
-					[](Uint32 interval, void* param) -> Uint32 {
-						auto emu = ((Emulator*)param);
-						emu->chipset.EmulatorTick();
-						return interval;
-					},
-					this);
-			}
-			if (!ModelDefinition.real_hardware && limit_spd) {
-				SDL_AddTimer(
-					25,
-					[](Uint32 interval, void* param) -> Uint32 {
-						auto emu = ((Emulator*)param);
-						emu->chipset.EmulatorTick();
-						return interval;
-					},
-					this);
-			}
-		#endif
-
-			RunStartupScript();
-		}
-
-		if (!IsEpsFamily(hardware_id) && hardware_id != HW_TI_MULTI_VIEW)
-			chipset.Reset();
+		// Reset CPU/SFR state after restoring model resources, before any host
+		// can schedule a CPU batch. This does not discard saved RAM.
+		chipset.Reset();
 	}
 
 	Emulator::~Emulator() {
-		if (!headless) {
-			if (tick_thread && tick_thread->joinable())
-				tick_thread->join();
-			delete tick_thread;
-
-			// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-			// Peripherals own SDL resources (including screen capture and mirror
-			// resources), so destroy them before the renderer they use.
-			delete& chipset;
-
-			if (scaled_interface_texture)
-				SDL_DestroyTexture(scaled_interface_texture);
-			SDL_DestroyTexture(interface_texture);
-			if (interface_surface)
-				SDL_FreeSurface(interface_surface);
-			SDL_DestroyRenderer(renderer);
-			SDL_DestroyWindow(window);
-		}
-
-		else {
-			delete& chipset;
-		}
+		StopScheduler();
+		debugExecution.reset();
+		// Chipset destruction flushes persistent storage and joins its workers.
+		// Do that while all members referenced by peripherals are still alive.
+		chipset_owner.reset();
 	}
+
+	void Emulator::StartDesktopScheduler() {
+#ifndef __EMSCRIPTEN__
+		if (tick_thread.joinable()) return;
+		const bool limited = ShouldLimitSpeed(ModelDefinition);
+		const bool schedulePeripheral = !limited || !ModelDefinition.real_hardware;
+		tick_thread = std::thread([this, limited, schedulePeripheral] {
+			using Clock = std::chrono::steady_clock;
+			auto nextCpu = Clock::now();
+			auto nextPeripheral = nextCpu + std::chrono::milliseconds(25);
+			auto nextHost = nextCpu;
+			while (Running()) {
+				const auto now = Clock::now();
+				if (now >= nextHost) {
+					HostTick(platform::Milliseconds());
+					nextHost = now + std::chrono::milliseconds(1);
+				}
+				if (schedulePeripheral && now >= nextPeripheral) {
+					chipset.EmulatorTick();
+					nextPeripheral = now + std::chrono::milliseconds(25);
+				}
+				if (limited) {
+					if (now >= nextCpu) {
+						TimerCallback();
+						nextCpu = std::max(nextCpu + std::chrono::milliseconds(timer_interval), Clock::now());
+					}
+					auto wake = std::min(nextCpu, nextHost);
+					if (schedulePeripheral) wake = std::min(wake, nextPeripheral);
+					std::this_thread::sleep_until(wake);
+				} else if (!GetPaused()) {
+					const std::lock_guard execution_lock(access_mx);
+					Tick();
+				} else {
+					std::this_thread::sleep_until(nextHost);
+				}
+			}
+		});
+#endif
+	}
+
+	void Emulator::StopScheduler() {
+		Shutdown();
+		if (tick_thread.joinable())
+			tick_thread.join();
+	}
+
+	void Emulator::HostTick(std::uint64_t now) { chipset.HostTick(now); }
 
 	void Emulator::HandleMemoryError() {
 		if (pause_on_mem_error) {
@@ -551,66 +196,7 @@ namespace casioemu {
 		}
 	}
 
-	void Emulator::UIEvent(SDL_Event event) {
-		if (headless)
-			return;
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-#ifndef CASIOEMU_CORE_WEB
-		if (event.type == SDL_KEYDOWN) {
-			if (event.key.keysym.sym == SDL_KeyCode::SDLK_F12) {
-				if (event.key.keysym.mod & KMOD_CTRL) {
-					if (recording_active.load()) {
-						recording_stop_requested.store(true);
-					}
-					else {
-						recording_requested.store(true);
-					}
-				}
-				else {
-					screenshot_requested.store(true);
-				}
-			}
-		}
-#endif
-		switch (event.type) {
-		case SDL_MOUSEBUTTONDOWN:
-		case SDL_MOUSEBUTTONUP:
-			event.button.x -= emu_rect.x;
-			event.button.x *= (float)interface_background.dest.w / emu_rect.w;
-			event.button.y -= emu_rect.y;
-			event.button.y *= (float)interface_background.dest.h / emu_rect.h;
-			break;
-		case SDL_FINGERDOWN:
-		case SDL_FINGERUP: {
-			// std::swap(event.tfinger.x,event.tfinger.y);
-			int w, h;
-			SDL_GetWindowSize(window, &w, &h);
-			event.tfinger.x *= w;
-			event.tfinger.y *= h;
-
-			event.tfinger.x -= emu_rect.x;
-			event.tfinger.x *= (float)interface_background.dest.w / emu_rect.w;
-			event.tfinger.y -= emu_rect.y;
-			event.tfinger.y *= (float)interface_background.dest.h / emu_rect.h;
-			break;
-		}
-		}
-		chipset.UIEvent(event);
-	}
-
-	void Emulator::RunStartupScript() {
-		if (argv_map.find("script") == argv_map.end())
-			return;
-	}
-
-	void Emulator::SetupLuaAPI() {
-	}
-
-	void Emulator::SetupInternals() {
-		chipset.SetupInternals();
-	}
-
-	void Emulator::LoadModelDefition() {
+	void Emulator::LoadModelDefinition() {
 		std::string error;
 		const bool loaded = model_resources
 			? LoadModelInfoFromResourceStore(*model_resources, ModelDefinition, &error)
@@ -621,12 +207,7 @@ namespace casioemu {
 
 	std::string Emulator::GetModelFilePath(std::string relative_path) const {
 		if (model_resources) return {};
-		return
-#ifdef __ANDROID__
-		(SDL_AndroidGetExternalStoragePath() / std::filesystem::path(model_path) / relative_path).string();
-#else
-			(std::filesystem::path(model_path) / relative_path).string();
-#endif
+		return (resource_root / std::filesystem::path(model_path) / relative_path).string();
 	}
 
 	bool Emulator::HasModelResource(const std::string& name) const {
@@ -659,13 +240,13 @@ namespace casioemu {
 			if (Paused) { frame_cycle_remainder.store(0); return; }
 			const auto total = frame_cycle_remainder.load() + elapsed;
 			frame_cycle_remainder.store(total % 1000);
-			for (Uint64 i = 0; i < total / 1000 && !Paused; ++i) chipset.RunTiMultiViewFrame();
+			for (std::uint64_t i = 0; i < total / 1000 && !Paused; ++i) chipset.RunTiMultiViewFrame();
 			if (Paused) frame_cycle_remainder.store(0);
 			return;
 		}
 		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
 		if (IsEpsFamily(hardware_id)) {
-			constexpr Uint64 cycles_per_eps_frame = 4000;
+			constexpr std::uint64_t cycles_per_eps_frame = 4000;
 			const auto cycles_to_emulate = cycles.GetDelta();
 			if (Paused) {
 				frame_cycle_remainder.store(0, std::memory_order_relaxed);
@@ -673,7 +254,7 @@ namespace casioemu {
 				return;
 			}
 			frame_cycle_remainder.fetch_add(cycles_to_emulate, std::memory_order_relaxed);
-			Uint64 frames_run = 0;
+			std::uint64_t frames_run = 0;
 			while (frame_cycle_remainder.load(std::memory_order_relaxed) >= cycles_per_eps_frame) {
 				if (Paused) {
 					frame_cycle_remainder.store(0, std::memory_order_relaxed);
@@ -682,7 +263,7 @@ namespace casioemu {
 				}
 				uint32_t timer1_cycles = 0;
 				if (eps_timer1_source_hz != 0) {
-					const Uint64 timer1_numerator =
+					const std::uint64_t timer1_numerator =
 						eps_timer1_cycle_remainder.fetch_add(cycles_per_eps_frame * eps_timer1_source_hz,
 							std::memory_order_relaxed) +
 						cycles_per_eps_frame * eps_timer1_source_hz;
@@ -702,129 +283,11 @@ namespace casioemu {
 			return;
 		}
 
-		Uint64 cycles_to_emulate = cycles.GetDelta();
-		for (Uint64 ix = 0; ix != cycles_to_emulate && !Paused; ++ix) {
+		std::uint64_t cycles_to_emulate = cycles.GetDelta();
+		for (std::uint64_t ix = 0; ix != cycles_to_emulate && !Paused; ++ix) {
 			Tick();
 			if (chipset.WaitingForTiKey()) break;
 		}
-	}
-
-	void Emulator::Repaint() {
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-		// SDL_RenderPresent(renderer);
-	}
-	void Emulator::Frame() {
-		if (headless)
-			return;
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-		const bool board_interface = !ModelDefinition.board_path.empty() &&
-			interface_background.dest.w > 0 && interface_background.dest.h > 0;
-		if (board_interface) {
-			int w, h;
-			SDL_GetWindowSize(window, &w, &h);
-			auto wf = (double)w / interface_background.dest.w;
-			auto hf = (double)h / interface_background.dest.h;
-			auto uf = std::min(wf, hf);
-			SDL_Rect dest{};
-			dest.w = std::max(1, static_cast<int>(interface_background.dest.w * uf));
-			dest.h = std::max(1, static_cast<int>(interface_background.dest.h * uf));
-			dest.x = (w - dest.w) / 2;
-			dest.y = (h - dest.h) / 2;
-
-			bool face_available = true;
-			if (interface_is_svg) {
-				if (!scaled_interface_texture || scaled_interface_texture_w != dest.w || scaled_interface_texture_h != dest.h) {
-					if (scaled_interface_texture)
-						SDL_DestroyTexture(scaled_interface_texture);
-					scaled_interface_texture = CreateSizedSvgTexture(renderer, interface_svg_data, dest.w, dest.h);
-					scaled_interface_texture_w = dest.w;
-					scaled_interface_texture_h = dest.h;
-				}
-				face_available = scaled_interface_texture != nullptr;
-			}
-
-			if (face_available) {
-				SDL_SetRenderTarget(renderer, nullptr);
-				SDL_RenderSetViewport(renderer, nullptr);
-				SDL_RenderSetClipRect(renderer, nullptr);
-				SDL_RenderSetScale(renderer, 1.0f, 1.0f);
-#ifndef SINGLE_WINDOW
-				SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-				SDL_RenderClear(renderer);
-#endif
-				if (interface_is_svg) {
-					SDL_SetTextureColorMod(scaled_interface_texture, 255, 255, 255);
-					SDL_SetTextureAlphaMod(scaled_interface_texture, 255);
-					SDL_RenderCopy(renderer, scaled_interface_texture, nullptr, &dest);
-				}
-				else {
-					SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-					SDL_RenderFillRect(renderer, &dest);
-					SDL_SetTextureColorMod(interface_texture, 255, 255, 255);
-					SDL_SetTextureAlphaMod(interface_texture, 255);
-					SDL_Rect tmp = interface_background.src;
-					SDL_RenderCopy(renderer, interface_texture, &tmp, &dest);
-				}
-
-				SDL_Rect old_viewport{};
-				float old_scale_x = 1.0f, old_scale_y = 1.0f;
-				SDL_RenderGetViewport(renderer, &old_viewport);
-				SDL_RenderGetScale(renderer, &old_scale_x, &old_scale_y);
-				SDL_RenderSetViewport(renderer, &dest);
-				SDL_RenderSetScale(renderer, static_cast<float>(uf), static_cast<float>(uf));
-				chipset.Frame();
-				SDL_RenderSetScale(renderer, old_scale_x, old_scale_y);
-				SDL_RenderSetViewport(renderer, &old_viewport);
-				emu_rect = dest;
-				Repaint();
-				return;
-			}
-		}
-
-		const int render_target_w = interface_background.dest.w;
-		const int render_target_h = interface_background.dest.h;
-
-		// create texture `tx` with the same format as `interface_texture`
-		Uint32 format;
-		SDL_QueryTexture(interface_texture, &format, nullptr, nullptr, nullptr);
-		SDL_Texture* tx = SDL_CreateTexture(renderer, format, SDL_TEXTUREACCESS_TARGET, render_target_w, render_target_h);
-
-		// render on `tx`
-		SDL_SetRenderTarget(renderer, tx);
-		SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
-		SDL_RenderClear(renderer);
-		SDL_SetTextureColorMod(interface_texture, 255, 255, 255);
-		SDL_SetTextureAlphaMod(interface_texture, 255);
-		SDL_Rect tmp = interface_background.src;
-		SDL_RenderCopy(renderer, interface_texture, &tmp, nullptr);
-		chipset.Frame();
-
-		// resize and copy `tx` to screen
-		SDL_SetRenderTarget(renderer, nullptr);
-		SDL_RenderSetViewport(renderer, nullptr);
-		SDL_RenderSetClipRect(renderer, nullptr);
-		SDL_RenderSetScale(renderer, 1.0f, 1.0f);
-#ifndef SINGLE_WINDOW
-		SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-		SDL_RenderClear(renderer);
-#endif
-		int w, h;
-		SDL_GetWindowSize(window, &w, &h);
-		auto wf = (double)w / render_target_w;
-		auto hf = (double)h / render_target_h;
-		auto uf = std::min(wf, hf);
-		SDL_Rect dest{};
-		dest.w = render_target_w * uf;
-		dest.h = render_target_h * uf;
-		dest.x = (w - dest.w) / 2;
-		dest.y = (h - dest.h) / 2; // Centre it
-		SDL_RenderCopy(renderer, tx, nullptr, &dest);
-		emu_rect = dest;
-		SDL_DestroyTexture(tx);
-		Repaint();
-	}
-
-	void Emulator::WindowResize(int _width, int _height) {
 	}
 
 	void Emulator::Tick() {
@@ -845,9 +308,6 @@ namespace casioemu {
 		running = false;
 	}
 
-	void Emulator::ExecuteCommand(std::string command) {
-	}
-
 	void Emulator::SetPaused(bool _paused) {
 		const std::lock_guard execution_lock(access_mx);
 		if (!_paused && chipset.t4x && chipset.t4x->LastDebugStop().stopped())
@@ -855,7 +315,7 @@ namespace casioemu {
 		Paused.store(_paused, std::memory_order_relaxed);
 	}
 
-	void Emulator::Cycles::Setup(Uint64 _cycles_per_second, unsigned int _timer_interval) {
+	void Emulator::Cycles::Setup(std::uint64_t _cycles_per_second, unsigned int _timer_interval) {
 		ticks_now = 0;
 		cycles_emulated = 0;
 		cycles_per_second = _cycles_per_second;
@@ -867,20 +327,12 @@ namespace casioemu {
 		cycles_emulated = 0;
 	}
 
-	Uint64 Emulator::Cycles::GetDelta() {
+	std::uint64_t Emulator::Cycles::GetDelta() {
 		ticks_now += timer_interval;
-		Uint64 cycles_to_have_been_emulated_by_now = ticks_now * cycles_per_second / 1000;
-		Uint64 diff = cycles_to_have_been_emulated_by_now - cycles_emulated;
+		std::uint64_t cycles_to_have_been_emulated_by_now = ticks_now * cycles_per_second / 1000;
+		std::uint64_t diff = cycles_to_have_been_emulated_by_now - cycles_emulated;
 		cycles_emulated = cycles_to_have_been_emulated_by_now;
 		return diff;
-	}
-
-	SDL_Renderer* Emulator::GetRenderer() {
-		return renderer;
-	}
-
-	SDL_Texture* Emulator::GetInterfaceTexture() {
-		return interface_texture;
 	}
 
 	unsigned int Emulator::GetCyclesPerSecond() {

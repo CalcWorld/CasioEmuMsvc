@@ -1,3 +1,4 @@
+#include "Chipset/Chipset.hpp"
 #include <algorithm>
 #include "LabelViewer.h"
 #include "Models.h"
@@ -62,7 +63,7 @@ void LabelViewer::RenderCore() {
 
 	UIHelpers::SectionHeader("Label.SfrsHeader"_lc);
 
-	auto regs = me_mmu->GetRegions();
+	auto regs = m_emu->chipset.mmu.GetRegions();
 	std::sort(regs.begin(), regs.end(), [](casioemu::MMURegion* a, casioemu::MMURegion* b) { return a->base < b->base; });
 
 	if (ImGui::BeginTable("##regs_table", 3, pretty_table)) {

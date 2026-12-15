@@ -21,8 +21,6 @@
 #include "Screen.hpp"
 #include "TiMultiViewScreen.hpp"
 #include "TiLcdTarget.hpp"
-#include "ScreenOutput.hpp"
-#include "ScreenRenderSupport.hpp"
 #include "SolarIIScreen.hpp"
 #include "EpsScreen.hpp"
 #include "LcdResponse.hpp"
@@ -93,7 +91,7 @@ namespace casioemu {
 
 	using SpriteBitmap = ordinary_lcd::SpriteSpec;
 	inline int update_screen_scan_alpha(float* alpha, std::array<float, 64>& curve,
-		float& coefficient, bool& valid, Uint64 time, int rate, int threshold) {
+		float& coefficient, bool& valid, std::uint64_t time, int rate, int threshold) {
 		return screen_scan::UpdateScanAlpha(alpha, curve, coefficient, valid,
 			time, rate, threshold, screen_flashing_brightness_coeff);
 	}
@@ -158,11 +156,6 @@ namespace casioemu {
 		static constexpr std::chrono::milliseconds kTemporalInterval{2};
 		static constexpr std::chrono::milliseconds kTemporalRecoveryInterval{50};
 		float position = 0;
-		SDL_Renderer* renderer{};
-		SDL_Texture* interface_texture{};
-#ifndef CASIOEMU_CORE_WEB
-		PixelScreenTexture pixel_screen_texture;
-#endif
 		float screen_ink_alpha[66 * 192]{};
 		std::array<float, 66 * 192> eps_screen_ink_alpha{};
 		std::mutex eps_screen_alpha_mutex;
@@ -174,15 +167,8 @@ namespace casioemu {
 		mutable std::mutex screen_state_mutex;
 		mutable std::condition_variable screen_state_ready;
 		mutable std::atomic_uint screen_state_waiters{0};
-#if !defined(__EMSCRIPTEN__) && !defined(CASIOEMU_CORE_WEB)
-		std::mutex output_resource_mutex;
-		ScreenOutput* output = nullptr;
-#endif
 		static const SpriteBitmap sprite_bitmap[];
-		std::vector<SpriteInfo> sprite_info;
-		std::vector<SvgSpriteTextureCache> sprite_svg_textures;
-		std::vector<uint8_t> sprite_available;
-		ColourInfo ink_colour{};
+		std::shared_ptr<const ScreenLayout> layout;
 
 		bool inited = 0;
 		bool enabled_2 = 0;
@@ -566,18 +552,6 @@ namespace casioemu {
 		}
 		~Screen() {
 			StopUpdateThread();
-#if !defined(__EMSCRIPTEN__) && !defined(CASIOEMU_CORE_WEB)
-			{
-				std::lock_guard<std::mutex> output_lock(output_resource_mutex);
-				if (output) {
-					output->Stop();
-					delete output;
-					output = nullptr;
-				}
-			}
-#endif
-			for (auto& texture : sprite_svg_textures)
-				texture.Reset();
 			if (screen_buffer)
 				delete[] screen_buffer;
 			if (screen_buffer1)
@@ -585,7 +559,6 @@ namespace casioemu {
 		}
 		void Initialise() override;
 		void Uninitialise() override;
-		void Frame() override;
 		void Reset() override;
 		void* QueryInterface(const char* name) override {
 			if constexpr (hardware_id == HW_TI_MATH_PRINT) {
@@ -616,18 +589,27 @@ namespace casioemu {
 				ti_contrast = 112;
 			}
 		}
-		void UpdateFrameAlpha() override {
+		void UpdateAlphaLocked() {
 #ifdef __EMSCRIPTEN__
-			auto state_lock = LockScreenState();
 			tick();
+#elif defined(TEST_BUILD)
+			if constexpr (IsEpsFamily(hardware_id)) tick();
 #endif
 			if constexpr (IsEpsFamily(hardware_id)) {
-#ifndef __EMSCRIPTEN__
-				auto state_lock = LockScreenState();
-#endif
-				std::lock_guard<std::mutex> lock(eps_screen_alpha_mutex);
+				const std::lock_guard lock(eps_screen_alpha_mutex);
 				std::copy(eps_screen_ink_alpha.begin(), eps_screen_ink_alpha.end(), screen_ink_alpha);
 			}
+		}
+		void UpdateFrameAlpha() override {
+			auto state_lock = LockScreenState();
+			UpdateAlphaLocked();
+		}
+		void CaptureAlpha(ScreenAlphaFrame& out) override {
+			auto state_lock = LockScreenState();
+			UpdateAlphaLocked();
+			std::copy(std::begin(screen_ink_alpha), std::end(screen_ink_alpha), out.alpha.begin());
+			out.layout = layout;
+			out.pixelLayer = !IsEpsSegmentLcd(hardware_id);
 		}
 		int GetFrameWidth() const override {
 			if constexpr (IsEpsFamily(hardware_id)) {
@@ -851,7 +833,7 @@ namespace casioemu {
 
 			int report_refresh_rate = 0;
 			int visual_refresh_rate = 0;
-			Uint64 scan_now = 0;
+			std::uint64_t scan_now = 0;
 			const auto gate = screen_gate::Get();
 			screen_scan::Gate visual_gate = gate;
 			if constexpr (screen_scan::kEnableIndependentScanReport &&
@@ -1270,15 +1252,10 @@ namespace casioemu {
 		auto history_lock = LockLcdMutation();
 		if (!inited) {
 			if constexpr (kCaptureLcdHistory) lcd_history.InvalidateEpoch();
-			renderer = emulator.GetRenderer();
-			interface_texture = emulator.GetInterfaceTexture();
+			auto nextLayout = std::make_shared<ScreenLayout>();
 			const int sprite_count = SpriteCount();
-			sprite_info.resize(sprite_count);
-			for (auto& texture : sprite_svg_textures)
-				texture.Reset();
-			sprite_svg_textures.clear();
-			sprite_svg_textures.resize(sprite_count);
-			sprite_available.assign(sprite_count, 0);
+			nextLayout->sprites.resize(sprite_count);
+			nextLayout->present.assign(sprite_count, 0);
 			for (int ix = 0; ix != sprite_count; ++ix) {
 				const char* static_name = nullptr;
 				std::string dynamic_name;
@@ -1291,11 +1268,28 @@ namespace casioemu {
 				auto sprite = emulator.ModelDefinition.sprites.find(static_name ? static_name : dynamic_name);
 				if (sprite == emulator.ModelDefinition.sprites.end())
 					continue;
-				sprite_info[ix] = sprite->second;
-				sprite_available[ix] = 1;
+				nextLayout->sprites[ix] = sprite->second;
+				nextLayout->present[ix] = 1;
 			}
 
-			ink_colour = emulator.ModelDefinition.ink_color;
+			nextLayout->ink = emulator.ModelDefinition.ink_color;
+			nextLayout->pixelLayer = !IsEpsSegmentLcd(hardware_id);
+			if constexpr (IsEpsFamily(hardware_id)) {
+				const auto spec = GetEpsScreenSpec(
+					hardware_id, emulator.ModelDefinition.screen_width, emulator.ModelDefinition.screen_height);
+				nextLayout->width = spec.logical_width;
+				nextLayout->height = spec.logical_height;
+			} else {
+				nextLayout->width = ROW_SIZE_DISP * 8;
+				nextLayout->height = N_ROW;
+			}
+			const auto& pixel = nextLayout->sprites[0];
+			nextLayout->lcd = pixel.dest;
+			if (emulator.ModelDefinition.board_path.empty()) {
+				nextLayout->lcd.w = std::max(1, (nextLayout->width - 1) * pixel.src.w + pixel.dest.w);
+				nextLayout->lcd.h = std::max(1, (nextLayout->height - 1) * pixel.src.h + pixel.dest.h);
+			}
+			layout = std::move(nextLayout);
 			if constexpr (hardware_id == HW_TI_MATH_PRINT) {
 				screen_buffer = new uint8_t[192 * 9];
 				// TODO: remove this
@@ -1943,90 +1937,6 @@ n为行扫描计数，[0xF03B] = ( ( n / ( [0xF036] == 0 ? 64 : [0xF035] ) ) % 2
 			region_offset.Kill();
 		}
 		enabled_2 = false;
-	}
-
-	// Function to collect all sprite and pixel rectangles
-	template <HardwareId hardware_id>
-	void Screen<hardware_id>::Frame() {
-		std::array<float, 66 * 192> frame_screen_ink_alpha{};
-		{
-			auto state_lock = LockScreenState();
-#ifdef __EMSCRIPTEN__
-			tick();
-#elif defined(TEST_BUILD)
-			if constexpr (IsEpsFamily(hardware_id))
-				tick();
-#endif
-			if constexpr (IsEpsFamily(hardware_id)) {
-				std::lock_guard<std::mutex> lock(eps_screen_alpha_mutex);
-				std::copy(eps_screen_ink_alpha.begin(), eps_screen_ink_alpha.end(), screen_ink_alpha);
-			}
-			std::copy(std::begin(screen_ink_alpha), std::end(screen_ink_alpha), frame_screen_ink_alpha.begin());
-		}
-		int screenWidth = 0, screenHeight = 0;
-
-		// Get the renderer output size if not already available
-		SDL_GetRendererOutputSize(renderer, &screenWidth, &screenHeight);
-
-		if (!emulator.ModelDefinition.enable_new_screen) {
-			SDL_SetTextureColorMod(interface_texture, ink_colour.r, ink_colour.g, ink_colour.b);
-		}
-
-		for (int ix = 1; ix != SpriteCount(); ++ix) {
-			if (ix >= static_cast<int>(sprite_available.size()) || !sprite_available[ix])
-				continue;
-			const int alpha_index = ix - 1;
-			const uint8_t alpha = Uint8(std::clamp((int)frame_screen_ink_alpha[alpha_index], 0, 255));
-			if (alpha == 0)
-				continue;
-			RenderModelSprite(renderer, interface_texture,
-				ix < static_cast<int>(sprite_svg_textures.size()) ? &sprite_svg_textures[ix] : nullptr,
-				sprite_info[ix], ink_colour, alpha);
-		}
-
-		static constexpr auto SPR_PIXEL = 0;
-		SDL_Rect dest = Screen<hardware_id>::sprite_info[SPR_PIXEL].dest;
-		const bool board_screen_slot = !emulator.ModelDefinition.board_path.empty();
-		const bool segment_lcd = IsEpsSegmentLcd(hardware_id);
-		int logical_width = 0;
-		int logical_height = 0;
-		if constexpr (IsEpsFamily(hardware_id)) {
-			const auto eps_spec = GetEpsScreenSpec(
-				hardware_id,
-				emulator.ModelDefinition.screen_width,
-				emulator.ModelDefinition.screen_height);
-			logical_width = eps_spec.logical_width;
-			logical_height = eps_spec.logical_height;
-		}
-		else if (segment_lcd) {
-			logical_width = std::max(1, emulator.ModelDefinition.screen_width);
-			logical_height = std::max(1, emulator.ModelDefinition.screen_height);
-		}
-		else {
-			logical_width = ROW_SIZE_DISP * 8;
-			logical_height = N_ROW;
-		}
-		SDL_Rect lcd_dest = dest;
-		if (!board_screen_slot) {
-			lcd_dest.w = std::max(1, (logical_width - 1) * sprite_info[SPR_PIXEL].src.w + sprite_info[SPR_PIXEL].dest.w);
-			lcd_dest.h = std::max(1, (logical_height - 1) * sprite_info[SPR_PIXEL].src.h + sprite_info[SPR_PIXEL].dest.h);
-		}
-
-#ifndef CASIOEMU_CORE_WEB
-		if (!segment_lcd)
-			pixel_screen_texture.Render(renderer, lcd_dest, logical_width, logical_height, ink_colour, frame_screen_ink_alpha.data());
-#endif
-
-#if !defined(__EMSCRIPTEN__) && !defined(CASIOEMU_CORE_WEB)
-		ScreenOutputFrame output_frame{
-			renderer, interface_texture, emulator.interface_surface, &sprite_info,
-			&sprite_available, &ink_colour, frame_screen_ink_alpha.data(),
-			logical_width, logical_height, lcd_dest, !segment_lcd};
-		std::lock_guard<std::mutex> output_lock(output_resource_mutex);
-		if (!output)
-			output = new ScreenOutput(emulator);
-		output->Render(output_frame);
-#endif
 	}
 
 	template <HardwareId hardware_id>

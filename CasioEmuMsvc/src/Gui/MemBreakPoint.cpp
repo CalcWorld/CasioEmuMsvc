@@ -1,4 +1,5 @@
 #include "MemBreakPoint.hpp"
+#include "API/ExecutionTools.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/ePSCpu.h"
@@ -13,34 +14,6 @@
 #include <cstdlib>
 #include <stdlib.h>
 
-namespace {
-	std::map<std::string, uint32_t> CaptureRegisters(const casioemu::CPU& cpu) {
-		std::map<std::string, uint32_t> registers;
-		registers["pc"] = (static_cast<uint32_t>(cpu.reg_csr.raw) << 16) | cpu.reg_pc.raw;
-		registers["lr"] = (static_cast<uint32_t>(cpu.reg_lcsr.raw) << 16) | cpu.reg_lr.raw;
-		registers["sp"] = cpu.reg_sp.raw;
-		registers["dsr"] = cpu.reg_dsr.raw;
-		registers["psw"] = cpu.reg_psw.raw;
-		for (int i = 0; i < 16; ++i) {
-			registers["r" + std::to_string(i)] = cpu.reg_r[i].raw;
-		}
-		for (int i = 0; i < 16; i += 2) {
-			registers["er" + std::to_string(i)] =
-				static_cast<uint16_t>(cpu.reg_r[i].raw | (cpu.reg_r[i + 1].raw << 8));
-		}
-		for (int i = 0; i < 16; i += 4) {
-			registers["xr" + std::to_string(i)] =
-				static_cast<uint32_t>(cpu.reg_r[i].raw)
-				| (static_cast<uint32_t>(cpu.reg_r[i + 1].raw) << 8)
-				| (static_cast<uint32_t>(cpu.reg_r[i + 2].raw) << 16)
-				| (static_cast<uint32_t>(cpu.reg_r[i + 3].raw) << 24);
-		}
-		return registers;
-	}
-}
-
-Breakpoints* membp_cv = 0;
-
 void Breakpoints::DrawContent() {
 	if (break_point_hash.empty()) {
 		ImGui::PushStyleColor(ImGuiCol_Text, UIHelpers::kColorMuted);
@@ -51,7 +24,7 @@ void Breakpoints::DrawContent() {
 	ImGuiListClipper c;
 	static int selected = -1;
 	c.Begin(break_point_hash.size());
-	char buf[5] = {0};
+	char buf[12] = {0};
 	while (c.Step()) {
 
 		for (int i = c.DisplayStart; i < c.DisplayEnd; i++) {
@@ -134,7 +107,7 @@ void Breakpoints::DrawFindContent() {
 	ImGui::SameLine();
 	static const char* fx = "";
 	if (ImGui::Button("MemBP.ClearRec"_lc)) {
-		break_point_hash[target_addr].records.clear();
+		casioemu::DebuggerFor(*m_emu).ClearHits(break_point_hash[target_addr].addr,write != 0);
 	}
 	if (ImGui::BeginTable("##outputtable", 2, flags)) {
 		ImGui::TableSetupScrollFreeze(0, 1);
@@ -142,9 +115,10 @@ void Breakpoints::DrawFindContent() {
 		ImGui::TableSetupColumn("");
 		ImGui::TableHeadersRow();
 		int i = 0;
-		if (m_emu && (m_emu->chipset.epscpu || m_emu->chipset.t4x)) {
-			auto hits = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpointHits(break_point_hash[target_addr].addr, write != 0) :
-				m_emu->chipset.epscpu->MemoryBreakpointHits(break_point_hash[target_addr].addr, write != 0);
+		auto& tools=casioemu::DebuggerFor(*m_emu);
+		const auto address=break_point_hash[target_addr].addr;
+		if (!tools.IsNx()) {
+			auto hits=tools.CoreHits(address,write!=0);
 			for (const auto& hit : hits) {
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
@@ -153,7 +127,7 @@ void Breakpoints::DrawFindContent() {
 				ImGui::Text("%s %02X", hit.write ? "W" : "R", hit.value);
 			}
 		}
-		for (auto kv : break_point_hash[target_addr].records) {
+		for (const auto& kv : ExternalListHits(address,write!=0)) {
 			uint32_t pc_addr = kv.first;
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
@@ -172,78 +146,17 @@ void Breakpoints::DrawFindContent() {
 }
 
 
-void Breakpoints::SetupHooks() {
-	SetupHook(on_memory_read, [&](casioemu::MMU& sender, MemoryEventArgs& mea) {
-		TryTrigBp(mea.offset, false);
-	});
-	SetupHook(on_memory_write, [&](casioemu::MMU& sender, MemoryEventArgs& mea) {
-		TryTrigBp(mea.offset, true);
-	});
-	SetupHook(on_instruction, [&](casioemu::CPU& sender, InstructionEventArgs& iea) {
-		if (RegisterBreakpointTriggered(sender.reg_sp.raw))
-			SetDebugbreak();
-	});
-	SetupHook(on_eps_instruction, [&](InstructionEventArgs& iea) {
-		if (RegisterBreakpointTriggered(iea.stack_pointer))
-			iea.should_break = true;
-	});
-	membp_cv = this;
-}
-
-bool Breakpoints::RegisterBreakpointTriggered(uint32_t value) const {
-	const uint64_t config = register_breakpoint_config.load(std::memory_order_acquire);
-	if ((config & (uint64_t{1} << 63)) == 0)
-		return false;
-	const auto target = static_cast<uint32_t>(config);
-	switch (static_cast<uint8_t>(config >> 32)) {
-	case 1:
-		return value == target;
-	case 2:
-		return value != target;
-	case 3:
-		return value > target;
-	case 4:
-		return value < target;
-	case 5:
-		return value >= target;
-	case 6:
-		return value <= target;
-	default:
-		return false;
-	}
-}
-
 void Breakpoints::UpdateRegisterBreakpointConfig() {
-	const uint64_t config = (break_on_sp ? (uint64_t{1} << 63) : 0) |
-		(static_cast<uint64_t>(static_cast<uint8_t>(reg_compare_mode)) << 32) |
-		static_cast<uint32_t>(target_sp);
-	register_breakpoint_config.store(config, std::memory_order_release);
-}
-
-void Breakpoints::TryTrigBp(uint32_t addr, bool write) {
-	std::lock_guard lock(breakpoints_mutex);
-	for (auto& bp : break_point_hash) {
-		if (bp.addr != addr || bp.enableWrite != write)
-			continue;
-		if (bp.breakWhenHit) {
-			SetDebugbreak();
-		}
-		else {
-			bp.records[(m_emu->chipset.cpu.reg_csr << 16) | m_emu->chipset.cpu.reg_pc] =
-				Record{m_emu->chipset.cpu.GetBacktrace(),
-					(unsigned int)(m_emu->chipset.cpu.reg_lcsr << 16) | m_emu->chipset.cpu.reg_lr,
-					CaptureRegisters(m_emu->chipset.cpu)};
-		}
-	}
+	casioemu::DebuggerFor(*m_emu).CompareStack(break_on_sp ? static_cast<uint8_t>(reg_compare_mode) : 0,target_sp);
 }
 
 void Breakpoints::RenderCore() {
 	std::lock_guard lock(breakpoints_mutex);
-	if (m_emu && (m_emu->chipset.epscpu || m_emu->chipset.t4x)) {
-		const uint64_t version = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpointsVersion() : m_emu->chipset.epscpu->MemoryBreakpointsVersion();
-		if (version != last_core_breakpoint_version) {
+	if (m_emu) {
+		const auto version=casioemu::DebuggerFor(*m_emu).MemoryVersion();
+		if (version!=last_core_breakpoint_version) {
 			RefreshCoreBreakpoints();
-			last_core_breakpoint_version = version;
+			last_core_breakpoint_version=version;
 		}
 	}
 	if (ImGui::BeginTabBar("Breakpoints")) {
@@ -300,14 +213,14 @@ void Breakpoints::RenderCore() {
 }
 
 void Breakpoints::RefreshCoreBreakpoints() {
-	if (!m_emu || (!m_emu->chipset.epscpu && !m_emu->chipset.t4x))
+	if (!m_emu)
 		return;
 	/* Track the selected breakpoint by (address, write) instead of by index so
 	 * a core reorder or length change cannot silently retarget the checkbox. */
 	bool have_selected = target_addr >= 0 && static_cast<size_t>(target_addr) < break_point_hash.size();
 	const uint32_t selected_addr = have_selected ? break_point_hash[target_addr].addr : 0;
 	const bool selected_write = have_selected ? break_point_hash[target_addr].enableWrite : false;
-	const auto core_breakpoints = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpoints() : m_emu->chipset.epscpu->MemoryBreakpoints();
+	const auto core_breakpoints = casioemu::DebuggerFor(*m_emu).MemoryPoints();
 	std::vector<MemBPData_t> refreshed;
 	refreshed.reserve(core_breakpoints.size());
 	for (const auto& item : core_breakpoints) {
@@ -377,33 +290,18 @@ void Breakpoints::ExternalClearBps() {
 }
 
 void Breakpoints::SyncCoreBreakpoints() {
-	if (!m_emu || (!m_emu->chipset.epscpu && !m_emu->chipset.t4x))
-		return;
-	auto sync = [&](auto* core) {
-	const auto core_breakpoints = core->MemoryBreakpoints();
-	for (const auto& item : break_point_hash) {
-		casioemu::Eps6800MemoryBreakpoint breakpoint{};
-		breakpoint.address = item.addr;
-		breakpoint.write = item.enableWrite;
-		breakpoint.enabled = item.enabled;
-		breakpoint.break_when_hit = item.breakWhenHit;
-		breakpoint.compare_data = item.compareData;
-		breakpoint.data = item.data;
-		breakpoint.mask = item.mask;
-		breakpoint.skip_count = item.skipCount;
-		core->AddMemoryBreakpoint(breakpoint);
-	}
-	/* Reconcile removals without clearing the whole core list, so retained
-	 * breakpoints keep their hit_count and skip-pending state. */
-	for (const auto& core_bp : core_breakpoints) {
-		const auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const MemBPData_t& bp) {
-			return bp.addr == core_bp.address && bp.enableWrite == core_bp.write;
+	if (!m_emu) return;
+	auto& tools=casioemu::DebuggerFor(*m_emu);
+	const auto old=tools.MemoryPoints();
+	for (const auto& item:break_point_hash)
+		tools.Configure(casioemu::MemoryBreakpoint{item.addr,item.enableWrite,item.enabled,item.breakWhenHit,
+			item.compareData,item.data,item.mask,item.skipCount});
+	for (const auto& bp:old) {
+		const auto it=std::find_if(break_point_hash.begin(),break_point_hash.end(),[&](const auto& row) {
+			return row.addr==bp.address && row.enableWrite==bp.write;
 		});
-		if (it == break_point_hash.end())
-			core->RemoveMemoryBreakpoint(core_bp.address, core_bp.write);
+		if (it==break_point_hash.end()) tools.RemoveMemory(bp.address,bp.write);
 	}
-	};
-	if (m_emu->chipset.t4x) sync(m_emu->chipset.t4x); else sync(m_emu->chipset.epscpu);
 }
 
 std::vector<MemBPData_t> Breakpoints::ExternalListBps() const {
@@ -412,21 +310,17 @@ std::vector<MemBPData_t> Breakpoints::ExternalListBps() const {
 }
 
 std::vector<std::pair<uint32_t, Record>> Breakpoints::ExternalListHits(uint32_t addr, bool write) const {
-	std::lock_guard lock(breakpoints_mutex);
-	std::vector<std::pair<uint32_t, Record>> result;
-	auto it = std::find_if(break_point_hash.begin(), break_point_hash.end(), [&](const MemBPData_t& bp) {
-		return bp.addr == addr && bp.enableWrite == write;
-	});
-	if (it == break_point_hash.end())
-		return result;
-	result.reserve(it->records.size());
-	for (const auto& record : it->records)
-		result.push_back(record);
-	return result;
+	// Legacy pane displays the most recent record for each instruction address.
+	std::map<uint32_t,Record> by_pc;
+	for (const auto& hit:casioemu::DebuggerFor(*m_emu).NxHits(addr,write)) {
+		if (by_pc.contains(hit.pc)) continue;
+		Record record{hit.stack,hit.lr,{}};
+		for (const auto& reg:hit.registers) record.registers[reg.name]=reg.value;
+		by_pc.emplace(hit.pc,std::move(record));
+	}
+	return {by_pc.begin(),by_pc.end()};
 }
 
-void SetMemBp(uint32_t addr, bool write) {
-	if (membp_cv) {
-		membp_cv->ExternalAddBp(addr, write);
-	}
+void SetMemBp(uint32_t addr,bool write) {
+	if (m_emu) casioemu::DebuggerFor(*m_emu).Configure(casioemu::MemoryBreakpoint{addr,write,true,false});
 }

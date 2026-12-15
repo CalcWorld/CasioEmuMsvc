@@ -1,4 +1,6 @@
 #include "Ui.hpp"
+#include "API/ExecutionTools.hpp"
+#include "API/DebugHardware.hpp"
 #include "hex.hpp"
 #include "5800FileSystem.h"
 #include "AddressWindow.h"
@@ -104,7 +106,7 @@ void RenderStatusBar() {
 		ImGui::SameLine(0.0f, 20.0f);
 		
 		// Current PC
-		ImGui::Text("PC: %05X", pc_cache);
+		ImGui::Text("PC: %05X", casioemu::DebuggerFor(*m_emu).Pc());
 		
 		ImGui::SameLine(0.0f, 20.0f);
 		ImGui::TextDisabled("|");
@@ -323,7 +325,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 	windows.push_back(watch_window);
 	windows.push_back(CreateCallAnalysisWindow());
 	windows.push_back(code_viewer = new CodeViewer());
-	m_emu->chipset.on_rom_changed = [] { if (code_viewer) code_viewer->PrepareDisasm(); };
+	(void)casioemu::DebuggerFor(*m_emu);
 	if (nx_tools)
 		windows.push_back(injector = new Injector());
 	membp = new Breakpoints();
@@ -341,7 +343,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 	windows.push_back(snapshot_window = static_cast<SnapshotWindow*>(CreateSnapshotWindow()));
 #endif
 #ifndef CASIOEMU_CORE_WEB
-	if (nx_tools)
+	if (casioemu::SupportsDebugQr(m_emu->hardware_id))
 		windows.push_back(new QrCodeWindow());
 #endif
 	windows.push_back(MakeThemeWindow());
@@ -410,6 +412,8 @@ CodeViewer* test_gui(bool* guiCreated, SDL_Window* wnd, SDL_Renderer* rnd) {
 	casioemu::SetPreferredRendererDriverHint();
 	renderer = SDL_CreateRenderer(window, -1,
 		SDL_RENDERER_PRESENTVSYNC | SDL_RENDERER_ACCELERATED);
+	if (!renderer && window)
+		renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_SOFTWARE);
 #endif
 
 	if (renderer == nullptr) {
@@ -591,9 +595,12 @@ void gui_cleanup() {
 	ImGui_ImplSDL2_Shutdown();
 	ImGui::DestroyContext();
 
+#ifndef SINGLE_WINDOW
 	SDL_DestroyRenderer(renderer);
 	SDL_DestroyWindow(window);
-	SDL_Quit();
+#endif
+	renderer = nullptr;
+	window = nullptr;
 #else
 	CleanupWebDebuggerGuiWindows();
 #endif

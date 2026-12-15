@@ -1,5 +1,6 @@
 #include "CodeViewer.hpp"
-#include "API/BranchTarget.hpp"
+#include "API/Disassembly.hpp"
+#include "API/ExecutionTools.hpp"
 #include "API/DebugStack.hpp"
 #include "Chipset/CPU.hpp"
 #include "Chipset/Chipset.hpp"
@@ -173,301 +174,78 @@ CodeElem CodeViewer::LookUp(uint32_t offset, int* idx) {
 		*idx = it - codes.begin();
 	return {.offset = it->offset};
 }
-CodeViewer* cv_a;
-
 CodeViewer::~CodeViewer() {
-	if (disasm_thread.joinable()) {
-		disasm_thread.join();
-	}
+	debugConnections.clear();
 }
 
 void CodeViewer::SetupHooks() {
-	SetupHook(on_instruction,
-		[&](casioemu::CPU& cup, InstructionEventArgs& iea) {
-			pc_cache = iea.pc_after;
-			if (stepping) {
-				iea.should_break = true;
-				JumpTo(pc_cache);
-				stepping = false;
-			}
-			else if (trace_bp && trace_bp == pc_cache) {
-				iea.should_break = true;
-				JumpTo(pc_cache);
-				trace_bp = 0;
-			}
-			else if (tracing) { // detect only 01 fx pattern
-				auto ins = m_emu->chipset.mmu.ReadCode(iea.pc_before);
-				if ((ins & 0xf0ff) == 0xf001) // this is a BL command, we do not consider ill format like dsr:BL xxx
-				{
-					trace_bp = (iea.pc_before + 4);
-				}
-				else {
-					iea.should_break = true;
-					JumpTo(pc_cache);
-				}
-				tracing = false;
-			}
-			else if (TryTrigBP(cup.reg_csr, cup.reg_pc)) {
-				iea.should_break = true;
-			}
-			else if (TryTrigBP(cup.reg_csr, cup.reg_pc, false)) {
-				iea.should_break = true;
-			}
-		});
-	cv_a = this;
-}
-void SetDebugbreak(void) {
-	if (cv_a) {
-		cv_a->ExternalBP();
-		m_emu->SetPaused(true);
-	}
+	auto invalidate=[this] { disasmRevision.fetch_add(1,std::memory_order_release); };
+	debugConnections.push_back(m_emu->debugEvents.rom_changed.Subscribe(invalidate));
+	debugConnections.push_back(m_emu->debugEvents.state_restored.Subscribe(invalidate));
 }
 
+void SetDebugbreak() {
+	if (m_emu) casioemu::DebuggerFor(*m_emu).Pause();
+	if (code_viewer) code_viewer->ExternalBP();
+}
 
+void CodeViewer::ExternalBP() { externalFocus.store(true,std::memory_order_release); }
 
 void CodeViewer::PrepareDisasm() {
-	disasm_requested = true;
-	auto build_disasm = [this]() {
-		std::vector<CodeElem> new_codes;
-		if (auto* core = m_emu->chipset.t4x) {
-			for (size_t i = 0; i < m_emu->chipset.rom_data.size() / 2; ++i) {
-				CodeElem ce{};
-				ce.offset = static_cast<uint32_t>(i);
-				auto text = core->Disassemble(static_cast<uint16_t>(i));
-				uint16_t target;
-				if (core->BranchTarget(static_cast<uint16_t>(i), target)) ce.xref_operand = target;
-				std::snprintf(ce.srcbuf, sizeof(ce.srcbuf), "%s", text.c_str());
-				new_codes.push_back(ce);
+	const auto rev=disasmRevision.load(std::memory_order_acquire);
+	if (disasmJob.valid() || requestedRevision==rev) return;
+	auto source=[&] {
+		const std::lock_guard lock(m_emu->access_mx);
+		return casioemu::Disassembly::Capture(m_emu->chipset);
+	}();
+	const auto labels=g_labels;
+	requestedRevision=rev;
+	disasmJob=std::async(std::launch::async,[source=std::move(source),labels] {
+		using Architecture=casioemu::Disassembly::Architecture;
+		casioemu::Disassembly model(source);
+		if (source.arch!=Architecture::T4x)
+			for(const auto& label:labels) model.symbols[label.address]=label.name;
+		std::vector<CodeElem> result;
+		result.reserve(model.lines.size()+model.symbols.size());
+		for (const auto& l:model.lines) {
+			auto label=model.symbols.find(l.pc);
+			if (label!=model.symbols.end()) {
+				CodeElem row{};
+				row.offset=l.pc;
+				row.is_label=true;
+				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%s:",label->second.c_str());
+				result.push_back(row);
 			}
-			max_row = static_cast<int>(new_codes.size());
-			codes = std::move(new_codes);
-			is_loaded.store(true, std::memory_order_release);
+			CodeElem row{};
+			row.offset=l.pc;
+			row.xref_operand=l.target;
+			if (source.arch==Architecture::Eps)
+				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-12s %s",l.bytes.c_str(),l.text.c_str());
+			else if (source.arch==Architecture::T4x)
+				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%04X  %-4s   %s",l.pc,l.bytes.c_str(),l.text.c_str());
+			else
+				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-13s%s",l.bytes.c_str(),l.text.c_str());
+			result.push_back(row);
 		}
-		else if (m_emu->chipset.epscpu) {
-			const size_t rom_word_count = m_emu->chipset.epscpu->RomWordCount();
-			std::map<uint32_t, std::string> labels = {
-				{0x0000u, "reset"}, {0x0002u, "paint"}, {0x0004u, "reserved_04"},
-				{0x0006u, "reserved_06"}, {0x0008u, "tmrxi"}, {0x000au, "reserved_0a"},
-				{0x0010u, "test"}};
-			for (const auto& label : g_labels) {
-				if (label.address < rom_word_count)
-					labels[label.address] = label.name;
-			}
-			std::set<uint32_t> branch_targets;
-			new_codes.reserve(rom_word_count);
-			// The legacy disassembler consumes one byte per nibble. Build that view
-			// from logical words so both packed and unpacked model ROMs are safe.
-			std::vector<char> disasm_rom((rom_word_count + 1) * 4, 0);
-			for (uint32_t address = 0; address <= rom_word_count; ++address) {
-				const uint16_t word = m_emu->chipset.epscpu->ReadCodeWord(address);
-				const size_t offset = static_cast<size_t>(address) * 4;
-				disasm_rom[offset] = static_cast<char>((word >> 12) & 0x0f);
-				disasm_rom[offset + 1] = static_cast<char>((word >> 8) & 0x0f);
-				disasm_rom[offset + 2] = static_cast<char>((word >> 4) & 0x0f);
-				disasm_rom[offset + 3] = static_cast<char>(word & 0x0f);
-			}
-			for (size_t i = 0; i < rom_word_count; i++) {
-				if (i >= 0xc && i <= 0xf) {
-					new_codes.push_back(CodeElem{(uint32_t)(i), "<Code Option>", 0, 0});
-					continue;
-				}
-				CodeElem ce{};
-				ce.offset = i;
-				bool l = false;
-				auto str = decodeeps(disasm_rom.data(), i, l);
-				strncpy(ce.srcbuf, str, sizeof(ce.srcbuf) - 1);
-				ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-				free(str);
-				uint32_t target = 0;
-				if (Eps6800BranchTarget(*m_emu->chipset.epscpu, static_cast<uint32_t>(i),
-						m_emu->chipset.epscpu->ReadCodeWord(static_cast<uint32_t>(i)), target) && target < rom_word_count) {
-					ce.xref_operand = static_cast<int>(target);
-					branch_targets.insert(target);
-				}
-				new_codes.push_back(ce);
-				if (l)
-					i++;
-			}
-			for (uint32_t target : branch_targets) {
-				if (!labels.contains(target)) {
-					char name[24]{};
-					snprintf(name, sizeof(name), "loc_%04X", target);
-					labels.emplace(target, name);
-				}
-			}
-			std::vector<CodeElem> finals;
-			finals.reserve(new_codes.size() + labels.size());
-			for (auto ce : new_codes) {
-				if (auto it = labels.find(ce.offset); it != labels.end()) {
-					CodeElem label{};
-					label.offset = ce.offset;
-					label.is_label = true;
-					snprintf(label.srcbuf, sizeof(label.srcbuf), "%s:", it->second.c_str());
-					finals.push_back(label);
-				}
-				if (ce.xref_operand) {
-					if (auto it = labels.find(static_cast<uint32_t>(ce.xref_operand)); it != labels.end()) {
-						const size_t used = strnlen(ce.srcbuf, sizeof(ce.srcbuf));
-						if (used < sizeof(ce.srcbuf) - 4)
-							snprintf(ce.srcbuf + used, sizeof(ce.srcbuf) - used, " ; %s", it->second.c_str());
-					}
-				}
-				finals.push_back(ce);
-			}
-			new_codes = std::move(finals);
-			printf("[UI][Info] Finished!\n");
-			max_row = static_cast<int>(new_codes.size());
-			codes = std::move(new_codes);
-			is_loaded.store(true, std::memory_order_release);
-		}
-		else {
-#ifndef _DEBUG
-			printf("[UI][Info] Start to disasm ...\n");
-			auto dat = std::unique_ptr<uint8_t[]>(new uint8_t[0x80100]);
-			std::memset(dat.get(), 0xff, 0x80100);
-			std::memcpy(dat.get(), m_emu->chipset.rom_data.data(), std::min((size_t)0x5e000, m_emu->chipset.rom_data.size()));
-			if (m_emu->chipset.rom_data.size() >= 0x60000) // TODO: fix this hack!!!
-				std::memcpy(dat.get() + 0x70000, m_emu->chipset.rom_data.data() + 0x5e000, 0x2000);
-			uint8_t* beg = dat.get();
-			auto rom = beg;
-			auto end = rom + 0x80000;
-			printf("[UI][Info] Pass1: decoding opcodes...\n");
-			std::stringstream ss{};
-			p_labels.clear();
-			new_codes.reserve((end - rom) / 2);
-			while (rom < end) {
-				auto pc = rom - beg;
-				auto before = rom;
-				decode(ss, rom, rom - beg);
-				auto size = rom - before;
-				CodeElem ce{};
-				if (size == 2) {
-					snprintf(ce.srcbuf, sizeof(ce.srcbuf), "%04X         ", (*(uint16_t*)before));
-				}
-				else if (size == 4) {
-					snprintf(ce.srcbuf, sizeof(ce.srcbuf), "%04X %04X    ", (*(uint16_t*)before), ((uint16_t*)before)[1]);
-				}
-				else {
-					strncpy(ce.srcbuf, "             ", sizeof(ce.srcbuf) - 1);
-					ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-				}
-				ce.offset = pc;
-				auto s = ss.str();
-				if (s.size() > 9 && s[8] == '$') {
-					ce.xref_operand = SDL_strtol(&s[9], 0, 16);
-				}
-				{
-					size_t start = 9 + 4;
-					if (start < sizeof(ce.srcbuf)) {
-						strncpy(ce.srcbuf + start, s.c_str(), sizeof(ce.srcbuf) - start - 1);
-						ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-					}
-				}
-				new_codes.push_back(ce);
-				ss.str("");
-			}
-			printf("[UI][Info] Pass2: handling xrefs...\n");
-			std::optional<int> last_label{};
-			std::unordered_set<int> quick_find{};
-			for (auto& ce : new_codes) {
-				quick_find.emplace(ce.offset);
-			}
-			std::map<int, std::string> labels;
-			for (auto& lb : p_labels) {
-				CodeElem ce{};
-				auto iter = quick_find.find(lb.first);
-				if (iter == quick_find.end()) // 如果找不到指令那就是错误解码数据了
-					continue;
-				ce.is_label = true;
-				if (lb.second) {
-					auto symb = lookup_symbol(lb.first, g_labels);
-					strncpy(ce.srcbuf, symb.c_str(), sizeof(ce.srcbuf) - 1);
-					ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-					ce.offset = 0;
-					labels[lb.first] = std::move(symb);
-					last_label = lb.first;
-				}
-				else {
-					if (last_label.has_value()) {
-						char buf[20]{};
-						auto symb = std::string(".l_") + SDL_itoa(lb.first - *last_label, buf, 16);
-						strncpy(ce.srcbuf, symb.c_str(), sizeof(ce.srcbuf) - 1);
-						ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-						ce.offset = 0;
-						labels[lb.first] = std::move(symb);
-					}
-				}
-			}
-			printf("[UI][Info] Pass3: applying xrefs...\n");
-			std::vector<CodeElem> finals;
-			finals.reserve(new_codes.size() + labels.size());
-			for (auto& ce : new_codes) {
-				auto iter = labels.find(ce.offset);
-				if (iter != labels.end()) {
-					CodeElem ce2{};
-					ce2.is_label = true;
-					{
-						auto tmp = iter->second + ":";
-						strncpy(ce2.srcbuf, tmp.c_str(), sizeof(ce2.srcbuf) - 1);
-						ce2.srcbuf[sizeof(ce2.srcbuf) - 1] = '\0';
-					}
-					ce2.offset = 0;
-					finals.push_back(ce2);
-				}
-				if (ce.xref_operand) {
-					size_t start = 8 + 13;
-					if (start < sizeof(ce.srcbuf)) {
-						auto& lab = labels[ce.xref_operand];
-						strncpy(&ce.srcbuf[start], lab.c_str(), sizeof(ce.srcbuf) - start - 1);
-						ce.srcbuf[sizeof(ce.srcbuf) - 1] = '\0';
-					}
-				}
-				finals.push_back(ce);
-			}
-			new_codes = std::move(finals);
-			printf("[UI][Info] Finished!\n");
-			max_row = static_cast<int>(new_codes.size());
-			codes = std::move(new_codes);
-#endif
-			is_loaded.store(true, std::memory_order_release);
-		}
-	};
-	if (disasm_thread.joinable()) {
-		disasm_thread.join();
-	}
-	// The previous worker can publish its result until join() returns.
-	is_loaded.store(false, std::memory_order_release);
-	disasm_thread = std::thread(build_disasm);
+		return result;
+	});
 }
 
-bool CodeViewer::TryTrigBP(uint8_t seg, uint16_t offset, bool bp_mode) {
-	for (auto it = break_points.begin(); it != break_points.end(); it++) {
-		if (it->second == 1) {
-			// TODO: We ignore a second trigger
-			CodeElem e = codes[it->first];
-			if (e.offset == pc_cache) {
-				break_points[it->first] = 2;
-				cur_col = it->first;
-				need_roll = true;
-				return true;
-			}
-		}
+void CodeViewer::PollDisasm() {
+	if (!disasmJob.valid() || disasmJob.wait_for(std::chrono::seconds(0))!=std::future_status::ready) return;
+	try {
+		auto next=disasmJob.get();
+		if (requestedRevision!=disasmRevision.load(std::memory_order_acquire)) return;
+		const std::lock_guard lock(codesMutex);
+		codes=std::move(next);
+		max_row=static_cast<int>(codes.size());
+		first_col=cur_col=0;
+		last_found_idx=-1;
+		readyRevision=requestedRevision;
+	} catch(const std::exception& e) {
+		printf("[Disassembly] %s\n",e.what());
+		readyRevision=requestedRevision;
 	}
-	if (!bp_mode && (debug_flags & DEBUG_STEP || debug_flags & DEBUG_RET_TRACE)) {
-		int idx = 0;
-		LookUp(pc_cache, &idx);
-		break_points[idx] = 2;
-		cur_col = idx;
-		need_roll = true;
-		return true;
-	}
-	return false;
-}
-
-void CodeViewer::ExternalBP() {
-	BringToFront();
-	JumpTo(pc_cache);
-	return;
 }
 
 void CodeViewer::DrawContent() {
@@ -478,8 +256,8 @@ void CodeViewer::DrawContent() {
 		first_col = c.DisplayStart;
 		for (int line_i = c.DisplayStart; line_i < c.DisplayEnd; line_i++) {
 			CodeElem e = codes[line_i];
-			auto it = break_points.find(line_i);
-			auto bb = it == break_points.end();
+			auto it = visibleBreakpoints.find(e.offset);
+			auto bb = it == visibleBreakpoints.end();
 			if (!e.is_label) {
 				if (e.offset == pc_cache) {
 					ImGui::TextColored(~ImVec4(0.0, 1.0, 0.0, 1.0), " > ");
@@ -492,15 +270,15 @@ void CodeViewer::DrawContent() {
 						}
 					}
 					else {
-						if (it->second == 1) {
+						if (it != visibleBreakpoints.end()) {
 							ImGui::TextColored(~ImVec4(1.0, 0.0, 0.0, 1.0), " x ");
 							if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(0)) {
 								RemoveBreakpoint(e.offset);
 							}
-							if (m_emu->chipset.epscpu || m_emu->chipset.t4x) {
+							{
 								const std::string popup_id = "##eps_exec_bp_" + std::to_string(line_i);
 								if (ImGui::BeginPopupContextItem(popup_id.c_str())) {
-									auto details = m_emu->chipset.t4x ? m_emu->chipset.t4x->ExecutionBreakpointDetails() : m_emu->chipset.epscpu->ExecutionBreakpointDetails();
+									auto details = casioemu::DebuggerFor(*m_emu).ExecutionPoints();
 									auto detail = std::find_if(details.begin(), details.end(), [&](const auto& item) {
 										return item.address == e.offset;
 									});
@@ -513,17 +291,12 @@ void CodeViewer::DrawContent() {
 										}
 										ImGui::Text("Hit count: %llu", static_cast<unsigned long long>(detail->hit_count));
 										if (changed) {
-											if (m_emu->chipset.t4x) m_emu->chipset.t4x->ConfigureExecutionBreakpoint(*detail);
-											else m_emu->chipset.epscpu->ConfigureExecutionBreakpoint(*detail);
+											casioemu::DebuggerFor(*m_emu).Configure(*detail);
 										}
 									}
 									ImGui::EndPopup();
 								}
 							}
-						}
-						else {
-							break_points.erase(line_i);
-							ImGui::Text("   ");
 						}
 					}
 				}
@@ -551,7 +324,7 @@ void CodeViewer::DrawContent() {
 			if (ImGui::Selectable("##sel", selected, ImGuiSelectableFlags_AllowItemOverlap)) {
 				if (!e.is_label)
 					selected_addr = e.offset;
-				if (e.xref_operand)
+				if (e.xref_operand >= 0)
 					JumpTo(e.xref_operand);
 			}
 			if (!e.is_label && ImGui::IsItemHovered()) {
@@ -585,11 +358,6 @@ void CodeViewer::DrawMonitor() {
 }
 
 void CodeViewer::JumpTo(uint32_t offset) {
-#ifdef CASIOEMU_CORE_WEB
-	if (!disasm_requested) {
-		PrepareDisasm();
-	}
-#endif
 	int idx = 0;
 	// printf("jumpto:seg%d\n",seg);
 	LookUp(offset, &idx);
@@ -922,39 +690,24 @@ static std::string GetInstructionHelp(const std::string& mnem, const std::string
 	return help;
 }
 void CodeViewer::RenderCore() {
-#ifdef CASIOEMU_CORE_WEB
-	if (!disasm_requested) {
-		PrepareDisasm();
-	}
-#endif
+	PollDisasm();
+	PrepareDisasm();
 	int h = ImGui::GetTextLineHeight() + 4;
 	int w = ImGui::CalcTextSize("F").x;
-	if (!is_loaded.load(std::memory_order_acquire)) {
+	if (readyRevision != disasmRevision.load(std::memory_order_acquire) || codes.empty()) {
 		ImGui::SetCursorPos(ImVec2(w * 2, h * 5));
-		const char* spinner = "|/-\\";
-		int idx = (int)(ImGui::GetTime() / 0.15f) % 4;
-		ImGui::Text("%c %s", spinner[idx], "CodeViewer.Loading"_lc);
+		ImGui::TextUnformatted("CodeViewer.Loading"_lc);
 		return;
 	}
-	if (auto* core = m_emu->chipset.t4x) {
-		// Keep the GUI mirror on this thread, including changes made while loading.
-		break_points.clear();
-		for (const auto address : core->ExecutionBreakpoints()) {
-			auto it = std::lower_bound(codes.begin(), codes.end(), address,
-				[](const CodeElem& line, uint32_t value) { return line.offset < value; });
-			if (it != codes.end() && it->offset == address)
-				break_points[static_cast<int>(it - codes.begin())] = 1;
-		}
-	}
-	if (m_emu->chipset.t4x || m_emu->chipset.epscpu) {
-		const auto pc = m_emu->chipset.t4x
-			? m_emu->chipset.t4x->ProgramCounter()
-			: m_emu->chipset.epscpu->ProgramCounter();
-		const bool paused = m_emu->GetPaused();
-		if (paused && (!core_was_paused || pc_cache != pc)) JumpTo(pc);
-		pc_cache = pc;
-		core_was_paused = paused;
-	}
+	auto& debug=casioemu::DebuggerFor(*m_emu);
+	visibleBreakpoints.clear();
+	for (const auto& bp:debug.ExecutionPoints()) visibleBreakpoints[bp.address]=bp;
+	const auto pc=debug.Pc();
+	const bool paused=m_emu->GetPaused();
+	if (externalFocus.exchange(false,std::memory_order_acq_rel)) BringToFront();
+	if (paused && (!core_was_paused || pc_cache!=pc)) JumpTo(pc);
+	pc_cache=pc;
+	core_was_paused=paused;
 	ImVec2 sz;
 	h *= 10;
 	w *= max_col;
@@ -1002,11 +755,7 @@ void CodeViewer::RenderCore() {
 				RequestContinue();
 			}
 			else {
-				trace_bp = 0;
-				stepping = false;
-				if (m_emu->chipset.epscpu)
-					m_emu->chipset.epscpu->CancelDebugRun();
-				m_emu->SetPaused(true);
+				debug.Pause();
 				JumpTo(pc_cache);
 			}
 		}
@@ -1122,12 +871,7 @@ void CodeViewer::RenderCore() {
 	}
 	else {
 		if (UIHelpers::ButtonWithShortcut("CodeViewer.Pause"_lc, "F5")) {
-			trace_bp = false;
-			stepping = false;
-			if (m_emu->chipset.epscpu)
-				m_emu->chipset.epscpu->CancelDebugRun();
-			if (m_emu->chipset.t4x) m_emu->chipset.t4x->CancelDebugRun();
-			m_emu->SetPaused(true);
+			debug.Pause();
 			JumpTo(pc_cache);
 		}
 		ImGui::SameLine();
@@ -1144,144 +888,48 @@ void CodeViewer::RenderCore() {
 }
 
 void CodeViewer::RequestStep() {
-	if (auto* core = m_emu->chipset.t4x) {
-		m_emu->SetPaused(true);
-		core->RequestStepInto();
-		m_emu->chipset.StepTiMultiView();
-		JumpTo(core->ProgramCounter());
-		return;
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestStepInto();
-		m_emu->SetPaused(false);
-		return;
-	}
-	stepping = true;
-	m_emu->SetPaused(false);
+	casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepInto);
 }
 
 void CodeViewer::RequestTrace() {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->RequestStepOver(); m_emu->SetPaused(false); return;
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestStepOver();
-		m_emu->SetPaused(false);
-		return;
-	}
-	tracing = true;
-	m_emu->SetPaused(false);
+	casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepOver);
 }
 
 bool CodeViewer::RequestStepOut() {
-	if (auto* core = m_emu->chipset.t4x) {
-		if (!core->RequestStepOut()) return false;
-		m_emu->SetPaused(false); return true;
-	}
-	if (m_emu->chipset.epscpu) {
-		if (!m_emu->chipset.epscpu->RequestStepOut())
-			return false;
-		m_emu->SetPaused(false);
-		return true;
-	}
-	auto target = casioemu::DebugReturnAddress(m_emu->chipset.cpu);
-	if (!target) return false;
-	trace_bp = *target;
-	m_emu->SetPaused(false);
-	return true;
+	return casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepOut);
 }
 
 void CodeViewer::RequestContinue(bool honor_breakpoints) {
-	if (m_emu->chipset.t4x) m_emu->chipset.t4x->RequestContinue(honor_breakpoints);
-	if (m_emu->chipset.epscpu)
-		m_emu->chipset.epscpu->RequestContinue(honor_breakpoints);
-	m_emu->SetPaused(false);
+	casioemu::DebuggerFor(*m_emu).Run(honor_breakpoints?casioemu::DebugRun::Continue:casioemu::DebugRun::FreeRun);
 }
 
 void CodeViewer::RequestRunTo(uint32_t word_address) {
-	if (m_emu->chipset.t4x && word_address < 65536) {
-		m_emu->chipset.t4x->RequestRunToAddress(uint16_t(word_address)); m_emu->SetPaused(false);
-	}
-	if (m_emu->chipset.epscpu) {
-		m_emu->chipset.epscpu->RequestRunToAddress(word_address);
-		m_emu->SetPaused(false);
-	}
+	casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::RunTo,word_address);
 }
 
 void CodeViewer::AddBreakpoint(uint32_t address) {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->AddExecutionBreakpoint(address);
-		return;
-	}
-	if (!is_loaded.load(std::memory_order_acquire))
-		return;
-	if (m_emu->chipset.epscpu) {
-		auto it = std::find_if(codes.begin(), codes.end(), [address](const CodeElem& line) {
-			return !line.is_label && line.offset == address;
-		});
-		if (it == codes.end())
-			return;
-		break_points[static_cast<int>(it - codes.begin())] = 1;
-		m_emu->chipset.epscpu->AddExecutionBreakpoint(address);
-	}
-	else {
-		int idx = 0;
-		LookUp(address, &idx);
-		break_points[idx] = 1;
-	}
+	casioemu::DebuggerFor(*m_emu).Configure(casioemu::ExecutionBreakpoint{address,true});
 }
-
 void CodeViewer::RemoveBreakpoint(uint32_t address) {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->RemoveExecutionBreakpoint(address);
-		return;
-	}
-	if (!is_loaded.load(std::memory_order_acquire))
-		return;
-	if (m_emu->chipset.epscpu) {
-		auto it = std::find_if(codes.begin(), codes.end(), [address](const CodeElem& line) {
-			return !line.is_label && line.offset == address;
-		});
-		if (it != codes.end())
-			break_points.erase(static_cast<int>(it - codes.begin()));
-		m_emu->chipset.epscpu->RemoveExecutionBreakpoint(address);
-	}
-	else {
-		int idx = 0;
-		LookUp(address, &idx);
-		break_points.erase(idx);
-	}
+	casioemu::DebuggerFor(*m_emu).RemoveExecution(address);
 }
-
 void CodeViewer::ClearBreakpoints() {
-	if (auto* core = m_emu->chipset.t4x) {
-		core->ClearExecutionBreakpoints();
-		return;
-	}
-	break_points.clear();
-	if (m_emu->chipset.epscpu)
-		m_emu->chipset.epscpu->ClearExecutionBreakpoints();
+	casioemu::DebuggerFor(*m_emu).ClearExecution();
 }
-
 std::vector<uint32_t> CodeViewer::GetBreakpoints() const {
-	if (m_emu->chipset.t4x) return m_emu->chipset.t4x->ExecutionBreakpoints();
 	std::vector<uint32_t> result;
-	for (const auto& [index, state] : break_points) {
-		if (state == 1 && index >= 0 && static_cast<size_t>(index) < codes.size())
-			result.push_back(codes[index].offset);
-	}
+	for (const auto& bp:casioemu::DebuggerFor(*m_emu).ExecutionPoints())
+		if (bp.enabled) result.push_back(bp.address);
 	return result;
 }
-
 size_t CodeViewer::GetBreakpointCount() const {
-	if (auto* core = m_emu->chipset.t4x)
-		return core->ExecutionBreakpoints().size();
-	return break_points.size();
+	return casioemu::DebuggerFor(*m_emu).ExecutionPoints().size();
 }
 
 std::vector<CodeElem> CodeViewer::GetDisassembly(uint32_t address, size_t count) const {
 	std::vector<CodeElem> result;
-	if (!is_loaded.load(std::memory_order_acquire) || count == 0)
+	const std::lock_guard lock(codesMutex);
+	if (codes.empty() || count == 0)
 		return result;
 	result.reserve(count);
 	for (const auto& line : codes) {

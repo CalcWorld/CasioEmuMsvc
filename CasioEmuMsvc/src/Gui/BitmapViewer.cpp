@@ -1,4 +1,5 @@
-﻿#include "Localization.h"
+#include "API/DebugMemory.hpp"
+#include "Localization.h"
 #include "Ui.hpp"
 #include <cmath> // for std::trunc, std::fmod, round
 
@@ -49,8 +50,8 @@ public:
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 
 		// —— 绘制位图数据：依次读取每个位对应的数据
-		uint8_t currentByte = 0;
-		int currentByteIndex = -1;
+		const auto bytes = casioemu::PeekDebugBitmap(*m_emu,addr & casioemu::kBitmapAddressMask,
+			(bitOffset + numPixels + 7) / 8);
 		for (int i = 0; i < numPixels; ++i) {
 			int effectiveBitPos = bitOffset + i;
 			int byteIndex = effectiveBitPos / 8;
@@ -61,11 +62,7 @@ public:
 			ImVec2 pixelTopLeft = ImVec2(startPos.x + col * size, startPos.y + row * size);
 			ImVec2 pixelBottomRight = ImVec2(pixelTopLeft.x + size, pixelTopLeft.y + size);
 
-			if (byteIndex != currentByteIndex) {
-				currentByte = me_mmu->ReadData((addr + byteIndex) & 0xfffff);
-				currentByteIndex = byteIndex;
-			}
-			bool isSet = ((currentByte >> bitIndex) & 1) != 0;
+			bool isSet = byteIndex < static_cast<int>(bytes.size()) && ((bytes[byteIndex] >> bitIndex) & 1) != 0;
 			if (isSet)
 				drawList->AddRectFilled(pixelTopLeft, pixelBottomRight, IM_COL32(255, 255, 255, 255));
 		}

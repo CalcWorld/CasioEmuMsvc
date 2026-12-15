@@ -1,7 +1,11 @@
 #pragma once
 #include "CpuDebugger.hpp"
+#include "DebugMemory.hpp"
+#include "ExecutionTools.hpp"
+#include "Core/Directory5800.hpp"
 #include "CallRecorder.hpp"
-#include "Core/VariableFormat.hpp"
+#include "DebugVariables.hpp"
+#include "DebugHardware.hpp"
 #include "Disassembly.hpp"
 #include "DebugStack.hpp"
 #include "Chipset/MMU.hpp"
@@ -10,6 +14,7 @@
 #include "Ext/LabelFile.h"
 #include "Models.h"
 #include "../../../McpPlugin/json.hpp"
+#include <array>
 #include <deque>
 #include <stdexcept>
 
@@ -21,112 +26,19 @@ class DebugSession {
 	Emulator& emu;
 	Chipset& chip;
 	Disassembly code;
-	CallRecorder calls;
-	struct Space { std::string name; size_t base,size; int bits; bool mapped; };
+	DebugExecution& executionTools;
+	CallRecorder& calls;
+	std::array<DebugConnection,3> connections;
+	using Space = DebugMemorySpace;
 	std::vector<Space> spaces;
 	std::vector<Label> labels;
-	std::map<uint32_t,ExecutionBreakpoint> exec;
-	std::map<std::pair<uint32_t,bool>,MemoryBreakpoint> memory;
-	std::map<uint32_t,int> locks; // -1 tracks the live value
-	std::deque<J> history;
-	int compare=0, targetSP=0;
-	int64_t until=-1;
-	bool pendingMemory=false, tracing=false;
-	unsigned capacity=1024;
-	std::string reason;
-	size_t recent=0;
 	uint64_t sequence=0;
-	bool nx() const { return !chip.t4x && !chip.epscpu; }
+	bool nx() const { return executionTools.IsNx(); }
 	static void require(bool ok) { if (!ok) throw std::invalid_argument("invalid"); }
-	uint32_t pc() const {
-		if (chip.t4x) return chip.t4x->ProgramCounter();
-		if (chip.epscpu) return chip.epscpu->ProgramCounter();
-		return (chip.cpu.reg_csr.raw<<16)|chip.cpu.reg_pc.raw;
-	}
-	bool matches(int sp) const {
-		switch(compare) {
-		case 1:return sp==targetSP;
-		case 2:return sp!=targetSP;
-		case 3:return sp>targetSP;
-		case 4:return sp<targetSP;
-		case 5:return sp>=targetSP;
-		case 6:return sp<=targetSP;
-		default:return false;
-		}
-	}
-	void instruction(InstructionEventArgs& ev) {
-		for (size_t i=0;i<recent && i<history.size();++i) history[history.size()-1-i]["pc"]=ev.pc_before;
-		recent=0;
-		auto lastPC=ev.pc_after;
-		if (pendingMemory) reason="memory";
-		else if (matches(chip.cpu.reg_sp.raw)) reason="register";
-		else if (until==lastPC) reason="step";
-		else {
-			auto it=exec.find(lastPC);
-			if (it==exec.end() || !it->second.enabled || ++it->second.hit_count<=it->second.skip_count) return;
-			reason="execution";
-		}
-		ev.should_break=true;
-		pendingMemory=false;
-		until=-1;
-	}
-	void applyLock(MemoryEventArgs& ev) {
-		auto it=locks.find(ev.offset);
-		if (it!=locks.end() && it->second>=0) {
-			ev.handled=true;
-			ev.value=uint8_t(it->second);
-		}
-	}
-	void access(MemoryEventArgs& ev,bool write) {
-		if (!memory.empty()) {
-			auto it=memory.find({ev.offset,write});
-			if (it!=memory.end() && it->second.enabled) {
-				auto& b=it->second;
-				if (++b.hit_count>b.skip_count) {
-					pendingMemory|=b.break_when_hit;
-					J regs=J::object();
-					for (auto& r:CpuDebugger(emu).snapshot().registers) regs[r.name]=r.value;
-					if (history.size()>=512) history.pop_front();
-					++recent;
-					history.push_back({{"pc",0},{"address",ev.offset},{"write",write},{"value",write?J(ev.value):J(nullptr)},
-						{"count",b.hit_count},{"stack",chip.cpu.GetBacktrace().substr(0,4096)},{"registers",std::move(regs)}});
-				}
-			}
-		}
-		applyLock(ev);
-	}
-	void addSpaces() {
-		auto hw=emu.hardware_id;
-		if (chip.t4x) {
-			spaces={{"Registers",0,64,4,true},{"WRAM",256,1024,4,true},{"DRAM",4096,4096,8,true},{"Rom",0,chip.rom_data.size(),8,false}};
-		} else if (auto* e=chip.epscpu) {
-			spaces={{"Rom",0,e->RomWordCount()*2,8,false},{"Ram",0,e->DebugLinearMemorySize(),8,true},
-				{"Regs",0,128,8,true},{"VRam",0,e->LcdRawSize(),8,false}};
-			if (!chip.flash_data.empty()) spaces.push_back({"Flash",0x30000,chip.flash_data.size(),8,false});
-		} else {
-			spaces={{"Rom",0,chip.rom_data.size(),8,false},{"Ram",GetRamBaseAddr(hw),GetRamEditorSize(hw),8,true},{"All",0,0x100000,8,true}};
-			if (hw==HW_FX_5800P) {
-				spaces.push_back({"PRam",0x40000,0x8000,8,true});
-				spaces.push_back({"Flash",0,chip.flash_data.size(),8,false});
-			}
-		}
-	}
+	uint32_t pc() const { return executionTools.Pc(); }
 	uint8_t mapped(uint32_t a,int value=-1) {
-		if (auto* t=chip.t4x) {
-			if (value>=0) chip.WriteTiEditorMemory(a,uint8_t(value));
-			return t->ReadDebugMemory(a);
-		}
-		if (auto* e=chip.epscpu) {
-			if (value>=0) require(e->WriteDebugMemory(a,uint8_t(value)));
-			return e->ReadDebugMemory(a);
-		}
-		auto* r=chip.mmu.DebugRegion(a);
-		if (value>=0) {
-			require(r && r->write && !r->description.starts_with("ROM/"));
-			r->write(r,a,uint8_t(value));
-			return uint8_t(value);
-		}
-		return r && r->read ? r->Peek(a) : 0;
+		if (value>=0) require(EditDebugByte(chip,a,uint8_t(value)));
+		return PeekDebugByte(chip,a);
 	}
 	uint8_t cell(const Space& s,uint32_t a,int value=-1) {
 		if (s.mapped) return mapped(a,value);
@@ -135,72 +47,54 @@ class DebugSession {
 			return t->ReadCodeByte(a);
 		}
 		if (auto* e=chip.epscpu) {
-			if (s.name=="VRam") {
+			if (std::string_view(s.name)=="VRam") {
 				if (value>=0) require(e->WriteLcdMemory(a,uint8_t(value)));
 				return e->ReadLcdMemory(a);
 			}
-			uint16_t word=e->ReadCodeWord(a/2);
-			if (value>=0) {
-				word=uint16_t((a&1)?(word&0xff00)|value:(word&255)|(value<<8));
-				require(e->WriteCodeWord(a/2,word));
-				if (s.name=="Rom") e->WriteRomImageWord(chip.rom_data,a/2,word);
-				else e->WriteFlashImageWord(chip.flash_data,(a-0x30000)/2,word);
-			}
-			return uint8_t((a&1)?word:word>>8);
+			if (value>=0) require(EditEpsCodeByte(chip,a,uint8_t(value),std::string_view(s.name)=="Flash"));
+			return PeekEpsCodeByte(*e,a);
 		}
-		auto& b=(s.name=="Rom"?chip.rom_data:chip.flash_data).at(a);
+		auto& b=(std::string_view(s.name)=="Rom"?chip.rom_data:chip.flash_data).at(a);
 		if (value>=0) b=uint8_t(value);
 		return b;
 	}
-	bool hasVariables() const {
-		const auto hw=emu.hardware_id;
-		return hw==HW_CLASSWIZ || hw==HW_CLASSWIZ_II || hw==HW_ES_PLUS;
-	}
+	bool hasVariables() const { return HasDebugVariables(emu.hardware_id); }
 	J variables() {
 		require(hasVariables());
-		const auto hw=emu.hardware_id;
-		const bool complex=mapped(GetModeOffset(hw))==0xc4;
-		auto part=[&](uint32_t address) {
-			std::string bytes(GetVariableSize(hw),0);
-			for (auto& c:bytes) c=char(mapped(address++));
-			return J::array({address-bytes.size(),BCD2Str(bytes.data(),hw),ConvHex(bytes.data(),bytes.size())});
-		};
+		auto table=ReadDebugVariables(emu);
+		auto part=[](const DebugVariablePart& p) { return J::array({p.address,p.value,p.hex}); };
 		J rows=J::array();
-		for (const auto& v:GetVariableOffsets(hw)) {
-			if (complex && std::string_view(v.Name)=="PreAns") continue;
-			rows.push_back({v.Name,part(v.RealPartOffset),part(v.RealPartOffset+GetReImOffset(hw))});
+		for (const auto& row:table.rows) rows.push_back({row.name,part(row.real),row.imaginary?part(*row.imaginary):J(nullptr)});
+		return {{"complex",table.complex},{"rows",std::move(rows)}};
+	}
+	J callPage(std::optional<uint32_t> pc,size_t offset) const {
+		J rows=J::array();
+		const auto count=calls.count(pc);
+		for (size_t i=offset;i<count && i<offset+256;++i) {
+			if (pc) {
+				const auto& c=calls.call(*pc,i);
+				rows.push_back({c.lr,c.xr0});
+			} else {
+				auto group=calls.group(i);
+				rows.push_back({group.pc,group.count});
+			}
 		}
-		if (hw==HW_CLASSWIZ_II) rows.push_back({"Theta",part(0xbdec),nullptr});
-		return {{"complex",complex},{"rows",std::move(rows)}};
+		auto status=calls.status();
+		return {{"epoch",status.epoch},{"active",status.active},{"full",status.full},
+			{"total",status.total},{"count",count},
+			{"caller",status.caller?J(*status.caller):J(nullptr)},
+			{"callee",status.callee?J(*status.callee):J(nullptr)},{"rows",std::move(rows)}};
 	}
 	J directory(uint32_t at,uint32_t count) {
 		require(emu.hardware_id==HW_FX_5800P);
-		const bool root=at==0;
-		const uint32_t stride=root?20:24;
-		if (root) { at=0x40060; count=10; }
-		require(at>=0x40000 && at<0x48000 && count<=(0x48000-at)/stride);
-		auto word=[&](uint32_t a){
-			uint32_t value=0;
-			for (unsigned i=0;i<4;i++) value|=uint32_t(mapped(a+i))<<(8*i);
-			return value;
-		};
+		auto result=ReadFx5800Directory(at,count,[this](uint32_t a){ return PeekDebugByte(chip,a); });
+		require(result.has_value());
 		J rows=J::array();
-		for (uint32_t i=0;i<count;i++) {
-			const auto a=at+stride*i;
-			std::vector<uint8_t> name;
-			for (unsigned k=0;k<11;k++) {
-				const auto ch=mapped(a+k);
-				if (!ch) break;
-				name.push_back(ch);
-			}
-			if (name.empty()) continue;
-			const auto ptr=word(a+12),length=word(a+16);
-			const bool folder=ptr>0x40000;
-			const auto address=folder?ptr:at+ptr;
-			const bool valid=address<0x48000 && (!folder || length<=(0x48000-address)/24);
-			rows.push_back({J::binary(std::move(name)),address,length,folder,valid});
+		for (const auto& entry : result->entries) {
+			std::vector<uint8_t> name(entry.name.begin(),entry.name.end());
+			rows.push_back({J::binary(std::move(name)),entry.address,entry.count,entry.folder,entry.valid});
 		}
-		return {{"at",at},{"rows",std::move(rows)}};
+		return {{"at",result->address},{"rows",std::move(rows)}};
 	}
 	J stack() {
 		J frames=J::array();
@@ -221,20 +115,20 @@ class DebugSession {
 	}
 	J execution() {
 		J list=J::array();
-		auto add=[&](auto b){list.push_back({b.address,b.enabled,b.skip_count,b.hit_count});};
-		if (nx()) { for (auto& [a,b]:exec) add(b); }
-		else for (auto b:other([](auto& c){return c.ExecutionBreakpointDetails();})) add(b);
+		for (const auto& b:executionTools.ExecutionPoints())
+			list.push_back({b.address,b.enabled,b.skip_count,b.hit_count});
 		return list;
 	}
 	J points() {
 		J list=J::array();
-		auto add=[&](auto b){list.push_back({b.address,b.write,b.enabled,b.break_when_hit,b.compare_data,b.data,b.mask,b.skip_count,b.hit_count});};
-		if (nx()) { for (auto& [a,b]:memory) add(b); }
-		else for (auto b:other([](auto& c){return c.MemoryBreakpoints();})) add(b);
-		return {{"memory",list},{"exec",execution()},{"compare",compare},{"target",targetSP}};
+		for (const auto& b:executionTools.MemoryPoints())
+			list.push_back({b.address,b.write,b.enabled,b.break_when_hit,b.compare_data,b.data,b.mask,b.skip_count,b.hit_count});
+		const auto [compare,target]=executionTools.StackCompare();
+		return {{"memory",list},{"exec",execution()},{"compare",compare},{"target",target}};
 	}
 	J watch() {
-		J state={{"pc",pc()},{"stack",stack()},{"reason",reason},{"trace",tracing},{"capacity",capacity}};
+		const auto trace=executionTools.TraceSettings();
+		J state={{"pc",pc()},{"stack",stack()},{"reason",executionTools.Reason()},{"trace",trace.enabled},{"capacity",trace.capacity}};
 		if (chip.t4x) {
 			auto s=chip.t4x->Snapshot();
 			state["mode"]=s.halted?"HALT":"RUN";
@@ -257,88 +151,35 @@ class DebugSession {
 		code.prepare();
 		for (auto& label:labels) code.symbols[label.address]=label.name;
 	}
-	void run(std::string action,uint32_t a) {
-		require(emu.GetPaused());
-		reason.clear();
-		if (!nx()) {
-			other([&](auto& c){
-				if (action=="out") require(c.RequestStepOut());
-				else if (action=="over") c.RequestStepOver();
-				else if (action=="free") c.RequestContinue(false);
-				else if (action=="to") {
-					require(chip.t4x ? a<chip.rom_data.size()/2 : a<chip.epscpu->RomWordCount());
-					c.RequestRunToAddress(a);
-				}
-				else throw std::invalid_argument("action");
-			});
-		} else if (action=="out") {
-			auto dest=DebugReturnAddress(chip.cpu);
-			require(dest && *dest!=0xffffff);
-			until=*dest;
-		} else {
-			require(action=="over");
-			prepare();
-			auto i=code.index(pc());
-			require(i<code.lines.size());
-			if (!code.lines[i].text.starts_with("BL ")) {
-				require(CpuDebugger(emu).step());
-				if (reason.empty()) reason="step";
-				return;
-			}
-			until=code.lines.at(i+1).pc;
-		}
-		emu.SetPaused(false);
+	void run(const std::string& action,uint32_t a) {
+		if (action=="out") require(executionTools.Run(DebugRun::StepOut));
+		else if (action=="over") require(executionTools.Run(DebugRun::StepOver));
+		else if (!nx() && action=="to") require(executionTools.Run(DebugRun::RunTo,a));
+		else if (!nx() && action=="free") require(executionTools.Run(DebugRun::FreeRun));
+		else throw std::invalid_argument("action");
 	}
 public:
-	explicit DebugSession(Emulator& e):emu(e),chip(e.chipset),code(chip) {
-		addSpaces();
+	explicit DebugSession(Emulator& e):emu(e),chip(e.chipset),code(chip),executionTools(DebuggerFor(e)),calls(executionTools.Recorder()) {
+		spaces=DebugMemorySpaces(emu);
 		if (!chip.t4x) labels=parseFile(e.GetModelFilePath("labels.txt"));
-		// These hook slots are private to this headless worker process.
-		if (nx()) {
-			on_instruction=[this](CPU&,InstructionEventArgs& ev){instruction(ev);};
-			on_memory_read=[this](MMU&,MemoryEventArgs& ev){access(ev,false);};
-			on_memory_write=[this](MMU&,MemoryEventArgs& ev){access(ev,true);};
-		} else if (chip.epscpu) {
-			on_eps_instruction=[this](InstructionEventArgs& ev){
-				if (matches(ev.stack_pointer)) { reason="register"; ev.should_break=true; }
-			};
-			on_eps_memory_read=on_eps_memory_write=[this](MemoryEventArgs& ev){applyLock(ev);};
-		}
-	}
-	~DebugSession() {
-		if (nx()) {on_instruction={};on_memory_read={};on_memory_write={};}
-		else if (chip.epscpu) {on_eps_instruction={};on_eps_memory_read={};on_eps_memory_write={};}
+		connections[0]=emu.debugEvents.rom_changed.Subscribe([this] { code.invalidate(); changed(); });
+		connections[1]=emu.debugEvents.reset.Subscribe([this](Chipset&) { reset(); });
+		connections[2]=emu.debugEvents.state_restored.Subscribe([this] { reset(); });
 	}
 	J position() const {
 		J result={{"pc",pc()}};
 		if (nx()) result["lr"]=(uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
 		return result;
 	}
-	void finishBatch() { calls.finishBatch(); }
+	void finishBatch() {}
 	uint64_t version() const {return sequence;}
-	void changed(std::string why="") {
-		++sequence;
-		if (!why.empty()) reason=why;
-	}
-	void stopped() {
-		if (!nx()) {
-			auto stop=other([](auto& c){return c.LastDebugStop();});
-			if (stop.reason==DebugStopReason::ExecutionBreakpoint) reason="execution";
-			else if (stop.reason==DebugStopReason::MemoryBreakpoint) reason="memory";
-			else if (reason.empty()) reason="step";
-		}
+	void changed(std::string_view why={}) { if(why=="step") executionTools.MarkSingleStep(); ++sequence; }
+	void stopped() { executionTools.OnStop(); changed(); }
+	void pause(bool paused) {
+		if (paused) executionTools.Pause(); else executionTools.Run(DebugRun::Continue);
 		changed();
 	}
-	void pause(bool paused) {
-		until=-1;
-		reason.clear();
-		if (!nx()) other([&](auto& c){ if (paused) c.CancelDebugRun(); else c.RequestContinue(); });
-		emu.SetPaused(paused);
-		changed(paused?"pause":"");
-	}
-	void reset() {
-		until=-1; pendingMemory=false; recent=0; code.invalidate(); changed("reset");
-	}
+	void reset() { code.invalidate(); changed(); }
 
 	J request(const J& q) {
 		const auto op=q.at(3).get<std::string>();
@@ -352,7 +193,7 @@ public:
 			for (auto& s:spaces) if(s.size) list.push_back({s.name,s.base,s.size,s.bits,s.mapped});
 			// SOLAR II has no supported Rop input area; keep its unusable Rop pages hidden.
 			return {{"spaces",list},{"labels",!chip.t4x},{"locks",!chip.t4x},{"trace",!!chip.epscpu},
-				{"hardware",true},{"snapshots",true},{"qr",nx()},
+				{"hardware",true},{"snapshots",true},{"qr",SupportsDebugQr(emu.hardware_id)},
 				{"rop",nx() && HasInputArea(emu.hardware_id)},
 				{"ropCompiler",nx() && HasInputArea(emu.hardware_id)},
 				{"variables",hasVariables()},{"bitmap",!chip.t4x},{"calls",true},{"files",emu.hardware_id==HW_FX_5800P},
@@ -363,15 +204,13 @@ public:
 		if (op=="bitmap") {
 			require(!chip.t4x);
 			auto at=num(4,0xfffff);
-			std::vector<uint8_t> data(num(5,131073));
-			for (auto& byte:data) byte=mapped(at++ & 0xfffff);
-			return J::binary(std::move(data));
+			return J::binary(PeekDebugBitmap(emu,at,num(5,kMaxDebugBitmapBytes)));
 		}
 		auto filter=[&](size_t i)->std::optional<uint32_t>{
 			if (q.at(i).is_null()) return std::nullopt;
 			return num(i);
 		};
-		if (op=="calls") return calls.page(filter(4),num(5));
+		if (op=="calls") return callPage(filter(4),num(5));
 		if (op=="callStack") return calls.stack(num(4,UINT32_MAX),num(5),num(6));
 		if (op=="callControl") {
 			auto action=q.at(4).get<std::string>();
@@ -445,7 +284,7 @@ public:
 				auto& l=lines[i];
 				rows.push_back({l.pc,l.bytes,l.text,l.target,code.symbol(l.pc),code.symbol(l.target)});
 			}
-			return {{"rows",rows},{"index",index},{"total",lines.size()},{"breaks",execution()},{"pc",pc()},{"reason",reason}};
+			return {{"rows",rows},{"index",index},{"total",lines.size()},{"breaks",execution()},{"pc",pc()},{"reason",executionTools.Reason()}};
 		}
 		if (op=="memory" || op=="poke") {
 			auto it=std::find_if(spaces.begin(),spaces.end(),[&](auto& s){return q.at(4)==s.name;});
@@ -475,32 +314,33 @@ public:
 			if (op=="lock") {
 				auto a=num(4,nx()?0xfffff:chip.epscpu->DebugLinearMemorySize()-1);
 				auto action=q.at(5).get<std::string>();
-				if (action=="delete") locks.erase(a);
-				else if (action=="track") locks[a]=-1;
-				else if (action=="add") locks.try_emplace(a,-1);
+				using Action=DebugWatchAction;
+				if (action=="delete") executionTools.Watch(a,Action::Delete);
+				else if (action=="track") require(executionTools.Watch(a,Action::Track));
+				else if (action=="add") require(executionTools.Watch(a,Action::Add));
+				else if (action=="write") require(executionTools.Watch(a,Action::Write,uint8_t(num(6,255))));
 				else {
-					int v=num(6,255);
-					if (action=="write") {
-						require(locks.contains(a));
-						if (locks[a]<0) mapped(a,v);
-						else locks[a]=v;
-					}
-					else {require(action=="freeze"); locks[a]=v;}
+					require(action=="freeze");
+					require(executionTools.Watch(a,Action::Freeze,uint8_t(num(6,255))));
 				}
 				changed();
 			}
 			J rows=J::array();
-			for (auto [a,v]:locks) rows.push_back({a,v>=0?v:int(mapped(a)),v>=0});
+			for (const auto& w:executionTools.Watches()) rows.push_back({w.address,w.value,w.locked});
 			return rows;
 		}
 		if (op=="hits") {
 			auto a=num(4); bool w=flag(5);
 			J rows=J::array();
 			if (nx()) {
-				for (auto it=history.rbegin();it!=history.rend() && rows.size()<96;++it)
-					if ((*it)["address"]==a && (*it)["write"]==w) rows.push_back(*it);
+				for (const auto& hit:executionTools.NxHits(a,w,96)) {
+					J regs=J::object();
+					for (const auto& reg:hit.registers) regs[reg.name]=reg.value;
+					rows.push_back({{"pc",hit.pc},{"address",hit.address},{"write",w},{"value",w?J(hit.value):J(nullptr)},
+						{"count",hit.count},{"stack",hit.stack},{"registers",std::move(regs)}});
+				}
 			} else {
-				auto hits=other([&](auto& c){return c.MemoryBreakpointHits(a,w);});
+				auto hits=executionTools.CoreHits(a,w);
 				for (auto it=hits.rbegin();it!=hits.rend() && rows.size()<512;++it)
 					rows.push_back({{"pc",it->program_counter},{"count",it->instruction_count},{"value",it->value}});
 			}
@@ -521,44 +361,22 @@ public:
 		else if (op=="record") {
 			require(chip.epscpu!=nullptr);
 			auto cap=num(5,65536); require(cap>0);
-			tracing=flag(4); capacity=cap;
-			chip.epscpu->SetTraceCapacity(cap);
-			chip.epscpu->EnableTrace(tracing);
-			if (flag(6)) chip.epscpu->ClearTrace();
+			require(executionTools.ConfigureTrace(flag(4),cap,flag(6)));
 		} else if (op=="exec") {
 			uint32_t a=num(4,chip.t4x?65535:0xffffff);
-			if (nx()) require(!(a&1) && a<(chip.flash_data.empty()?0x80000u:0x100000u));
-			if (flag(5)) {
-				if (nx()) exec.erase(a);
-				else other([&](auto& c){c.RemoveExecutionBreakpoint(a);});
-			} else {
-				ExecutionBreakpoint b{a,flag(6),num(7)};
-				if (nx()) {b.hit_count=exec[a].hit_count;exec[a]=b;}
-				else other([&](auto& c){
-					for (auto old:c.ExecutionBreakpointDetails()) if (old.address==a) b.hit_count=old.hit_count;
-					require(c.ConfigureExecutionBreakpoint(b));
-				});
-			}
+			if (nx()) require(executionTools.ValidExecutionAddress(a));
+			if (flag(5)) executionTools.RemoveExecution(a);
+			else require(executionTools.Configure(ExecutionBreakpoint{a,flag(6),num(7)}));
 		} else if (op=="break") {
 			auto a=num(4,0xfffff); bool w=flag(5);
-			if (flag(6)) {
-				if (nx()) memory.erase({a,w});
-				else other([&](auto& c){c.RemoveMemoryBreakpoint(a,w);});
-			} else {
-				MemoryBreakpoint b{a,w,flag(7),flag(8),flag(9),uint8_t(num(10,255)),uint8_t(num(11,255)),num(12)};
-				if (nx()) {
-					require(!b.compare_data);
-					auto& item=memory[{a,w}]; b.hit_count=item.hit_count; item=b;
-				} else other([&](auto& c){require(c.AddMemoryBreakpoint(b));});
-			}
+			if (flag(6)) executionTools.RemoveMemory(a,w);
+			else require(executionTools.Configure(MemoryBreakpoint{a,w,flag(7),flag(8),flag(9),
+				uint8_t(num(10,255)),uint8_t(num(11,255)),num(12)}));
 		} else if (op=="compare") {
 			require(!chip.t4x);
-			auto mode=num(4,6);
-			targetSP=num(5,nx()?65535:31);
-			compare=mode;
+			require(executionTools.CompareStack(uint8_t(num(4,6)),num(5,nx()?65535:31)));
 		} else if (op=="clear") {
-			history.clear();
-			if (!nx()) other([](auto& c){c.ClearMemoryBreakpointHits();});
+			executionTools.ClearHits();
 		} else throw std::invalid_argument("operation");
 		changed();
 		return true;

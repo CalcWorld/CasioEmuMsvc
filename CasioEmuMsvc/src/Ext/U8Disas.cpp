@@ -38,15 +38,10 @@ inline std::string tobin(int n, int len) {
 	}
 	return retval;
 }
-std::map<int,bool> p_labels;
-inline void LABEL_FUNCTION(auto x) {
-	p_labels[x] = true;
-}
-inline void LABEL_LABEL(auto x) {
-	p_labels[x];
-}
+void decode(std::ostream& out,uint8_t*& buf,uint32_t pc,std::map<int,bool>& labels) {
+	auto LABEL_FUNCTION=[&](int address){labels[address]=true;};
+	auto LABEL_LABEL=[&](int address){labels.try_emplace(address,false);};
 
-void decode(std::ostream& out, uint8_t*& buf, uint32_t pc) {
 	static const char* cond[16] = {"GE ", "LT ", "GT ", "LE ", "GES", "LTS", "GTS", "LES",
 		"NE ", "EQ ", "NV ", "OV ", "PS ", "NS ", "   ", "NOP"};
 

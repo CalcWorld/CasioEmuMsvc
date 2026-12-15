@@ -1,3 +1,5 @@
+#include "Desktop/Frontend.hpp"
+#include "Platform/Clock.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/MMU.hpp"
 #include "Emulator.hpp"
@@ -24,6 +26,7 @@ uint32_t pc_cache = 0;
 
 namespace {
 	std::unique_ptr<casioemu::Emulator> g_emulator;
+	std::unique_ptr<casioemu::DesktopFrontend> g_frontend;
 	std::unique_ptr<std::map<std::string, std::string>> g_argv;
 	Uint64 g_last_cpu_tick = 0;
 	Uint64 g_last_emu_tick = 0;
@@ -125,17 +128,18 @@ namespace {
 				}
 				break;
 			default:
-				g_emulator->UIEvent(event);
+				g_frontend->UIEvent(event);
 				break;
 			}
 		}
 
 		PumpEmulationClock();
+		g_emulator->HostTick(casioemu::platform::Milliseconds());
 
-		SDL_SetRenderDrawColor(g_emulator->renderer, 18, 20, 22, 255);
-		SDL_RenderClear(g_emulator->renderer);
-		g_emulator->Frame();
-		SDL_RenderPresent(g_emulator->renderer);
+		SDL_SetRenderDrawColor(g_frontend->renderer, 18, 20, 22, 255);
+		SDL_RenderClear(g_frontend->renderer);
+		g_frontend->Frame();
+		SDL_RenderPresent(g_frontend->renderer);
 	}
 
 	void MountPersistentFs() {
@@ -183,19 +187,21 @@ int casioemu_web_start(const char* model_path_raw) {
 		(*g_argv)["low_perf_ext"] = "1";
 
 		g_emulator = std::make_unique<casioemu::Emulator>(*g_argv);
+		g_frontend = std::make_unique<casioemu::DesktopFrontend>(*g_emulator);
 		m_emu = g_emulator.get();
 		low_perf_ext = true;
 		g_last_cpu_tick = SDL_GetTicks64();
 		g_last_emu_tick = g_last_cpu_tick;
 
-		SDL_ShowWindow(g_emulator->window);
-		SDL_RaiseWindow(g_emulator->window);
+		SDL_ShowWindow(g_frontend->window);
+		SDL_RaiseWindow(g_frontend->window);
 		emscripten_set_main_loop(WebFrame, 0, 0);
 		Notify("Model started.", "success");
 		return 0;
 	}
 	catch (const std::exception& ex) {
 		Notify(ex.what(), "error");
+		g_frontend.reset();
 		g_emulator.reset();
 		g_argv.reset();
 		m_emu = nullptr;
@@ -207,6 +213,7 @@ void casioemu_web_stop() {
 	emscripten_cancel_main_loop();
 	if (g_emulator) {
 		g_emulator->Shutdown();
+		g_frontend.reset();
 		g_emulator.reset();
 	}
 	g_argv.reset();
@@ -231,8 +238,8 @@ void casioemu_web_reset() {
 }
 
 void casioemu_web_resize(int width, int height) {
-	if (g_emulator && g_emulator->window && width > 0 && height > 0) {
-		SDL_SetWindowSize(g_emulator->window, width, height);
+	if (g_frontend && g_frontend->window && width > 0 && height > 0) {
+		SDL_SetWindowSize(g_frontend->window, width, height);
 	}
 }
 

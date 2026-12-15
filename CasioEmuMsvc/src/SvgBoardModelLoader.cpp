@@ -3,8 +3,21 @@
 
 #include "tinyxml2/tinyxml2.h"
 
-#include <SDL.h>
-#include <SDL_image.h>
+#include <cmath>
+#include <math.h>
+#include <float.h>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <limits>
+#include "Ext/Logger.hpp"
+
+#define NSVG_EXPORT static
+#define NANOSVG_IMPLEMENTATION
+#include "../third_party/nanosvg/nanosvg.h"
+#define NANOSVGRAST_IMPLEMENTATION
+#include "../third_party/nanosvg/nanosvgrast.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -315,39 +328,37 @@ namespace casioemu {
 		bool RasterAlphaBounds(const std::string& svg, int width, int height, const SvgRect& view_box, SvgRect& bounds) {
 			if (svg.empty() || width <= 0 || height <= 0 || view_box.w <= 0 || view_box.h <= 0)
 				return false;
-			SDL_RWops* rw = SDL_RWFromConstMem(svg.data(), static_cast<int>(svg.size()));
-			if (!rw)
-				return false;
-			SDL_Surface* loaded = IMG_LoadSizedSVG_RW(rw, width, height);
-			SDL_RWclose(rw);
-			if (!loaded) {
-				SDL_Log("[ModelInfo][Warn] IMG_LoadSizedSVG_RW failed while measuring SVG: %s", IMG_GetError());
+			// Match the old IMG_LoadSizedSVG_RW scale and alpha threshold.
+			std::string xml(svg);
+			std::unique_ptr<NSVGimage, decltype(&nsvgDelete)> image(
+				nsvgParse(xml.data(), "px", 96.0f), nsvgDelete);
+			if (!image || !std::isfinite(image->width) || !std::isfinite(image->height) ||
+				image->width <= 0.0f || image->height <= 0.0f) {
+				logger::Info("[ModelInfo][Warn] Could not parse SVG geometry\n");
 				return false;
 			}
-			SDL_Surface* surface = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
-			SDL_FreeSurface(loaded);
-			if (!surface)
+			const auto scale = std::min(float(width) / image->width, float(height) / image->height);
+			const auto rasterWidth = std::ceil(image->width * scale);
+			const auto rasterHeight = std::ceil(image->height * scale);
+			if (!std::isfinite(scale) || !(rasterWidth > 0) || !(rasterHeight > 0) ||
+				rasterWidth > double(width) + 1 || rasterHeight > double(height) + 1)
 				return false;
+			const int w = int(rasterWidth), h = int(rasterHeight);
+			std::unique_ptr<NSVGrasterizer, decltype(&nsvgDeleteRasterizer)> raster(
+				nsvgCreateRasterizer(), nsvgDeleteRasterizer);
+			if (!raster) return false;
+			std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
+			nsvgRasterize(raster.get(), image.get(), 0, 0, scale, rgba.data(), w, h, w * 4);
 
-			int min_x = surface->w;
-			int min_y = surface->h;
-			int max_x = -1;
-			int max_y = -1;
-			for (int y = 0; y < surface->h; ++y) {
-				const auto* row = reinterpret_cast<const uint8_t*>(surface->pixels) + y * surface->pitch;
-				for (int x = 0; x < surface->w; ++x) {
-					Uint8 r = 0, g = 0, b = 0, a = 0;
-					const Uint32 pixel = *reinterpret_cast<const Uint32*>(row + x * surface->format->BytesPerPixel);
-					SDL_GetRGBA(pixel, surface->format, &r, &g, &b, &a);
-					if (a <= 12)
-						continue;
+			int min_x = w, min_y = h, max_x = -1, max_y = -1;
+			for (int y = 0; y < h; ++y)
+				for (int x = 0; x < w; ++x) {
+					if (rgba[(static_cast<size_t>(y) * w + x) * 4 + 3] <= 12) continue;
 					min_x = std::min(min_x, x);
 					min_y = std::min(min_y, y);
 					max_x = std::max(max_x, x);
 					max_y = std::max(max_y, y);
 				}
-			}
-			SDL_FreeSurface(surface);
 			if (max_x < min_x || max_y < min_y)
 				return false;
 

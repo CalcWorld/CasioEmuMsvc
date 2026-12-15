@@ -104,7 +104,8 @@ namespace casioemu {
 							stack->back().is_jump = true;
 						}
 						else {
-							RaiseEvent(on_function_return, *this, FunctionEventArgs{oldaddr, (uint32_t)reg_pc | reg_csr << 16});
+							const FunctionEventArgs event{oldaddr, (uint32_t)reg_pc | reg_csr << 16};
+							emulator.debugEvents.returned.Emit(*this, event);
 							stack->pop_back();
 						}
 					}

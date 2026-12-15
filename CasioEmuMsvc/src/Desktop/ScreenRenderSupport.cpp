@@ -1,3 +1,4 @@
+#include "Desktop/SdlGeometry.hpp"
 #include "ScreenRenderSupport.hpp"
 
 #include <SDL_image.h>
@@ -144,7 +145,7 @@ std::pair<int, int> CurrentRenderTargetSpriteSize(SDL_Renderer* renderer, const 
 		std::max(1, static_cast<int>(std::lround(std::abs(static_cast<double>(dest.h) * scale_y))))};
 }
 void RenderModelSprite(SDL_Renderer* renderer, SDL_Texture* interface_texture, SvgSpriteTextureCache* svg_texture, const SpriteInfo& sprite, const ColourInfo& ink_colour, uint8_t alpha) {
-	SDL_Rect dest = sprite.dest;
+	SDL_Rect dest = SdlRect(sprite.dest);
 	SDL_Texture* texture = nullptr;
 	if (svg_texture) {
 		auto [target_width, target_height] = CurrentRenderTargetSpriteSize(renderer, dest);
@@ -178,7 +179,7 @@ void RenderModelSprite(SDL_Renderer* renderer, SDL_Texture* interface_texture, S
 	if (!interface_texture)
 		return;
 	SDL_SetTextureAlphaMod(interface_texture, alpha);
-	SDL_Rect src = sprite.src;
+	SDL_Rect src = SdlRect(sprite.src);
 	SDL_RenderCopy(renderer, interface_texture, &src, &dest);
 }
 #ifndef CASIOEMU_CORE_WEB

@@ -1,4 +1,6 @@
-﻿#include "BatteryBackedRAM.hpp"
+#include "API/DebugMemory.hpp"
+#include "Core/Directory5800.hpp"
+#include "BatteryBackedRAM.hpp"
 #include "Chipset.hpp"
 #include "Ui.hpp"
 #include "Localization.h"
@@ -7,52 +9,25 @@ public:
 	Fx5800FileSystem() : UIWindow("Files") {
 	}
 	std::vector<std::string> pathes;
-	struct FileEntry {
-	public:
-		uint32_t file_ptr;
-		uint32_t count;
-		std::string name;
-	};
 	uint32_t curptr = 0;
-	std::vector<FileEntry> Dir() {
-		std::vector<FileEntry> fe{};
-		auto dat = (unsigned char*)ram->GetPRam() - 0x40000;
-		auto begin = 0x40060;
-		auto end = 0x40128;
-		int j = 0;
-	redo:
-		for (size_t i = begin; i < end; i += 0x14) {
-			FileEntry fe2{};
-			char name[0xC]{};
-			memcpy(name, &dat[i], 0xB);
-			fe2.name = name;
-			fe2.file_ptr = *(int*)&dat[i + 0xC];
-			fe2.count = *(int*)&dat[i + 0x10];
-			if (j) {
-				i += 0x4;
-			}
-			if (j < pathes.size()) {
-				if (pathes[j] == fe2.name) {
-					j++;
-					fe.clear();
-					begin = fe2.file_ptr;
-					end = fe2.file_ptr + 0x14 * fe2.count;
-					goto redo;
-				}
-			}
-			fe.push_back(fe2);
+	std::vector<casioemu::Fx5800FileEntry> Dir() {
+		const std::lock_guard lock(m_emu->access_mx);
+		auto peek = [](uint32_t a) { return casioemu::PeekDebugByte(m_emu->chipset,a); };
+		auto dir = casioemu::ReadFx5800Directory(0,0,peek);
+		for (const auto& name : pathes) {
+			if (!dir) return {};
+			auto found = std::find_if(dir->entries.begin(),dir->entries.end(),[&](const auto& e) {
+				return e.folder && e.valid && e.name == name;
+			});
+			if (found == dir->entries.end()) return {};
+			dir = casioemu::ReadFx5800Directory(found->address,found->count,peek);
 		}
-		if (j < pathes.size()) {
-			return {};
-		}
-		curptr = begin;
-		return fe;
+		if (!dir) return {};
+		curptr = dir->address;
+		return std::move(dir->entries);
 	}
-	IRam* ram{};
 	// 通过 UIWindow 继承
 	void RenderCore() override {
-		if (!ram)
-			ram = m_emu->chipset.QueryInterface<IRam>();
 		std::string fin = "/";
 		for (auto& path : pathes) {
 			fin += path;
@@ -76,21 +51,23 @@ public:
 			for (auto& a : d) {
 				ImGui::TableNextRow();
 				ImGui::TableNextColumn();
-				if (a.file_ptr> 0x40000) {
-					ImGui::PushID(a.file_ptr);
-					if (ImGui::Selectable(a.name.c_str())) {
+				if (a.folder) {
+					ImGui::PushID(a.address);
+					if (ImGui::Selectable(a.name.c_str(), false,
+						a.valid ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
 						pathes.push_back(a.name);
 					}
 					ImGui::PopID();
 				}
 				else {
-					if (ImGui::Selectable(a.name.c_str())) {
+					if (ImGui::Selectable(a.name.c_str(), false,
+						a.valid ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
                     char buf[40]{};
-                    snprintf(buf, sizeof(buf), "%06X", curptr + a.file_ptr);
+                    snprintf(buf, sizeof(buf), "%06X", a.address);
                     ImGui::SetClipboardText(buf);
 					}
 					if (ImGui::IsItemHovered())
-						ImGui::SetTooltip("%06X", curptr+ a.file_ptr);
+						ImGui::SetTooltip("%06X", a.address);
 				}
 				ImGui::TableNextColumn();
 				ImGui::Text("%d", a.count);

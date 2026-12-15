@@ -1,19 +1,22 @@
 #pragma once
 #include "Ui.hpp"
+#include "Chipset/CoreDebug.hpp"
 #include <atomic>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <string>
-#include <thread>
+#include <chrono>
+#include <future>
+#include <mutex>
 #include <vector>
-typedef struct {
+struct CodeElem {
 	uint32_t offset;
 	char srcbuf[80];
 	bool is_label;
-	int xref_operand;
-} CodeElem;
+	int xref_operand = -1;
+};
 
 enum EmuDebugFlag {
 	DEBUG_BREAKPOINT = 1,
@@ -22,9 +25,15 @@ enum EmuDebugFlag {
 };
 class CodeViewer : public UIWindow {
 private:
-	std::map<int, uint8_t> break_points;
+	std::map<uint32_t,casioemu::ExecutionBreakpoint> visibleBreakpoints;
 	std::vector<CodeElem> codes;
-	std::thread disasm_thread;
+	std::vector<casioemu::DebugConnection> debugConnections;
+	mutable std::mutex codesMutex;
+	std::future<std::vector<CodeElem>> disasmJob;
+	std::atomic<uint64_t> disasmRevision{1};
+	uint64_t requestedRevision = 0, readyRevision = 0;
+	std::atomic<bool> externalFocus{false};
+	void PollDisasm();
 	std::string src_path;
 	char adrbuf[9]{0};
 	int max_row = 0;
@@ -32,12 +41,6 @@ private:
 	int cur_col = 0;
 	int first_col = 0;
 
-	bool stepping = false;
-	bool tracing = false;
-	uint32_t trace_bp = 0;
-
-	std::atomic_bool is_loaded{false};
-	bool disasm_requested = false;
 	bool core_was_paused = false;
 	bool need_roll = false;
 	bool search_activated = false;
@@ -53,7 +56,6 @@ private:
 	bool search_failed = false;
 
 public:
-	uint8_t debug_flags = DEBUG_BREAKPOINT;
 	CodeViewer() : UIWindow("Code") {
 #ifndef CASIOEMU_CORE_WEB
 		PrepareDisasm();
@@ -63,7 +65,6 @@ public:
 	~CodeViewer() override;
 	void SetupHooks();
 	void PrepareDisasm();
-	bool TryTrigBP(uint8_t seg, uint16_t offset, bool bp_mode = true);
 	void ExternalBP();
 	CodeElem LookUp(uint32_t offset, int* idx = 0);
 	void RenderCore() override;

@@ -1,8 +1,6 @@
 #include "Platform/Clock.hpp"
 #include "Keyboard.hpp"
 #include "Chipset/T4xCore.hpp"
-#include <SDL.h>
-#include <SDL_image.h>
 
 #include "Chipset/Chipset.hpp"
 #include "Chipset/MMU.hpp"
@@ -10,7 +8,6 @@
 #include "Logger.hpp"
 #include "ModelInfo.h"
 #include "ePSCpu.h"
-#include "vibration.h"
 #include <ML620Ports.h>
 #include <algorithm>
 #include <chrono>
@@ -18,12 +15,11 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace casioemu {
 	namespace {
-		constexpr int SHAPE_PADDING = 2;
 		constexpr int EPS_KBD_ROW_COUNT = 16;
 		constexpr int EPS_KBD_COL_COUNT = 8;
 		constexpr int EPS_MATRIX_SLOT_COUNT = EPS_KBD_ROW_COUNT * EPS_KBD_COL_COUNT;
@@ -31,27 +27,6 @@ namespace casioemu {
 		uint32_t MinimumPressDuration(int hardware_id) {
 			const auto* descriptor = FindHardwareDescriptor(static_cast<unsigned short>(hardware_id));
 			return descriptor ? descriptor->minimum_press_ms : 25;
-		}
-
-		SDL_Rect ExpandRect(const SDL_Rect& rect, int padding) {
-			return {
-				rect.x - padding,
-				rect.y - padding,
-				std::max(1, rect.w + padding * 2),
-				std::max(1, rect.h + padding * 2)};
-		}
-
-		std::string BuildButtonShapeSvg(const ButtonInfo& button, const SDL_Rect& shape_rect) {
-			std::ostringstream stream;
-			stream << "<svg xmlns=\"http://www.w3.org/2000/svg\" "
-				   << "xmlns:xlink=\"http://www.w3.org/1999/xlink\" "
-				   << "width=\"" << shape_rect.w << "\" height=\"" << shape_rect.h << "\" "
-				   << "viewBox=\"" << shape_rect.x << ' ' << shape_rect.y << ' ' << shape_rect.w << ' ' << shape_rect.h << "\">"
-				   << "<style>*{fill:#fff!important;stroke:none!important;opacity:1!important;fill-opacity:1!important;}</style>"
-				   << button.svg_defs
-				   << button.svg_shape
-				   << "</svg>";
-			return stream.str();
 		}
 
 		int EpsMatrixIndexForButtonCode(uint8_t code) {
@@ -91,8 +66,6 @@ namespace casioemu {
 		uint8_t has_input;
 		size_t EXI0INT = 0;
 
-		SDL_Renderer* renderer;
-
 		struct Button {
 			enum ButtonType {
 				BT_NONE,
@@ -100,22 +73,14 @@ namespace casioemu {
 				BT_POWER,
 				BT_RESET
 			} type{};
-			SDL_Rect rect{};
-			SDL_Rect shape_rect{};
-			SDL_Texture* shape_texture{};
-			std::vector<uint8_t> shape_alpha;
 			uint16_t ko_bit{};
 			uint8_t ki_bit{};
 			uint8_t code{};
 			bool pressed{}, stuck{};
 			uint32_t pressTime{};
-			SDL_TimerID releaseTimer{};
-			struct DelayedReleaseParam* releaseParam = nullptr;
-			SDL_FingerID pressingFingerId{-1}; // ID of the finger currently pressing this button
+			std::uint64_t releaseAt{};
+			std::int64_t pressingFingerId{-1}; // ID of the finger currently pressing this button
 		} buttons[BUTTON_SLOT_COUNT];
-
-		// Maps from keycode to an index to (buttons).
-		std::unordered_map<SDL_Keycode, size_t> keyboard_map;
 
 		bool p0, p1, p146;
 
@@ -127,27 +92,18 @@ namespace casioemu {
 		void Initialise();
 		void Reset();
 		void Tick();
-		void Frame();
-		void UIEvent(SDL_Event& event);
-		void Uninitialise();
-		void PressButton(Button& button, bool stick, SDL_FingerID fingerId);
+		void HostTick(std::uint64_t now) override;
+		void PressButton(Button& button, bool stick, std::int64_t fingerId);
 		void ResetEpsCpuForPowerButton(Button& button);
-		void PressAt(int x, int y, bool stick, SDL_FingerID fingerId);
-		void ReleaseAt(int x, int y, SDL_FingerID fingerId);
-		void PressButtonByCode(uint8_t code);
 		bool TryReleaseButton(Button& button);
 		void ExecuteDelayedRelease(size_t button_index);
 		void SetCoreButtonState(Button& button, bool pressed);
-		void BuildButtonShape(Button& button, const ButtonInfo& info);
-		void DestroyButtonShapes();
-		bool ButtonContainsPoint(const Button& button, int x, int y) const;
 		void StartInject();
 		void StoreKeyLog();
 		void ReleaseAll();
 		void RecalculateKI();
 		void RecalculateGhost();
 		void RecalculateEmuInput(); // Declaration for new function
-		bool AnyFingerPressing();	// Declaration for new function
 		void* QueryInterface(const char* name) override {
 			if (strcmp(name, typeid(IKeyboardAutomation).name()) == 0) {
 				return (IKeyboardAutomation*)this;
@@ -197,57 +153,55 @@ namespace casioemu {
 			}
 		}
 		void PressCode(uint8_t code, bool pressed) override {
-			if (pressed) {
-				PressButtonByCode(code);
-			} else {
-				for (auto& button : buttons) {
-					if (button.type == Button::BT_NONE || button.code != code)
-						continue;
-					if (TryReleaseButton(button)) {
-						if (real_hardware) RecalculateGhost();
-						else RecalculateEmuInput();
-					}
-					break;
-				}
+			ApplyKey(code, pressed, false, 0, false);
+		}
+		void ApplyKey(uint8_t code, bool down, bool latch, std::int64_t owner, bool matchOwner) override {
+			const std::lock_guard lock(emulator.access_mx);
+			auto* button = FindButton(code);
+			if (!button) return;
+			if (down) PressButton(*button, latch, owner);
+			else if ((!matchOwner || button->pressingFingerId == owner) && TryReleaseButton(*button)) {
+				if (real_hardware) RecalculateGhost();
+				else RecalculateEmuInput();
 			}
 		}
-		void BindKeycode(int keycode, uint8_t code) override {
-			const int button_index = ButtonSlotForCode(code, emulator.hardware_id);
-			if (button_index >= 0 && button_index < static_cast<int>(std::size(buttons))) {
-				keyboard_map[static_cast<SDL_Keycode>(keycode)] = static_cast<size_t>(button_index);
-			}
+		CalculatorKeyState StateOf(uint8_t code) const override {
+			const std::lock_guard lock(emulator.access_mx);
+			const auto* button = FindButton(code);
+			return button ? CalculatorKeyState{true, button->pressed, button->stuck, button->pressingFingerId} : CalculatorKeyState{};
 		}
-		void HandleKeycode(int keycode, bool pressed) override {
-			auto iterator = keyboard_map.find(static_cast<SDL_Keycode>(keycode));
-			if (iterator == keyboard_map.end()) return;
-			if (pressed) {
-				PressButton(buttons[iterator->second], false, iterator->second);
-			}
+		void ToggleDiagnostics(bool reset) override {
+			const std::lock_guard lock(emulator.access_mx);
+			if (reset) emulator.chipset.Reset();
 			else {
-				if (TryReleaseButton(buttons[iterator->second])) {
-					if (real_hardware) RecalculateGhost();
-					else RecalculateEmuInput();
-				}
+				factory_test = !factory_test;
+				emulator.chipset.tiDiagMode = factory_test;
+				emulator.chipset.tiKey = 0xfe;
+				printf("Factory test/Ti Diag status: %d\n", factory_test);
 			}
 		}
-	};
-	struct DelayedReleaseParam {
-		Keyboard* keyboard;
-		size_t button_index;
-	};
 
-	Uint32 DelayedReleaseCallback(Uint32 interval, void* param) {
-		auto* p = static_cast<DelayedReleaseParam*>(param);
-		p->keyboard->ExecuteDelayedRelease(p->button_index);
-		delete p;
-		return 0; // Don't run again
+	private:
+		const Button* FindButton(uint8_t code) const {
+			const int slot = ButtonSlotForCode(code, emulator.hardware_id);
+			if (slot < 0 || slot >= static_cast<int>(std::size(buttons))) return nullptr;
+			const auto& button = buttons[slot];
+			return button.type != Button::BT_NONE && button.code == code ? &button : nullptr;
+		}
+		Button* FindButton(uint8_t code) {
+			return const_cast<Button*>(std::as_const(*this).FindButton(code));
+		}
+	};
+	void Keyboard::HostTick(std::uint64_t now) {
+		for (size_t index = 0; index < std::size(buttons); ++index)
+			if (buttons[index].releaseAt && now >= buttons[index].releaseAt)
+				ExecuteDelayedRelease(index);
 	}
 
 	void Keyboard::ExecuteDelayedRelease(size_t button_index) {
 		if (button_index >= std::size(buttons)) return;
 		auto& button = buttons[button_index];
-		button.releaseTimer = 0; // timer fired
-		button.releaseParam = nullptr;
+		button.releaseAt = 0;
 		if (button.pressed && !button.stuck) {
 			button.pressed = false;
 			button.pressingFingerId = -1;
@@ -274,15 +228,10 @@ namespace casioemu {
 		const bool localTimer = !emulator.headless;
 #endif
 		if (localTimer && elapsed < min_press_ms) {
-			if (button.releaseTimer != 0) {
-				return false; // Timer already running
-			}
-			size_t button_index = &button - buttons;
-			auto* param = new DelayedReleaseParam{this, button_index};
-			button.releaseParam = param;
-			button.releaseTimer = SDL_AddTimer(min_press_ms - elapsed, DelayedReleaseCallback, param);
-			return false; // Not released yet
+			if (!button.releaseAt) button.releaseAt = platform::Milliseconds() + min_press_ms - elapsed;
+			return false;
 		}
+		button.releaseAt = 0;
 
 		// Immediately release
 		button.pressed = false;
@@ -328,12 +277,6 @@ namespace casioemu {
 	}
 
 	void Keyboard::Initialise() {
-		renderer = emulator.GetRenderer();
-
-		DestroyButtonShapes();
-		for (auto& button : buttons) {
-			button.pressingFingerId = -1; // Initialize finger ID
-		}
 
 		/*
 		 * When real_hardware is false, the program should emulate the behavior of the
@@ -510,52 +453,6 @@ namespace casioemu {
 			if (button_slot < 0 || button_slot >= static_cast<int>(std::size(buttons)))
 				PANIC("button index doesn't fit keyboard slots\n");
 			const size_t button_ix = static_cast<size_t>(button_slot);
-#ifndef CASIOEMU_CORE_WEB
-			if (!emulator.headless) {
-				auto button_name = btn.keyname.c_str();
-
-				SDL_Keycode button_key;
-				button_key = SDL_GetKeyFromName(button_name);
-				if (button_key == SDLK_UNKNOWN)
-					printf("[Keyboard][Warn] Key %x is being bind to a invalid or empty key '%s'\n", btn.kiko, button_name);
-
-				if (button_key != SDLK_UNKNOWN) {
-					bool insert_success = keyboard_map.emplace(button_key, button_ix).second;
-					if (!insert_success)
-						printf("[Keyboard][Warn] Key '%s' is used twice for key %x\n", button_name, btn.kiko);
-				}
-				std::string bn2;
-				if (btn.keyname.starts_with("Keypad ")) {
-					if (btn.keyname == "Keypad Enter") {
-						bn2 = "Return";
-					}
-					else {
-						bn2 = btn.keyname.substr(7);
-					}
-				}
-				else {
-					if (btn.keyname == "Return") {
-						bn2 = "Keypad Enter";
-					}
-					else if (btn.keyname == "enter") {
-						bn2 = "Return";
-					}
-					else if (btn.keyname == "Backspace") {
-						bn2 = "Delete";
-					}
-					else if (btn.keyname == "Delete") {
-						bn2 = "Backspace";
-					}
-					else {
-						bn2 = "Keypad " + btn.keyname;
-					}
-				}
-				auto button_key_2 = SDL_GetKeyFromName(bn2.c_str());
-				if (button_key_2 != SDLK_UNKNOWN) {
-					bool insert_success = keyboard_map.emplace(button_key_2, button_ix).second;
-				}
-			}
-#endif
 			Button& button = buttons[button_ix];
 			button = {};
 
@@ -565,7 +462,6 @@ namespace casioemu {
 				button.type = Button::BT_RESET;
 			else
 				button.type = Button::BT_BUTTON;
-			button.rect = btn.rect;
 			button.code = code;
 			if (emulator.hardware_id == HW_TI_MATH_PRINT) {
 				int kimap[] = {7, 0, 1, 2, 3, 4, 5, 6};
@@ -581,7 +477,6 @@ namespace casioemu {
 				button.ko_bit = (uint16_t)(1u << ((code >> 4) & 0xF));
 				button.ki_bit = (uint8_t)(1u << (code & 0xF));
 			}
-			if (!emulator.headless) BuildButtonShape(button, btn);
 		}
 	}
 	}
@@ -603,6 +498,7 @@ namespace casioemu {
 				button.pressed = false;
 				button.stuck = false;
 				button.pressingFingerId = -1;
+				button.releaseAt = 0;
 			}
 		}
 
@@ -661,240 +557,6 @@ namespace casioemu {
 		keyboard_in_last = keyboard_in;
 	}
 
-	void Keyboard::Frame() {
-		SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-		for (auto& button : buttons) {
-			if (button.type == Button::BT_NONE)
-				continue;
-			if (button.shape_texture) {
-				if (!button.pressed)
-					continue;
-				SDL_SetTextureColorMod(button.shape_texture, button.stuck ? 180 : 0, 0, 0);
-				SDL_SetTextureAlphaMod(button.shape_texture, button.stuck ? 150 : 127);
-				SDL_RenderCopy(renderer, button.shape_texture, nullptr, &button.shape_rect);
-				SDL_SetTextureColorMod(button.shape_texture, 255, 255, 255);
-				SDL_SetTextureAlphaMod(button.shape_texture, 255);
-			}
-			else if (button.pressed) {
-				if (button.stuck)
-					SDL_SetRenderDrawColor(renderer, 127, 0, 0, 127);
-				else
-					SDL_SetRenderDrawColor(renderer, 0, 0, 0, 127);
-				SDL_RenderFillRect(renderer, &button.rect);
-			}
-			else {
-				SDL_SetRenderDrawColor(renderer, 0, 0, 0, 40);
-				SDL_RenderFillRect(renderer, &button.rect);
-			}
-		}
-	}
-
-	void Keyboard::UIEvent(SDL_Event& event) {
-		switch (event.type) {
-		case SDL_FINGERDOWN: {
-			// SDL_Log("Finger down: ID %lld at %f, %f", event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
-			int window_w, window_h;
-			SDL_GetWindowSize(emulator.window, &window_w, &window_h);
-			PressAt(event.tfinger.x * window_w, event.tfinger.y * window_h, false, event.tfinger.fingerId);
-		} break;
-		case SDL_FINGERUP: {
-			// SDL_Log("Finger up: ID %lld at %f, %f", event.tfinger.fingerId, event.tfinger.x, event.tfinger.y);
-			int window_w, window_h;
-			SDL_GetWindowSize(emulator.window, &window_w, &window_h);
-			ReleaseAt(event.tfinger.x * window_w, event.tfinger.y * window_h, event.tfinger.fingerId);
-		} break;
-		case SDL_MOUSEBUTTONDOWN:
-			// Mouse clicks do not carry finger ID, treat as new press or stick
-			// The PressAt/PressButton will handle if a button is already pressed by a finger
-			if (event.button.button == SDL_BUTTON_LEFT) {
-				PressAt(event.button.x, event.button.y, false, -1);
-			}
-			else if (event.button.button == SDL_BUTTON_RIGHT) {
-				PressAt(event.button.x, event.button.y, true, -1);
-			}
-			break;
-		case SDL_MOUSEBUTTONUP:
-			// Mouse up for left button might still call ReleaseAll if that's desired for mouse interaction
-			// However, this could conflict if a finger is still holding a button.
-			// For now, let mouse up release only if NOT pressed by a finger.
-			// This needs careful thought based on desired interaction for mixed mouse/touch.
-			// A simpler approach for now: MOUSEUP releases a button only if no finger is on it.
-			// Or, maintain current ReleaseAll for mouse for simplicity, and focus on finger distinctness.
-			if (event.button.button == SDL_BUTTON_LEFT) {
-				// Option 1: Try to release at cursor, but only if not finger-pressed
-				// (This is complex as ReleaseAt expects a fingerId or needs modification)
-				// Option 2: Keep ReleaseAll for mouse, assuming mouse is a global override.
-				// For now, let's stick to ReleaseAll for mouse left up, and ensure finger releases are specific.
-				// This means a mouse click could still clear finger presses.
-				// This is a point of potential conflict to revisit if mixed input is common.
-				bool button_released_by_mouse = false;
-				for (auto& button : buttons) {
-					if (ButtonContainsPoint(button, event.button.x, event.button.y)) {
-						if (button.pressed && button.pressingFingerId == -1 && !button.stuck) { // Only if pressed by mouse (no fingerId)
-							if (TryReleaseButton(button)) {
-								button_released_by_mouse = true;
-							}
-							// Recalculate after this loop if changes were made
-						}
-						break;
-					}
-				}
-				if (button_released_by_mouse) {
-					if (real_hardware)
-						RecalculateGhost();
-					else
-						RecalculateEmuInput(); // New function to update emu input state
-				}
-				else if (!AnyFingerPressing()) {
-					// If no fingers are pressing anything, and a mouse up occurs,
-					// it might be a general release action.
-					// This is debatable. For now, to minimize impact, only ReleaseAll if no fingers are active.
-					// ReleaseAll(); // Original behavior - potentially problematic with multi-touch
-				}
-			}
-			// Right mouse up does nothing to button.pressed state typically
-			break;
-
-		case SDL_KEYDOWN:
-		case SDL_KEYUP:
-			SDL_Keycode keycode = event.key.keysym.sym;
-			auto iterator = keyboard_map.find(keycode);
-			// printf("[Keyboard][Info] SDL_Keycode: %x(%s)\n", keycode, SDL_GetKeyName(keycode));
-#ifndef CASIOEMU_CORE_WEB
-			if (event.key.keysym.sym == SDLK_F12 && event.key.state == SDL_PRESSED) {
-				if (event.key.keysym.mod & KMOD_CTRL) {
-					return;
-				}
-				// Trigger screenshot when F12 is pressed
-				emulator.screenshot_requested.store(true);
-				printf("[Keyboard][Info] Screenshot requested via F12\n");
-				return;
-			}
-#endif
-			if (event.key.keysym.sym == SDLK_F11 && event.key.state) {
-				if (event.key.keysym.mod & KMOD_LCTRL) {
-					emulator.chipset.Reset();
-					return;
-				}
-				factory_test = !factory_test;
-				emulator.chipset.tiDiagMode = factory_test;
-				emulator.chipset.tiKey = 0xfe;
-				printf("Factory test/Ti Diag status: %d\n", factory_test);
-				return;
-			}
-			if (iterator == keyboard_map.end())
-				break;
-			if (event.key.state == SDL_PRESSED)
-				PressButton(buttons[iterator->second], false, iterator->second);
-			else {
-				if (TryReleaseButton(buttons[iterator->second])) {
-					if (real_hardware)
-						RecalculateGhost();
-					else
-						RecalculateEmuInput();
-				}
-			}
-			break;
-		}
-	}
-
-	void Keyboard::Uninitialise() {
-		DestroyButtonShapes();
-		for (auto& button : buttons) {
-			if (button.releaseTimer != 0) {
-				SDL_RemoveTimer(button.releaseTimer);
-				button.releaseTimer = 0;
-				if (button.releaseParam) {
-					delete button.releaseParam;
-					button.releaseParam = nullptr;
-				}
-			}
-		}
-	}
-
-	void Keyboard::BuildButtonShape(Button& button, const ButtonInfo& info) {
-		if (info.svg_shape.empty())
-			return;
-
-		button.shape_rect = ExpandRect(button.rect, SHAPE_PADDING);
-		const std::string svg = BuildButtonShapeSvg(info, button.shape_rect);
-		SDL_RWops* rw = SDL_RWFromConstMem(svg.data(), static_cast<int>(svg.size()));
-		if (!rw) {
-			SDL_Log("[Keyboard][Warn] SDL_RWFromConstMem failed for SVG button shape: %s", SDL_GetError());
-			return;
-		}
-
-		SDL_Surface* loaded = IMG_Load_RW(rw, 1);
-		if (!loaded) {
-			SDL_Log("[Keyboard][Warn] IMG_Load_RW failed for SVG button shape: %s", IMG_GetError());
-			return;
-		}
-
-		SDL_Surface* surface = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
-		SDL_FreeSurface(loaded);
-		if (!surface) {
-			SDL_Log("[Keyboard][Warn] SDL_ConvertSurfaceFormat failed for SVG button shape: %s", SDL_GetError());
-			return;
-		}
-
-		button.shape_rect.w = surface->w;
-		button.shape_rect.h = surface->h;
-		button.shape_alpha.assign(static_cast<size_t>(surface->w) * static_cast<size_t>(surface->h), 0);
-		for (int y = 0; y < surface->h; ++y) {
-			auto* row = reinterpret_cast<uint8_t*>(surface->pixels) + y * surface->pitch;
-			for (int x = 0; x < surface->w; ++x) {
-				Uint8 r = 0, g = 0, b = 0, a = 0;
-				auto* pixel_ptr = reinterpret_cast<Uint32*>(row + x * surface->format->BytesPerPixel);
-				const Uint32 pixel = *pixel_ptr;
-				SDL_GetRGBA(pixel, surface->format, &r, &g, &b, &a);
-				button.shape_alpha[static_cast<size_t>(y) * static_cast<size_t>(surface->w) + static_cast<size_t>(x)] = a;
-				*pixel_ptr = SDL_MapRGBA(surface->format, 255, 255, 255, a);
-			}
-		}
-
-		button.shape_texture = SDL_CreateTextureFromSurface(renderer, surface);
-		SDL_FreeSurface(surface);
-		if (!button.shape_texture) {
-			SDL_Log("[Keyboard][Warn] SDL_CreateTextureFromSurface failed for SVG button shape: %s", SDL_GetError());
-			button.shape_alpha.clear();
-			return;
-		}
-		SDL_SetTextureBlendMode(button.shape_texture, SDL_BLENDMODE_BLEND);
-	}
-
-	void Keyboard::DestroyButtonShapes() {
-		for (auto& button : buttons) {
-			if (button.shape_texture) {
-				SDL_DestroyTexture(button.shape_texture);
-				button.shape_texture = nullptr;
-			}
-			button.shape_alpha.clear();
-		}
-	}
-
-	bool Keyboard::ButtonContainsPoint(const Button& button, int x, int y) const {
-		if (button.shape_texture && !button.shape_alpha.empty()) {
-			if (x < button.shape_rect.x || y < button.shape_rect.y ||
-				x >= button.shape_rect.x + button.shape_rect.w || y >= button.shape_rect.y + button.shape_rect.h) {
-				return false;
-			}
-			const int local_x = x - button.shape_rect.x;
-			const int local_y = y - button.shape_rect.y;
-			const size_t index = static_cast<size_t>(local_y) * static_cast<size_t>(button.shape_rect.w) + static_cast<size_t>(local_x);
-			return index < button.shape_alpha.size() && button.shape_alpha[index] > 24;
-		}
-		return button.rect.x <= x && button.rect.y <= y && button.rect.x + button.rect.w > x && button.rect.y + button.rect.h > y;
-	}
-
-	bool Keyboard::AnyFingerPressing() {
-		for (const auto& button : buttons) {
-			if (button.pressed && button.pressingFingerId != -1) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	void Keyboard::RecalculateEmuInput() {
 		if (real_hardware)
 			return; // This function is only for emulated input path
@@ -934,17 +596,9 @@ namespace casioemu {
 		has_input = (keyboard_in_emu != 0);
 	}
 
-	void Keyboard::PressButton(Button& button, bool stick, SDL_FingerID fingerId) {
+	void Keyboard::PressButton(Button& button, bool stick, std::int64_t fingerId) {
 		button.pressTime = static_cast<uint32_t>(platform::Milliseconds());
-		if (button.releaseTimer != 0) {
-			SDL_RemoveTimer(button.releaseTimer);
-			button.releaseTimer = 0;
-			if (button.releaseParam) {
-				delete button.releaseParam;
-				button.releaseParam = nullptr;
-			}
-		}
-		// SDL_Log("PressButton: code %02X, stick %d, fingerId %lld, current button fingerId %lld", button.code, stick, fingerId, button.pressingFingerId);
+		button.releaseAt = 0;
 
 		// Prevent a button from being simultaneously claimed by two different fingers.
 		if (fingerId != -1 && button.pressed && button.pressingFingerId != -1 && button.pressingFingerId != fingerId) {
@@ -958,7 +612,7 @@ namespace casioemu {
 		}
 
 		bool old_pressed_state = button.pressed;
-		SDL_FingerID old_finger_id = button.pressingFingerId; // Could be -1 if not finger-pressed
+		std::int64_t old_finger_id = button.pressingFingerId; // Could be -1 if not finger-pressed
 
 		button.pressed = true; // Assume it will be pressed by this action
 
@@ -968,12 +622,14 @@ namespace casioemu {
 				button.stuck = false;
 				button.pressed = false; // Unsticking also unpresses it from this finger's action
 				button.pressingFingerId = -1;
+				button.releaseAt = 0;
 			}
 			// If trying to stick with mouse/key (fingerId == -1) and it's stuck (possibly by a finger), unstick it.
 			else if (button.stuck && fingerId == -1) {
 				button.stuck = false;
 				button.pressed = false;
 				button.pressingFingerId = -1;
+				button.releaseAt = 0;
 			}
 			// Otherwise, if it's not stuck, or stuck by a *different* finger (which this press shouldn't override for stuck state),
 			// this action makes it (or keeps it) stuck with the current fingerId (or generic if fingerId is -1).
@@ -1004,7 +660,7 @@ namespace casioemu {
 				// them before reset and restore them without generating fresh key
 				// edges so reset-vector key-combination checks can observe them.
 				const bool reset_stuck = button.stuck;
-				const SDL_FingerID reset_finger_id = button.pressingFingerId;
+				const std::int64_t reset_finger_id = button.pressingFingerId;
 				if (IsEpsFamily(emulator.hardware_id) && emulator.chipset.epscpu) {
 					const bool was_paused = emulator.GetPaused();
 					emulator.SetPaused(true);
@@ -1062,7 +718,7 @@ namespace casioemu {
 
 		if (button.type == Button::BT_BUTTON && state_effectively_changed) {
 			if (button.pressed) { // Vibrate only if it results in a pressed state
-				Vibration::vibrate(100);
+				if (emulator.vibration) emulator.vibration(100);
 			}
 			if (!IsEpsFamily(emulator.hardware_id) && emulator.hardware_id != HW_TI_MULTI_VIEW) {
 				if (real_hardware) {
@@ -1079,11 +735,11 @@ namespace casioemu {
 		const bool was_paused = emulator.GetPaused();
 		emulator.SetPaused(true);
 		const bool power_stuck = button.stuck;
-		const SDL_FingerID power_finger_id = button.pressingFingerId;
+		const std::int64_t power_finger_id = button.pressingFingerId;
 		struct HeldButton {
 			size_t index;
 			bool stuck;
-			SDL_FingerID finger_id;
+			std::int64_t finger_id;
 		};
 		std::vector<HeldButton> held_buttons;
 		for (size_t index = 0; index < std::size(buttons); ++index) {
@@ -1105,61 +761,6 @@ namespace casioemu {
 				emulator.chipset.epscpu->RestoreKeyDown(static_cast<uint8_t>(matrix_index));
 		}
 		emulator.SetPaused(was_paused);
-	}
-
-	void Keyboard::PressAt(int x, int y, bool stick, SDL_FingerID fingerId) {
-		// SDL_Log("PressAt: x %d, y %d, stick %d, fingerId %lld", x, y, stick, fingerId);
-		for (auto& button : buttons) {
-			if (ButtonContainsPoint(button, x, y)) {
-				PressButton(button, stick, fingerId);
-				return; // Process only the first button found at coordinates
-			}
-		}
-	}
-
-	void Keyboard::ReleaseAt(int x, int y, SDL_FingerID fingerId) {
-		// SDL_Log("ReleaseAt: x %d, y %d, fingerId %lld", x, y, fingerId);
-		bool button_effectively_released = false;
-		for (auto& button : buttons) {
-			if (ButtonContainsPoint(button, x, y)) {
-				// To release, the button must be currently pressed by THIS finger and NOT be stuck.
-				// If it's stuck, a finger_up event for the finger that stuck it does NOT release it.
-				// It would require a subsequent "stick" press on it to toggle the stuck state.
-				if (button.pressed && button.pressingFingerId == fingerId && !button.stuck) {
-					if (TryReleaseButton(button)) {
-						button_effectively_released = true;
-					}
-					// SDL_Log("Button code %02X released by finger %lld", button.code, fingerId);
-				}
-				else if (button.pressed && button.pressingFingerId == fingerId && button.stuck) {
-					// Finger lifted from a button it was actively holding while stuck.
-					// The button remains pressed because it's stuck.
-					// We can clear the pressingFingerId to indicate no specific finger is actively holding it down anymore.
-					// button.pressingFingerId = -1; // Or a generic "stuck" marker not tied to an active finger.
-					// SDL_Log("Finger %lld lifted from STUCK button %02X. Button remains pressed due to stuck state.", fingerId, button.code);
-				}
-				// If another finger is pressing it, or if it's stuck by another finger/mouse, this finger_up does nothing to its pressed state.
-				return; // Process only the first button found at coordinates
-			}
-		}
-
-		if (button_effectively_released) {
-			if (real_hardware) {
-				RecalculateGhost();
-			}
-			else {
-				RecalculateEmuInput();
-			}
-		}
-	}
-
-	void Keyboard::PressButtonByCode(uint8_t code) {
-		for (auto& button : buttons) {
-			if (button.type == Button::BT_NONE || button.code != code)
-				continue;
-			PressButton(button, false, 0);
-			break;
-		}
 	}
 
 	void Keyboard::StartInject() {

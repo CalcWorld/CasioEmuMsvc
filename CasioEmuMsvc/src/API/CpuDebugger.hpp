@@ -5,6 +5,8 @@
 #include "Chipset/ePSCpu.h"
 #include "Chipset/T4xCore.hpp"
 #include <string>
+#include <string_view>
+#include <mutex>
 #include <vector>
 
 namespace casioemu {
@@ -15,6 +17,10 @@ struct DebugRegister {
 struct CpuSnapshot {
 	std::string architecture;
 	std::vector<DebugRegister> registers;
+	uint32_t value(std::string_view name) const {
+		for(const auto& r:registers) if(r.name==name) return r.value;
+		return 0;
+	}
 };
 
 // Call on the emulation thread between batches. No references into the CPU
@@ -85,6 +91,11 @@ class CpuDebugger {
 public:
 	explicit CpuDebugger(Emulator& emulator) : emu(emulator) {}
 	CpuSnapshot snapshot() const {
+		const std::lock_guard lock(emu.access_mx);
+		return SnapshotWhileStopped();
+	}
+	// On the CPU thread, memory-event callbacks already run under the batch lock.
+	CpuSnapshot SnapshotWhileStopped() const {
 		auto& chip = emu.chipset;
 		CpuSnapshot s;
 		s.architecture = chip.t4x ? "T4x" : chip.epscpu ? "ePS" :
@@ -95,6 +106,7 @@ public:
 		return s;
 	}
 	bool write(const std::string& target, uint32_t value) {
+		const std::lock_guard lock(emu.access_mx);
 		if (!emu.GetPaused()) return false;
 		bool ok = false;
 		visit([&](const std::string& name, uint32_t, uint32_t mask, auto set) {
@@ -106,6 +118,7 @@ public:
 		return ok;
 	}
 	bool step() {
+		const std::lock_guard lock(emu.access_mx);
 		if (!emu.GetPaused()) return false;
 		auto& chip = emu.chipset;
 		if (auto* ti = chip.t4x) {

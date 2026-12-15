@@ -37,6 +37,7 @@ namespace casioemu
 
 	void MMURegion::Kill()
 	{
+		if (!setup_done) return;
 		emulator->chipset.mmu.UnregisterRegion(this);
 		setup_done = false;
 	}

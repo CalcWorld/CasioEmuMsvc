@@ -1,8 +1,13 @@
+#include "Desktop/Frontend.hpp"
 #define _NO_FUND_API
 #include "Peripheral/OrdinaryLcdHistory.hpp"
 #include "FileDialog.hpp"
 #include "PluginApi.h"
 #include "API/DebugStack.hpp"
+#include "API/ExecutionTools.hpp"
+#include "API/DebugHardware.hpp"
+#include "API/DebugVariables.hpp"
+#include "API/DebugSnapshots.hpp"
 #include "PluginMan.h"
 #include "SysDialog.h"
 #include <AddressWindow.h>
@@ -170,24 +175,17 @@ class PluginApi_Impl : public PluginApi {
 			return me_mmu->ReadCode(addr);
 		}
 		void WriteCode(size_t addr, uint8_t dat) override {
-			if (m_emu->chipset.t4x) {
-				m_emu->chipset.WriteTiCode(addr, {&dat, 1});
-				return;
+			const std::lock_guard lock(m_emu->access_mx);
+			auto& chip=m_emu->chipset;
+			if (chip.t4x) { chip.WriteTiCode(addr,{&dat,1}); return; }
+			bool changed=false;
+			if (chip.epscpu) {
+				changed=casioemu::EditEpsCodeByte(chip,addr,dat,false,casioemu::DebugCodeByteOrder::LowByteFirst);
+			} else if (addr<chip.rom_data.size()) {
+				chip.rom_data[addr]=dat;
+				changed=true;
 			}
-			if (auto* eps = m_emu->chipset.epscpu) {
-				const uint32_t word_address = static_cast<uint32_t>(addr >> 1);
-				uint16_t word = eps->ReadCodeWord(word_address);
-				/* Match IDebugger_Impl::WriteCode: even byte is the low half,
-				 * odd byte is the high half. */
-				word = (addr & 1)
-					? static_cast<uint16_t>((word & 0x00ffu) | (static_cast<uint16_t>(dat) << 8))
-					: static_cast<uint16_t>((word & 0xff00u) | dat);
-				if (!eps->WriteCodeWord(word_address, word))
-					return;
-				eps->WriteRomImageWord(m_emu->chipset.rom_data, word_address, word);
-				return;
-			}
-			m_emu->chipset.rom_data[addr] = dat;
+			if (changed) m_emu->debugEvents.rom_changed.Emit();
 		}
 	} mmu_impl;
 	class ICPU_Impl : public ICPU {
@@ -213,7 +211,7 @@ class PluginApi_Impl : public PluginApi {
 			return &m_emu->ModelDefinition;
 		}
 		void RequestScreenshot() override {
-			m_emu->screenshot_requested.store(true);
+			if (m_emu) if (auto* ui = casioemu::DesktopFrontend::For(*m_emu)) ui->screenshot_requested.store(true);
 		}
 		bool IsPaused() override {
 			return m_emu->GetPaused();
@@ -240,10 +238,12 @@ class PluginApi_Impl : public PluginApi {
 			m_emu->cycles.cycles_per_second = cps;
 		}
 		void* GetRenderer() override {
-			return m_emu->renderer;
+			if (m_emu) if (auto* ui = casioemu::DesktopFrontend::For(*m_emu)) return ui->renderer;
+			return nullptr;
 		}
 		void* GetInterfaceTexture() override {
-			return m_emu->interface_texture;
+			if (m_emu) if (auto* ui = casioemu::DesktopFrontend::For(*m_emu)) return ui->interface_texture;
+			return nullptr;
 		}
 		std::string GetModelFilePath(std::string relative_path) override {
 			return m_emu->GetModelFilePath(relative_path);
@@ -431,7 +431,7 @@ class PluginApi_Impl : public PluginApi {
 			}
 			else {
 				for (size_t i = 0; i < size; ++i)
-					result.push_back(m_emu->chipset.mmu.ReadData(address + i));
+					result.push_back(casioemu::PeekDebugByte(m_emu->chipset,address + i));
 			}
 			return result;
 		}
@@ -480,35 +480,24 @@ class PluginApi_Impl : public PluginApi {
 			return result;
 		}
 
-		void WriteCode(uint32_t address, const std::vector<uint8_t>& data) override {
-			auto lock = std::lock_guard(m_emu->access_mx);
-			if (m_emu->chipset.t4x) {
-				m_emu->chipset.WriteTiCode(address, data);
-				return;
-			}
-			if (auto* eps = m_emu->chipset.epscpu) {
-				for (size_t i = 0; i < data.size(); ++i) {
-					const uint64_t byte_address = static_cast<uint64_t>(address) + i;
-					if (byte_address > std::numeric_limits<uint32_t>::max())
-						break;
-					const uint32_t word_address = static_cast<uint32_t>(byte_address >> 1);
-					uint16_t word = eps->ReadCodeWord(word_address);
-					if ((byte_address & 1u) == 0)
-						word = static_cast<uint16_t>((word & 0xff00u) | data[i]);
-					else
-						word = static_cast<uint16_t>((word & 0x00ffu) |
-							(static_cast<uint16_t>(data[i]) << 8));
-					if (!eps->WriteCodeWord(word_address, word))
-						break;
-					eps->WriteRomImageWord(m_emu->chipset.rom_data, word_address, word);
+		void WriteCode(uint32_t address,const std::vector<uint8_t>& data) override {
+			const std::lock_guard lock(m_emu->access_mx);
+			auto& chip=m_emu->chipset;
+			if (chip.t4x) { chip.WriteTiCode(address,data); return; }
+			bool changed=false;
+			for (size_t i=0;i<data.size();++i) {
+				const uint64_t byte_address=uint64_t(address)+i;
+				if (byte_address>std::numeric_limits<uint32_t>::max()) break;
+				if (chip.epscpu) {
+					if (!casioemu::EditEpsCodeByte(chip,static_cast<size_t>(byte_address),data[i],false,
+							casioemu::DebugCodeByteOrder::LowByteFirst)) break;
+				} else {
+					if (byte_address>=chip.rom_data.size()) break;
+					chip.rom_data[static_cast<size_t>(byte_address)]=data[i];
 				}
-				if (code_viewer)
-					code_viewer->PrepareDisasm();
-				return;
+				changed=true;
 			}
-			const auto romSize = m_emu->chipset.rom_data.size();
-			for (size_t i = 0; i < data.size() && address + i < romSize; ++i)
-				m_emu->chipset.rom_data[address + i] = data[i];
+			if (changed) m_emu->debugEvents.rom_changed.Emit();
 		}
 
 		std::vector<DebugDisassemblyLine> GetDisassembly(uint32_t address, size_t count) override {
@@ -516,134 +505,91 @@ class PluginApi_Impl : public PluginApi {
 			if (!code_viewer)
 				return result;
 			for (const auto& line : code_viewer->GetDisassembly(address, count))
-				result.push_back({line.offset, line.srcbuf, line.is_label, line.xref_operand});
+				result.push_back({line.offset, line.srcbuf, line.is_label, std::max(line.xref_operand,0)});
 			return result;
 		}
 
-		void Pause() override {
-			if (auto* eps = m_emu->chipset.epscpu)
-				eps->CancelDebugRun();
-			m_emu->SetPaused(true);
-		}
-		void Resume() override {
-			if (auto* core = m_emu->chipset.t4x) core->RequestContinue();
-			m_emu->SetPaused(false);
-		}
+		void Pause() override { casioemu::DebuggerFor(*m_emu).Pause(); }
+		void Resume() override { casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::Continue); }
 		void Reset() override {
+			const std::lock_guard lock(m_emu->access_mx);
 			const bool wasPaused = m_emu->GetPaused();
 			m_emu->SetPaused(true);
-			auto lock = std::lock_guard(m_emu->access_mx);
 			m_emu->chipset.Reset();
 			m_emu->SetPaused(wasPaused);
 		}
-		bool StepInto() override {
-			if (auto* core = m_emu->chipset.t4x) {
-				if (!m_emu->GetPaused()) return false;
-				core->RequestStepInto(); return m_emu->chipset.StepTiMultiView();
-			}
-			if (!code_viewer || !m_emu->GetPaused())
-				return false;
-			code_viewer->RequestStep();
-			return true;
-		}
-		bool StepOver() override {
-			if (!code_viewer || !m_emu->GetPaused())
-				return false;
-			code_viewer->RequestTrace();
-			return true;
-		}
-		bool StepOut() override {
-			return code_viewer && m_emu->GetPaused() && code_viewer->RequestStepOut();
-		}
+		bool StepInto() override { return casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepInto); }
+		bool StepOver() override { return casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepOver); }
+		bool StepOut() override { return casioemu::DebuggerFor(*m_emu).Run(casioemu::DebugRun::StepOut); }
 
 		std::vector<uint32_t> GetExecutionBreakpoints() override {
-			if (auto* core = m_emu->chipset.t4x) return core->ExecutionBreakpoints();
-			if (auto* eps = m_emu->chipset.epscpu)
-				return eps->ExecutionBreakpoints();
-			return code_viewer ? code_viewer->GetBreakpoints() : std::vector<uint32_t>{};
+			std::vector<uint32_t> result;
+			for (const auto& bp:casioemu::DebuggerFor(*m_emu).ExecutionPoints()) if(bp.enabled) result.push_back(bp.address);
+			return result;
 		}
 		bool AddExecutionBreakpoint(uint32_t address) override {
-			if (!code_viewer || (m_emu->chipset.t4x && address >= 65536) || (m_emu->chipset.epscpu &&
-					address >= m_emu->chipset.epscpu->RomWordCount()))
-				return false;
-			code_viewer->AddBreakpoint(address);
-			const auto breakpoints = GetExecutionBreakpoints();
-			return std::find(breakpoints.begin(), breakpoints.end(), address) != breakpoints.end();
+			return casioemu::DebuggerFor(*m_emu).Configure(casioemu::ExecutionBreakpoint{address,true});
 		}
 		bool RemoveExecutionBreakpoint(uint32_t address) override {
-			if (!code_viewer)
-				return false;
-			code_viewer->RemoveBreakpoint(address);
+			casioemu::DebuggerFor(*m_emu).RemoveExecution(address);
 			return true;
 		}
-		void ClearExecutionBreakpoints() override {
-			if (code_viewer)
-				code_viewer->ClearBreakpoints();
-		}
+		void ClearExecutionBreakpoints() override { casioemu::DebuggerFor(*m_emu).ClearExecution(); }
 
 		std::vector<DebugMemoryBreakpointInfo> GetMemoryBreakpoints() override {
 			std::vector<DebugMemoryBreakpointInfo> result;
-			if (m_emu->chipset.epscpu || m_emu->chipset.t4x) {
-				const auto breakpoints = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpoints() : m_emu->chipset.epscpu->MemoryBreakpoints();
-				for (const auto& bp : breakpoints)
-					result.push_back({bp.address, bp.write, bp.break_when_hit, static_cast<size_t>(bp.hit_count),
-						bp.enabled, bp.compare_data, bp.data, bp.mask, bp.skip_count});
-				return result;
-			}
-			if (!membp)
-				return result;
-			for (const auto& bp : membp->ExternalListBps())
-				result.push_back({bp.addr, bp.enableWrite, bp.breakWhenHit, bp.records.size()});
+			for (const auto& bp:casioemu::DebuggerFor(*m_emu).MemoryPoints())
+				result.push_back({bp.address,bp.write,bp.break_when_hit,static_cast<size_t>(bp.hit_count),
+					bp.enabled,bp.compare_data,bp.data,bp.mask,bp.skip_count});
 			return result;
 		}
-		std::vector<DebugMemoryBreakpointHitInfo> GetMemoryBreakpointHits(uint32_t address, bool write) override {
+		std::vector<DebugMemoryBreakpointHitInfo> GetMemoryBreakpointHits(uint32_t address,bool write) override {
 			std::vector<DebugMemoryBreakpointHitInfo> result;
-			if (m_emu->chipset.epscpu || m_emu->chipset.t4x) {
-				const auto hits = m_emu->chipset.t4x ? m_emu->chipset.t4x->MemoryBreakpointHits(address, write) : m_emu->chipset.epscpu->MemoryBreakpointHits(address, write);
-				for (const auto& record : hits) {
-					DebugMemoryBreakpointHitInfo hit{record.program_counter, 0, {}};
-					hit.Value = record.value;
+			auto& tools=casioemu::DebuggerFor(*m_emu);
+			if (!tools.IsNx()) {
+				for (const auto& record:tools.CoreHits(address,write)) {
+					DebugMemoryBreakpointHitInfo hit{record.program_counter,0,{}};
+					hit.Value=record.value;
 					result.push_back(std::move(hit));
 				}
 				return result;
 			}
-			if (!membp)
-				return result;
-			for (const auto& [pc, record] : membp->ExternalListHits(address, write)) {
-				DebugMemoryBreakpointHitInfo hit{pc, record.lr, record.stacktrace};
-				hit.Registers.reserve(record.registers.size());
-				for (const auto& [name, value] : record.registers)
-					hit.Registers.push_back({name, value, name.size() >= 2 && name[0] == 'r' ? 8u : 16u});
-				result.push_back(std::move(hit));
+			std::map<uint32_t,DebugMemoryBreakpointHitInfo> by_pc;
+			for (const auto& record:tools.NxHits(address,write)) {
+				if (by_pc.contains(record.pc)) continue;
+				DebugMemoryBreakpointHitInfo hit{record.pc,record.lr,record.stack};
+				hit.Value=record.value;
+				// Preserve the v2 plugin's named register projection while native
+				// protocol replies keep the typed snapshot's uppercase names.
+				auto value=[&](const std::string& name) {
+					for (const auto& reg:record.registers) if (reg.name==name) return reg.value;
+					return uint32_t{};
+				};
+				hit.Registers={{"pc",record.pc,16},{"lr",record.lr,16},{"sp",value("SP"),16},
+					{"dsr",value("DSR"),16},{"psw",value("PSW"),16}};
+				for (unsigned i=0;i<16;++i) hit.Registers.push_back({"r"+std::to_string(i),value("R"+std::to_string(i)),8});
+				for (unsigned i=0;i<16;i+=2) hit.Registers.push_back({"er"+std::to_string(i),value("ER"+std::to_string(i)),16});
+				for (unsigned i=0;i<16;i+=4) {
+					uint32_t xr=0;
+					for(unsigned j=0;j<4;++j) xr|=value("R"+std::to_string(i+j))<<(j*8);
+					hit.Registers.push_back({"xr"+std::to_string(i),xr,16});
+				}
+				by_pc.emplace(record.pc,std::move(hit));
 			}
+			for (auto& [pc,hit]:by_pc) result.push_back(std::move(hit));
 			return result;
 		}
-		bool AddMemoryBreakpoint(uint32_t address, bool write, bool breakWhenHit,
-			bool enabled, bool compareData, uint8_t data, uint8_t mask, uint64_t skipCount) override {
-			if (auto* core = m_emu->chipset.t4x) return core->AddMemoryBreakpoint({address, write, enabled, breakWhenHit, compareData, data, mask, skipCount, 0});
-			if (auto* eps = m_emu->chipset.epscpu)
-				return eps->AddMemoryBreakpoint({address, write, enabled, breakWhenHit,
-					compareData, data, mask, skipCount, 0});
-			if (!membp)
-				return false;
-			membp->ExternalAddBp(address, write, breakWhenHit, enabled, compareData,
-				data, mask, skipCount);
-			return true;
+		bool AddMemoryBreakpoint(uint32_t address,bool write,bool breakWhenHit,
+			bool enabled,bool compareData,uint8_t data,uint8_t mask,uint64_t skipCount) override {
+			return casioemu::DebuggerFor(*m_emu).Configure(casioemu::MemoryBreakpoint{address,write,enabled,
+				breakWhenHit,compareData,data,mask,skipCount});
 		}
-		bool RemoveMemoryBreakpoint(uint32_t address, bool write) override {
-			if (auto* core = m_emu->chipset.t4x) return core->RemoveMemoryBreakpoint(address, write);
-			if (auto* eps = m_emu->chipset.epscpu)
-				return eps->RemoveMemoryBreakpoint(address, write);
-			return membp && membp->ExternalRemoveBp(address, write);
+		bool RemoveMemoryBreakpoint(uint32_t address,bool write) override {
+			return casioemu::DebuggerFor(*m_emu).RemoveMemory(address,write);
 		}
 		void ClearMemoryBreakpoints() override {
-			if (auto* core = m_emu->chipset.t4x) { core->ClearMemoryBreakpoints(); return; }
-			if (auto* eps = m_emu->chipset.epscpu) {
-				eps->ClearMemoryBreakpoints();
-				return;
-			}
-			if (membp)
-				membp->ExternalClearBps();
+			auto& tools=casioemu::DebuggerFor(*m_emu);
+			for (const auto& bp:tools.MemoryPoints()) tools.RemoveMemory(bp.address,bp.write);
 		}
 
 		std::string GetBacktrace() override {
@@ -674,28 +620,21 @@ class PluginApi_Impl : public PluginApi {
 			return result;
 		}
 		std::vector<DebugVariableInfo> GetVariables() override {
-			auto lock = std::lock_guard(m_emu->access_mx);
+			auto variables = casioemu::ReadDebugVariables(*m_emu);
 			std::vector<DebugVariableInfo> result;
-			if (!n_ram_buffer)
-				return result;
-			char* base = n_ram_buffer - casioemu::GetRamBaseAddr(m_emu->hardware_id);
-			const auto reImOffset = casioemu::GetReImOffset(m_emu->hardware_id);
-			const auto variableSize = casioemu::GetVariableSize(m_emu->hardware_id);
-			const bool complexMode =
-				(*(base + casioemu::GetModeOffset(m_emu->hardware_id)) & 0xff) == 0xc4;
-			for (const auto& variable : casioemu::GetVariableOffsets(m_emu->hardware_id)) {
-				if (complexMode && !std::strcmp(variable.Name, "PreAns"))
-					continue;
+			for (auto& row : variables.rows) {
+				// Legacy plugin did not expose the synthetic Theta row.
+				if (std::string_view(row.name)=="Theta") continue;
 				DebugVariableInfo info;
-				info.Name = variable.Name;
-				info.RealAddress = static_cast<uint32_t>(variable.RealPartOffset);
-				info.RealValue = casioemu::BCD2Str(base + variable.RealPartOffset);
-				info.RealHex = casioemu::ConvHex(base + variable.RealPartOffset, variableSize);
-				info.HasImaginaryPart = complexMode;
-				if (complexMode) {
-					info.ImaginaryAddress = static_cast<uint32_t>(variable.RealPartOffset + reImOffset);
-					info.ImaginaryValue = casioemu::BCD2Str(base + variable.RealPartOffset + reImOffset);
-					info.ImaginaryHex = casioemu::ConvHex(base + variable.RealPartOffset + reImOffset, variableSize);
+				info.Name = row.name;
+				info.RealAddress = row.real.address;
+				info.RealValue = std::move(row.real.value);
+				info.RealHex = std::move(row.real.hex);
+				info.HasImaginaryPart = variables.complex && row.imaginary.has_value();
+				if (info.HasImaginaryPart) {
+					info.ImaginaryAddress = row.imaginary->address;
+					info.ImaginaryValue = std::move(row.imaginary->value);
+					info.ImaginaryHex = std::move(row.imaginary->hex);
 				}
 				result.push_back(std::move(info));
 			}
@@ -704,93 +643,34 @@ class PluginApi_Impl : public PluginApi {
 
 		std::vector<DebugSnapshotInfo> GetSnapshots() override {
 			std::vector<DebugSnapshotInfo> result;
-			if (!snapshot_window)
-				return result;
-			snapshot_window->DebugEnsureLoaded();
-			for (const auto& node : snapshot_window->DebugManager().Nodes) {
-				result.push_back({
-					node.Id,
-					node.ParentId,
-					node.Label,
-					node.Timestamp,
-					node.PreviewPng.size(),
-					node.UncompressedStateSize,
-				});
-			}
+			for (const auto& n : casioemu::DebugSnapshotTree(*m_emu))
+				result.push_back({n.Id,n.ParentId,n.Label,n.Timestamp,n.PreviewSize,n.UncompressedStateSize});
 			return result;
 		}
 
 		uint32_t SaveSnapshot(uint32_t parentId, const char* label) override {
-			if (!snapshot_window)
-				return 0;
-			snapshot_window->DebugEnsureLoaded();
-			return snapshot_window->DebugManager().SaveSnapshot(
-				*m_emu,
-				parentId,
-				label && *label ? label : "MCP Snapshot",
-				false);
+			return casioemu::SaveDebugSnapshot(*m_emu,parentId,label && *label ? label : "MCP Snapshot",false);
 		}
 
 		bool LoadSnapshot(uint32_t id, std::string& error) override {
-			if (!snapshot_window) {
-				error = "Snapshot window is unavailable";
-				return false;
-			}
-			try {
-				snapshot_window->DebugEnsureLoaded();
-				snapshot_window->DebugManager().LoadSnapshot(*m_emu, id);
-				return true;
-			}
-			catch (const std::exception& exception) {
-				error = exception.what();
-				return false;
-			}
+			try { casioemu::RestoreDebugSnapshot(*m_emu,id); return true; }
+			catch (const std::exception& e) { error=e.what(); return false; }
 		}
 
 		bool DeleteSnapshot(uint32_t id) override {
-			if (!snapshot_window)
-				return false;
-			snapshot_window->DebugEnsureLoaded();
-			const auto before = snapshot_window->DebugManager().Nodes.size();
-			snapshot_window->DebugManager().DeleteNode(id);
-			return snapshot_window->DebugManager().Nodes.size() != before;
+			return casioemu::DeleteDebugSnapshot(*m_emu,id);
 		}
 
 		bool ExportSnapshots(const char* path, uint32_t id, bool subtree, std::string& error) override {
-			if (!snapshot_window || !path || !*path) {
-				error = "Snapshot window or export path is unavailable";
-				return false;
-			}
-			try {
-				snapshot_window->DebugEnsureLoaded();
-				if (id == 0)
-					snapshot_window->DebugManager().ExportAll(path);
-				else if (subtree)
-					snapshot_window->DebugManager().ExportSubtree(path, id);
-				else
-					snapshot_window->DebugManager().ExportNode(path, id);
-				return true;
-			}
-			catch (const std::exception& exception) {
-				error = exception.what();
-				return false;
-			}
+			if (!path || !*path) { error="Export path is unavailable"; return false; }
+			try { casioemu::ExportDebugSnapshots(*m_emu,path,id,subtree); return true; }
+			catch (const std::exception& e) { error=e.what(); return false; }
 		}
 
 		bool ImportSnapshots(const char* path, std::string& error) override {
-			if (!snapshot_window || !path || !*path) {
-				error = "Snapshot window or import path is unavailable";
-				return false;
-			}
-			try {
-				snapshot_window->DebugEnsureLoaded();
-				snapshot_window->DebugManager().ImportFromFile(path);
-				return true;
-			}
-			catch (const std::exception& exception) {
-				error = exception.what();
-				return false;
-			}
+			if (!path || !*path) { error="Import path is unavailable"; return false; }
+			try { casioemu::ImportDebugSnapshots(*m_emu,path); return true; }
+			catch (const std::exception& e) { error=e.what(); return false; }
 		}
 
 		std::vector<DebugAddressLockInfo> GetAddressLocks() override {
@@ -820,38 +700,21 @@ class PluginApi_Impl : public PluginApi {
 		}
 
 		void SetCyclesPerSecond(uint32_t cps) override {
-			auto lock = std::lock_guard(m_emu->access_mx);
-			m_emu->cycles.Setup(cps, m_emu->cycles.timer_interval);
+			casioemu::SetDebugClockHz(*m_emu,cps);
 		}
 		void SetPdValue(uint8_t value) override {
-			m_emu->ModelDefinition.pd_value = value;
+			casioemu::SetDebugHardware(*m_emu,casioemu::HardwareDebugControl::Pd,value);
 		}
 		DebugDisplaySettings GetDisplaySettings() override {
-			const auto gate = casioemu::screen_gate::Get();
-			return {
-				gate.flashing_threshold,
-				screen_flashing_brightness_coeff,
-				screen_buffer_select,
-				gate.fading_enabled,
-				screen_fading_blending_coefficient,
-				screen_residual_enabled,
-				screen_residual_alpha_scale,
-				audio_enable,
-			};
+			const auto v = casioemu::ReadDebugHardware(*m_emu).display;
+			return {v.threshold,v.brightness,v.buffer,v.fading,v.blending,v.residual,v.residual_alpha,v.audio};
 		}
-		void SetDisplaySettings(const DebugDisplaySettings& settings) override {
-			casioemu::ordinary_lcd_history::UntrackedChange change;
-			casioemu::screen_gate::Set({std::clamp(settings.FlashingThreshold, 0, 0x3f), settings.FadingEnabled});
-			screen_flashing_brightness_coeff = std::clamp(settings.FlashingBrightness, 1.0f, 8.0f);
-			screen_buffer_select = std::clamp(settings.BufferSelect, 0, 2);
-			screen_fading_blending_coefficient = settings.FadingCoefficient;
-			screen_residual_enabled = settings.ResidualEnabled;
-			screen_residual_alpha_scale = settings.ResidualAlphaScale;
-			audio_enable = settings.AudioEnabled;
+		void SetDisplaySettings(const DebugDisplaySettings& v) override {
+			casioemu::SetDebugDisplay(*m_emu,{v.FlashingThreshold,v.FlashingBrightness,v.BufferSelect,
+				v.FadingEnabled,v.FadingCoefficient,v.ResidualEnabled,v.ResidualAlphaScale,v.AudioEnabled});
 		}
 		DebugQrCodeInfo GetQrCode() override {
-			m_emu->qr_code.Poll(*m_emu);
-			const auto state = m_emu->qr_code.GetState();
+			const auto state = casioemu::ReadDebugQr(*m_emu);
 			DebugQrCodeInfo result{state.Active, state.Complete, state.Version, state.Revision, state.Data};
 			result.RealCurrentPage = state.RealCurrentPage;
 			result.RealTotalPages = state.RealTotalPages;
@@ -864,21 +727,16 @@ class PluginApi_Impl : public PluginApi {
 			return result;
 		}
 		void RequestScreenshot() override {
-			m_emu->screenshot_requested.store(true);
+			if (m_emu) if (auto* ui = casioemu::DesktopFrontend::For(*m_emu)) ui->screenshot_requested.store(true);
 		}
 		void RequestRecording(bool start) override {
-			if (start)
-				m_emu->recording_requested.store(true);
-			else
-				m_emu->recording_stop_requested.store(true);
+			if (m_emu) if (auto* ui = casioemu::DesktopFrontend::For(*m_emu)) {
+				if (start) ui->recording_requested.store(true);
+				else ui->recording_stop_requested.store(true);
+			}
 		}
 		bool HotReloadRom(std::string& error) override {
-			const bool wasPaused = m_emu->GetPaused();
-			m_emu->SetPaused(true);
-			auto lock = std::lock_guard(m_emu->access_mx);
-			const bool reloaded = m_emu->chipset.ReloadRom(error);
-			m_emu->SetPaused(wasPaused);
-			return reloaded;
+			return casioemu::DebugReloadRom(*m_emu,error);
 		}
 	} debugger_impl;
 	class Hooks_Impl : public Hooks {
@@ -886,74 +744,64 @@ class PluginApi_Impl : public PluginApi {
 
 		// 注册指令执行 hook，传入的 handler 只需要处理 InstructionEventArgs
 		void SetupOnInstructionHook(std::function<void(InstructionEventArgs&)> handler) override {
-			SetupHook(on_instruction,
-				[handler](casioemu::CPU& /*cpu*/, InstructionEventArgs& args) {
+			m_emu->debugEvents.instruction.ConnectForEmulator([handler](casioemu::CPU& /*cpu*/, InstructionEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_instruction, [handler](InstructionEventArgs& args) { handler(args); });
+			m_emu->debugEvents.eps_instruction.ConnectForEmulator([handler](InstructionEventArgs& args) { handler(args); });
 		}
 
 		// 注册函数调用 hook，传入的 handler 只需要处理 FunctionEventArgs
 		void SetupOnCallFunctionHook(std::function<void(const FunctionEventArgs&)> handler) override {
-			SetupHook(on_call_function,
-				[handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
+			m_emu->debugEvents.call.ConnectForEmulator([handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_call_function,
-				[handler](const EpsFunctionEventArgs& args) { handler(args.function); });
-			SetupHook(on_t4x_call_function, [handler](const StandaloneFunctionEventArgs& args) { handler(args.function); });
+			m_emu->debugEvents.eps_call.ConnectForEmulator([handler](const EpsFunctionEventArgs& args) { handler(args.function); });
+			m_emu->debugEvents.t4x_call.ConnectForEmulator([handler](const StandaloneFunctionEventArgs& args) { handler(args.function); });
 		}
 
 		// 注册函数返回 hook，传入的 handler 只需要处理 FunctionEventArgs
 		void SetupOnFunctionReturnHook(std::function<void(const FunctionEventArgs&)> handler) override {
-			SetupHook(on_function_return,
-				[handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
+			m_emu->debugEvents.returned.ConnectForEmulator([handler](casioemu::CPU& /*cpu*/, const FunctionEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_function_return,
-				[handler](const EpsFunctionEventArgs& args) { handler(args.function); });
-			SetupHook(on_t4x_function_return, [handler](const StandaloneFunctionEventArgs& args) { handler(args.function); });
+			m_emu->debugEvents.eps_returned.ConnectForEmulator([handler](const EpsFunctionEventArgs& args) { handler(args.function); });
+			m_emu->debugEvents.t4x_returned.ConnectForEmulator([handler](const StandaloneFunctionEventArgs& args) { handler(args.function); });
 		}
 
 		// 注册内存读取 hook，传入的 handler 只需要处理 MemoryEventArgs
 		void SetupOnMemoryReadHook(std::function<void(MemoryEventArgs&)> handler) override {
-			SetupHook(on_memory_read,
-				[handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
+			m_emu->debugEvents.read.ConnectForEmulator([handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_memory_read, [handler](MemoryEventArgs& args) { handler(args); });
+			m_emu->debugEvents.eps_read.ConnectForEmulator([handler](MemoryEventArgs& args) { handler(args); });
 		}
 
 		// 注册内存写入 hook，传入的 handler 只需要处理 MemoryEventArgs
 		void SetupOnMemoryWriteHook(std::function<void(MemoryEventArgs&)> handler) override {
-			SetupHook(on_memory_write,
-				[handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
+			m_emu->debugEvents.write.ConnectForEmulator([handler](casioemu::MMU& /*mmu*/, MemoryEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_memory_write, [handler](MemoryEventArgs& args) { handler(args); });
+			m_emu->debugEvents.eps_write.ConnectForEmulator([handler](MemoryEventArgs& args) { handler(args); });
 		}
 
 		// 注册中断断点 hook，传入的 handler 只需要处理 InterruptEventArgs
 		void SetupOnBrkHook(std::function<void(InterruptEventArgs&)> handler) override {
-			SetupHook(on_brk, [handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
+			m_emu->debugEvents.breakpoint.ConnectForEmulator([handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
 				handler(args);
 			});
 		}
 
 		// 注册中断 hook，传入的 handler 只需要处理 InterruptEventArgs
 		void SetupOnInterruptHook(std::function<void(InterruptEventArgs&)> handler) override {
-			SetupHook(on_interrupt,
-				[handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
+			m_emu->debugEvents.interrupt.ConnectForEmulator([handler](casioemu::Chipset& /*chipset*/, InterruptEventArgs& args) {
 					handler(args);
 				});
-			SetupHook(on_eps_interrupt,
-				[handler](casioemu::Chipset&, InterruptEventArgs& args) { handler(args); });
+			m_emu->debugEvents.eps_interrupt.ConnectForEmulator([handler](casioemu::Chipset&, InterruptEventArgs& args) { handler(args); });
 		}
 
 		// 注册复位 hook，传入的 handler 无参数，但内部 hook 接收 Chipset 引用
 		void SetupOnResetHook(std::function<void()> handler) override {
-			SetupHook(on_reset,
-				[handler](casioemu::Chipset& /*chipset*/) {
+			m_emu->debugEvents.reset.ConnectForEmulator([handler](casioemu::Chipset& /*chipset*/) {
 					handler();
 				});
 		}

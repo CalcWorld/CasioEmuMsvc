@@ -1,45 +1,56 @@
 #pragma once
-#include "Core/DebugEvents.hpp"
+#include "Core/DebugEventBus.hpp"
 #include "Chipset/CPU.hpp"
-#include "../../../McpPlugin/json.hpp"
+#include <array>
 #include <map>
 #include <optional>
+#include <stdexcept>
+#include <vector>
 
 namespace casioemu {
-// Headless workers each own one CPU and one set of hook slots. The recorder
-// lives with the session, independently of which clients are viewing it.
+
+// Owned with the debugger, independently of which browser/client materializes
+// a page. Mutations/read copies are serialized at the machine safe point.
 class CallRecorder {
-	using J = nlohmann::json;
-	struct Call { uint32_t lr, args; std::string stack; };
+public:
+	struct Call { uint32_t pc, lr, xr0; std::string stack; };
+	struct Group { uint32_t pc; size_t count; };
+	struct Status {
+		uint64_t epoch;
+		bool active, full;
+		size_t total;
+		std::optional<uint32_t> caller, callee;
+	};
+private:
+	DebugEventBus& events;
 	std::map<uint32_t,std::vector<Call>> calls;
-	std::vector<uint32_t> functions;
-	std::optional<uint32_t> caller,callee;
+	std::vector<uint32_t> functions; // preserve web protocol's encounter order
+	std::optional<uint32_t> caller, callee;
 	uint64_t epoch=0;
-	size_t total=0,bytes=0;
-	bool active=false,full=false;
+	size_t total=0, bytes=0;
+	bool active=false, full=false;
+	std::array<DebugConnection,3> connections;
 
 	bool matches(const FunctionEventArgs& e) const {
 		return active && (!caller || *caller==e.lr) && (!callee || *callee==e.pc);
 	}
 	void append(const FunctionEventArgs& e,uint32_t args,const std::string& stack) {
 		if (total>=65536 || bytes+stack.size()>32*1024*1024) {
-			active=false;
 			full=true;
+			stop();
 			return;
 		}
 		auto& list=calls[e.pc];
 		if (list.empty()) functions.push_back(e.pc);
-		list.push_back({e.lr,args,stack});
+		list.push_back({e.pc,e.lr,args,stack});
 		bytes+=stack.size();
 		++total;
 	}
 public:
-	~CallRecorder() { stop(); }
+	explicit CallRecorder(DebugEventBus& events) : events(events) {}
 	void stop() {
 		active=false;
-		on_call_function={};
-		on_eps_call_function={};
-		on_t4x_call_function={};
+		for (auto& c:connections) c.Reset();
 	}
 	void clear() {
 		++epoch;
@@ -49,43 +60,41 @@ public:
 		full=false;
 	}
 	void start(std::optional<uint32_t> from,std::optional<uint32_t> to) {
+		stop();
 		clear();
 		caller=from;
 		callee=to;
 		active=true;
-		on_call_function=[this](CPU& cpu,const FunctionEventArgs& e){
+		connections[0]=events.call.Subscribe([this](CPU& cpu,const FunctionEventArgs& e) {
 			if (!matches(e)) return;
 			uint32_t args=0;
 			for (unsigned i=0;i<4;++i) args|=uint32_t(cpu.reg_r[i].raw)<<(8*i);
 			append(e,args,cpu.GetBacktrace());
-		};
-		on_eps_call_function=on_t4x_call_function=[this](const StandaloneFunctionEventArgs& e){
+		});
+		auto standalone=[this](const StandaloneFunctionEventArgs& e) {
 			if (matches(e.function)) append(e.function,e.accumulator,e.backtrace);
 		};
+		connections[1]=events.eps_call.Subscribe(standalone);
+		connections[2]=events.t4x_call.Subscribe(standalone);
 	}
-	void finishBatch() {
-		// Never destroy an executing std::function inside its own callback.
-		if (full && on_call_function) stop();
+	Status status() const {return {epoch,active,full,total,caller,callee};}
+	size_t count(std::optional<uint32_t> pc) const {
+		if (!pc) return functions.size();
+		auto it=calls.find(*pc);
+		return it==calls.end()?0:it->second.size();
 	}
-	J page(std::optional<uint32_t> pc,size_t offset) const {
-		J rows=J::array();
-		const auto found=pc?calls.find(*pc):calls.end();
-		const auto count=!pc?functions.size():found==calls.end()?0:found->second.size();
-		for (size_t i=offset;i<count && i<offset+256;++i) {
-			if (pc) {
-				auto& c=found->second[i];
-				rows.push_back({c.lr,c.args});
-			} else {
-				auto addr=functions[i];
-				rows.push_back({addr,calls.at(addr).size()});
-			}
-		}
-		return {{"epoch",epoch},{"active",active},{"full",full},{"total",total},{"count",count},
-			{"caller",caller?J(*caller):J(nullptr)},{"callee",callee?J(*callee):J(nullptr)},{"rows",std::move(rows)}};
+	Group group(size_t index) const {
+		const auto pc=functions.at(index);
+		return {pc,calls.at(pc).size()};
 	}
-	J stack(uint64_t expected,uint32_t pc,size_t index) const {
+	const Call& call(uint32_t pc,size_t index) const { return calls.at(pc).at(index); }
+	std::vector<Call> list(uint32_t pc) const {
+		auto it=calls.find(pc);
+		return it==calls.end()?std::vector<Call>{}:it->second;
+	}
+	std::string stack(uint64_t expected,uint32_t pc,size_t index) const {
 		if (expected!=epoch) throw std::invalid_argument("expired call");
-		return calls.at(pc).at(index).stack;
+		return call(pc,index).stack;
 	}
 };
-}
+} // namespace casioemu

@@ -1,5 +1,7 @@
+#include "Desktop/Frontend.hpp"
 #include "HwController.h"
-#include "Peripheral/OrdinaryLcdHistory.hpp"
+#include "API/DebugHardware.hpp"
+#include <bit>
 #include "../Config.hpp"
 #include "Ui.hpp"
 #include "imgui/imgui.h"
@@ -11,105 +13,104 @@
 #include <cstdint>
 #include <cmath>
 void HwController::RenderCore() {
+	using Control = casioemu::HardwareDebugControl;
+	const auto hardware = casioemu::ReadDebugHardware(*m_emu);
 	UIHelpers::SectionHeader("Display");
 
 #ifndef CASIOEMU_CORE_WEB
-	if (ImGui::Button("ScreenshotBtn"_lc)) {
-		m_emu->screenshot_requested.store(true);
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("PopUpScreenBtn"_lc)) {
-		m_emu->mirroring_requested.store(true);
-	}
-	ImGui::SameLine();
-	const bool recording = m_emu->recording_active.load();
-	if (UIHelpers::ButtonWithShortcut(recording ? "RecordStopBtn"_lc : "RecordStartBtn"_lc, "Ctrl+F12")) {
-		if (recording) {
-			m_emu->recording_stop_requested.store(true);
+	if (auto* frontend = casioemu::DesktopFrontend::For(*m_emu)) {
+		if (ImGui::Button("ScreenshotBtn"_lc)) {
+			frontend->screenshot_requested.store(true);
 		}
-		else {
-			m_emu->recording_requested.store(true);
-		}
-	}
-	if (recording) {
 		ImGui::SameLine();
-		ImGui::Text("RecordStatus"_lc, m_emu->recording_frame_count.load());
-	}
-	int capture_scale = std::max(1, m_emu->capture_scale.load());
-	bool capture_scale_changed = false;
-	ImGui::PushID("HwController.CaptureScale");
-	if (ImGui::Button("-", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
-		capture_scale--;
-		capture_scale_changed = true;
-	}
-	ImGui::SameLine();
-	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-	if (ImGui::InputInt("##Value", &capture_scale, 0, 0)) {
-		capture_scale_changed = true;
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("+", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
-		capture_scale++;
-		capture_scale_changed = true;
-	}
-	ImGui::PopID();
-	ImGui::SameLine();
-	ImGui::TextUnformatted("HwController.CaptureScale"_lc);
-	if (capture_scale_changed) {
-		m_emu->capture_scale.store(std::max(1, capture_scale));
-	}
-	else if (capture_scale != m_emu->capture_scale.load()) {
-		m_emu->capture_scale.store(capture_scale);
-	}
-	uint32_t capture_background = m_emu->capture_background_rgb.load();
-	float capture_background_color[3] = {
-		static_cast<float>((capture_background >> 16) & 0xff) / 255.0f,
-		static_cast<float>((capture_background >> 8) & 0xff) / 255.0f,
-		static_cast<float>(capture_background & 0xff) / 255.0f};
-	ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
-	if (ImGui::ColorEdit3("HwController.CaptureBackground"_lc, capture_background_color)) {
-		const auto channel = [](float value) {
-			return static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(value * 255.0f)), 0, 255));
-		};
-		m_emu->capture_background_rgb.store((channel(capture_background_color[0]) << 16) |
-			(channel(capture_background_color[1]) << 8) |
-			channel(capture_background_color[2]));
+		if (ImGui::Button("PopUpScreenBtn"_lc)) {
+			frontend->mirroring_requested.store(true);
+		}
+		ImGui::SameLine();
+		const bool recording = frontend->recording_active.load();
+		if (UIHelpers::ButtonWithShortcut(recording ? "RecordStopBtn"_lc : "RecordStartBtn"_lc, "Ctrl+F12")) {
+			if (recording) {
+				frontend->recording_stop_requested.store(true);
+			}
+			else {
+				frontend->recording_requested.store(true);
+			}
+		}
+		if (recording) {
+			ImGui::SameLine();
+			ImGui::Text("RecordStatus"_lc, frontend->recording_frame_count.load());
+		}
+		int capture_scale = std::max(1, frontend->capture_scale.load());
+		bool capture_scale_changed = false;
+		ImGui::PushID("HwController.CaptureScale");
+		if (ImGui::Button("-", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+			capture_scale--;
+			capture_scale_changed = true;
+		}
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+		if (ImGui::InputInt("##Value", &capture_scale, 0, 0)) {
+			capture_scale_changed = true;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("+", ImVec2(ImGui::GetFrameHeight(), 0.0f))) {
+			capture_scale++;
+			capture_scale_changed = true;
+		}
+		ImGui::PopID();
+		ImGui::SameLine();
+		ImGui::TextUnformatted("HwController.CaptureScale"_lc);
+		if (capture_scale_changed) {
+			frontend->capture_scale.store(std::max(1, capture_scale));
+		}
+		else if (capture_scale != frontend->capture_scale.load()) {
+			frontend->capture_scale.store(capture_scale);
+		}
+		uint32_t capture_background = frontend->capture_background_rgb.load();
+		float capture_background_color[3] = {
+			static_cast<float>((capture_background >> 16) & 0xff) / 255.0f,
+			static_cast<float>((capture_background >> 8) & 0xff) / 255.0f,
+			static_cast<float>(capture_background & 0xff) / 255.0f};
+		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+		if (ImGui::ColorEdit3("HwController.CaptureBackground"_lc, capture_background_color)) {
+			const auto channel = [](float value) {
+				return static_cast<uint32_t>(std::clamp(static_cast<int>(std::lround(value * 255.0f)), 0, 255));
+			};
+			frontend->capture_background_rgb.store((channel(capture_background_color[0]) << 16) |
+				(channel(capture_background_color[1]) << 8) |
+				channel(capture_background_color[2]));
+		}
 	}
 #endif
 
-	if (!casioemu::IsEpsFamily(m_emu->hardware_id) && m_emu->hardware_id != casioemu::HW_TI_MULTI_VIEW) {
-		auto gate = casioemu::screen_gate::Get();
-		int flashing_threshold = gate.flashing_threshold;
-		if (ImGui::SliderInt("HwController.Value1"_lc, &flashing_threshold, 0, 0x3F))
-			casioemu::screen_gate::SetFlashingThreshold(flashing_threshold);
-		float flashing_brightness = screen_flashing_brightness_coeff;
-		if (ImGui::SliderFloat("HwController.Value2"_lc, &flashing_brightness, 1.0f, 8.0f)) {
-			casioemu::ordinary_lcd_history::UntrackedChange change;
-			screen_flashing_brightness_coeff = flashing_brightness;
-		}
-		int buffer_select = screen_buffer_select;
-		if (ImGui::SliderInt("HwController.ScreenBufferSelect"_lc, &buffer_select, 0, 2)) {
-			casioemu::ordinary_lcd_history::UntrackedChange change;
-			screen_buffer_select = buffer_select;
-		}
+	if (hardware.nx_controls) {
+		int threshold = hardware.display.threshold;
+		if (ImGui::SliderInt("HwController.Value1"_lc, &threshold, 0, 0x3F))
+			casioemu::SetDebugHardware(*m_emu,Control::Threshold,threshold);
+		float brightness = hardware.display.brightness;
+		if (ImGui::SliderFloat("HwController.Value2"_lc, &brightness, 1.0f, 8.0f))
+			casioemu::SetDebugHardware(*m_emu,Control::Brightness,brightness);
+		int buffer = hardware.display.buffer;
+		if (ImGui::SliderInt("HwController.ScreenBufferSelect"_lc, &buffer, 0, 2))
+			casioemu::SetDebugHardware(*m_emu,Control::Buffer,buffer);
 	}
 
 	UIHelpers::SectionHeader("CPU & Performance");
-	
-	static int cps = log(m_emu->cycles.cycles_per_second) / log(2);
+
+	int cps = std::clamp(static_cast<int>(std::bit_width(hardware.cycles_per_second))-1,1,28);
 	if (ImGui::SliderInt("HwController.CPS"_lc, &cps, 1, 28, "2^%d CPS")) {
-		m_emu->cycles.Setup((Uint64)1 << cps, m_emu->cycles.timer_interval);
+		if (auto hz = casioemu::DebugClockFromExponent(cps)) casioemu::SetDebugClockHz(*m_emu,*hz);
 	}
-	if (m_emu->hardware_id == casioemu::HW_TI_MULTI_VIEW)
-		ImGui::Text("Reference speed: %.3fx", (double)m_emu->cycles.cycles_per_second / 1000000.0);
+	if (hardware.reference_speed)
+		ImGui::Text("Reference speed: %.3fx", double(hardware.cycles_per_second) / 1000000.0);
 	else
-		ImGui::Text("%.6f MHz", (double)m_emu->cycles.cycles_per_second / 1024 / 1024);
-	
+		ImGui::Text("%.6f MHz", double(hardware.cycles_per_second) / 1024 / 1024);
+
 	ImGui::Spacing();
 	
-	if (!casioemu::IsEpsFamily(m_emu->hardware_id) && m_emu->hardware_id != casioemu::HW_TI_MULTI_VIEW) {
-		static bool pdx[8];
-		int pd = m_emu->ModelDefinition.pd_value;
+	if (hardware.nx_controls) {
+		bool pdx[8];
+		int pd = hardware.pd;
 
 		// Initialize pdx array based on the initial value of pd
 		for (int i = 0; i < 8; i++) {
@@ -148,7 +149,7 @@ void HwController::RenderCore() {
 					pd |= (1 << i);
 				}
 			}
-			m_emu->ModelDefinition.pd_value = pd;
+			casioemu::SetDebugHardware(*m_emu,Control::Pd,pd);
 		}
 
 		ImGui::Spacing();
@@ -158,23 +159,17 @@ void HwController::RenderCore() {
 		ImGui::InputInt("##irqid", &irq);
 		ImGui::SameLine();
 		if (ImGui::Button("HwController.Interrupt"_lc)) {
-			if (irq >= 5 && irq < 64) {
-				m_emu->chipset.RaiseMaskable(irq);
-			}
+			casioemu::SetDebugHardware(*m_emu,Control::Irq,irq);
 		}
 	}
 
 	UIHelpers::SectionHeader("Advanced");
 	
 	if (ImGui::Button("HwController.HotReload"_lc)) {
-		const bool was_paused = m_emu->GetPaused();
-		m_emu->SetPaused(true);
-		auto lg = std::lock_guard(m_emu->access_mx);
 		std::string error;
-		if (!m_emu->chipset.ReloadRom(error)) {
+		if (!casioemu::DebugReloadRom(*m_emu,error)) {
 			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 				"HwController.HotReload"_lc, error.c_str(), window);
 		}
-		m_emu->SetPaused(was_paused);
 	}
 }

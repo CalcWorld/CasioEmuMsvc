@@ -1,10 +1,10 @@
+#include "Platform/Clock.hpp"
 #include "BatteryBackedRAM.hpp"
 #include "Emulator.hpp"
 #include "MMURegion.hpp"
 #include "Peripheral.hpp"
 #include "Core/RuntimeState.hpp"
 #include <Models.h>
-#include <SDL.h>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -31,15 +31,15 @@ namespace casioemu {
 		size_t ram_size{};
 		bool ram_file_requested{};
 
-		SDL_TimerID save_timer_id{};
+		std::uint64_t nextSave{};
 
 	public:
 		using Peripheral::Peripheral;
 
-		// 定时器回调函数
-		static Uint32 SaveRamCallback(Uint32 interval, void* param) {
-			static_cast<BatteryBackedRAM*>(param)->SaveRAMImage();
-			return interval; // 继续触发定时器
+		void HostTick(std::uint64_t now) override {
+			if (!nextSave || now < nextSave) return;
+			nextSave = now + SAVE_INTERVAL_MS;
+			SaveRAMImage();
 		}
 
 		void Initialise() override;
@@ -142,7 +142,7 @@ namespace casioemu {
 
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
 		if (emulator.hardware_id != HW_SOLARII)
-			save_timer_id = SDL_AddTimer(SAVE_INTERVAL_MS, SaveRamCallback, this);
+			nextSave = platform::Milliseconds() + SAVE_INTERVAL_MS;
 #endif
 		n_ram_buffer = (char*)ram_buffer;
 	}
@@ -193,8 +193,7 @@ namespace casioemu {
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
 		if (emulator.hardware_id != HW_SOLARII)
 			SaveRAMImage();
-		if (save_timer_id)
-			SDL_RemoveTimer(save_timer_id);
+		nextSave = 0;
 #endif
 		delete[] ram_buffer;
 		delete[] pram_buffer;

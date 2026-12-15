@@ -4,7 +4,7 @@
 #include "SvgBoardModelLoader.h"
 #include "../../McpPlugin/json.hpp"
 
-#include <SDL.h>
+#include "Ext/Logger.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -459,13 +459,13 @@ namespace casioemu {
 		try {
 			std::ofstream stream(model_path / MODEL_CONFIG_BIN, std::ios::binary);
 			if (!stream) {
-				SDL_Log("[ModelInfo][Warn] Cannot open config.bin for writing: %s", model_path.string().c_str());
+				logger::Info("[ModelInfo][Warn] Cannot open config.bin for writing: %s", model_path.string().c_str());
 				return;
 			}
 			model.Write(stream);
 		}
 		catch (const std::exception& ex) {
-			SDL_Log("[ModelInfo][Warn] Failed to write config.bin cache for %s: %s", model_path.string().c_str(), ex.what());
+			logger::Info("[ModelInfo][Warn] Failed to write config.bin cache for %s: %s", model_path.string().c_str(), ex.what());
 		}
 	}
 

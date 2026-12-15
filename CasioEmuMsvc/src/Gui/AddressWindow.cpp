@@ -1,187 +1,66 @@
 #include "AddressWindow.h"
-#include <Hooks.h>
+#include "API/ExecutionTools.hpp"
 #include <Localization.h>
-#include <mutex>
-struct AddressInfo {
-	uint32_t address;
-	uint8_t value;
-	bool locked;
-	AddressInfo(uint32_t addr, uint8_t val, bool lock) : address(addr), value(val), locked(lock) {}
-};
 
 class AddressWindow : public UIWindow {
+	uint32_t newAddress = 0;
 public:
-	AddressWindow() : UIWindow("Addrs") {
-		SetupHooks();
-	}
+	AddressWindow() : UIWindow("Addrs") {}
 
 	void RenderCore() override {
-		std::lock_guard lock(addresses_mutex);
+		auto& tools=casioemu::DebuggerFor(*m_emu);
+		using Action=casioemu::DebugWatchAction;
 		ImGui::TextUnformatted("AddressWindow.Header"_lc);
 		ImGui::Separator();
 
-		RenderAddressTable();
-		ImGui::Separator();
-
-		RenderAddAddressControls();
-	}
-
-	std::vector<DebugAddressLockInfo> DebugList() const {
-		std::lock_guard lock(addresses_mutex);
-		std::vector<DebugAddressLockInfo> result;
-		result.reserve(addresses.size());
-		for (const auto& info : addresses)
-			result.push_back({info.address, info.value, info.locked});
-		return result;
-	}
-
-	void DebugSet(uint32_t address, uint8_t value, bool locked) {
-		std::lock_guard lock(addresses_mutex);
-		auto it = std::find_if(addresses.begin(), addresses.end(), [&](const AddressInfo& info) {
-			return info.address == address;
-		});
-		if (it == addresses.end())
-			addresses.emplace_back(address, value, locked);
-		else {
-			it->value = value;
-			it->locked = locked;
-		}
-		if (!locked)
-			UpdateMemoryValue(address, value);
-	}
-
-	bool DebugRemove(uint32_t address) {
-		std::lock_guard lock(addresses_mutex);
-		auto it = std::find_if(addresses.begin(), addresses.end(), [&](const AddressInfo& info) {
-			return info.address == address;
-		});
-		if (it == addresses.end())
-			return false;
-		addresses.erase(it);
-		return true;
-	}
-
-	void DebugClear() {
-		std::lock_guard lock(addresses_mutex);
-		addresses.clear();
-	}
-
-private:
-	mutable std::recursive_mutex addresses_mutex;
-	std::vector<AddressInfo> addresses;
-	uint32_t newAddress = 0;
-
-	void RenderAddressTable() {
-		if (ImGui::BeginTable("Addresses", 3, pretty_table)) {
+		if (ImGui::BeginTable("Addresses",3,pretty_table)) {
 			ImGui::TableSetupColumn("AddressWindow.Address"_lc);
 			ImGui::TableSetupColumn("AddressWindow.Value"_lc);
 			ImGui::TableSetupColumn("AddressWindow.Fixed"_lc);
 			ImGui::TableHeadersRow();
-
-			for (size_t i = 0; i < addresses.size(); ++i) {
-				ImGui::PushID(i + 1145);
-				auto& info = addresses[i];
-
+			for (const auto& watch:tools.Watches()) {
+				ImGui::PushID(static_cast<int>(watch.address));
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
-				UIHelpers::ClickableAddress(info.address);
-
+				UIHelpers::ClickableAddress(watch.address);
 				ImGui::TableSetColumnIndex(1);
-				uint8_t value = info.value;
-				if (!info.locked)
-					value = m_emu->chipset.mmu.ReadData(info.address);
-				if (ImGui::InputScalar("##value", ImGuiDataType_U8, &value, 0, 0, "%x")) {
-					info.value = value;
-					UpdateMemoryValue(info.address, info.value);
-				}
-
+				uint8_t value=watch.value;
+				if (ImGui::InputScalar("##value",ImGuiDataType_U8,&value,0,0,"%x"))
+					tools.Watch(watch.address,Action::Write,value);
 				ImGui::TableSetColumnIndex(2);
-				bool locked = info.locked;
-				if (ImGui::Checkbox("##lock", &locked)) {
-					info.locked = locked;
-				}
+				bool locked=watch.locked;
+				if (ImGui::Checkbox("##lock",&locked))
+					tools.Watch(watch.address,locked?Action::Freeze:Action::Track,value);
 				ImGui::PopID();
 			}
-
 			ImGui::EndTable();
 		}
-	}
-
-	void RenderAddAddressControls() {
+		ImGui::Separator();
 		ImGui::TextUnformatted("AddressWindow.Add"_lc);
-
-		ImGui::InputScalar("Address", ImGuiDataType_U32, &newAddress, 0, 0, "%x");
-		// ImGui::InputScalar("Value", ImGuiDataType_U8, &newValue);
-
-		if (ImGui::Button("AddressWindow.AddBtn"_lc)) {
-			if (newAddress) {
-				addresses.emplace_back(newAddress, 0, false);
-				// UpdateMemoryValue(*newAddress, *newValue);
-			}
-		}
-	}
-
-	void UpdateMemoryValue(uint32_t address, uint8_t value) {
-		m_emu->chipset.mmu.WriteData(address, value);
-	}
-
-	void SetupHooks() {
-		SetupHook(on_memory_write, [this](casioemu::MMU& mmu, MemoryEventArgs& args) {
-			std::lock_guard lock(addresses_mutex);
-			for (const auto& info : addresses) {
-				if (info.locked && info.address == args.offset) {
-					args.handled = true;
-				}
-			}
-		});
-		SetupHook(on_memory_read, [this](casioemu::MMU& mmu, MemoryEventArgs& args) {
-			std::lock_guard lock(addresses_mutex);
-			for (const auto& info : addresses) {
-				if (info.locked && info.address == args.offset) {
-					args.value = info.value;
-					args.handled = true;
-				}
-			}
-		});
-		SetupHook(on_eps_memory_write, [this](MemoryEventArgs& args) {
-			std::lock_guard lock(addresses_mutex);
-			for (const auto& info : addresses)
-				if (info.locked && info.address == args.offset)
-					args.handled = true;
-		});
-		SetupHook(on_eps_memory_read, [this](MemoryEventArgs& args) {
-			std::lock_guard lock(addresses_mutex);
-			for (const auto& info : addresses) {
-				if (info.locked && info.address == args.offset) {
-					args.value = info.value;
-					args.handled = true;
-				}
-			}
-		});
+		ImGui::InputScalar("Address",ImGuiDataType_U32,&newAddress,0,0,"%x");
+		if (ImGui::Button("AddressWindow.AddBtn"_lc)) tools.Watch(newAddress,Action::Add);
 	}
 };
 
-static AddressWindow* g_addressWindow = nullptr;
-
-UIWindow* CreateAddressWindow() {
-	g_addressWindow = new AddressWindow();
-	return g_addressWindow;
-}
+UIWindow* CreateAddressWindow() { return new AddressWindow(); }
 
 std::vector<DebugAddressLockInfo> DebugGetAddressLocks() {
-	return g_addressWindow ? g_addressWindow->DebugList() : std::vector<DebugAddressLockInfo>{};
+	std::vector<DebugAddressLockInfo> result;
+	if (m_emu) for (const auto& w:casioemu::DebuggerFor(*m_emu).Watches()) result.push_back({w.address,w.value,w.locked});
+	return result;
 }
 
-void DebugSetAddressLock(uint32_t address, uint8_t value, bool locked) {
-	if (g_addressWindow)
-		g_addressWindow->DebugSet(address, value, locked);
+void DebugSetAddressLock(uint32_t address,uint8_t value,bool locked) {
+	if (!m_emu) return;
+	auto& tools=casioemu::DebuggerFor(*m_emu);
+	using Action=casioemu::DebugWatchAction;
+	if (tools.Watch(address,locked?Action::Freeze:Action::Track,value) && !locked)
+		tools.Watch(address,Action::Write,value);
 }
 
 bool DebugRemoveAddressLock(uint32_t address) {
-	return g_addressWindow && g_addressWindow->DebugRemove(address);
+	return m_emu && casioemu::DebuggerFor(*m_emu).Watch(address,casioemu::DebugWatchAction::Delete);
 }
-
 void DebugClearAddressLocks() {
-	if (g_addressWindow)
-		g_addressWindow->DebugClear();
+	if (m_emu) casioemu::DebuggerFor(*m_emu).ClearWatches();
 }
