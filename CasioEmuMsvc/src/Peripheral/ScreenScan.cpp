@@ -1,8 +1,8 @@
+#include "Platform/Clock.hpp"
 #include "ScreenScan.hpp"
 
 #include "Chipset/MMURegion.hpp"
 
-#include <SDL.h>
 
 namespace casioemu::screen_scan {
 
@@ -179,7 +179,7 @@ AdvanceResult State::AdvanceLocked(uint64_t now_ms, Gate gate) {
 	if (!active)
 		return {phase_rate, phase_rate, option1, option_enable, 0, false, now_ms, actual_gate};
 	uint64_t effective_now_ms = now_ms;
-	// Callers sample SDL_GetTicks64() before waiting for this mutex. Preserve
+	// Callers sample casioemu::platform::Milliseconds() before waiting for this mutex. Preserve
 	// one linearized, monotonic timeline when an older sample acquires the lock
 	// after a newer callback; never move the absolute phase backwards.
 	if (time_initialized && effective_now_ms < last_time_ms)
@@ -284,7 +284,7 @@ Gate CurrentGate() {
 }
 
 uint8_t ReadRefreshRate(MMURegion* region, size_t) {
-	return static_cast<State*>(region->userdata)->ReadRate(CurrentGate(), SDL_GetTicks64());
+	return static_cast<State*>(region->userdata)->ReadRate(CurrentGate(), casioemu::platform::Milliseconds());
 }
 
 uint8_t ReadOption1(MMURegion* region, size_t) {
@@ -296,20 +296,20 @@ uint8_t ReadOptionEnable(MMURegion* region, size_t) {
 }
 
 uint8_t ReadReport(MMURegion* region, size_t) {
-	const auto result = static_cast<State*>(region->userdata)->Advance(SDL_GetTicks64(), CurrentGate());
+	const auto result = static_cast<State*>(region->userdata)->Advance(casioemu::platform::Milliseconds(), CurrentGate());
 	return result.active ? result.report : 0;
 }
 
 void WriteRefreshRate(MMURegion* region, size_t, uint8_t data) {
-	static_cast<State*>(region->userdata)->WriteRate(SDL_GetTicks64(), CurrentGate(), data);
+	static_cast<State*>(region->userdata)->WriteRate(casioemu::platform::Milliseconds(), CurrentGate(), data);
 }
 
 void WriteOption1(MMURegion* region, size_t, uint8_t data) {
-	static_cast<State*>(region->userdata)->WriteOption1(SDL_GetTicks64(), CurrentGate(), data);
+	static_cast<State*>(region->userdata)->WriteOption1(casioemu::platform::Milliseconds(), CurrentGate(), data);
 }
 
 void WriteOptionEnable(MMURegion* region, size_t, uint8_t data) {
-	static_cast<State*>(region->userdata)->WriteOptionEnable(SDL_GetTicks64(), CurrentGate(), data);
+	static_cast<State*>(region->userdata)->WriteOptionEnable(casioemu::platform::Milliseconds(), CurrentGate(), data);
 }
 
 } // namespace casioemu::screen_scan

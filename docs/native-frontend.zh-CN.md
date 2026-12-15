@@ -1,6 +1,6 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-已实现 HTML 选机、独立模拟器窗口、多个机型并行运行、HTTP 静态托管、WebSocket 控制和[调试器阶段 0–2](debugger-parity.zh-CN.md)。参见[启动步骤](../frontend/README.md)和[首版协议](protocol/native-v1.md)。桌面 ImGui 与网页共用实例、完整调试器和无 SDL 构建仍是后续目标。
+已实现 HTML 选机、独立模拟器窗口、多个机型并行运行、HTTP 静态托管、WebSocket 控制和[多面板调试器](debugger-parity.zh-CN.md)。参见[启动步骤](../frontend/README.md)和[首版协议](protocol/native-v1.md)。桌面 ImGui 与网页共用实例、统一业务接口和无 SDL 构建仍是后续目标。
 
 ## 一个原生程序，多种启动方式
 
@@ -12,11 +12,21 @@
 | `CasioEmuMsvc.exe headless=1 ws=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
 | `CasioEmuMsvc.exe headless=1` | 在 8796 端口启动服务，等待客户端选机 |
 
-沿用 `key=value` 和位置参数指定机型的习惯。无窗口模式在 SDL 视频、选机窗口和 ImGui 初始化之前分流，只初始化 SDL 定时器子系统。
+沿用 `key=value` 和位置参数指定机型的习惯。无窗口模式在选机窗口和 ImGui 初始化之前分流。原生服务和工作进程使用标准库单调时钟，不初始化 SDL 视频、音频或定时器子系统。
 
 服务进程扫描机型并管理连接。由于原生显示、RAM 等模块仍有共享全局状态，每个运行中的机型通过同一可执行文件启动独立进程，以内部回环 WebSocket 连接服务。前端只使用一个端口。实例按机型目录复用，停止时先通知子进程退出，等待释放文件。各实例的内存、输入状态和暂停状态相互隔离，代价是额外的进程和本机消息转发。
 
-无窗口运行和移除图形库依赖分别验收。默认桌面发行版仍可能依赖 SDL 动态库。Linux VPS 可对同一可执行目标提供关闭桌面模块的构建选项，最终能在没有显示服务、SDL 和 ImGui 的环境中运行。单程序指原生入口数量，模型、插件和网页资源可独立分发。
+无窗口运行和移除图形库依赖分别验收。默认桌面发行版仍可能依赖 SDL 动态库。目前原生目标仍编译桌面渲染和输入适配代码，并链接 SDL 和 SDL_image。独立的无图形依赖服务端构建尚待实现。单程序指原生入口数量，模型、插件和网页资源可独立分发。
+
+## 无窗口运行与共享数据
+
+- [平台时钟](../CasioEmuMsvc/src/Platform/Clock.hpp)提供单调毫秒计数。原生服务队列负责最短按压时间，工作进程使用机型键码，跳过 SDL 键名映射、按键纹理和释放定时器。桌面与 WASM 仍使用各自的输入路径。
+- [蜂鸣器状态](../CasioEmuMsvc/src/Peripheral/BuzzerState.hpp)依据单调时间在读写寄存器时结算单次发声状态。桌面 SDL 和无界面服务共用周期、占空比、节奏及单次发声截止时间。复位清除发声状态。
+- 无界面服务无需音频设备。[模拟器页面](../frontend/packages/app/Device.vue)收到用户按键或指针操作后订阅蜂鸣器，通过 [Web Audio](../frontend/packages/renderer/buzzer.ts) 本地播放。离线或断开时静音，恢复时重新订阅。独立调试窗口不播放声音。多个已解锁音频的模拟器页面连接同一实例时会各自播放。
+- [浏览器音频测试](../frontend/test/buzzer-ui.mjs)使用 Playwright 和两个空闲的 ClassWiz 机型，检查音频采样、断线恢复和复位静音。
+- TI MathPrint 的等待按键调用在没有输入时让出执行批次，最多等待 500 ms。期间服务仍能响应输入和调试请求。重置或恢复快照时清除本机等待期限，沿用原有快照格式。
+- [Core](../CasioEmuMsvc/src/Core/) 提供调试事件、变量解析和进程级共享状态。机型内存标记只描述位置、长度和名称，显示颜色由各前端确定。旧的 Gui 头文件保留兼容入口。共享状态仍依靠每机型独立进程隔离。
+- [无图形头文件测试](../CasioEmuMsvc/tests/core_boundary_smoke.cpp)可用 C++20 仅指定 `CasioEmuMsvc/src` 包含路径编译。运行 [蜂鸣器协议测试](../frontend/test/headless.mjs)需一个空闲 ClassWiz II 机型，测试会启动该实例、暂停、验证并恢复相关寄存器，最后停止实例。
 
 ## 模块边界
 

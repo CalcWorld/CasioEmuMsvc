@@ -122,8 +122,10 @@ public:
 		}
 		// Include peripherals, clock dividers and pending interrupts. Bound the
 		// wait for a sleeping device, and never infer retirement from PC changes.
-		for (unsigned i=0; i<65536; ++i)
+		for (unsigned i=0; i<65536; ++i) {
 			if (chip.TickNx()) return true;
+			if (chip.WaitingForTiKey()) break;
+		}
 		return false;
 	}
 };

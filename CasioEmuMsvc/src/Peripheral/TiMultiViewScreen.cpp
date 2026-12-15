@@ -2,7 +2,8 @@
 #include "Chipset/Chipset.hpp"
 #include "Chipset/T4xCore.hpp"
 #include "Emulator.hpp"
-#include "Gui/HwController.h"
+#include "Core/RuntimeState.hpp"
+#include "ScreenGate.hpp"
 #include "OrdinaryLcdHistory.hpp"
 #include "Peripheral.hpp"
 #include "Screen.hpp"
@@ -11,9 +12,6 @@
 #include "TiLcdTarget.hpp"
 #include "LcdResponse.hpp"
 #include "LcdPlatform.hpp"
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-#include "Gui/ThemeManager.h"
-#endif
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -23,7 +21,6 @@
 #include <mutex>
 #include <stdexcept>
 
-extern bool low_perf_ext;
 
 namespace casioemu {
 	class TiMultiViewScreen final : public Peripheral, public IScreenFrameProvider {
@@ -118,7 +115,7 @@ namespace casioemu {
 			}
 			bool temporal = lcd_platform::kNativeTemporalSupport;
 #if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-			const bool low_performance = ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext;
+			const bool low_performance = LowPerformance(emulator.headless);
 			temporal = temporal && !low_performance;
 #else
 			constexpr bool low_performance = false;

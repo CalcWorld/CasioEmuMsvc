@@ -17,6 +17,7 @@
 		along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 */
+#include "Platform/Clock.hpp"
 #include "Screen.hpp"
 #include "TiMultiViewScreen.hpp"
 #include "TiLcdTarget.hpp"
@@ -38,12 +39,12 @@
 #include "Chipset/MMURegion.hpp"
 #include "Emulator.hpp"
 #include "Ext/Random.hpp"
-#include "Gui/HwController.h"
+#include "Core/RuntimeState.hpp"
+#include "ScreenGate.hpp"
 #include "Logger.hpp"
 #include "ML620Ports.h"
 #include "ModelInfo.h"
 #include "Models.h"
-#include "Ui.hpp"
 #include <algorithm> // for std::min, std::max
 #include <array>
 #include <atomic>
@@ -60,11 +61,7 @@
 #include <utility>
 #include <vector>
 
-extern bool low_perf_ext;
 
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-#include "Theme.h"
-#endif
 
 inline constexpr uint8_t reverse_bits(uint8_t n) {
 	uint8_t reversed = 0;
@@ -268,7 +265,7 @@ namespace casioemu {
 #if defined(CASIOEMU_CORE_WEB) || defined(__EMSCRIPTEN__) || defined(__ANDROID__)
 			return false;
 #else
-			return !ThemeManager::Instance().Settings().lowPerformanceMode && !low_perf_ext;
+			return !LowPerformance(emulator.headless);
 #endif
 		}
 
@@ -308,7 +305,7 @@ namespace casioemu {
 			eps_lcd_response_active = false;
 			return {};
 #else
-			if (ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext) {
+			if (LowPerformance(emulator.headless)) {
 				eps_lcd_response_active = false;
 				return {};
 			}
@@ -441,7 +438,7 @@ namespace casioemu {
 						}
 						ordinary_lcd_history::ScanSnapshot scan;
 						if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II) {
-							scan_report_state.Advance(SDL_GetTicks64(), screen_scan::CurrentGate());
+							scan_report_state.Advance(casioemu::platform::Milliseconds(), screen_scan::CurrentGate());
 							scan = scan_report_state.CaptureSnapshot();
 						}
 						else {
@@ -483,7 +480,7 @@ namespace casioemu {
 				else {
 					if (!lcd_history_worker.cutoff_pending) {
 						if constexpr (hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II)
-							scan_report_state.Advance(SDL_GetTicks64(), screen_scan::CurrentGate());
+							scan_report_state.Advance(casioemu::platform::Milliseconds(), screen_scan::CurrentGate());
 						lcd_history_worker.cutoff = lcd_history.CaptureCutoff();
 						if (!temporal_replay->Continue(lcd_history_worker.cutoff)) return fail();
 						lcd_history_worker.cutoff_pending = true;
@@ -791,7 +788,7 @@ namespace casioemu {
 			else
 				ratio = 1 - 5e-4;
 #if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-			const bool low_performance = ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext;
+			const bool low_performance = LowPerformance(emulator.headless);
 #else
 			constexpr bool low_performance = false;
 #endif
@@ -859,7 +856,7 @@ namespace casioemu {
 			screen_scan::Gate visual_gate = gate;
 			if constexpr (screen_scan::kEnableIndependentScanReport &&
 				(hardware_id == HW_CLASSWIZ || hardware_id == HW_CLASSWIZ_II)) {
-				scan_now = SDL_GetTicks64();
+				scan_now = casioemu::platform::Milliseconds();
 				const auto scan_result = scan_report_state.Advance(scan_now, gate);
 				// Advance returns the gate it actually accepted. This may be newer
 				// than the snapshot captured before waiting for scan state, so all
@@ -895,7 +892,7 @@ namespace casioemu {
 						screen_scan_curve,
 						screen_scan_curve_coeff,
 						screen_scan_curve_valid,
-						SDL_GetTicks64(),
+						casioemu::platform::Milliseconds(),
 						screen_refresh_rate,
 						visual_gate.flashing_threshold);
 				}
@@ -1222,21 +1219,21 @@ namespace casioemu {
 					}
 				}
 			if constexpr (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MATH_PRINT) {
-				SDL_Delay(10);
+				casioemu::platform::SleepMs(10);
 				}
 #ifdef __ANDROID__
 				else {
-					SDL_Delay(10);
+					casioemu::platform::SleepMs(10);
 				}
 #elif !defined(__EMSCRIPTEN__)
 				else {
 					bool low_performance;
 					{
 						auto settings_lock = ordinary_lcd_history::UntrackedChange::LockSettings();
-						low_performance = ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext;
+						low_performance = LowPerformance(emulator.headless);
 					}
 					if (low_performance)
-						SDL_Delay(10);
+						casioemu::platform::SleepMs(10);
 				}
 #endif
 			}

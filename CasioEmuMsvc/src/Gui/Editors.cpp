@@ -12,6 +12,15 @@
 #include "Chipset/T4xCore.hpp"
 
 namespace {
+	std::vector<MemoryEditor::MarkedSpan> EditorLabels(casioemu::HardwareId hardware) {
+		std::vector<MemoryEditor::MarkedSpan> spans;
+		for (const auto& region : casioemu::GetCommonMemLabels(hardware)) {
+			auto color = (spans.size() % 2) ? ImColor(40,150,40,255) : ImColor(40,40,150,255);
+			spans.push_back({region.start, region.length, color, region.desc});
+		}
+		return spans;
+	}
+
 	constexpr uint32_t kEpsFlashBaseWord = 0x18000;
 	constexpr size_t kEpsFlashBaseByte = static_cast<size_t>(kEpsFlashBaseWord) * 2;
 }
@@ -226,9 +235,9 @@ std::vector<UIWindow*> GetEditors() {
 						(void*)casioemu::GetRamBaseAddr(m_emu->hardware_id),
 						casioemu::GetRamEditorSize(m_emu->hardware_id),
 						casioemu::GetRamBaseAddr(m_emu->hardware_id),
-						GetCommonMemLabels(m_emu->hardware_id)})));
+						EditorLabels(m_emu->hardware_id)})));
 		if (m_emu->hardware_id == casioemu::HW_FX_5800P) {
-			windows.push_back(MMU_Hex(new SpansHexEditor{"PRam", (void*)0x40000, 0x8000, 0x40000, GetCommonMemLabels(m_emu->hardware_id)}));
+			windows.push_back(MMU_Hex(new SpansHexEditor{"PRam", (void*)0x40000, 0x8000, 0x40000, EditorLabels(m_emu->hardware_id)}));
 			windows.push_back(new HexEditor{"Flash", m_emu->chipset.flash_data.data(), m_emu->chipset.flash_data.size(), 0});
 		}
 		windows.push_back(MMU_Hex(new HexEditor{"All", 0, 0xfffff, 0}));

@@ -4,8 +4,8 @@
 #include "Chipset.hpp"
 #include "ePSCpu.h"
 #include "Emulator.hpp"
-#include "Gui/Hooks.h"
-#include "Gui/Ui.hpp"
+#include "Core/DebugEvents.hpp"
+#include "Core/RuntimeState.hpp"
 #include "Logger.hpp"
 #include <cstring>
 

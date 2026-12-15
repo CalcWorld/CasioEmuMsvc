@@ -4,7 +4,7 @@
 #include "Emulator.hpp"
 #include "MMU.hpp"
 
-#include "Gui/Hooks.h"
+#include "Core/DebugEvents.hpp"
 
 #pragma warning(disable : 4244)
 

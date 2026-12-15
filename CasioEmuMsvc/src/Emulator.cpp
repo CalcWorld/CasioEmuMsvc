@@ -703,9 +703,10 @@ namespace casioemu {
 		}
 
 		Uint64 cycles_to_emulate = cycles.GetDelta();
-		for (Uint64 ix = 0; ix != cycles_to_emulate; ++ix)
-			if (!Paused)
-				Tick();
+		for (Uint64 ix = 0; ix != cycles_to_emulate && !Paused; ++ix) {
+			Tick();
+			if (chipset.WaitingForTiKey()) break;
+		}
 	}
 
 	void Emulator::Repaint() {

@@ -2,8 +2,7 @@
 
 #include "Chipset.hpp"
 #include "Emulator.hpp"
-#include "Gui/CodeViewer.hpp"
-#include "Gui/Hooks.h"
+#include "Core/DebugEvents.hpp"
 #include "Logger.hpp"
 #include "MMU.hpp"
 

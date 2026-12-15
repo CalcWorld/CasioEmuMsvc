@@ -1,8 +1,8 @@
+#include "Platform/Clock.hpp"
 #include "OrdinaryLcdHistory.hpp"
 
 #include <chrono>
 
-#include <SDL.h>
 
 namespace casioemu::ordinary_lcd_history {
 
@@ -76,7 +76,7 @@ TransactionResult History::TryRecord(PrepareFn prepare, WriteFn write, void* con
 	event.seq = ++next_seq;
 	// Sampling after taking the mutex makes timestamp order follow commit order.
 	event.steady_ns = SteadyNowNs();
-	event.sdl_ms = SDL_GetTicks64();
+	event.sdl_ms = casioemu::platform::Milliseconds();
 	// The original write runs under this short history lock, preserving the
 	// event/write order without taking Screen's state mutex.
 	write(context);
@@ -95,7 +95,7 @@ Cutoff History::CaptureCutoff() const {
 	std::lock_guard<std::recursive_mutex> lock(mutex);
 	const auto steady_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
 		std::chrono::steady_clock::now().time_since_epoch()).count());
-	return {epoch, next_seq, steady_ns, SDL_GetTicks64()};
+	return {epoch, next_seq, steady_ns, casioemu::platform::Milliseconds()};
 }
 
 bool History::Covers(const Cutoff& cutoff) const {

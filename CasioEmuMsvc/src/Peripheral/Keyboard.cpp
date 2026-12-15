@@ -1,3 +1,4 @@
+#include "Platform/Clock.hpp"
 #include "Keyboard.hpp"
 #include "Chipset/T4xCore.hpp"
 #include <SDL.h>
@@ -263,10 +264,16 @@ namespace casioemu {
 	bool Keyboard::TryReleaseButton(Button& button) {
 		if (!button.pressed || button.stuck) return false;
 
-		uint32_t now = SDL_GetTicks();
+		uint32_t now = static_cast<uint32_t>(platform::Milliseconds());
 		uint32_t elapsed = now - button.pressTime;
 		const uint32_t min_press_ms = MinimumPressDuration(emulator.hardware_id);
-		if (elapsed < min_press_ms) {
+		// Native workers already serialize the minimum hold time before dispatch.
+#ifdef __EMSCRIPTEN__
+		const bool localTimer = true;
+#else
+		const bool localTimer = !emulator.headless;
+#endif
+		if (localTimer && elapsed < min_press_ms) {
 			if (button.releaseTimer != 0) {
 				return false; // Timer already running
 			}
@@ -504,47 +511,49 @@ namespace casioemu {
 				PANIC("button index doesn't fit keyboard slots\n");
 			const size_t button_ix = static_cast<size_t>(button_slot);
 #ifndef CASIOEMU_CORE_WEB
-			auto button_name = btn.keyname.c_str();
+			if (!emulator.headless) {
+				auto button_name = btn.keyname.c_str();
 
-			SDL_Keycode button_key;
-			button_key = SDL_GetKeyFromName(button_name);
-			if (button_key == SDLK_UNKNOWN)
-				printf("[Keyboard][Warn] Key %x is being bind to a invalid or empty key '%s'\n", btn.kiko, button_name);
+				SDL_Keycode button_key;
+				button_key = SDL_GetKeyFromName(button_name);
+				if (button_key == SDLK_UNKNOWN)
+					printf("[Keyboard][Warn] Key %x is being bind to a invalid or empty key '%s'\n", btn.kiko, button_name);
 
-			if (button_key != SDLK_UNKNOWN) {
-				bool insert_success = keyboard_map.emplace(button_key, button_ix).second;
-				if (!insert_success)
-					printf("[Keyboard][Warn] Key '%s' is used twice for key %x\n", button_name, btn.kiko);
-			}
-			std::string bn2;
-			if (btn.keyname.starts_with("Keypad ")) {
-				if (btn.keyname == "Keypad Enter") {
-					bn2 = "Return";
+				if (button_key != SDLK_UNKNOWN) {
+					bool insert_success = keyboard_map.emplace(button_key, button_ix).second;
+					if (!insert_success)
+						printf("[Keyboard][Warn] Key '%s' is used twice for key %x\n", button_name, btn.kiko);
+				}
+				std::string bn2;
+				if (btn.keyname.starts_with("Keypad ")) {
+					if (btn.keyname == "Keypad Enter") {
+						bn2 = "Return";
+					}
+					else {
+						bn2 = btn.keyname.substr(7);
+					}
 				}
 				else {
-					bn2 = btn.keyname.substr(7);
+					if (btn.keyname == "Return") {
+						bn2 = "Keypad Enter";
+					}
+					else if (btn.keyname == "enter") {
+						bn2 = "Return";
+					}
+					else if (btn.keyname == "Backspace") {
+						bn2 = "Delete";
+					}
+					else if (btn.keyname == "Delete") {
+						bn2 = "Backspace";
+					}
+					else {
+						bn2 = "Keypad " + btn.keyname;
+					}
 				}
-			}
-			else {
-				if (btn.keyname == "Return") {
-					bn2 = "Keypad Enter";
+				auto button_key_2 = SDL_GetKeyFromName(bn2.c_str());
+				if (button_key_2 != SDLK_UNKNOWN) {
+					bool insert_success = keyboard_map.emplace(button_key_2, button_ix).second;
 				}
-				else if (btn.keyname == "enter") {
-					bn2 = "Return";
-				}
-				else if (btn.keyname == "Backspace") {
-					bn2 = "Delete";
-				}
-				else if (btn.keyname == "Delete") {
-					bn2 = "Backspace";
-				}
-				else {
-					bn2 = "Keypad " + btn.keyname;
-				}
-			}
-			auto button_key_2 = SDL_GetKeyFromName(bn2.c_str());
-			if (button_key_2 != SDLK_UNKNOWN) {
-				bool insert_success = keyboard_map.emplace(button_key_2, button_ix).second;
 			}
 #endif
 			Button& button = buttons[button_ix];
@@ -572,7 +581,7 @@ namespace casioemu {
 				button.ko_bit = (uint16_t)(1u << ((code >> 4) & 0xF));
 				button.ki_bit = (uint8_t)(1u << (code & 0xF));
 			}
-			BuildButtonShape(button, btn);
+			if (!emulator.headless) BuildButtonShape(button, btn);
 		}
 	}
 	}
@@ -926,7 +935,7 @@ namespace casioemu {
 	}
 
 	void Keyboard::PressButton(Button& button, bool stick, SDL_FingerID fingerId) {
-		button.pressTime = SDL_GetTicks();
+		button.pressTime = static_cast<uint32_t>(platform::Milliseconds());
 		if (button.releaseTimer != 0) {
 			SDL_RemoveTimer(button.releaseTimer);
 			button.releaseTimer = 0;

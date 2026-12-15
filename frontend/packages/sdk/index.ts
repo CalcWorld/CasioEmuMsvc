@@ -15,7 +15,9 @@ export async function instance(id: string, start: boolean) {
   const res = await fetch('/api/instances/'+encodeURIComponent(id), {method:start?'POST':'DELETE'})
   if (!res.ok) throw Error('Instance request failed: '+res.status)
 }
+export type Buzzer = [sampleRate:number,period:number,high:number,tempo:number,audible:boolean,remainingMs:number]
 export type Model = {
+  buzzer?: boolean
   name: string, source: Rect, face: Rect, keys: Button[],
   width: number, height: number, pitch: Rect, pixel: Rect,
   icons: ([Rect, Rect, string, string] | null)[], board: boolean, defs: string, ink: number[]
@@ -62,6 +64,7 @@ export type DebugTools = {
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
 export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'> & {
+  buzzer:Buzzer,
   cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
   memory:Omit<MemoryPage,'pc'|'lr'>
 }
@@ -94,9 +97,10 @@ export class Client {
       if (msg[0] === 'model') {
         const [, version, name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink] = msg
         if (version !== 1) { this.close(); this.onDisconnect?.(); return }
-        this.streaming=!!(msg[14] as {subscriptions?:boolean})?.subscriptions
+        const features=msg[14] as {subscriptions?:boolean,buzzer?:boolean}|undefined
+        this.streaming=!!features?.subscriptions
         for(const stream of this.streams.values())this.start(stream)
-        this.onModel?.({ name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink } as Model)
+        this.onModel?.({ name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink, buzzer:!!features?.buzzer } as Model)
       } else if(msg[0]==='update'){
         const [,id,generation,,error,value]=msg
         const stream=this.streams.get(id as number)

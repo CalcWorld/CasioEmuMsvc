@@ -39,18 +39,9 @@
 #include "Gui/imgui/imgui.h"
 #include "Gui/imgui/imgui_internal.h"
 
-bool low_perf_ext = false;
-extern char* n_ram_buffer;
-extern casioemu::MMU* me_mmu;
+#include "Core/RuntimeState.hpp"
 extern casioemu::Emulator* m_emu;
 extern uint32_t pc_cache;
-
-extern float screen_fading_blending_coefficient;
-extern float screen_flashing_brightness_coeff;
-extern bool screen_residual_enabled;
-extern float screen_residual_alpha_scale;
-extern int screen_buffer_select;
-extern bool audio_enable;
 
 namespace {
 	constexpr const char* kCoreDir = "/tmp/casioemu_core";

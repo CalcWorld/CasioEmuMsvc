@@ -2,7 +2,7 @@
 #include "Emulator.hpp"
 #include "MMURegion.hpp"
 #include "Peripheral.hpp"
-#include "Ui.hpp"
+#include "Core/RuntimeState.hpp"
 #include <Models.h>
 #include <SDL.h>
 #include <cstring>

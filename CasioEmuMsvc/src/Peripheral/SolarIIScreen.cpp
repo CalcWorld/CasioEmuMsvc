@@ -7,10 +7,8 @@
 #include "Peripheral.hpp"
 #include "Chipset/MMURegion.hpp"
 #include "Emulator.hpp"
-#include "Gui/HwController.h"
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-#include "Gui/ThemeManager.h"
-#endif
+#include "Core/RuntimeState.hpp"
+#include "ScreenGate.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +22,6 @@
 #include <mutex>
 #include <typeinfo>
 
-extern bool low_perf_ext;
 
 namespace casioemu {
     class SolarIIScreen : public Peripheral, public IScreenFrameProvider {
@@ -293,7 +290,7 @@ namespace casioemu {
                 std::chrono::duration<double, std::milli>(now - last_response_tick).count();
             last_response_tick = now;
 #if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-            const bool low_performance = ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext;
+            const bool low_performance = LowPerformance(emulator.headless);
 #else
             constexpr bool low_performance = false;
 #endif

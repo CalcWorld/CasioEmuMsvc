@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
 import { Client, catalog, instance, type Model, type Frame } from '../sdk'
+import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
@@ -51,8 +52,28 @@ watchEffect(()=>{
   const name = model.value?.name ?? 'CasioEmu'
   document.title = props.debug ? name+' · '+t('Web.Debugger') : name
 })
+const buzzer=new BuzzerPlayer()
+let unsubscribeBuzzer:(()=>void)|undefined
+let audioReady=false
+function stopBuzzer(){
+  unsubscribeBuzzer?.()
+  unsubscribeBuzzer=undefined
+  buzzer.silence()
+}
+function listenBuzzer(){
+  if(!navigator.onLine || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
+  unsubscribeBuzzer=client.subscribe('buzzer',60,[],tone=>buzzer.play(tone),()=>buzzer.silence())
+}
+function unlockAudio(){
+  if(!audioReady && !props.debug && model.value?.buzzer)buzzer.unlock(running=>{
+    audioReady=running
+    if(running)listenBuzzer()
+    else stopBuzzer()
+  })
+}
 client.onModel = m => {
   model.value = m
+  listenBuzzer()
   lookup = shortcuts(m.keys)
   nextTick(loadFace)
 }
@@ -64,6 +85,7 @@ client.onFrame = f => {
   render()
 }
 client.onDisconnect = async () => {
+  stopBuzzer()
   input.release()
   ready.value = false
   error.value = 'Web.Offline'
@@ -151,12 +173,28 @@ function closeDebugger() {
 onMounted(() => {
   connect()
   window.addEventListener('pagehide',closeDebugger)
+  window.addEventListener('pagehide',stopBuzzer)
+  window.addEventListener('pageshow',listenBuzzer)
+  window.addEventListener('offline',stopBuzzer)
+  window.addEventListener('online',listenBuzzer)
+  window.addEventListener('pointerdown',unlockAudio,true)
+  window.addEventListener('pointerup',unlockAudio,true)
+  window.addEventListener('keydown',unlockAudio,true)
   window.addEventListener('keydown',keyboard)
   window.addEventListener('keyup',keyup)
   window.addEventListener('blur',blur)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('pagehide',closeDebugger)
+  window.removeEventListener('pagehide',stopBuzzer)
+  window.removeEventListener('pageshow',listenBuzzer)
+  window.removeEventListener('offline',stopBuzzer)
+  window.removeEventListener('online',listenBuzzer)
+  window.removeEventListener('pointerdown',unlockAudio,true)
+  window.removeEventListener('pointerup',unlockAudio,true)
+  window.removeEventListener('keydown',unlockAudio,true)
+  stopBuzzer()
+  buzzer.close()
   closeDebugger()
   input.release()
   client.close()

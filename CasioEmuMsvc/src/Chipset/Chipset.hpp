@@ -2,6 +2,7 @@
 #include "Config.hpp"
 
 #include "InterruptSource.hpp"
+#include "TiKeyWait.hpp"
 #include "MMURegion.hpp"
 
 #include "Peripheral/ExternalInterrupts.hpp"
@@ -224,6 +225,10 @@ namespace casioemu {
 			return nullptr;
 		}
 
+		bool WaitingForTiKey() const { return tiWait.pending(); }
+
+	private:
+		TiKeyWait tiWait;
 		friend class CPU;
 	};
 } // namespace casioemu

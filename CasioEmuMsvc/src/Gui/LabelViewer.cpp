@@ -1,6 +1,7 @@
 #include <algorithm>
 #include "LabelViewer.h"
 #include "Models.h"
+#include "Localization.h"
 #include "Ui.hpp"
 #include "imgui/imgui.h"
 #include "stringhelper.h"

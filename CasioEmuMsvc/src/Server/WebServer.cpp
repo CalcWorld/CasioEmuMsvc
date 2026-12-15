@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "Platform/Clock.hpp"
 #include "../../../McpPlugin/httplib.h"
 #include "../../../McpPlugin/json.hpp"
 #include "API/NativeSession.hpp"
@@ -43,7 +44,7 @@ Json describe(const ModelInfo& model, const NativeSession& core) {
 	const auto& ink = model.ink_color;
 	return {"model", 1, model.model_name, rect(face.src), rect(face.dest), keys,
 		core.width, core.height, rect(pixel.src), rect(pixel.dest), icons,
-		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b}, {{"subscriptions",true}}};
+		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b}, {{"subscriptions",true},{"buzzer",core.buzzer != nullptr}}};
 }
 
 using Bytes = std::vector<uint8_t>;
@@ -125,9 +126,9 @@ struct Worker {
 		uint64_t seq = 0, lcdTick = 0, settleUntil = 0, resetId = 0;
 		Subscriptions subscriptions;
 		std::set<int> held;
-		std::array<Uint64,256> releaseAfter{};
+		std::array<uint64_t,256> releaseAfter{};
 		std::deque<Json> pending;
-		Uint64 nextStroke = 0;
+		uint64_t nextStroke = 0;
 		while (!stopping) {
 			{
 				std::lock_guard lock(mutex);
@@ -137,7 +138,7 @@ struct Worker {
 					queue.pop_front();
 				}
 			}
-			const auto now = SDL_GetTicks64();
+			const auto now = casioemu::platform::Milliseconds();
 			auto version=core.tools.version();
 			auto wasPaused=core.paused();
 			core.pump(now);
@@ -203,7 +204,7 @@ struct Worker {
 			}
 			if (!subscriptions.publish(core,now,version!=core.tools.version(),
 				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
-			SDL_Delay(1);
+			casioemu::platform::SleepMs(1);
 		}
 		link.close();
 		input.join();
@@ -481,7 +482,6 @@ struct Catalog {
 }
 
 int RunWebServer(const std::map<std::string, std::string>& args, const char* executable) try {
-	if (SDL_Init(SDL_INIT_TIMER) != 0) throw std::runtime_error(SDL_GetError());
 	if (args.count("worker")) return Worker(args.at("worker")).run();
 	const auto portText = args.count("ws") ? args.at("ws") : "8796";
 	int port = 0;
@@ -559,7 +559,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n", port, catalog.entries.size());
 	fflush(stdout);
 	if (!catalog.selected.empty()) start(catalog.selected);
-	while (!stopping) SDL_Delay(100);
+	while (!stopping) casioemu::platform::SleepMs(100);
 	for (auto& [id, entry] : catalog.entries)
 		if (auto instance = entry->get()) instance->stop();
 	server.stop();

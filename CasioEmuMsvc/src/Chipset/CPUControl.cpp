@@ -2,8 +2,7 @@
 
 #include "Chipset.hpp"
 #include "Emulator.hpp"
-#include "Gui/Hooks.h"
-#include "Ui.hpp"
+#include "Core/DebugEvents.hpp"
 #include "MMU.hpp"
 
 #pragma warning(disable : 4244)

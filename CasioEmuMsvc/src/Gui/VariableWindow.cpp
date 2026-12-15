@@ -1,6 +1,7 @@
 #include "VariableWindow.h"
 #include "CwiiHelp.h"
 #include "Models.h"
+#include "Localization.h"
 #include "Ui.hpp"
 #include "imgui/imgui.h"
 #include <string>

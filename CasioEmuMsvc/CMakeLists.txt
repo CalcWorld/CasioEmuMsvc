@@ -265,7 +265,6 @@ if(CASIOEMU_WEB)
         ${MAIN_SOURCES_CHIPSET}
         ${MAIN_SOURCES_EXT}
         ${MAIN_SOURCES_EXT_CAM}
-        ${SOURCE_DIR}/Gui/Hooks.cpp
         ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_WEB}
     )
@@ -312,7 +311,7 @@ else()
     )
 endif()
 
-list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE})
+list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp")
 if(NOT EMSCRIPTEN AND NOT ANDROID)
     list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
 endif()

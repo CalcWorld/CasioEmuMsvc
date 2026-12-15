@@ -2,7 +2,7 @@
 #include "ScreenRenderSupport.hpp"
 #include "Emulator.hpp"
 #include "Ext/Random.hpp"
-#include "Gui/PopUpDisplay.h"
+#include "Platform/ScreenMirror.hpp"
 #include "ModelInfo.h"
 #include <SDL_image.h>
 #include <algorithm>

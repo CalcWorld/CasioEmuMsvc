@@ -20,7 +20,7 @@
     <ClCompile Include="src\Gui\5800FileSystem.cpp" />
     <ClCompile Include="src\Gui\CallAnalysis.cpp" />
     <ClCompile Include="src\Gui\Editors.cpp" />
-    <ClCompile Include="src\Gui\Hooks.cpp" />
+    <ClCompile Include="src\Core\RuntimeState.cpp" />
     <ClCompile Include="src\Gui\imgui\imgui_demo.cpp" />
     <ClCompile Include="src\Gui\Localization.cpp" />
     <ClCompile Include="src\Gui\Theme.cpp" />

@@ -1,7 +1,9 @@
 #pragma once
+#include "Platform/Clock.hpp"
 #include "Emulator.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Peripheral/Keyboard.hpp"
+#include "Peripheral/Audio.h"
 #include "Peripheral/Screen.hpp"
 #include "DebugSession.hpp"
 #include "DeviceTools.hpp"
@@ -14,19 +16,21 @@ class NativeSession {
 	Emulator emu;
 	IKeyboardAutomation* keyboard;
 	std::vector<uint8_t> rgba;
-	Uint64 cpuTime, peripheralTime;
+	uint64_t cpuTime, peripheralTime;
 public:
 	CpuDebugger debugger{emu};
 	DebugSession tools{emu};
 	DeviceTools devices{emu};
 	bool restored=false;
 	IScreenFrameProvider* screen;
+	IBuzzer* buzzer;
 	std::vector<uint8_t> pixels, status;
 	int width, height;
 
 	NativeSession(const ModelInfo& model, const std::string& path)
 		: emu(model, false, true, path) {
 		keyboard = emu.chipset.QueryInterface<IKeyboardAutomation>();
+		buzzer = emu.chipset.QueryInterface<IBuzzer>();
 		screen = emu.chipset.QueryInterface<IScreenFrameProvider>();
 		if (!keyboard || !screen) throw std::runtime_error("No keyboard or LCD provider");
 		// The shared RGBA exporter pads these 96-column LCDs to 192.
@@ -37,10 +41,10 @@ public:
 		rgba.resize(size_t(screen->GetFrameWidth()) * screen->GetFrameHeight() * 4);
 		pixels.resize(size_t(width) * height);
 		status.resize(screen->GetStatusAlphaCount());
-		cpuTime = peripheralTime = SDL_GetTicks64();
+		cpuTime = peripheralTime = casioemu::platform::Milliseconds();
 	}
 
-	void pump(Uint64 now) {
+	void pump(uint64_t now) {
 		for (int i = 0; i < 4 && now >= cpuTime + emu.timer_interval; ++i) {
 			emu.TimerCallback();
 			cpuTime += emu.timer_interval;

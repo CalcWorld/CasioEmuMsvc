@@ -16,8 +16,14 @@ class Subscriptions {
 	};
 	std::map<Key, Stream> streams;
 
-	static J sample(NativeSession& core, const J& query) {
+	static J sample(NativeSession& core, const J& query, uint64_t now) {
 		const auto& name = query.at(3);
+		if (name == "buzzer" && query.size()==5 && core.buzzer) {
+			const auto pulse = core.buzzer->tone(now);
+			// Compare absolute deadlines, so one-shots do not produce a stream of countdown packets.
+			return J::array({BuzzerState::sampleRate, pulse.period, pulse.high,
+				pulse.tempo, pulse.audible, pulse.deadline});
+		}
 		if (name == "cpu" && query.size()==5) {
 			const auto state = core.debugger.snapshot();
 			J regs = J::array();
@@ -71,7 +77,7 @@ public:
 			const auto [channel,id] = it->first;
 			auto& s = it->second;
 			const auto tick = now*s.hz/1000;
-			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr" && s.query[3]!="rop") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
+			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr" && s.query[3]!="rop" && s.query[3]!="buzzer") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
 				(s.query[3]=="memory" && s.query[4]=="Rom"))) {
 				++it;
 				continue;
@@ -79,12 +85,16 @@ public:
 			s.tick = tick;
 			auto [entry,fresh] = samples.try_emplace(s.query);
 			if (fresh) {
-				try { entry->second=sample(core,s.query); }
+				try { entry->second=sample(core,s.query,now); }
 				catch (const std::exception&) { entry->second=nullptr; }
 			}
 			const auto& data=entry->second;
 			if (data.is_null() || data!=s.last) {
 				J update={"update",id,s.generation,core.tools.version(),data.is_null()?"invalid":"",data};
+				if (s.query[3]=="buzzer" && data.is_array()) {
+					const auto end = data[5].get<uint64_t>();
+					update[5][5] = end > now ? end - now : 0;
+				}
 				if (!send(channel,id,update)) return false;
 				if (data.is_null()) { it=streams.erase(it); continue; }
 				s.last=data;

@@ -1,5 +1,5 @@
 #pragma once
-#include "Gui/Hooks.h"
+#include "Core/DebugEvents.hpp"
 #include "Chipset/CPU.hpp"
 #include "../../../McpPlugin/json.hpp"
 #include <map>

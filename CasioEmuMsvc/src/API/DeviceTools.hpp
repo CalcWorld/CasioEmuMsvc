@@ -13,8 +13,7 @@
 #include <regex>
 #include <vector>
 
-extern float screen_flashing_brightness_coeff;
-extern int screen_buffer_select;
+#include "Core/RuntimeState.hpp"
 
 namespace casioemu {
 // All mutations are serialized with CPU execution by the native worker.

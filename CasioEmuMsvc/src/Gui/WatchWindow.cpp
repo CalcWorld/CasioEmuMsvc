@@ -6,6 +6,7 @@
 #include "CodeViewer.hpp"
 #include "Config.hpp"
 #include "Models.h"
+#include "Localization.h"
 #include "Peripheral/BatteryBackedRAM.hpp"
 #include "Ui.hpp"
 #include "imgui/imgui.h"

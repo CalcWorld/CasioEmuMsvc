@@ -50,8 +50,6 @@ char sentry_user_comments[1024] = "";
 char sentry_user_email[128] = "";
 char sentry_user_name[128] = "";
 
-char* n_ram_buffer = 0;
-casioemu::MMU* me_mmu = 0;
 SDL_Window* window = 0;
 SDL_Renderer* renderer = 0;
 

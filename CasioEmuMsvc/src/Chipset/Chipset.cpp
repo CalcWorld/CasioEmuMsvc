@@ -1,3 +1,4 @@
+#include "Platform/Clock.hpp"
 #include "Chipset.hpp"
 
 #include "5800Flash.h"
@@ -8,7 +9,7 @@
 #include "Emulator.hpp"
 #include "ExternalInterrupts.hpp"
 #include "Flash.hpp"
-#include "Hooks.h"
+#include "Core/DebugEvents.hpp"
 #include "IOPorts.hpp"
 #include "InterruptSource.hpp"
 #include "Keyboard.hpp"
@@ -843,6 +844,8 @@ namespace casioemu {
 	}
 
 	void Chipset::Reset() {
+		tiWait.cancel();
+		tiKey = 0;
 		if (t4x) {
 			RaiseEvent(on_reset, *this);
 			t4x->Reset();
@@ -1052,13 +1055,11 @@ namespace casioemu {
 				}
 			}
 			if ((tiDiagMode || !emulator.ModelDefinition.real_hardware) && index == 0x02) {
-				int dl = 500;
-				while (dl > 0 && tiKey == 0) {
-					SDL_Delay(24);
-					dl -= 24;
-				}
-				emulator.chipset.cpu.reg_r[1] = 0;
-				emulator.chipset.cpu.reg_r[0] = tiKey;
+				// Yield to the worker between execution batches so a queued key can
+				// complete this software interrupt without blocking other commands.
+				cpu.reg_r[1] = 0;
+				cpu.reg_r[0] = tiKey;
+				if (!tiKey) tiWait.begin(platform::Milliseconds());
 				tiKey = 0;
 				return;
 			}
@@ -1233,6 +1234,12 @@ namespace casioemu {
 	}
 
 	bool Chipset::TickNx() {
+		if (tiWait.pending()) {
+			if (!tiWait.ready(tiKey, platform::Milliseconds())) return false;
+			cpu.reg_r[0] = tiKey;
+			tiKey = 0;
+			tiWait.cancel();
+		}
 		const bool ti = emulator.hardware_id == HW_TI_MATH_PRINT;
 		if (real_hardware || ti) {
 			GenerateTickForClock();
@@ -1414,6 +1421,7 @@ namespace casioemu {
 				else Binary::Read(is, field);
 			};
 			TransferTiState([&](auto&... fields) { (read_field(fields), ...); });
+			tiWait.cancel(); // A host-clock deadline must never survive a restore.
 			if (!is || run_mode < RM_STOP || run_mode > RM_HALT_H ||
 				pending_interrupt_count != std::count(std::begin(interrupts_active), std::end(interrupts_active), true) ||
 				ClockDiv < 1 || ClockDiv > 32 || (ClockDiv & (ClockDiv - 1)))

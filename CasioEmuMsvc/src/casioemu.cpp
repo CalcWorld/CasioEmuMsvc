@@ -60,7 +60,6 @@
 using namespace casioemu;
 SDL_Surface* background;
 SDL_Texture* bg_txt;
-bool low_perf_ext = false;
 
 // Driver chain tried in order after a crash: default (auto) → opengl → software
 static const char* kRendererDrivers[] = {"default", "opengl", "software"};
@@ -303,6 +302,7 @@ int main(int argc, char* argv[]) {
 #endif
 
 	bool no_dbg = !argv_map["no_dbg"].empty();
+	desktopLowPerformance = [] { return ThemeManager::Instance().Settings().lowPerformanceMode; };
 	low_perf_ext = !argv_map["low_perf_ext"].empty();
 	Emulator emulator(argv_map, false, std::move(startup_resources));
 	m_emu = &emulator;
