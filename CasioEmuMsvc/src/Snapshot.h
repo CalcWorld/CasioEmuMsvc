@@ -72,6 +72,7 @@ public:
     const std::filesystem::path& GetAutoSavePath() const;
     bool HasAutoSavePath() const;
     void LoadAutoSaveFile();
+    // Write the current tree if the destination is new or still agrees with it.
     void FlushAutoSave() const;
 
 private:
@@ -84,11 +85,15 @@ private:
 
     // Write/read a set of nodes (used for both single and batch export).
     static void WriteNodes(std::ostream& os, const std::vector<SnapshotNode>& nodes);
-    static std::vector<SnapshotNode> ReadNodes(std::istream& is);
+    static std::vector<SnapshotNode> ReadNodes(std::istream& is, bool allowExternalParent);
 
     // Collect a subtree recursively.
     std::vector<SnapshotNode> CollectSubtree(uint32_t rootId) const;
 
     void ReplaceNodes(std::vector<SnapshotNode> nodes);
+    void AppendNodes(std::vector<SnapshotNode> additions, uint32_t nextId);
+    // Persist before publishing changes in Nodes. The views borrow existing
+    // nodes or provisional additions; no state blobs need to be copied.
+    void PersistCandidate(const std::vector<const SnapshotNode*>& candidate) const;
     static uint32_t NextIdAfter(const std::vector<SnapshotNode>& nodes);
 };

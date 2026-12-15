@@ -33,8 +33,10 @@ async function run(m){
   try{
     const caps=await tool('caps'),hw=await tool('hardware')
     assert.ok(caps.hardware && caps.snapshots && hw.cps)
-    if(caps.qr){
-      assert.ok(Array.isArray((await tool('qr')).history))
+    if(caps.qr)assert.ok(Array.isArray((await tool('qr')).history))
+    // QR capture is narrower than nX hardware controls (e.g. MathPrint and Solar II).
+    assert.equal(hw.threshold!==undefined,!caps.advanced)
+    if(hw.threshold!==undefined){
       for(const [k,v] of [['threshold',18],['buffer',1],['brightness',225],['pd',85]])
         assert.equal((await tool('configure',k,v))[k],k==='brightness'?2.25:v)
       await tool('configure','irq',5)

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <string_view>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -15,7 +16,14 @@ struct CodeElem {
 	uint32_t offset;
 	char srcbuf[80];
 	bool is_label;
+	uint8_t instructionOffset = 0;
 	int xref_operand = -1;
+
+	// srcbuf remains the formatted listing for export and the v2 plugin.
+	// Its instruction span starts where the decoded text was appended.
+	std::string_view InstructionText() const {
+		return is_label ? std::string_view{} : std::string_view(srcbuf + instructionOffset);
+	}
 };
 
 enum EmuDebugFlag {

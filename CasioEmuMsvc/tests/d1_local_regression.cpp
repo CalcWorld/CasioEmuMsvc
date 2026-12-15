@@ -6,6 +6,8 @@
 #include "Gui/CodeViewer.hpp"
 #include "Desktop/Frontend.hpp"
 #include "Gui/Ui.hpp"
+#include "Gui/SnapshotWindow.h"
+#include "Gui/imgui/imgui_impl_sdlrenderer2.h"
 #include "Localization.h"
 #define _NO_FUND_API
 #include "Plugin/PluginApi.h"
@@ -13,6 +15,8 @@
 #include <SDL.h>
 #include <array>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -24,6 +28,85 @@ SDL_Texture* bg_txt=nullptr; // desktop-only background resource normally suppli
 
 namespace {
 void require(bool ok,const char* message) { if (!ok) throw std::runtime_error(message); }
+void snapshotGuiTransaction(casioemu::Emulator& emu) {
+	using namespace casioemu;
+	const auto path=emu.GetModelFilePath("snapshots.snapshot");
+	auto read=[&]{
+		std::ifstream file(path,std::ios::binary);
+		require(bool(file),"open snapshot disk state");
+		return std::string(std::istreambuf_iterator<char>(file),{});
+	};
+	auto write=[&](const std::string& data) {
+		std::ofstream file;
+		file.exceptions(std::ios::failbit|std::ios::badbit);
+		file.open(path,std::ios::binary|std::ios::trunc);
+		file.write(data.data(),data.size());
+		file.close();
+	};
+	const auto disk=read();
+	const auto before=DebugSnapshotTree(emu);
+	require(!before.empty(),"initial committed desktop snapshot tree");
+
+	SnapshotWindow snapshots;
+	auto& io=ImGui::GetIO();
+	ImVec2 saveCenter{};
+	bool errorVisible=false;
+	int vertices=0;
+	auto frame=[&](bool dismiss=false) {
+		io.DisplaySize=ImVec2(1280,800);
+		io.DeltaTime=1.0f/60;
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos(ImVec2(38,36),ImGuiCond_Always);
+		ImGui::SetNextWindowSize(ImVec2(1000,700),ImGuiCond_Always);
+		ImGui::Begin("P0 Snapshot Test",nullptr,ImGuiWindowFlags_NoSavedSettings);
+		const auto top=ImGui::GetCursorScreenPos();
+		const auto size=ImGui::CalcTextSize("SnapshotWindow.Save"_lc);
+		const auto pad=ImGui::GetStyle().FramePadding;
+		saveCenter=ImVec2(top.x+pad.x+size.x/2,top.y+pad.y+size.y/2);
+		snapshots.RenderCore();
+		errorVisible=ImGui::IsPopupOpen("SnapshotWindow.ErrorTitle"_lc);
+		if(dismiss && ImGui::BeginPopupModal("SnapshotWindow.ErrorTitle"_lc)) {
+			ImGui::CloseCurrentPopup();
+			ImGui::EndPopup();
+		}
+		ImGui::End();
+		ImGui::Render();
+		auto* draw=ImGui::GetDrawData();
+		if(draw && draw->Valid) {
+			vertices=draw->TotalVtxCount;
+			ImGui_ImplSDLRenderer2_RenderDrawData(draw);
+			SDL_RenderPresent(::renderer);
+		}
+	};
+	auto saveClick=[&] {
+		io.AddMousePosEvent(saveCenter.x,saveCenter.y);
+		frame();
+		io.AddMouseButtonEvent(0,true);
+		frame();
+		io.AddMouseButtonEvent(0,false);
+		frame();
+	};
+	frame();
+	frame();
+	require(vertices>0,"actual ImGui Snapshot toolbar draw");
+	const std::string damaged="corrupt snapshot test data";
+	write(damaged);
+	saveClick();
+	require(errorVisible,"ImGui Snapshot Save opened the actual error modal");
+	auto failed=DebugSnapshotTree(emu);
+	require(failed.size()==before.size() && failed.back().Id==before.back().Id && read()==damaged,
+	        "failed ImGui Save left tree and existing damaged disk untouched");
+	write(disk);
+	frame(true);
+	frame();
+	saveClick();
+	auto saved=DebugSnapshotTree(emu);
+	require(!errorVisible && saved.size()==before.size()+1 && saved.back().Id==before.back().Id+1,
+	        "successful ImGui Save retry appended exactly the expected ID");
+	require(read()!=disk && vertices>0,"successful ImGui retry produced file and rendered row");
+	std::cout<<"PASS actual ImGui Snapshot Save error modal and same next ID on retry: "<<vertices<<" vertices\n";
+}
+
 void signalTest() {
 	casioemu::DebugSignal<int> a,b;
 	std::vector<int> seen;
@@ -169,6 +252,8 @@ int main(int argc,char** argv) try {
 		require(imported.size()==4 && imported[3].ParentId==imported[2].Id && imported[2].Id!=root,"snapshot import remaps subtree");
 		require(DeleteDebugSnapshot(emu,root) && DebugSnapshotTree(emu).size()==2,"snapshot delete subtree");
 		std::cout<<"PASS address bp across reset/reload, debugger memory, hardware and snapshot operations\n";
+
+		snapshotGuiTransaction(emu);
 
 		emu.Shutdown();
 		emu.StopScheduler();

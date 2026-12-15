@@ -13,10 +13,14 @@ const file=ref<HTMLInputElement>(),canvas=ref<HTMLCanvasElement>()
 const current=computed(()=>nodes.value.find(n=>n[0]===selected.value))
 const preview=shallowRef<Uint8Array>()
 let draw:ReturnType<typeof prepareDisplay>|undefined
+// A Save reply and the snapshot table are delivered separately. A queued old
+// table must not discard the new selection before the row is published.
+let pendingSaveSelection=0
 const date=(time:number)=>new Date(time*1000).toLocaleString(locale.value.replace('_','-'))
 useStream(p.client,'snapshots',2,()=>p.visible?[]:undefined,rows=>{
   nodes.value=rows
-  if(!current.value)selected.value=0
+  if(pendingSaveSelection && rows.some(n=>n[0]===pendingSaveSelection))select(pendingSaveSelection)
+  else if(!current.value)selected.value=0
 },error)
 const tree=computed(()=>{
   const children=new Map<number,Snapshot[]>()
@@ -68,6 +72,7 @@ watchEffect(cleanup=>{
   }
 },{flush:'post'})
 function select(id:number){
+  pendingSaveSelection=0
   selected.value=id
   menu.value?.hidePopover?.()
 }
@@ -94,7 +99,8 @@ function save(){
     const id=await p.client.tool('snapshotSave',parent,draft.value.trim()||t('SnapshotWindow.SnapshotPrefix')+' '+(nodes.value.length+1))
     collapsed.value.delete(parent)
     draft.value=''
-    select(id)
+    if(nodes.value.some(n=>n[0]===id))select(id)
+    else pendingSaveSelection=id
   })
 }
 function remove(){

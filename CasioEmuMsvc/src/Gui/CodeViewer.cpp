@@ -76,14 +76,14 @@ static bool IsImmediate(std::string_view word) {
 	return true;
 }
 
-static void RenderSyntaxHighlight(const char* text, bool is_label, bool eps6800) {
-	if (is_label) {
+static void RenderSyntaxHighlight(const CodeElem& row) {
+	if (row.is_label) {
 		// 标号整体着色为高亮黄
-		ImGui::TextColored(~ImVec4(1.0f, 1.0f, 0.4f, 1.0f), "%s", text);
+		ImGui::TextColored(~ImVec4(1.0f, 1.0f, 0.4f, 1.0f), "%s", row.srcbuf);
 		return;
 	}
 
-	std::string_view sv(text);
+	const auto sv = row.InstructionText();
 	if (sv.empty()) {
 		ImGui::TextUnformatted("");
 		return;
@@ -103,12 +103,8 @@ static void RenderSyntaxHighlight(const char* text, bool is_label, bool eps6800)
 	};
 	std::vector<Token> tokens;
 
-	// 前13个字符在你的 U8Disas 生成规则里，必然是机器码的 Hex 区域（固定填充空格）
-	size_t hex_len = eps6800 ? 0 : std::min<size_t>(13, sv.length());
-	if (hex_len > 0) {
-		tokens.push_back({col_hex, sv.substr(0, hex_len)});
-		sv.remove_prefix(hex_len);
-	}
+	if (row.instructionOffset)
+		tokens.push_back({col_hex, std::string_view(row.srcbuf, row.instructionOffset)});
 
 	bool first_word = true;
 	size_t i = 0;
@@ -219,12 +215,11 @@ void CodeViewer::PrepareDisasm() {
 			CodeElem row{};
 			row.offset=l.pc;
 			row.xref_operand=l.target;
-			if (source.arch==Architecture::Eps)
-				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-12s %s",l.bytes.c_str(),l.text.c_str());
-			else if (source.arch==Architecture::T4x)
-				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%04X  %-4s   %s",l.pc,l.bytes.c_str(),l.text.c_str());
-			else
-				std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-13s%s",l.bytes.c_str(),l.text.c_str());
+			const int prefix = source.arch==Architecture::T4x
+				? std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%04X  %-4s   ",l.pc,l.bytes.c_str())
+				: std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-13s",l.bytes.c_str());
+			row.instructionOffset = static_cast<uint8_t>(std::clamp(prefix,0,int(sizeof(row.srcbuf)-1)));
+			std::snprintf(row.srcbuf+row.instructionOffset,sizeof(row.srcbuf)-row.instructionOffset,"%s",l.text.c_str());
 			result.push_back(row);
 		}
 		return result;
@@ -333,7 +328,7 @@ void CodeViewer::DrawContent() {
 
 			// 光标回到本行的原点位置，准备绘制分色的文本内容
 			ImGui::SetCursorPos(pos);
-			RenderSyntaxHighlight(e.srcbuf, e.is_label, m_emu->chipset.epscpu != nullptr);
+			RenderSyntaxHighlight(e);
 
 			ImGui::PopID();
 		}
@@ -406,18 +401,16 @@ void CodeViewer::Search(bool next) {
 		// Hex part is roughly first 13 characters.
 
 		std::string hex_part;
-		std::string instr_part;
+		std::string instr_part(ce.InstructionText());
 		if (m_emu->chipset.epscpu) {
 			if (search_mode == 0) {
 				char word[5]{};
 				std::snprintf(word, sizeof(word), "%04X", m_emu->chipset.epscpu->ReadCodeWord(ce.offset));
 				hex_part = word;
 			}
-			instr_part = haystack;
 		}
 		else {
 			hex_part = haystack.substr(0, 13);
-			instr_part = (haystack.length() > 13) ? haystack.substr(13) : "";
 		}
 
 		// Clean hex part
@@ -484,16 +477,9 @@ void CodeViewer::ExportDisassembly() {
 	});
 #endif
 }
-static void ExtractMnemAndOps(const char* src, std::string& mnem, std::string& ops, bool eps6800) {
-	std::string_view sv(src);
+static void ExtractMnemAndOps(std::string_view sv, std::string& mnem, std::string& ops) {
 	mnem.clear();
 	ops.clear();
-
-	if (!eps6800) {
-		if (sv.length() <= 13)
-			return; // 跳过前面固定长度的 Hex 区域
-		sv.remove_prefix(13);
-	}
 	while (!sv.empty() && std::isspace(sv.front()))
 		sv.remove_prefix(1);
 
@@ -816,7 +802,7 @@ void CodeViewer::RenderCore() {
 		std::string help_text = "CodeViewer.Help.DefaultPrompt"_lc;
 		if (hovered_line >= 0 && hovered_line < codes.size() && !codes[hovered_line].is_label) {
 			std::string mnem, ops;
-			ExtractMnemAndOps(codes[hovered_line].srcbuf, mnem, ops, m_emu->chipset.epscpu != nullptr);
+			ExtractMnemAndOps(codes[hovered_line].InstructionText(), mnem, ops);
 			help_text = GetInstructionHelp(mnem, ops);
 		}
 

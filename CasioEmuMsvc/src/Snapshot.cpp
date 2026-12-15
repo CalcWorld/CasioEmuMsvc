@@ -4,7 +4,8 @@
 #include "Emulator.hpp"
 
 #include <algorithm>
-#include <cassert>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -12,6 +13,8 @@
 #include <unordered_map>
 #include <sstream>
 #include <stdexcept>
+#include <streambuf>
+#include <type_traits>
 
 namespace {
 
@@ -58,6 +61,82 @@ static std::vector<uint8_t> ReadBuf(std::istream& is) {
     return buf;
 }
 
+constexpr uint64_t k_MaxPayload = 256ULL * 1024 * 1024;
+constexpr size_t k_MaxNodes = 100000;
+static_assert(std::is_nothrow_move_constructible_v<SnapshotNode>);
+
+static bool RegularSnapshotExists(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto type = std::filesystem::symlink_status(path, ec);
+    if (ec == std::errc::no_such_file_or_directory) return false;
+    if (ec) throw std::filesystem::filesystem_error("Cannot inspect snapshot file", path, ec);
+    if (!std::filesystem::exists(type)) return false;
+    if (!std::filesystem::is_regular_file(type))
+        throw std::runtime_error("Snapshot path is not a regular file: " + path.string());
+    return true;
+}
+
+// Compare the bytes of an existing autosave to the committed in-memory tree.
+// Never replace a different (including truncated/corrupt) on-disk version.
+// Streaming comparison avoids loading or allocating arbitrary on-disk blobs.
+class SnapshotByteMatcher final : public std::streambuf {
+public:
+    explicit SnapshotByteMatcher(std::istream& file) : file(file) {}
+private:
+    std::istream& file;
+    std::array<char, 64 * 1024> buffer{};
+    std::streamsize xsputn(const char* data, std::streamsize size) override {
+        std::streamsize matched = 0;
+        while (matched < size) {
+            const auto count = std::min<std::streamsize>(size - matched, buffer.size());
+            file.read(buffer.data(), count);
+            if (file.gcount() != count || std::memcmp(buffer.data(), data + matched, count))
+                return matched;
+            matched += count;
+        }
+        return matched;
+    }
+};
+
+// Atomically replace an autosave from a private staging directory on the same
+// filesystem. A failed write/close/rename cannot truncate the committed file.
+// An exclusive directory also avoids reusing a stale or linked .tmp filename.
+class SnapshotStaging final {
+public:
+    explicit SnapshotStaging(const std::filesystem::path& parent) {
+        static std::atomic<uint64_t> serial{0};
+        const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            auto dir = parent / (".casioemu-snapshot-" + std::to_string(now) + "-" +
+                std::to_string(serial.fetch_add(1, std::memory_order_relaxed)));
+            auto file = dir / "pending";
+            if (std::filesystem::create_directory(dir)) {
+                directory = std::move(dir);
+                pending = std::move(file);
+                return;
+            }
+        }
+        throw std::runtime_error("Cannot create snapshot staging directory");
+    }
+    ~SnapshotStaging() {
+        std::error_code ignored;
+        std::filesystem::remove(pending, ignored);
+        std::filesystem::remove(directory, ignored);
+    }
+    SnapshotStaging(const SnapshotStaging&) = delete;
+    SnapshotStaging& operator=(const SnapshotStaging&) = delete;
+    const std::filesystem::path& File() const noexcept { return pending; }
+private:
+    std::filesystem::path directory;
+    std::filesystem::path pending;
+};
+
+static void ValidateSnapshotPayloads(const std::vector<SnapshotNode>& nodes) {
+    for (const auto& node : nodes)
+        Compress::Inflate(node.CompressedState.data(), node.CompressedState.size(),
+                          static_cast<size_t>(node.UncompressedStateSize));
+}
+
 } // anonymous namespace
 
 // ============================================================
@@ -96,7 +175,7 @@ void SnapshotManager::WriteNodes(std::ostream& os, const std::vector<SnapshotNod
         n.Write(os);
 }
 
-std::vector<SnapshotNode> SnapshotManager::ReadNodes(std::istream& is) {
+std::vector<SnapshotNode> SnapshotManager::ReadNodes(std::istream& is, bool allowExternalParent) {
     uint32_t magic   = ReadU32(is);
     uint32_t version = ReadU32(is);
     if (magic != k_Magic)
@@ -104,13 +183,13 @@ std::vector<SnapshotNode> SnapshotManager::ReadNodes(std::istream& is) {
     if (version != k_Version)
         throw std::runtime_error("Unsupported snapshot version: " + std::to_string(version));
     uint64_t count = ReadU64(is);
-    if (count > 100000) throw std::runtime_error("Too many snapshot nodes");
+    if (count > k_MaxNodes) throw std::runtime_error("Too many snapshot nodes");
     std::vector<SnapshotNode> nodes;
     nodes.reserve(static_cast<size_t>(count));
     for (uint64_t i = 0; i < count; ++i) {
         SnapshotNode n;
         n.Read(is);
-        if (!is || !n.Id || n.Id == UINT32_MAX || n.CompressedState.empty() || !n.UncompressedStateSize || n.UncompressedStateSize > 256ULL * 1024 * 1024)
+        if (!is || !n.Id || n.Id == UINT32_MAX || n.CompressedState.empty() || !n.UncompressedStateSize || n.UncompressedStateSize > k_MaxPayload)
             throw std::runtime_error("Invalid snapshot node");
         nodes.push_back(std::move(n));
     }
@@ -121,7 +200,10 @@ std::vector<SnapshotNode> SnapshotManager::ReadNodes(std::istream& is) {
     // Older single-node and subtree files may refer to an external parent.
     std::unordered_set<uint32_t> checked;
     for (auto& n : nodes) {
-        if (!parents.count(n.ParentId)) n.ParentId = 0;
+        if (n.ParentId && !parents.count(n.ParentId)) {
+            if (!allowExternalParent) throw std::runtime_error("Snapshot parent missing from autosave tree");
+            n.ParentId = 0;
+        }
         std::unordered_set<uint32_t> chain;
         for (auto id=n.Id; id && parents.count(id) && !checked.count(id); id=parents.at(id))
             if (!chain.insert(id).second) throw std::runtime_error("Cyclic snapshot tree");
@@ -143,9 +225,23 @@ void SnapshotManager::ReplaceNodes(std::vector<SnapshotNode> nodes) {
     m_NextId = NextIdAfter(Nodes);
 }
 
-// ============================================================
-// Screen capture helper
-// ============================================================
+void SnapshotManager::AppendNodes(std::vector<SnapshotNode> additions, uint32_t nextId) {
+    std::vector<SnapshotNode> committed;
+    committed.reserve(Nodes.size() + additions.size());
+    if (HasAutoSavePath()) {
+        std::vector<const SnapshotNode*> candidate;
+        candidate.reserve(Nodes.size() + additions.size());
+        for (const auto& node : Nodes) candidate.push_back(&node);
+        for (const auto& node : additions) candidate.push_back(&node);
+        PersistCandidate(candidate);
+    }
+    // Capacity is reserved and SnapshotNode is nothrow movable. Nothing below
+    // can fail after the file was replaced; failed persistence never moves Nodes.
+    for (auto& node : Nodes) committed.push_back(std::move(node));
+    for (auto& node : additions) committed.push_back(std::move(node));
+    Nodes.swap(committed);
+    m_NextId = nextId;
+}
 
 // ============================================================
 // Public API
@@ -156,8 +252,13 @@ uint32_t SnapshotManager::SaveSnapshot(
     uint32_t parentId,
     const std::string& label,
     bool capturePreview, std::vector<uint8_t> preview) {
-    std::unique_lock transaction_lock(emu.access_mx);
-    // Pause emulator during save
+    const std::lock_guard transaction_lock(emu.access_mx);
+    if (Nodes.size() >= k_MaxNodes || m_NextId == UINT32_MAX ||
+        (parentId && std::none_of(Nodes.begin(), Nodes.end(),
+                                  [parentId](const auto& n) { return n.Id == parentId; })))
+        throw std::invalid_argument("Invalid snapshot parent or limit");
+    if (label.size() > 65536) throw std::invalid_argument("Snapshot label too long");
+    // Pause emulator during the state/preview capture.
     struct PauseGuard {
         casioemu::Emulator& emu;
         bool wasPaused;
@@ -177,14 +278,17 @@ uint32_t SnapshotManager::SaveSnapshot(
     // Compress
     const uint8_t* rawData = reinterpret_cast<const uint8_t*>(rawStr.data());
     size_t rawSize = rawStr.size();
+    if (!rawSize || rawSize > k_MaxPayload) throw std::runtime_error("Invalid snapshot payload size");
     auto compressed = Compress::Deflate(rawData, rawSize);
 
     // Capture screen preview
     if (capturePreview && makePreview) preview = makePreview(emu);
+    if (compressed.empty() || compressed.size() > k_MaxPayload || preview.size() > k_MaxPayload)
+        throw std::runtime_error("Invalid snapshot payload size");
 
-    // Assign Id and timestamp
+    // Assign a provisional ID; it is consumed only after persistence succeeds.
     SnapshotNode node;
-    node.Id       = m_NextId++;
+    node.Id       = m_NextId;
     node.ParentId = parentId;
     node.Label    = label;
     node.Timestamp = static_cast<int64_t>(
@@ -194,12 +298,11 @@ uint32_t SnapshotManager::SaveSnapshot(
     node.CompressedState = std::move(compressed);
     node.PreviewPng      = std::move(preview);
 
-    uint32_t newId = node.Id;
-    Nodes.push_back(std::move(node));
-
+    const uint32_t newId = node.Id;
+    std::vector<SnapshotNode> additions;
+    additions.push_back(std::move(node));
     pause.Resume();
-    transaction_lock.unlock();
-    FlushAutoSave();
+    AppendNodes(std::move(additions), newId + 1);
     return newId;
 }
 
@@ -281,36 +384,52 @@ void SnapshotManager::Export(std::ostream& output, uint32_t rootId, bool descend
 }
 
 void SnapshotManager::Import(std::istream& input) {
-    auto nodes = ReadNodes(input);
-    if (nodes.empty() || nodes.size() + Nodes.size() > 100000 || nodes.size() >= UINT32_MAX - m_NextId)
+    auto nodes = ReadNodes(input, true);
+    if (nodes.empty() || nodes.size() + Nodes.size() > k_MaxNodes || nodes.size() > UINT32_MAX - m_NextId)
         throw std::runtime_error("Invalid snapshot count");
     // Reject damaged archives before changing the persistent tree.
-    for (const auto& n : nodes)
-        Compress::Inflate(n.CompressedState.data(), n.CompressedState.size(), static_cast<size_t>(n.UncompressedStateSize));
+    ValidateSnapshotPayloads(nodes);
     // Map against the original IDs once. New IDs may overlap old ones.
     std::unordered_map<uint32_t,uint32_t> ids;
     auto next = m_NextId;
     for (const auto& n : nodes) ids.emplace(n.Id,next++);
-    Nodes.reserve(Nodes.size()+nodes.size());
     for (auto& n : nodes) {
         n.Id = ids.at(n.Id);
         if (n.ParentId) n.ParentId = ids.at(n.ParentId);
-        Nodes.push_back(std::move(n));
     }
-    m_NextId = next;
-    FlushAutoSave();
+    AppendNodes(std::move(nodes), next);
 }
 
 void SnapshotManager::DeleteNode(uint32_t id) {
-    // Collect entire subtree to delete
-    auto subtree = CollectSubtree(id);
-    std::vector<uint32_t> toDelete;
-    for (const auto& n : subtree) toDelete.push_back(n.Id);
-    Nodes.erase(std::remove_if(Nodes.begin(), Nodes.end(),
-        [&](const SnapshotNode& n) {
-            return std::find(toDelete.begin(), toDelete.end(), n.Id) != toDelete.end();
-        }), Nodes.end());
-    FlushAutoSave();
+    if (std::none_of(Nodes.begin(), Nodes.end(), [id](const auto& node) { return node.Id == id; }))
+        return;
+
+    std::unordered_multimap<uint32_t, uint32_t> children;
+    for (const auto& node : Nodes) children.emplace(node.ParentId, node.Id);
+    std::unordered_set<uint32_t> removed;
+    std::vector<uint32_t> pending{id};
+    while (!pending.empty()) {
+        const auto next = pending.back();
+        pending.pop_back();
+        if (!removed.insert(next).second) continue;
+        const auto [begin, end] = children.equal_range(next);
+        for (auto it = begin; it != end; ++it) pending.push_back(it->second);
+    }
+
+    std::vector<size_t> kept;
+    kept.reserve(Nodes.size() - removed.size());
+    for (size_t i = 0; i < Nodes.size(); ++i)
+        if (!removed.count(Nodes[i].Id)) kept.push_back(i);
+    std::vector<SnapshotNode> committed;
+    committed.reserve(kept.size());
+    if (HasAutoSavePath()) {
+        std::vector<const SnapshotNode*> candidate;
+        candidate.reserve(kept.size());
+        for (const auto i : kept) candidate.push_back(&Nodes[i]);
+        PersistCandidate(candidate);
+    }
+    for (const auto i : kept) committed.push_back(std::move(Nodes[i]));
+    Nodes.swap(committed);
 }
 
 std::vector<uint32_t> SnapshotManager::GetChildren(uint32_t parentId) const {
@@ -334,24 +453,51 @@ bool SnapshotManager::HasAutoSavePath() const {
 }
 
 void SnapshotManager::LoadAutoSaveFile() {
-    if (m_AutoSavePath.empty() || !std::filesystem::exists(m_AutoSavePath)) return;
+    if (m_AutoSavePath.empty() || !RegularSnapshotExists(m_AutoSavePath)) return;
 
     std::ifstream fs(m_AutoSavePath, std::ios::binary);
     if (!fs) throw std::runtime_error("Cannot open snapshot file: " + m_AutoSavePath.string());
-    ReplaceNodes(ReadNodes(fs));
+    auto nodes = ReadNodes(fs, false);
+    if (fs.peek() != std::char_traits<char>::eof() || fs.bad())
+        throw std::runtime_error("Invalid trailing bytes in snapshot autosave");
+    ValidateSnapshotPayloads(nodes);
+    ReplaceNodes(std::move(nodes));
 }
 
 void SnapshotManager::FlushAutoSave() const {
-    if (m_AutoSavePath.empty()) return;
+    if (!HasAutoSavePath()) return;
+    std::vector<const SnapshotNode*> candidate;
+    candidate.reserve(Nodes.size());
+    for (const auto& node : Nodes) candidate.push_back(&node);
+    PersistCandidate(candidate);
+}
 
+void SnapshotManager::PersistCandidate(const std::vector<const SnapshotNode*>& candidate) const {
     const auto parentPath = m_AutoSavePath.parent_path();
     if (!parentPath.empty()) std::filesystem::create_directories(parentPath);
+    SnapshotStaging stage(parentPath);
+    const auto& temp = stage.File();
+    {
+        std::ofstream fs;
+        fs.exceptions(std::ios::failbit | std::ios::badbit);
+        fs.open(temp, std::ios::binary);
+        WriteU32(fs, k_Magic);
+        WriteU32(fs, k_Version);
+        WriteU64(fs, static_cast<uint64_t>(candidate.size()));
+        for (const auto* node : candidate) node->Write(fs);
+        fs.close();
+    }
 
-    auto temp = m_AutoSavePath;
-    temp += ".tmp";
-    std::ofstream fs(temp, std::ios::binary);
-    fs.exceptions(std::ios::failbit | std::ios::badbit);
-    WriteNodes(fs, Nodes);
-    fs.close();
+    // Keep the current file untouched even if it became corrupt after load.
+    // Close the comparison handle before replacement (required on Windows).
+    if (RegularSnapshotExists(m_AutoSavePath)) {
+        std::ifstream previous(m_AutoSavePath, std::ios::binary);
+        if (!previous) throw std::runtime_error("Cannot read snapshot autosave before replacement");
+        SnapshotByteMatcher matcher(previous);
+        std::ostream comparison(&matcher);
+        WriteNodes(comparison, Nodes);
+        if (!comparison || previous.peek() != std::char_traits<char>::eof() || previous.bad())
+            throw std::runtime_error("Snapshot autosave changed or is corrupt; not overwritten: " + m_AutoSavePath.string());
+    }
     std::filesystem::rename(temp, m_AutoSavePath);
 }
