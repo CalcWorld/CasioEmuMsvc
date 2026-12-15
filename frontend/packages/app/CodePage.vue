@@ -122,6 +122,7 @@ function find(next=false){
 }
 function showSearch(){search.value=true;void nextTick(()=>finder.value?.focus())}
 function shortcut(e:KeyboardEvent){
+  if(!p.focused)return
   if(!document.querySelector('.debug.standalone') && !(e.target as Element)?.closest?.('.debug'))return
   if(!p.visible || (!e.ctrlKey && e.target instanceof HTMLInputElement && !['Escape','F3'].includes(e.key)))return
   const k=e.ctrlKey?'Ctrl+'+e.key.toLowerCase():e.key

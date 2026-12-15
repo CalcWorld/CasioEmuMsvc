@@ -153,6 +153,7 @@ async function clearOutput(){
   try{await act(async()=>{state.value=await p.client.tool('ropCompilerClearOutput');selectedCell.value=null})}finally{pending.value=false}
 }
 function keydown(event:KeyboardEvent){
+  if(!p.focused)return
   if(!p.visible)return
   if(event.key==='F5' || (event.ctrlKey && event.key==='Enter')){event.preventDefault();void compile()}
 }

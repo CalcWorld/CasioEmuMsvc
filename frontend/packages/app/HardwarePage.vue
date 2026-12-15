@@ -11,7 +11,8 @@ const {act,error}=useActions()
 const irq=ref(5),scale=ref(3),color=ref('#d6e3d6')
 const canvas=ref<HTMLCanvasElement>(),draw=shallowRef<Awaited<ReturnType<typeof prepareDisplay>>>()
 const recording=ref(false),count=ref(0)
-let recorder:MediaRecorder|undefined,frameTimer=0
+const stopping=ref(false)
+let recorder:MediaRecorder|undefined,frameTimer=0,stopTimer=0,encoded=0
 const mirror=shallowRef<HTMLCanvasElement>()
 useStream(p.client,'hardware',5,()=>p.visible?[]:undefined,d=>hw.value=d,error)
 function set(key:string,value:number){
@@ -62,34 +63,55 @@ function screenshot(){
   })
 }
 function record(){
-  if(recorder){if(recorder.state!=='inactive')recorder.stop();return}
+  if(recorder){
+    if(stopping.value||recorder.state==='inactive')return
+    stopping.value=true
+    // A cold encoder may still have no output. Repeat the last submitted frame
+    // until the first media chunk arrives, with a bound for a stalled encoder.
+    if(encoded>1)recorder.stop()
+    else stopTimer=window.setTimeout(()=>{if(recorder?.state==='recording')recorder.stop()},2500)
+    return
+  }
   let stream:MediaStream|undefined
   try{
     const c=canvas.value!
     const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype
-    stream=c.captureStream(manual?0:30)
+    const buffer=document.createElement('canvas')
+    buffer.width=c.width
+    buffer.height=c.height
+    const ctx=buffer.getContext('2d')!
+    ctx.drawImage(c,0,0)
+    stream=buffer.captureStream(manual?0:30)
     const track=stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
     const r=recorder=new MediaRecorder(stream)
     const parts:Blob[]=[]
-    r.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
+    encoded=0
+    r.ondataavailable=e=>{
+      if(!e.data.size)return
+      parts.push(e.data)
+      encoded+=e.data.size
+      if(stopping.value&&encoded>1&&r.state==='recording')r.stop()
+    }
     r.onerror=()=>error.value='Web.CaptureFailed'
     r.onstop=()=>{
       clearInterval(frameTimer)
+      clearTimeout(stopTimer)
+      stopping.value=false
       stream?.getTracks().forEach(track=>track.stop())
       recording.value=false
       recorder=undefined
-      if(parts.length)download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm'))
+      if(encoded>1)download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm'))
       else error.value='Web.CaptureFailed'
     }
-    r.start(1000)
+    r.start(250)
     recording.value=true
     count.value=0
     // Continue to submit the still LCD when the native frame is unchanged.
     frameTimer=window.setInterval(()=>{
       if(r.state!=='recording')return
-      c.getContext('2d')!.drawImage(c,0,0)
+      ctx.drawImage(stopping.value?buffer:c,0,0)
       if(manual)track.requestFrame()
-      count.value++
+      if(!stopping.value)count.value++
     },1000/30)
   }catch{
     stream?.getTracks().forEach(track=>track.stop())
@@ -98,6 +120,7 @@ function record(){
   }
 }
 function close(){
+  clearTimeout(stopTimer)
   if(recorder?.state==='recording')recorder.stop()
   mirror.value?.ownerDocument.defaultView?.close()
 }
@@ -109,7 +132,7 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
   <div class="bar">
     <button :disabled="!draw" @click="screenshot">{{t('ScreenshotBtn')}}</button>
     <button :disabled="!draw" @click="popout">{{t('PopUpScreenBtn')}}</button>
-    <button :disabled="!draw" @click="record">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
+    <button :disabled="!draw||stopping" @click="record">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
     <span v-if="recording">{{format('RecordStatus',count)}}</span>
   </div>
   <div class="bar">

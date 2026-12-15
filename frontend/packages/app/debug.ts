@@ -1,6 +1,6 @@
 import { onMounted,onBeforeUnmount,watch,ref,shallowRef } from 'vue'
 import type { Client,Capabilities,Frame,SymbolRow,LiveData,StreamArgs } from '../sdk'
-export type Panel = {client:Client, caps:Capabilities, frame:Frame, visible:boolean, symbols:SymbolRow[]}
+export type Panel = {client:Client, caps:Capabilities, frame:Frame, visible:boolean, focused:boolean, symbols:SymbolRow[]}
 export type Jump = {space:string,address:number,kind?:string,write?:boolean}
 export const hex=(n:number,width=2)=>n.toString(16).toUpperCase().padStart(width,'0')
 export function address(text:string,max=0xffffff) {

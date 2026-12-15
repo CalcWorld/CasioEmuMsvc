@@ -44,13 +44,17 @@ try{
   await until(()=>frame.resetId!==before)
   assert.equal(await value(),old)
   // Force multiple WS blocks even when the initial tree is empty.
-  for(let i=0;i<14;i++)await a('snapshotSave',root,'branch-'+i)
-  const bytes=await observer.exportSnapshots(root,true)
+  // Archive sizes differ by model. Grow the tree until a second block is required.
+  let bytes,branches=0
+  do {
+    for(let i=0;i<14;i++)await a('snapshotSave',root,'branch-'+branches++)
+    bytes=await observer.exportSnapshots(root,true)
+  }while(bytes.length<=262144 && branches<56)
   assert.ok(bytes.length>262144)
   await observer.importSnapshots(bytes)
   const merged=await a('snapshots')
-  const clone=merged.at(-15)[0]
-  assert.ok(merged.slice(-14).every(n=>n[1]===clone))
+  const clone=merged.at(-branches-1)[0]
+  assert.ok(merged.slice(-branches).every(n=>n[1]===clone))
   await a('snapshotDelete',clone)
   await a('snapshotDelete',root)
   await until(()=>!tree.some(n=>n[0]===root))

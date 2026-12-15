@@ -69,7 +69,23 @@ async function run(m){
       await p.waitForTimeout(500)
       assert.ok(await hardware.locator('.bar span').first().evaluate(e=>/[1-9]/.test(e.textContent)))
       const [video]=await Promise.all([p.waitForEvent('download'),button(2)])
-      assert.ok((await readFile(await video.path())).length>100)
+      const clip=await readFile(await video.path())
+      assert.ok(clip.length>100)
+      // A non-empty container alone does not guarantee a decodable frame.
+      const decoded=await p.evaluate(async bytes=>{
+        const v=document.createElement('video')
+        const src=URL.createObjectURL(new Blob([new Uint8Array(bytes)]))
+        try{
+          return await new Promise(resolve=>{
+            const timer=setTimeout(()=>resolve(false),4000)
+            v.onloadeddata=()=>{clearTimeout(timer);resolve(v.videoWidth>0&&v.videoHeight>0)}
+            v.onerror=()=>{clearTimeout(timer);resolve(false)}
+            v.src=src
+            v.load()
+          })
+        }finally{URL.revokeObjectURL(src)}
+      },Array.from(clip))
+      assert.ok(decoded,'short recording must decode')
     }
     const slider=hardware.locator('input[type=range]').first()
     const before=await slider.inputValue()

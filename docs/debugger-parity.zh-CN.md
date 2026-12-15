@@ -2,7 +2,7 @@
 
 本文记录源码盘点结果和待验收项。以常规原生桌面构建为基准，入口见 [CreateDebuggerGuiWindows](../CasioEmuMsvc/src/Gui/Ui.cpp#L303) 和 [GetEditors](../CasioEmuMsvc/src/Gui/Editors.cpp#L177)。表中为各机型的并集，注册窗口不代表当前机型具备窗口内的全部能力。
 
-阶段 0–4 已接入监视、代码、断点、标签、地址、动态内存、变量、位图、函数调用、文件、硬件、快照和二维码页；Rop 与 Rop Compiler 已完成 HTML 接入及编译、注入执行路径验收，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。主题、插件、拖拽停靠及标签拆分仍待实现。
+阶段 0–4 已接入监视、代码、断点、标签、地址、动态内存、变量、位图、函数调用、文件、硬件、快照和二维码页；Rop 与 Rop Compiler 已完成 HTML 接入及编译、注入执行路径验收，保留网页附加的实例页。见 [CpuPanel.vue](../frontend/packages/app/CpuPanel.vue)、[原生调试服务](../CasioEmuMsvc/src/API/DebugSession.hpp) 和 [协议](protocol/native-v1.md)。调试器支持标签拖拽、分组和布局记忆。主题和插件暂缓。
 
 已覆盖 Windows 原生构建、前端构建、WASM 核心构建、按硬件系列的协议测试及浏览器回归。尚未逐条验证全部 ROM 的指令帮助、外设读取副作用、实体触屏和插件运行时兼容性。网页对代码、内存、位图、调用记录和 ePS 跟踪使用虚拟滚动。nX、ePS 和 T4x 均支持运行中编辑内存。桌面仍保留窗口后端，已共享栈帧、返回地址和 ePS 分支目标计算。
 
@@ -54,6 +54,14 @@ TEST_BUILD 不注册 Snapshot、Plugin Manager 和 Rop Compiler。CASIOEMU_CORE_
 
 硬件、快照和二维码的服务接口见 [DeviceTools.hpp](../CasioEmuMsvc/src/API/DeviceTools.hpp)。[协议回归](../frontend/test/devices.mjs)覆盖机型专属控制、存档和重启，[多客户端测试](../frontend/test/device-sync.mjs)覆盖实例隔离、LCD 显存恢复和分块传输，[浏览器测试](../frontend/test/devices-ui.mjs)覆盖截图、独立屏幕、录像、快照树和二维码分段采集。二维码使用写入 FY528R 副本的两段已知数据验证。录像帧数按浏览器提交给录制流的画面计数。
 
+### 调试器分屏
+
+- 拖动标签到标签栏可排序或跨组移动。拖到内容区四边可向对应方向拆分，拖到另一组中央可并入该组。最后一个标签移出后自动收回空组。
+- 每组右上角的布局菜单提供四向拆分、合并所有面板和恢复默认布局。合并保留自定义顺序，恢复默认布局按原生窗口顺序排列。可拖动分隔条调整比例。
+- 浏览器按可用标签集合保存分组、比例、顺序和选中页，同类机型的独立窗口与内嵌面板共用上次保存的布局。已打开的窗口各自操作。空间不足时临时合并显示，放大后自动恢复。损坏的存储记录回退到默认布局。
+- 每个可见页独立刷新，页面快捷键仅由当前操作的面板处理。跳转会选中目标所在组。标签内容保留在固定的组件实例中，移动标签不重建编辑器。刷新网页不保留未提交的草稿。
+- [布局实现](../frontend/packages/app/docking.ts)和[浏览器测试](../frontend/test/docking-ui.mjs)覆盖多级拆分、拖拽、分隔条、窄屏折叠、焦点、跨组跳转、无效布局及恢复。测试须将 `EMU_URL` 指向使用机型副本的独立服务。
+
 ## 四、分阶段交付与验收
 
 |阶段|交付内容|通过条件|
@@ -68,3 +76,17 @@ TEST_BUILD 不注册 Snapshot、Plugin Manager 和 Rop Compiler。CASIOEMU_CORE_
 每阶段用相同 ROM、初始状态和按键序列对照原版，在相同停止点比较结果。至少覆盖 fx-991CN X (VerF)、fx-82ES PLUS A、ClassWiz II、fx-5800P、SOLAR II、TI MathPrint、ePS 有无 Flash 和 T4x。另测 REAL/EMU、窄屏触控、独立窗口、内嵌窗口、慢连接、断线和大列表。分别执行原生与前端构建、协议及浏览器联调，回归桌面、插件和现有 WASM 构建。
 
 插件直接绘制的 ImGui 窗口、宿主系统集成和浏览器保留键需要单独验证。先登记可用替代交互及剩余差异，再判定覆盖程度。
+
+## 五、分屏迁移回归记录
+
+在 Windows 的独立服务上使用 67 个本地机型副本，浏览器测试使用 Chrome。正常服务和原机型目录保持不变。
+
+|覆盖范围|测试与结果|
+|---|---|
+|调试协议|11 个硬件编号的代表机型通过 `debug.mjs`。订阅、重连和多客户端隔离通过 `subscriptions.mjs` 和 `device-sync.mjs`，快照跨块测试按实际归档长度生成分支|
+|分析和设备|67 个条目通过 `analysis.mjs`、`analysis-ui.mjs`、`devices.mjs` 和 `devices-ui.mjs`。其中 8 个 ClassWiz II 条目额外验证短录像首帧可解码|
+|布局和交互|fx-991CN X (VerF)、ELW550TG、ti30xb-svg 通过 `debug-ui.mjs` 和 `docking-ui.mjs`。另通过 `layout-ui.mjs`、`virtual-ui.mjs` 及语言、输入、取色、窗口单元测试|
+|测试资源差异|`svg-test-5800P` 原配置未指定 Flash，启动返回 503。仅在临时副本将 `flash_path` 指向已有的 `flash.dmp` 后通过|
+|未解决|`smoke.mjs` 默认选取的 11 个机型中 10 个通过。原始 F960SG 在协议层未观察到按键后的 LCD 变化，去掉副本的 RAM 存档后仍然复现。同配置的 F960SG_patchtest_010649642 和同系列 F718SGA 通过。未确定根因|
+
+上述结果仅覆盖各测试断言。尚未逐条对照每个 ROM 的 ImGui 操作，也未在实体移动设备上验收触摸拖拽。

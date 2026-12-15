@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
+import {useDock,position,stripHeight} from './docking'
 import { t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
 import { useStream,useHighlights,type Jump } from './debug'
@@ -28,7 +29,6 @@ const stepping = ref(false)
 const changed = useHighlights<string>(()=>!!cpu.value?.paused,500)
 const caps=shallowRef<Capabilities>()
 const symbols=shallowRef<SymbolRow[]>([])
-const active=ref('watch')
 const jump=ref<Jump>()
 // Follow CreateDebuggerGuiWindows and GetEditors, then append the web-only tab.
 const tabs=computed(()=>{
@@ -44,13 +44,12 @@ const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'Snap
   variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
   watch:'Web.Watch',code:'Web.Code',rop:'Web.Rop',ropCompiler:'Web.RopCompiler',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
 const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):tab
-const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,visible:active.value===tab})
-const opened=ref(new Set<string>())
-function switchTab(tab:string) {
-  active.value=tab
-  opened.value.add(tab)
-  void nextTick(()=>document.getElementById('tab-'+tab)?.scrollIntoView({block:'nearest',inline:'nearest'}))
-}
+const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
+  dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
+const sides=['left','right','top','bottom'] as const
+const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,
+  visible:visible.value.has(tab),focused:active.value===tab})
+const spaceMap=computed(()=>new Map(caps.value?.spaces.map(s=>[s[0],s])))
 function go(space:string,address:number,kind?:string,write?:boolean) {
   if (space==='data') {
     const list=caps.value?.spaces.filter(s=>s[4] && address>=s[1] && address<s[1]+s[2])
@@ -60,8 +59,8 @@ function go(space:string,address:number,kind?:string,write?:boolean) {
   switchTab(space)
   jump.value={space,address,kind,write}
 }
-function navigateTabs(event:KeyboardEvent) {
-  const list=tabs.value, i=list.indexOf(active.value)
+function navigateTabs(event:KeyboardEvent,list:string[],tab:string) {
+  const i=list.indexOf(tab)
   const index={ArrowLeft:(i+list.length-1)%list.length,ArrowRight:(i+1)%list.length,Home:0,End:list.length-1}[event.key]
   if (index===undefined) return
   event.preventDefault()
@@ -101,7 +100,8 @@ function apply(result:CpuState,command=false){
     changed.value=marks
   }
 }
-useStream(props.client,'cpu',30,()=>active.value==='watch'?[]:undefined,
+const watching=computed(()=>visible.value.has('watch'))
+useStream(props.client,'cpu',30,()=>watching.value?[]:undefined,
   state=>apply({...state,error:''}),error)
 async function request(...command:DebugCommand){
   if(command[0]==='step')stepping.value=true
@@ -153,65 +153,101 @@ function finish(event:Event, [name,current,mask]:Register) {
 </script>
 
 <template>
-  <div class="tab-strip">
-  <div class="debug-tabs" role="tablist" :aria-label="t('Web.Debugger')" @keydown="navigateTabs">
-    <button v-for="tab in tabs" :key="tab" role="tab" :id="'tab-'+tab" :aria-controls="'panel-'+tab"
-      :aria-selected="active===tab" :tabindex="active===tab ? 0 : -1"
-      @click="switchTab(tab)">{{ label(tab) }}</button>
-  </div>
-  <label class="tab-picker">▾<select :aria-label="t('Web.Debugger')" :value="active" @change="switchTab(($event.target as HTMLSelectElement).value)">
-    <option v-for="tab in tabs" :key="tab" :value="tab">{{ label(tab) }}</option>
-  </select></label>
-  </div>
-  <template v-if="caps">
-    <HardwarePage v-if="opened.has('hardware')" v-show="active==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
-    <SnapshotPage v-if="opened.has('snapshots')" v-show="active==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
-    <QrPage v-if="opened.has('qr')" v-show="active==='qr'" v-bind="panel('qr')"/>
-    <VariablesPage v-if="opened.has('variables')" v-show="active==='variables'" v-bind="panel('variables')" @go="go"/>
-    <BitmapPage v-if="opened.has('bitmap')" v-show="active==='bitmap'" v-bind="panel('bitmap')" :jump="jump"/>
-    <CallsPage v-if="opened.has('calls')" v-show="active==='calls'" v-bind="panel('calls')" @go="go"/>
-    <FilesPage v-if="opened.has('files')" v-show="active==='files'" v-bind="panel('files')" @go="go"/>
-    <CodePage v-if="opened.has('code')" v-show="active==='code'" v-bind="panel('code')" :jump="jump" @go="go" @pause="$emit('pause')"/>
-    <RopPage v-if="opened.has('rop')" v-show="active==='rop'" v-bind="panel('rop')"/>
-    <PointsPage v-if="opened.has('points')" v-show="active==='points'" v-bind="panel('points')" :jump="jump" @go="go"/>
-    <RopCompilerPage v-if="opened.has('ropCompiler')" v-show="active==='ropCompiler'" v-bind="panel('ropCompiler')"/>
-    <template v-for="space in caps.spaces" :key="space[0]">
-      <MemoryPage v-if="opened.has(space[0])" v-show="active===space[0]" v-bind="panel(space[0])" :space="space" :jump="jump" @go="go"/>
-    </template>
-    <template v-for="tab in ['labels','locks']" :key="tab">
-      <SymbolPage v-if="opened.has(tab)" v-show="active===tab" v-bind="panel(tab)" :tab="tab" :jump="jump" @go="go"/>
-    </template>
-  </template>
-  <section v-show="active==='watch'" role="tabpanel" id="panel-watch" aria-labelledby="tab-watch">
-    <div class="cpu-controls">
-      <button :disabled="stepping" @click="$emit('pause')">{{ t(frame.paused?'WatchWindow.Continue':'WatchWindow.Pause') }}</button>
-      <button :disabled="!paused || stepping" @click="request('step')">{{ t('CodeViewer.Step') }}</button>
-      <button :disabled="stepping" @click="$emit('reset')">{{ t('Web.Reset') }}</button>
-    </div>
-    <div v-for="[group,regs] in groups" :key="group" class="reg-grid">
-      <label v-for="reg in regs" :key="reg[0]" :class="{changed:changed.has(reg[0])}">
-        <span>{{ reg[0] }}</span>
-        <input :value="editing===reg[0] ? draft : hex(reg[1],reg[2])" :aria-label="reg[0]+' (HEX)'"
-          :disabled="!paused || !reg[2]" autocomplete="off" spellcheck="false"
-          @focus="edit($event,reg)" @input="draft=($event.target as HTMLInputElement).value"
-          @keydown.enter.prevent="finish($event,reg)" @blur="finish($event,reg)"
-          @keydown.esc.prevent="cancel(); ($event.target as HTMLInputElement).blur()">
+  <div ref="host" class="dock-host" @dragover="over" @drop.capture="finishDrop" @dragend="clearDrag"
+    @dragleave="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (preview=undefined)">
+    <div v-for="(pane,index) in layout.panes" :key="index" class="tab-strip" :style="position(pane,stripHeight)"
+      :class="{current:layout.panes.length>1 && active===pane.group.active}">
+      <div class="debug-tabs" role="tablist" :aria-label="t('Web.Debugger')" @keydown="navigateTabs($event,pane.group.tabs,pane.group.active)">
+        <button v-for="tab in pane.group.tabs" :key="tab" role="tab" :id="'tab-'+tab" :aria-controls="'panel-'+tab"
+          :aria-selected="pane.group.active===tab" :tabindex="pane.group.active===tab ? 0 : -1"
+          :draggable="!compact" @dragstart="start($event,tab)" @click="switchTab(tab)">{{ label(tab) }}</button>
+      </div>
+      <label class="tab-picker">▾<select :aria-label="t('Web.Debugger')" :value="pane.group.active" @change="switchTab(($event.target as HTMLSelectElement).value)">
+        <option v-for="tab in pane.group.tabs" :key="tab" :value="tab">{{ label(tab) }}</option>
+      </select></label>
+      <label class="tab-picker dock-picker" :title="t('Web.Layout')">
+        <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="1"/><path d="M8 2v12M8 8h7"/></svg>
+        <select :aria-label="t('Web.Layout')" @change="command(pane.group,$event)">
+          <option disabled value="" selected>{{t('Web.Layout')}}</option>
+          <option v-for="side in sides" :key="side" :value="side" :disabled="compact||pane.group.tabs.length<2||!canSplit(pane,side)">{{t('Web.Split.'+side)}}</option>
+          <option value="merge" :disabled="!compact&&!layout.bars.length">{{t('Web.Merge')}}</option>
+          <option value="reset">{{t('Web.DefaultLayout')}}</option>
+        </select>
       </label>
     </div>
-    <WatchExtra v-if="caps" v-bind="panel('watch')" @go="go"/>
-    <p v-if="error" role="alert">{{ t(error) }}</p>
-  </section>
-  <section v-show="active==='instance'" role="tabpanel" id="panel-instance" aria-labelledby="tab-instance">
-    <div class="cpu-head">
-      <h2>{{ model.name }} <small>{{ cpu?.architecture }}</small></h2>
-      <span :class="{paused:frame.paused}">{{ t(frame.paused?'StatusBar.Paused':'StatusBar.Running') }}</span>
+    <div v-for="(bar,i) in layout.bars" :key="'bar'+i" role="separator" class="dock-divider" :class="bar.branch.axis"
+      :aria-label="t('Web.Resize')" :aria-orientation="bar.branch.axis==='x'?'vertical':'horizontal'"
+      :style="position(bar)" @pointerdown.prevent="resize($event,bar)"></div>
+    <div v-if="dragged && preview" class="dock-preview" :style="position(preview)"></div>
+    <div v-for="tab in opened" :key="tab" v-show="visible.has(tab)" class="dock-slot"
+      :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
+      <template v-if="caps">
+        <HardwarePage v-if="tab==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
+        <SnapshotPage v-if="tab==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
+        <QrPage v-if="tab==='qr'" v-bind="panel('qr')"/>
+        <VariablesPage v-if="tab==='variables'" v-bind="panel('variables')" @go="go"/>
+        <BitmapPage v-if="tab==='bitmap'" v-bind="panel('bitmap')" :jump="jump"/>
+        <CallsPage v-if="tab==='calls'" v-bind="panel('calls')" @go="go"/>
+        <FilesPage v-if="tab==='files'" v-bind="panel('files')" @go="go"/>
+        <CodePage v-if="tab==='code'" v-bind="panel('code')" :jump="jump" @go="go" @pause="$emit('pause')"/>
+        <RopPage v-if="tab==='rop'" v-bind="panel('rop')"/>
+        <PointsPage v-if="tab==='points'" v-bind="panel('points')" :jump="jump" @go="go"/>
+        <RopCompilerPage v-if="tab==='ropCompiler'" v-bind="panel('ropCompiler')"/>
+        <MemoryPage v-if="spaceMap.has(tab)" v-bind="panel(tab)" :space="spaceMap.get(tab)!" :jump="jump" @go="go"/>
+        <SymbolPage v-if="tab==='labels'||tab==='locks'" v-bind="panel(tab)" :tab="tab" :jump="jump" @go="go"/>
+      </template>
+      <section v-if="tab==='watch'" role="tabpanel" id="panel-watch" aria-labelledby="tab-watch">
+        <div class="cpu-controls">
+          <button :disabled="stepping" @click="$emit('pause')">{{ t(frame.paused?'WatchWindow.Continue':'WatchWindow.Pause') }}</button>
+          <button :disabled="!paused || stepping" @click="request('step')">{{ t('CodeViewer.Step') }}</button>
+          <button :disabled="stepping" @click="$emit('reset')">{{ t('Web.Reset') }}</button>
+        </div>
+        <div v-for="[group,regs] in groups" :key="group" class="reg-grid">
+          <label v-for="reg in regs" :key="reg[0]" :class="{changed:changed.has(reg[0])}">
+            <span>{{ reg[0] }}</span>
+            <input :value="editing===reg[0] ? draft : hex(reg[1],reg[2])" :aria-label="reg[0]+' (HEX)'"
+              :disabled="!paused || !reg[2]" autocomplete="off" spellcheck="false"
+              @focus="edit($event,reg)" @input="draft=($event.target as HTMLInputElement).value"
+              @keydown.enter.prevent="finish($event,reg)" @blur="finish($event,reg)"
+              @keydown.esc.prevent="cancel(); ($event.target as HTMLInputElement).blur()">
+          </label>
+        </div>
+        <WatchExtra v-if="caps" v-bind="panel('watch')" @go="go"/>
+        <p v-if="error" role="alert">{{ t(error) }}</p>
+      </section>
+      <section v-if="tab==='instance'" role="tabpanel" id="panel-instance" aria-labelledby="tab-instance">
+        <div class="cpu-head">
+          <h2>{{ model.name }} <small>{{ cpu?.architecture }}</small></h2>
+          <span :class="{paused:frame.paused}">{{ t(frame.paused?'StatusBar.Paused':'StatusBar.Running') }}</span>
+        </div>
+        <dl>
+          <dt>{{ t('Web.Instance') }}</dt><dd>#{{ id.slice(-6) }}</dd>
+          <dt>LCD</dt><dd>{{ model.width }} × {{ model.height }}</dd>
+          <dt>{{ t('Web.Frame') }}</dt><dd>{{ frame.seq }}</dd>
+          <dt>{{ t('Web.Held') }}</dt><dd>{{ frame.held.join(', ') || '—' }}</dd>
+        </dl>
+        <button v-if="!standalone" @click="$emit('separate')">{{ t('Web.Separate') }}</button>
+      </section>
     </div>
-    <dl>
-      <dt>{{ t('Web.Instance') }}</dt><dd>#{{ id.slice(-6) }}</dd>
-      <dt>LCD</dt><dd>{{ model.width }} × {{ model.height }}</dd>
-      <dt>{{ t('Web.Frame') }}</dt><dd>{{ frame.seq }}</dd>
-      <dt>{{ t('Web.Held') }}</dt><dd>{{ frame.held.join(', ') || '—' }}</dd>
-    </dl>
-    <button v-if="!standalone" @click="$emit('separate')">{{ t('Web.Separate') }}</button>
-  </section>
+  </div>
 </template>
+
+<style scoped>
+.dock-host {position:relative;flex:1;min-height:0;overflow:hidden;isolation:isolate}
+.tab-strip,.dock-slot,.dock-divider,.dock-preview {position:absolute;box-sizing:border-box}
+.tab-strip {align-items:stretch;z-index:1}
+.tab-strip.current {background:#e7f2ef}
+.debug-tabs {min-width:0;overflow-y:hidden}
+.debug-tabs button {user-select:none}
+.debug .dock-picker {padding:0;color:#42645e}
+.tab-picker:hover,.tab-picker:focus-within {background:#d6eae4}
+.dock-slot {display:flex;flex-direction:column;padding-top:v-bind("stripHeight+'px'");overflow:hidden}
+.dock-divider {background:#dbe7e3;touch-action:none;z-index:2}
+.dock-divider.x {cursor:col-resize}
+.dock-divider.y {cursor:row-resize}
+.dock-divider::after {content:"";position:absolute;background:#85a49c;border-radius:2px}
+.dock-divider.x::after {inset:calc(50% - 16px) 2px}
+.dock-divider.y::after {inset:2px calc(50% - 16px)}
+.dock-divider:is(:hover,:active)::after {background:#116d61}
+.dock-preview {pointer-events:none;z-index:4;box-shadow:inset 0 0 0 2px #116d61;background:#239c852b}
+</style>
