@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { catalog, instance, type Entry } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
+import StartupNotices from './StartupNotices.vue'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 const models = ref<Entry[]>([])
@@ -9,7 +10,7 @@ const search = ref(''), filter = ref('all'), error = ref('')
 const recent = ref<string[]>(JSON.parse(localStorage.getItem('recentModels') || '[]'))
 const selected = ref('')
 type OnlineModel = {id:string, name:string, family:string, real:boolean}
-const onlineEnabled=ref(false), onlineOpen=ref(false), signedIn=ref(false), onlineBusy=ref(false)
+const onlineEnabled=ref(false), signedIn=ref(false), onlineBusy=ref(false)
 const onlineRunning=ref<{id:string,name:string}[]>([])
 async function stopOnline(id:string) {
   try {
@@ -18,6 +19,7 @@ async function stopOnline(id:string) {
     onlineRunning.value=onlineRunning.value.filter(m=>m.id!==id)
   } catch { onlineStatus.value=zh.value?'无法停止在线模型':'Cannot stop online model' }
 }
+const onlineAddress=ref(''), savedOnlineAddress=ref('')
 const onlineStatus=ref(''), onlineSearch=ref(''), onlineEntries=ref<OnlineModel[]>([])
 const onlineVisible=computed(()=>onlineEntries.value.filter(m=>[m.id,m.name,m.family].join(' ').toLowerCase().includes(onlineSearch.value.trim().toLowerCase())))
 async function onlineApi(op:string,body?:string) {
@@ -32,7 +34,11 @@ async function onlineAction(op:string,model?:OnlineModel) {
   onlineStatus.value=''
   const popup=(op==='start'||op==='launch')? window.open('about:blank','_blank'):null
   try {
-    if(op==='start'){
+    if(op==='address'){
+      await onlineApi('address',onlineAddress.value.trim())
+      savedOnlineAddress.value=onlineAddress.value=onlineAddress.value.trim()
+      signedIn.value=false;onlineEntries.value=[]
+    } else if(op==='start'){
       const data=await onlineApi('start')
       if(popup)popup.location.replace(data.verificationUrl)
       else location.assign(data.verificationUrl)
@@ -45,8 +51,10 @@ async function onlineAction(op:string,model?:OnlineModel) {
     } else if(op==='logout'){
       await onlineApi('logout');signedIn.value=false;onlineEntries.value=[]
     } else {
-      signedIn.value=Boolean((await onlineApi('status')).signedIn)
-      if(signedIn.value)onlineEntries.value=(await onlineApi('list')).models
+      const state=await onlineApi('status')
+      savedOnlineAddress.value=onlineAddress.value=state.address
+      signedIn.value=Boolean(state.signedIn)
+      if(op==='list' && signedIn.value)onlineEntries.value=(await onlineApi('list')).models
     }
   } catch {
     popup?.close()
@@ -117,14 +125,14 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const familyOptions = computed(() => [...new Set(models.value.map(m => m.hardware))].sort((a,b)=>a-b))
 const sumText = (n: number|null) => n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus = (s: string) => zh.value ? ({match:'匹配',mismatch:'不匹配',unsupported:'不支持',unchecked:'未校验',unavailable:'无法读取'} as Record<string,string>)[s] ?? s : s
-const running = computed(() => models.value.filter(m => m.state !== 'off'))
 const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
 const filters = computed(() => [
-  ['all',t('StartupUI.AllModel'),models.value.length],['active',t('StatusBar.Running'),running.value.length],
+  ['all',zh.value?'本地机型':'Local models',models.value.length],
+  ...(onlineEnabled.value ? [['online',zh.value?'在线机型':'Online models',null]] : []),
   ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length]
 ])
 const visible = computed(() => models.value.filter(m =>
-  (filter.value === 'all' || (filter.value === 'active' ? m.state !== 'off' : recent.value.includes(m.id))) &&
+  (filter.value === 'all' || recent.value.includes(m.id)) &&
   (!family.value || String(m.hardware)===family.value) &&
   (!kind.value || (m.real ? "real" : "emu")===kind.value) &&
   [m.name,m.folder,families[m.hardware],m.version].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
@@ -140,8 +148,13 @@ async function refresh() {
     models.value = result.models
     selected.value = result.selected
     onlineEnabled.value = Boolean(result.onlineModels)
+    if(!onlineEnabled.value && filter.value==='online') filter.value='all'
     error.value = ''
   } catch { error.value = 'Web.Retry' }
+}
+function selectTab(tab:string) {
+  filter.value=tab
+  if(tab==='online') void onlineAction('list')
 }
 onMounted(() => { refresh(); refreshTimer = window.setInterval(refresh,2500) })
 onUnmounted(() => clearInterval(refreshTimer))
@@ -177,7 +190,7 @@ async function stop(m: Entry) {
     <section class="library">
       <div class="heading">
         <h1>{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
-        <div class="launcher-search">
+        <div v-if="filter!=='online'" class="launcher-search">
         <div class="launcher-filters">
         <select v-model="family" :aria-label="zh?'硬件系列':'Hardware family'">
           <option value="">{{ zh?'所有系列':'All families' }}</option>
@@ -192,11 +205,11 @@ async function stop(m: Entry) {
         </label>
         </div>
       </div>
-      <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="filter=String(key)">{{ text }} <small>{{ count }}</small></button></nav>
-      <section class="launcher-tools" :aria-label="zh?'模型筛选与管理':'Model filters and management'">
+      <nav><button v-for="[key,text,count] in filters" :key="String(key)" :class="{chosen:filter===key}" @click="selectTab(String(key))">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
+      <section v-if="filter!=='online'" class="launcher-tools" :aria-label="zh?'模型筛选与管理':'Model filters and management'">
         <div class="launcher-operations">
           <label class="package-picker">
-            <span>{{ zh?'选择本地模型包':'Choose local model package' }}</span>
+            <span>{{ zh?'导入':'Import' }}</span>
             <input type="file" accept=".package" @change="choosePackage"/>
           </label>
           <button class="tool-action" @click="rescan">{{ zh?'重新扫描':'Rescan models' }}</button>
@@ -209,11 +222,14 @@ async function stop(m: Entry) {
         </form>
         <p v-if="managementStatus" class="package-status" role="status">{{ managementStatus }}</p>
       </section>
-      <section v-if="onlineEnabled" class="online-tools">
-        <button class="tool-action" @click="onlineOpen=!onlineOpen; if(onlineOpen) onlineAction('list')">{{ zh?'在线模型':'Online models' }}</button>
-        <div v-if="onlineOpen">
-          <button v-if="!signedIn" :disabled="onlineBusy" @click="onlineAction('start')">{{ zh?'登录在线模型库':'Sign in to online models' }}</button>
-          <button :disabled="onlineBusy" @click="onlineAction('list')">{{ zh?'刷新在线模型':'Refresh online models' }}</button>
+      <section v-if="onlineEnabled && filter==='online'" class="online-tools">
+        <div>
+          <form class="online-address" @submit.prevent="onlineAction('address')">
+            <input v-model="onlineAddress" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="zh?'服务地址':'Service address'" :placeholder="zh?'服务地址':'Service address'">
+            <button type="submit" :disabled="onlineBusy||onlineAddress.trim()===savedOnlineAddress">{{ zh?'保存':'Save' }}</button>
+          </form>
+          <button v-if="!signedIn" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('start')">{{ zh?'登录':'Sign in' }}</button>
+          <button :disabled="onlineBusy||!signedIn" @click="onlineAction('list')">{{ zh?'刷新':'Refresh' }}</button>
           <button v-if="signedIn" :disabled="onlineBusy" @click="onlineAction('logout')">{{ zh?'结束本地在线会话':'End local online session' }}</button>
           <input v-if="signedIn" v-model="onlineSearch" type="search" :aria-label="zh?'搜索在线模型':'Search online models'">
           <ul v-if="signedIn">
@@ -225,9 +241,9 @@ async function stop(m: Entry) {
           <p v-if="onlineStatus" role="status">{{ onlineStatus }}</p>
         </div>
       </section>
-      <p v-if="error" role="alert">{{ t(error) }}</p>
-      <p v-else-if="!visible.length">{{ t(models.length ? 'Web.Empty' : 'Web.NoModels') }}</p>
-      <section class="cards">
+      <p v-if="filter!=='online' && error" role="alert">{{ t(error) }}</p>
+      <p v-else-if="filter!=='online' && !visible.length">{{ t(models.length ? 'Web.Empty' : 'Web.NoModels') }}</p>
+      <section v-if="filter!=='online'" class="cards">
         <article v-for="m in visible" :key="m.id" :class="{running:m.state!=='off'}">
           <div class="choose" :title="m.folder">
             <span class="photo">
@@ -256,10 +272,12 @@ async function stop(m: Entry) {
         </article>
       </section>
     </section>
+    <StartupNotices/>
   </main>
 </template>
 
 <style scoped>
+.launcher { display:flex; flex-direction:column; min-height:100dvh; }
 .launcher header select, .launcher-search > label { border-radius: 4px; }
 .launcher nav small { border-radius: 3px; }
 .cards > article { border-radius: 6px; }
@@ -320,6 +338,9 @@ async function stop(m: Entry) {
 .package-status { flex: 1 1 100%; color: #516a66; margin: 0; overflow-wrap: anywhere; }
 .online-tools { margin: 0 0 16px; }
 .online-tools > div { margin-top: 8px; }
+.online-address { display:flex; flex-wrap:nowrap; gap:8px; margin-bottom:8px; }
+.online-address input { flex:0 1 320px; min-width:0; }
+.online-address button { flex:none; white-space:nowrap; }
 .online-tools > div > :is(button,input) { margin: 0 6px 6px 0; }
 .cards > article { display: flex; flex-direction: column; }
 .cards .choose { flex: 1; }

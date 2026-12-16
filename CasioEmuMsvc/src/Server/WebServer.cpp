@@ -4,6 +4,7 @@
 #include "../../../McpPlugin/json.hpp"
 #include "API/NativeSession.hpp"
 #include "ModelConfig.h"
+#include "Ext/3rd_licenses.h"
 #include "Ext/Romu.h"
 #include "Ext/RomPackage.h"
 #include <sstream>
@@ -675,8 +676,36 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			&& req.get_header_value("X-CasioEmu-Local-Manager")=="1";
 	};
 #ifdef CASIOEMU_SERVER_ONLINE
-	const auto provider=args.contains("online-provider")?args.at("online-provider"):std::string();
-	const bool online=provider.starts_with("https://") || provider.starts_with("http://127.0.0.1:");
+	const auto savedProvider=[] {
+		std::ifstream settings{"online_api.cfg"};
+		std::string value;
+		if (std::getline(settings,value) && value.size()<512) {
+			if (!value.empty() && value.back()=='\r') value.pop_back();
+			return value;
+		}
+		return std::string();
+	};
+	const auto validProvider=[](std::string_view value) {
+		const bool secure=value.starts_with("https://");
+		if (value.size()>=512 || (!secure && !value.starts_with("http://127.0.0.1:"))
+			|| value.find_first_of("?#@ ")!=std::string_view::npos || value.find(char(92))!=std::string_view::npos
+			|| std::any_of(value.begin(),value.end(),[](unsigned char c){return c<32 || c==127;})) return false;
+		const auto afterScheme=value.substr(secure?8:7);
+		const auto authority=afterScheme.substr(0,afterScheme.find('/'));
+		if(authority.empty() || authority.front()==':') return false;
+		const auto hostEnd=authority.front()=='['?authority.find(']'):authority.find(':');
+		if (authority.front()=='[' && (hostEnd==std::string_view::npos || hostEnd<2)) return false;
+		const auto portAt=authority.front()=='['?hostEnd+1:hostEnd;
+		if (portAt!=std::string_view::npos && portAt<authority.size()) {
+			if(authority[portAt]!=':') return false;
+			const auto digits=authority.substr(portAt+1);
+			unsigned int port{};
+			const auto result=std::from_chars(digits.data(),digits.data()+digits.size(),port);
+			if (result.ec!=std::errc{} || result.ptr!=digits.data()+digits.size() || port==0 || port>65535) return false;
+		}
+		return true;
+	};
+
 	std::mutex onlineMutex;
 	std::unique_ptr<OnlineModelClient> onlineClient;
 	std::string onlineToken, onlineState;
@@ -685,14 +714,25 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		res.set_header("Cache-Control","no-store");
 		res.set_content(data.dump(),"application/json");
 	};
-	if (online) {
+	{
 		server.Post("/api/local/online/([a-z]+)", [&](const httplib::Request& req, httplib::Response& res) {
 			if (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1") { res.status=403; return; }
 			std::lock_guard lock(onlineMutex);
 			try {
 				const auto op=req.matches[1].str();
-				if (op=="start") {
-					onlineClient=std::make_unique<OnlineModelClient>(provider);
+				if (op=="address") {
+					if (!req.body.empty() && !validProvider(req.body)) {res.status=400;return;}
+					std::ofstream settings{"online_api.cfg",std::ios::trunc};
+					if (!settings) {res.status=500;return;}
+					settings<<req.body;
+					settings.close();
+					if (!settings) {res.status=500;return;}
+					onlineToken.clear(); onlineState.clear(); onlineClient.reset();
+					res.status=204;
+				} else if (op=="start") {
+					auto provider=savedProvider();
+					if (!validProvider(provider)) {res.status=400;return;}
+					onlineClient=std::make_unique<OnlineModelClient>(std::move(provider));
 					std::random_device r;
 					onlineState.clear();
 					for (int i=0;i<5;++i) onlineState+=std::to_string(r());
@@ -702,7 +742,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 						auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
 					onlineReply(res,{{"verificationUrl",auth.verification_uri}});
 				} else if (op=="status") {
-					onlineReply(res,{{"signedIn",!onlineToken.empty()}});
+					onlineReply(res,{{"address",savedProvider()},{"signedIn",!onlineToken.empty()}});
 				} else if (op=="logout") {
 					onlineToken.clear(); onlineState.clear(); onlineClient.reset();
 					res.status=204;
@@ -848,11 +888,17 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			res.set_content(out.str(),"application/octet-stream");
 		} catch (const std::exception&) { res.status=422; }
 	});
+	server.Get("/api/startup", [&](const httplib::Request&, httplib::Response& res) {
+		res.set_header("Cache-Control", "no-store");
+		res.set_content(Json{{"notice",startup_copyright_warn},{"licenses",licenses_str},
+			{"tag",GIT_LATEST_TAG},{"commit",GIT_COMMIT_HASH}}.dump(-1,' ',false,Json::error_handler_t::replace),
+			"application/json");
+	});
 	server.Get("/api/models", [&](const httplib::Request& req, httplib::Response& res) {
 		res.set_header("Cache-Control","no-store");
 		auto listing = catalog.list();
 		#ifdef CASIOEMU_SERVER_ONLINE
-		listing["onlineModels"] = online && directHost(req);
+		listing["onlineModels"] = directHost(req);
 #endif
 		res.set_content(listing.dump(-1, ' ', false, Json::error_handler_t::replace), "application/json");
 	});
