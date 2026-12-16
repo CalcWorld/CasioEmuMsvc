@@ -1,11 +1,11 @@
 #include "Emulator.hpp"
+#include "Peripheral/Screen.hpp"
 #include "Chipset/T4xCore.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Logger.hpp"
 #include "ModelConfig.h"
 #include "ModelInfo.h"
 #include "Platform/Clock.hpp"
-#include "Platform/ModelWriterLease.hpp"
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -111,6 +111,8 @@ namespace casioemu {
 		if (id < HW_MIN || id > HW_MAX)
 			PANIC("Unknown hardware id %d\n", id);
 		hardware_id = static_cast<HardwareId>(id);
+		if (IsEpsSegmentLcd(hardware_id) && ModelDefinition.status_indicators.size() > ScreenAlphaFrame::Capacity)
+			throw std::runtime_error("Invalid LCD status count");
 		cycles_per_second = ShouldLimitSpeed(ModelDefinition)
 			? GetLimitedCyclesPerSecond(id) : 1024 * 1024 * 8;
 		if (IsEpsFamily(hardware_id)) {
@@ -119,10 +121,6 @@ namespace casioemu {
 		}
 		if (hardware_id == HW_TI_MULTI_VIEW) cycles_per_second = 1000000;
 		timer_interval = GetTimerInterval(id);
-#ifndef __EMSCRIPTEN__
-		if (!model_path.empty() && !model_resources)
-			model_lease = std::make_unique<platform::ModelWriterLease>(resource_root / std::filesystem::path(model_path));
-#endif
 		cycles.Setup(cycles_per_second, timer_interval);
 		BatteryVoltage = 1.5;
 		SolarPanelVoltage = 1.5;

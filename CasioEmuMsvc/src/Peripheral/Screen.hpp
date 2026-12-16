@@ -27,7 +27,9 @@ namespace casioemu {
 	};
 	struct ScreenAlphaFrame {
 		static constexpr int Stride = 192;
-		std::array<float, 66 * Stride> alpha{};
+		static constexpr int Rows = 66;
+		static constexpr int Capacity = Rows * Stride;
+		std::array<float, Capacity> alpha{};
 		std::shared_ptr<const ScreenLayout> layout;
 		bool pixelLayer{true};
 	};

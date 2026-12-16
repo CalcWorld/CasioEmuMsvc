@@ -87,22 +87,9 @@ def run(executable, webroot, use_classic_entry=True):
                         time.sleep(0.05)
                 else:
                     raise RuntimeError("Server failed to advertise HTTP static files")
-                if os.name == "posix":
-                    import fcntl
-                    with urllib.request.urlopen(env["EMU_URL"] + "/api/local/models") as response:
-                        listing = json.load(response)["models"]
-                    target = next(m for m in listing if m["folder"] == "fixture-cwii")
-                    with (model_dir / "fixture-cwii" / ".casioemu-session.lock").open("w") as lease:
-                        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        request = urllib.request.Request(env["EMU_URL"] + "/api/local/launch", data=target["id"].encode(), method="POST")
-                        try:
-                            with urllib.request.urlopen(request, timeout=15):
-                                raise AssertionError("Server started a second writer")
-                        except urllib.error.HTTPError as error:
-                            assert error.code == 503, error.code
-                        print("PASS competing model writer rejected")
                 for test in ("native-boundary.mjs", "headless.mjs"):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
+                assert not list(model_dir.rglob(".casioemu-session.lock")), "Unexpected model writer lock file"
             finally:
                 if server.poll() is None:
                     server.terminate()

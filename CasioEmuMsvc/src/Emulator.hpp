@@ -24,7 +24,6 @@ namespace casioemu {
 	class Chipset;
 	class CPU;
 	class MMU;
-	namespace platform { class ModelWriterLease; }
 
 	/**
 	 * A mutex that ensures that a thread cannot get the mutex right after it's released if there are another waiting thread.
@@ -113,7 +112,6 @@ namespace casioemu {
 			unsigned int timer_interval;
 		} cycles;
 	private:
-		std::unique_ptr<platform::ModelWriterLease> model_lease;
 		std::unique_ptr<Chipset> chipset_owner;
 	public:
 		/**

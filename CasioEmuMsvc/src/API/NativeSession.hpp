@@ -36,10 +36,20 @@ public:
 		// The shared RGBA exporter pads these 96-column LCDs to 192.
 		width = emu.hardware_id == HW_ES_PLUS || emu.hardware_id == HW_FX_5800P
 			? 96 : screen->GetFrameWidth();
-		height = screen->GetFrameHeight() - (emu.hardware_id == HW_EPS6009 ? 0 : 1);
-		if (width <= 0 || width > ScreenAlphaFrame::Stride || height <= 0 || screen->GetFrameHeight() > 66) throw std::runtime_error("Invalid LCD dimensions");
+		const int frameHeight = screen->GetFrameHeight();
+		const bool epsSegments = IsEpsSegmentLcd(emu.hardware_id);
+		height = frameHeight - (epsSegments ? 0 : 1);
+		// EPS6009 geometry is the segment layout, not a view into the point-matrix buffer.
+		// Limit its zero pixel plane independently to keep frame allocations bounded.
+		constexpr size_t maxPixelBytes = 1024 * 1024;
+		if (width <= 0 || height <= 0 || size_t(width) > maxPixelBytes / size_t(height)
+			|| (!epsSegments && (width > ScreenAlphaFrame::Stride || frameHeight > ScreenAlphaFrame::Rows)))
+			throw std::runtime_error("Invalid LCD dimensions");
+		const int statusCount = screen->GetStatusAlphaCount();
+		if (statusCount < 0 || statusCount > ScreenAlphaFrame::Capacity)
+			throw std::runtime_error("Invalid LCD status count");
 		pixels.resize(size_t(width) * height);
-		status.resize(screen->GetStatusAlphaCount());
+		status.resize(statusCount);
 		cpuTime = peripheralTime = casioemu::platform::Milliseconds();
 	}
 
