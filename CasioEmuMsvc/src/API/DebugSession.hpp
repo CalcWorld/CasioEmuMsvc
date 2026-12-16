@@ -376,7 +376,14 @@ public:
 			require(!chip.t4x);
 			require(executionTools.CompareStack(uint8_t(num(4,6)),num(5,nx()?65535:31)));
 		} else if (op=="clear") {
-			executionTools.ClearHits();
+			// Legacy clients send only the operation (plus the worker channel).
+			if (q.size()==5) executionTools.ClearHits();
+			else {
+				require(q.size()==7);
+				const auto address=num(4,0xfffff);
+				require(q.at(5).is_boolean());
+				executionTools.ClearHits(address,flag(5));
+			}
 		} else throw std::invalid_argument("operation");
 		changed();
 		return true;

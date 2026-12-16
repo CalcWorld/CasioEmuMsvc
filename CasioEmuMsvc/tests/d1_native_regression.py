@@ -6,6 +6,7 @@ repo=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description="Exercise D1 over the real local SDK using a generated benign NOP/call/return program.")
 parser.add_argument("executable",type=Path)
 parser.add_argument("--webroot",type=Path,default=repo/"frontend/dist")
+parser.add_argument("--points-browser",action="store_true",help="Run targeted UI clear regression (requires Playwright, optional CHROMIUM environment variable)")
 parser.add_argument("--combined",action="store_true",help="Use headless=1 for the combined desktop/server executable")
 args=parser.parse_args()
 exe=args.executable.resolve()
@@ -18,6 +19,9 @@ with tempfile.TemporaryDirectory(prefix='cd1-debug-sdk-') as tmp:
         struct.pack_into("<HH",rom,0,0x9ffe,0x100)
         struct.pack_into("<HHHH",rom,0x100,0xf001,0x110,0xf000,0x100)
         struct.pack_into("<H",rom,0x110,0xfe1f)
+        if args.points_browser:
+            # Three normal nX guest accesses: read A, store A, read B.
+            struct.pack_into("<6H",rom,0x120,0x9010,0x9010,0x9011,0x9010,0x9010,0x9011)
         (folder/"zero.bin").write_bytes(rom)
     with socket.socket() as s:
         s.bind(('127.0.0.1',0))
@@ -42,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='cd1-debug-sdk-') as tmp:
             else:raise RuntimeError('native server did not advertise catalog')
             assert {m['folder'] for m in models}=={'fixture-cwii','fixture-svg','fixture-5800p'},models
             failures=[]
-            for file in ('d1-candidate.mjs',):
+            for file in (('points-clear-ui.mjs',) if args.points_browser else ('d1-candidate.mjs',)):
                 r=subprocess.run(['node',str(repo/'frontend/test'/file)],cwd=repo,env=env,timeout=30,text=True)
                 print(f'{file}: exit {r.returncode}',flush=True)
                 if r.returncode:failures.append(file)

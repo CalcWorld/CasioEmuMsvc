@@ -35,6 +35,11 @@ function save(b:DataPoint,remove=false){
   return p.client.tool('break',b[0],b[1],remove,b[2],b[3],b[4],b[5],b[6],b[7])
 }
 function exec(b:ExecPoint,remove=false){return p.client.tool('exec',b[0],remove,b[1],b[2])}
+function clearRecords(){
+  const b=selected.value
+  if(!b)return
+  void act(()=>p.caps.advanced?p.client.tool('clear'):p.client.tool('clear',b[0],b[1]))
+}
 function add(w:boolean){
   void act(async()=>{
     const a=address(input.value)
@@ -97,7 +102,7 @@ function change(b:DataPoint,i:number,e:Event){
       <label>{{t('Web.Skip')}}<input type="number" min="0" :value="b[7]" @change="change(b,7,$event)"></label>
       <button @click="act(()=>save(b,true))">{{t('MemBP.Delete')}}</button>
     </div>
-    <div v-if="selected" class="bar">{{selected[1]?'W':'R'}} {{hex(selected[0],5)}} <button @click="act(()=>client.tool('clear'))">{{t('MemBP.ClearRec')}}</button></div>
+    <div v-if="selected" class="bar">{{selected[1]?'W':'R'}} {{hex(selected[0],5)}} <button @click="clearRecords">{{t('MemBP.ClearRec')}}</button></div>
     <div v-for="h in hits" :key="h.count" class="sub">
       <div class="bar">#{{h.count}} <button class="addr" @click="emit('go','code',h.pc)">PC {{hex(h.pc,5)}} ↗</button>
       <code v-if="h.value!==null">{{hex(h.value)}}</code></div>
