@@ -98,9 +98,9 @@ namespace casioemu {
 		if (argv_map.contains("paused")) SetPaused(true);
 	}
 
-	Emulator::Emulator(ModelInfo def, bool paused, bool noPresentation, std::string modelPath)
+	Emulator::Emulator(ModelInfo def, bool paused, bool noPresentation, std::string modelPath, std::shared_ptr<ModelResourceStore> resources)
 		: Paused(paused), headless(noPresentation), m_step_requested(false),
-		  model_path(std::move(modelPath)), pause_on_mem_error(false),
+		  model_path(std::move(modelPath)), pause_on_mem_error(false), model_resources(std::move(resources)),
 		  ModelDefinition(std::move(def)), chipset_owner(std::make_unique<Chipset>(*this)),
 		  chipset(*chipset_owner) {
 		Initialise();

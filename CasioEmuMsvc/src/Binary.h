@@ -80,7 +80,16 @@ bool is_mem_equal(const T& a, const T& b) {
 /// 提供结构化的二进制与stl的转换
 /// </summary>
 class Binary {
+	static int BoundedSlot() { static int slot=std::ios_base::xalloc(); return slot; }
+	static void CheckCount(std::istream& stm, unsigned long long size, unsigned long long minWidth, unsigned long long limit) {
+		if (!stm.iword(BoundedSlot())) return;
+		auto left=stm.rdbuf()->in_avail();
+		if (!stm || left<0 || size>limit || size>static_cast<unsigned long long>(left)/minWidth)
+			throw std::runtime_error("Invalid binary container length");
+	}
 public:
+	// Only use with a bounded, in-memory input stream.
+	static void BoundInput(std::istream& stm) { stm.iword(BoundedSlot())=1; }
 	static void Write(std::ostream& stm, const BinaryData auto& dat) {
 		stm.write((char*)&dat, sizeof(dat));
 #ifdef _BIN_DBG
@@ -104,6 +113,9 @@ public:
 		if (size > 1ULL << 48) {
 			throw std::runtime_error("Binary data format error: container size is too large.");
 		}
+		if constexpr (trivial<ContainerChild>)
+			CheckCount(stm,size,sizeof(ContainerChild),16*1024*1024);
+		else CheckCount(stm,size,1,65536);
 		vec.reserve(size);
 		for (size_t i = 0; i < size; i++) {
 			if (!stm.good())
@@ -154,6 +166,7 @@ public:
 		if (size > 1ULL << 48) {
 			throw std::runtime_error("Binary data format error: container size is too large.");
 		}
+		CheckCount(stm,size,1,65536);
 		for (size_t i = 0; i < size; i++) {
 			if (!stm.good())
 				return;

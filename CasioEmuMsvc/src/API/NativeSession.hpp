@@ -27,8 +27,8 @@ public:
 	std::vector<uint8_t> pixels, status;
 	int width, height;
 
-	NativeSession(const ModelInfo& model, const std::string& path)
-		: emu(model, false, true, path) {
+	NativeSession(const ModelInfo& model, const std::string& path, std::shared_ptr<ModelResourceStore> resources = {})
+		: emu(model, false, true, path, std::move(resources)) {
 		keyboard = emu.chipset.QueryInterface<IKeyboardAutomation>();
 		buzzer = emu.chipset.QueryInterface<IBuzzer>();
 		screen = emu.chipset.QueryInterface<IScreenFrameProvider>();

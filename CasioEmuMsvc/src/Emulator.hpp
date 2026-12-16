@@ -80,7 +80,7 @@ namespace casioemu {
 		ModelInfo ModelDefinition{};
 		Emulator(std::map<std::string, std::string>& argv_map, bool Paused = false,
 			std::shared_ptr<ModelResourceStore> resources = {}, std::filesystem::path resourceRoot = {});
-		Emulator(ModelInfo def, bool paused = false, bool headless = true, std::string modelPath = "");
+		Emulator(ModelInfo def, bool paused = false, bool headless = true, std::string modelPath = "", std::shared_ptr<ModelResourceStore> resources = {});
 		~Emulator();
 
 		// Serializes execution with snapshot save/restore, including rollback.

@@ -9,7 +9,8 @@
 
 inline word le_read(auto& p) {
 	// this works for le machine
-	return *(word*)&p;
+	const auto* bytes = reinterpret_cast<const unsigned char*>(&p);
+	return word(bytes[0] | (unsigned(bytes[1]) << 8));
 }
 inline void calc(word& sum, byte* bt, int len) {
 	for (size_t i = 0; i < len; i += 2) {
@@ -32,7 +33,8 @@ RomInfo rom_info(std::vector<byte>& rom, const std::vector<byte>& flash, bool ch
 	auto dat = rom.data();
 	auto dat2 = (byte*)flash.data(); // this is hack xD
 	RomInfo ri{};
-	auto spinit = *(word*)dat;
+	if (rom.size() < 0x8000) return ri;
+	auto spinit = le_read(dat[0]);
 	enum {
 		Unk,
 		ESP1,
@@ -69,7 +71,7 @@ RomInfo rom_info(std::vector<byte>& rom, const std::vector<byte>& flash, bool ch
 			memcpy(ri.cid, &dat[0x5fff8], 8);
 			if (ri.ver[0] != 'E' && ri.ver[0] != 'F') {
 				auto ver = (byte*)FindSignature(dat, 0x5e000, "?? 00 e9 90 ca ff ?? 00 e9 90 cb ff ?? 00 e9 90 cc ff ?? 00 e9 90 cd ff ?? 00 e9 90 ce ff ?? 00 e9 90 cf ff");
-				auto ver2 = (byte*)FindSignature(dat, 0x5e000, "56 00 e9 90 d1 ff 2e 00 e9 90 d2 ff");
+				auto ver2 = (byte*)FindSignature(dat, 0x5dff0, "56 00 e9 90 d1 ff 2e 00 e9 90 d2 ff");
 				if (ver && ver2) {
 					auto ofst = ver2[14] | (ver2[15] << 8);
 					for (size_t i = 0; i < 6; i++) {
@@ -84,7 +86,7 @@ RomInfo rom_info(std::vector<byte>& rom, const std::vector<byte>& flash, bool ch
 		}
 	}
 	else {
-		auto str = (byte*)FindSignature(dat, 0x8000, "49 4E 52 4f 4d 2D");
+		auto str = (byte*)FindSignature(dat, 0x7ff6, "49 4E 52 4f 4d 2D");
 		if (str) {
 			if (flash.size() < 0x80000) {
 				return ri;
@@ -98,7 +100,7 @@ RomInfo rom_info(std::vector<byte>& rom, const std::vector<byte>& flash, bool ch
 			ri.ok = true;
 			return ri;
 		}
-		str = (byte*)FindSignature(dat, 0x8000, "52 4f 4d 20 30");
+		str = (byte*)FindSignature(dat, 0x7ff6, "52 4f 4d 20 30");
 		if (str) {
 			ri.type = RomInfo::ES;
 			memcpy(ri.ver, str, 8);

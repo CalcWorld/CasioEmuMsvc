@@ -3,10 +3,12 @@ import { decode, encode } from '@msgpack/msgpack'
 export type Rect = [number, number, number, number]
 export type Button = [code: number, name: string, bounds: Rect, shape: string]
 export type Entry = {
+  version?: string | null,
+  checksum?: {status: string, actual: number|null, expected: number|null},
   id: string, name: string, folder: string, width: number, height: number, source: Rect,
   hardware: number, board: boolean, real: boolean, state: 'off'|'starting'|'closing'|'running'
 }
-export async function catalog(): Promise<{models: Entry[], selected: string}> {
+export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean}> {
   const res = await fetch('/api/models')
   if (!res.ok) throw Error('Catalog request failed: '+res.status)
   return res.json()

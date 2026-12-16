@@ -4,7 +4,15 @@
 #include "../../../McpPlugin/json.hpp"
 #include "API/NativeSession.hpp"
 #include "ModelConfig.h"
+#include "Ext/Romu.h"
+#include "Ext/RomPackage.h"
+#include <sstream>
+#include <fstream>
 #include "CoreProcess.hpp"
+#ifdef CASIOEMU_SERVER_ONLINE
+#include "StartupUi/OnlineModelPackage.h"
+#include "StartupUi/OnlineModelClient.h"
+#endif
 #include "Subscriptions.hpp"
 #include <charconv>
 #include <csignal>
@@ -113,8 +121,19 @@ struct Worker {
 		std::string path, error;
 		if (!link.connect() || link.read(path) != httplib::ws::Binary) return 1;
 		ModelInfo model{};
+		std::shared_ptr<ModelResourceStore> resources;
+#ifdef CASIOEMU_SERVER_ONLINE
+		if (!path.empty() && path.front()=='\0') {
+			auto end=path.find('\0',1);
+			if (end==std::string::npos || end>81) return 1;
+			auto id=path.substr(1,end-1);
+			resources=LoadOnlineModelPackage(Bytes(path.begin()+end+1,path.end()),id);
+			path.clear();
+			if (!LoadModelInfoFromResourceStore(*resources,model,&error)) throw std::runtime_error(error);
+		} else
+#endif
 		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
-		NativeSession core(model, path);
+		NativeSession core(model, path, std::move(resources));
 		if (!send(describe(model, core))) return 1;
 		auto descriptor = FindHardwareDescriptor(model.hardware_id);
 		if (!descriptor) return 1;
@@ -400,10 +419,14 @@ struct Instance {
 
 struct Entry {
 	fs::path folder, image;
+#ifdef CASIOEMU_SERVER_ONLINE
+	std::string onlinePayload, renderedPanel, panelMime;
+#endif
 	Json info;
 	std::set<int> keys;
 	std::mutex mutex;
 	std::shared_ptr<Instance> current;
+	bool retired=false;
 
 	std::shared_ptr<Instance> get() {
 		std::lock_guard lock(mutex);
@@ -416,6 +439,7 @@ struct Entry {
 			std::lock_guard stateLock(current->mutex);
 			if (!current->exited) return current;
 		}
+		if (retired) return {};
 		auto instance = std::make_shared<Instance>();
 		instance->validKeys = keys;
 		std::random_device random;
@@ -429,10 +453,62 @@ struct Entry {
 	}
 };
 
+// Computed once per catalogue entry, never on the status poll.
+Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
+	Json result = {{"version",nullptr},{"checksum",{{"status","unavailable"},{"actual",nullptr},{"expected",nullptr}}}};
+	auto& sum = result["checksum"];
+	auto read = [&](const fs::path& relative, std::vector<byte>& bytes) {
+		if (relative.empty()) return false;
+		std::error_code error;
+		auto path = fs::canonical(folder/relative,error);
+		if (error || !fs::is_regular_file(path,error)) return false;
+		auto canonicalFolder = fs::canonical(folder,error);
+		if (error) return false;
+		auto inside = path.lexically_relative(canonicalFolder);
+		if (inside.empty() || inside.is_absolute() || *inside.begin()=="..") return false;
+		auto n = fs::file_size(path,error);
+		if (error || !n || n > 16*1024*1024) return false;
+		std::ifstream in(path,std::ios::binary);
+		bytes.resize(static_cast<size_t>(n));
+		return bool(in.read(reinterpret_cast<char*>(bytes.data()),bytes.size()));
+	};
+	std::vector<byte> rom, flash;
+	if (!read(m.rom_path,rom) || (!m.flash_path.empty() && !read(m.flash_path,flash))) return result;
+	if (rom.size()<0x8000) return result;
+	auto ri = rom_info(rom,flash,m.real_hardware);
+	if (ri.ok) {
+		std::string version(ri.ver, std::find(ri.ver,ri.ver+8,'\0'));
+		if (!version.empty() && std::all_of(version.begin(),version.end(),[](unsigned char c){return c>=32 && c<127;}))
+			result["version"] = version;
+	}
+	if (!ri.ok || ri.type==RomInfo::ES) sum["status"]="unsupported";
+	else if (!m.real_hardware) sum["status"]="unchecked";
+	else {
+		sum["status"] = ri.real_sum==ri.desired_sum ? "match" : "mismatch";
+		sum["actual"] = ri.real_sum;
+		sum["expected"] = ri.desired_sum;
+	}
+	return result;
+}
+
 struct Catalog {
-	std::map<std::string, std::unique_ptr<Entry>> entries;
+	mutable std::mutex mutex;
+	std::map<std::string, std::shared_ptr<Entry>> entries;
 	std::string selected;
-	void add(const fs::path& folder, bool initial) {
+	std::vector<std::pair<std::shared_ptr<Entry>,ModelInfo>> waitingForFirmware;
+	void add(const fs::path& folder, bool initial, bool deferFirmware=false) {
+		const auto canonical = fs::canonical(folder);
+		uint64_t hash = 14695981039346656037ull;
+		for (unsigned char c : canonical.string()) hash = (hash ^ c) * 1099511628211ull;
+		const auto id = std::to_string(hash);
+		{
+			std::lock_guard lock(mutex);
+			if (entries.contains(id)) {
+				if (entries.at(id)->folder != canonical) throw std::runtime_error("Model ID collision");
+				if (initial) selected=id;
+				return;
+			}
+		}
 		ModelInfo m{};
 		std::string error;
 		if (!LoadModelInfoFromFolder(folder, m, nullptr, &error) ||
@@ -443,30 +519,102 @@ struct Catalog {
 			return;
 		}
 		auto& face = m.sprites.at("rsd_interface");
-		auto entry = std::make_unique<Entry>();
-		entry->folder = fs::canonical(folder);
+		auto entry = std::make_shared<Entry>();
+		entry->folder = canonical;
 		entry->image = entry->folder/m.interface_path;
-		// Stable across directory scans. Never accept a client-supplied path.
-		uint64_t hash = 14695981039346656037ull;
-		for (unsigned char c : entry->folder.string()) hash = (hash ^ c) * 1099511628211ull;
-		const auto id = std::to_string(hash);
 		auto filename = folder.filename().u8string();
 		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
 			{"width",face.dest.w},{"height",face.dest.h},{"source",rect(face.src)},
 			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware}};
+		if (deferFirmware)
+			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
+		else entry->info.update(inspectFirmware(folder,m));
 		for (const auto& button : m.buttons) entry->keys.insert(button.kiko);
-		entries[id] = std::move(entry);
+		std::lock_guard lock(mutex);
+		if (deferFirmware) waitingForFirmware.emplace_back(entry,std::move(m));
+		entries.try_emplace(id,std::move(entry));
 		if (initial) selected = id;
 	}
 
-	Entry* find(const std::string& id) const {
+	void inspectWaiting(std::stop_token stop) {
+		for (const auto& [entry, model]:waitingForFirmware) {
+			if (stop.stop_requested()) break;
+			try {
+				auto info=inspectFirmware(entry->folder,model);
+				std::lock_guard lock(mutex);
+				entry->info.update(info);
+			} catch(const std::exception&) {
+				std::lock_guard lock(mutex);
+				entry->info["checksum"]["status"]="unavailable";
+			}
+		}
+		waitingForFirmware.clear();
+	}
+
+	std::shared_ptr<Entry> find(const std::string& id) const {
+		std::lock_guard lock(mutex);
 		auto it = entries.find(id.empty() ? selected : id);
-		return it == entries.end() ? nullptr : it->second.get();
+		return it == entries.end() ? nullptr : it->second;
+	}
+
+#ifdef CASIOEMU_SERVER_ONLINE
+	std::string addOnline(const std::string& modelId, const Bytes& archive) {
+		auto resources=LoadOnlineModelPackage(archive,modelId);
+		ModelInfo m;
+		if (!LoadModelInfoFromResourceStore(*resources,m)) throw std::runtime_error("Invalid online model");
+		auto entry=std::make_shared<Entry>();
+		entry->onlinePayload=std::string(1,'\0')+modelId+std::string(1,'\0');
+		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
+		auto panel=resources->Read(m.interface_path);
+		entry->renderedPanel.assign(panel.begin(),panel.end());
+		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
+		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
+		std::lock_guard lock(mutex);
+		size_t onlineCount=0;
+		for (auto it=entries.begin();it!=entries.end();) {
+			if (!it->second->folder.empty()) {++it;continue;}
+			auto old=it->second;
+			std::lock_guard lockEntry(old->mutex);
+			if (old->current) {
+				std::lock_guard lockState(old->current->mutex);
+				if(old->current->exited) {old->retired=true;it=entries.erase(it);continue;}
+			}
+			++onlineCount;
+			++it;
+		}
+		if (onlineCount>=4) throw std::runtime_error("Stop an online model before opening another");
+		std::random_device r;
+		std::string id;
+		do { id=std::to_string((uint64_t(r())<<32)|r()); } while (entries.contains(id));
+		entries.emplace(id,std::move(entry));
+		return id;
+	}
+#endif
+	void mergeScan(Catalog& scanned, const fs::path& root) {
+		std::lock_guard lock(mutex);
+		for (auto it=entries.begin();it!=entries.end();) {
+			auto old=it->second;
+			if (old->folder.parent_path()!=root) { ++it; continue; }
+			std::lock_guard entryLock(old->mutex);
+			if (old->current) {
+				std::lock_guard stateLock(old->current->mutex);
+				if (!old->current->exited) { ++it; continue; }
+			}
+			old->retired=true;
+			it=entries.erase(it);
+		}
+		entries.merge(scanned.entries);
+	}
+	void stopAll() {
+		std::lock_guard lock(mutex);
+		for(auto& [id,entry]:entries) if(auto i=entry->get()) i->stop();
 	}
 
 	Json list() {
+		std::lock_guard lock(mutex);
 		Json items = Json::array();
 		for (auto& [id, entry] : entries) {
+			if (entry->folder.empty()) continue; // Online launches never enter the local library.
 			auto info = entry->info;
 			info["state"] = "off";
 			if (auto instance = entry->get()) {
@@ -496,12 +644,12 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	Catalog catalog;
 	if (fs::is_directory(models)) {
 		for (const auto& file : fs::directory_iterator(models)) {
-			if (!file.is_directory()) continue;
-			try { catalog.add(file.path(), false); }
+			if (file.is_symlink() || !file.is_directory() || file.path().filename().string().starts_with(".")) continue;
+			try { catalog.add(file.path(), false, true); }
 			catch (const std::exception& e) { fprintf(stderr, "Skipping model: %s\n", e.what()); }
 		}
 	}
-	if (args.count("model")) catalog.add(args.at("model"), true);
+	if (args.count("model")) catalog.add(args.at("model"), true, true);
 
 	httplib::Server server;
 	server.new_task_queue = [] { return new httplib::ThreadPool(8, 128); };
@@ -509,15 +657,212 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	server.Get("/(emu|debugger)/?", [&](const httplib::Request&, httplib::Response& res) {
 		res.set_file_content((fs::path(root)/"index.html").string());
 	});
-	server.Get("/api/models", [&](const httplib::Request&, httplib::Response& res) {
+	const auto localHost = "127.0.0.1:"+std::to_string(port);
+	const auto localhostAlias = "localhost:"+std::to_string(port);
+	auto directHost = [&](const httplib::Request& req) {
+		const auto host=req.get_header_value("Host");
+		return req.remote_addr=="127.0.0.1" && (host==localHost || host==localhostAlias) &&
+			!req.has_header("Forwarded") && !req.has_header("X-Forwarded-Host") &&
+			!req.has_header("X-Forwarded-For") && !req.has_header("X-Forwarded-Proto");
+	};
+	auto directOrigin = [&](const httplib::Request& req) {
+		return directHost(req) && req.get_header_value("Origin")=="http://"+req.get_header_value("Host");
+	};
+	auto localRequest = [&](const httplib::Request& req) {
+		const auto host=req.get_header_value("Host");
+		const auto origin=req.get_header_value("Origin");
+		return !host.empty() && (origin=="http://"+host || origin=="https://"+host)
+			&& req.get_header_value("X-CasioEmu-Local-Manager")=="1";
+	};
+#ifdef CASIOEMU_SERVER_ONLINE
+	const auto provider=args.contains("online-provider")?args.at("online-provider"):std::string();
+	const bool online=provider.starts_with("https://") || provider.starts_with("http://127.0.0.1:");
+	std::mutex onlineMutex;
+	std::unique_ptr<OnlineModelClient> onlineClient;
+	std::string onlineToken, onlineState;
+	std::chrono::steady_clock::time_point onlineExpiry{};
+	auto onlineReply=[](httplib::Response& res,const Json& data) {
 		res.set_header("Cache-Control","no-store");
-		res.set_content(catalog.list().dump(-1, ' ', false, Json::error_handler_t::replace), "application/json");
+		res.set_content(data.dump(),"application/json");
+	};
+	if (online) {
+		server.Post("/api/local/online/([a-z]+)", [&](const httplib::Request& req, httplib::Response& res) {
+			if (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1") { res.status=403; return; }
+			std::lock_guard lock(onlineMutex);
+			try {
+				const auto op=req.matches[1].str();
+				if (op=="start") {
+					onlineClient=std::make_unique<OnlineModelClient>(provider);
+					std::random_device r;
+					onlineState.clear();
+					for (int i=0;i<5;++i) onlineState+=std::to_string(r());
+					onlineExpiry=std::chrono::steady_clock::now()+10min;
+					auto auth=onlineClient->StartAuthorization("http://"+localHost+"/online-approval/"+onlineState);
+					if (!(auth.verification_uri.starts_with("https://") ||
+						auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
+					onlineReply(res,{{"verificationUrl",auth.verification_uri}});
+				} else if (op=="status") {
+					onlineReply(res,{{"signedIn",!onlineToken.empty()}});
+				} else if (op=="logout") {
+					onlineToken.clear(); onlineState.clear(); onlineClient.reset();
+					res.status=204;
+				} else if (!onlineClient || onlineToken.empty()) {
+					res.status=401;
+				} else if (op=="list") {
+					auto list=Json::array();
+					for (const auto& m:onlineClient->ListModels(onlineToken))
+						list.push_back({{"id",m.id},{"name",m.name},{"family",m.model_type},{"real",m.real_hardware}});
+					onlineReply(res,{{"models",std::move(list)}});
+				} else if (op=="launch") {
+					if (req.body.size()>80 || req.body.empty() || req.body.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos) {res.status=400; return;}
+					auto archive=onlineClient->DownloadModel(onlineToken,req.body);
+					onlineReply(res,{{"id",catalog.addOnline(req.body,archive)}});
+				} else res.status=404;
+			} catch(const OnlineAuthenticationError&) { onlineToken.clear(); res.status=401; }
+			catch(const std::exception&) { res.status=502; }
+		});
+		server.Get("/online-approval/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res){
+			if (req.remote_addr!="127.0.0.1" || req.get_header_value("Host")!=localHost || req.has_header("Forwarded") ||
+				req.has_header("X-Forwarded-Host") || req.has_header("X-Forwarded-For") || req.has_header("X-Forwarded-Proto")) {res.status=403;return;}
+			std::lock_guard lock(onlineMutex);
+			if (!onlineClient || onlineState!=req.matches[1].str() || std::chrono::steady_clock::now()>onlineExpiry) {res.status=400;return;}
+			onlineState.clear();
+			try {
+				onlineClient->PollAuthorization(req.get_param_value("approval_grant"),onlineToken);
+				res.set_header("Cache-Control","no-store");
+				res.set_redirect("/");
+			} catch(const std::exception&) { res.status=401; }
+		});
+	}
+#endif
+	std::mutex importMutex;
+	server.Post("/api/local/rescan", [&](const httplib::Request& req, httplib::Response& res) {
+		if (!localRequest(req)) {res.status=403; return;}
+		try {
+			std::lock_guard lock(importMutex);
+			const auto root = fs::canonical(models);
+			Catalog scanned;
+			for (const auto& file: fs::directory_iterator(root)) {
+				if (file.is_symlink() || !file.is_directory() || file.path().filename().string().starts_with(".")) continue;
+				try { scanned.add(file.path(),false); } catch (const std::exception&) {}
+			}
+			catalog.mergeScan(scanned,root);
+			res.status=204;
+		} catch (const std::exception&) { res.status=500; }
+	});
+	server.Post("/api/local/import", [&](const httplib::Request& req, httplib::Response& res) {
+		if (!localRequest(req)) { res.status=403; return; }
+		if (req.body.empty() || req.body.size()>16*1024*1024) { res.status=413; return; }
+		auto fail=[&](int status,const char* code) { res.status=status; res.set_content(Json{{"error",code}}.dump(),"application/json"); };
+		try {
+			std::istringstream input(req.body,std::ios::binary);
+			Binary::BoundInput(input);
+			RomPackage package;
+			Binary::Read(input,package);
+			if (!input || input.rdbuf()->in_avail()!=0 || package.EncryptionVersion>2 || package.RomData.empty() || package.InterfaceData.empty()) {
+				fail(400,"invalid-package"); return;
+			}
+			if (package.IsEncrypted) {
+				const auto password=req.get_header_value("X-CasioEmu-Package-Password");
+				if (password.empty()) { fail(422,"password-required"); return; }
+				if (package.EncryptionVersion==2 &&
+				    (package.Salt.size()!=16 || package.Nonce.size()!=12 || package.Hmac.size()!=32)) {
+					fail(400,"invalid-package"); return;
+				}
+				try { package.Decrypt(password); } catch (const std::exception&) { fail(422,"password-invalid"); return; }
+			}
+			const auto safeRelative=[](const std::string& n) {
+				if (n.empty() || n.find_first_of("\\:")!=std::string::npos ||
+					n.find(char(0))!=std::string::npos) return false;
+				const fs::path path(n);
+				if (path.has_root_path()) return false;
+				for (const auto& part:path) {
+					auto name=part.string();
+					std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return char(std::tolower(c));});
+					if (name.empty() || name=="." || name==".." || name=="config.bin" || name=="config.json") return false;
+				}
+				return true;
+			};
+			const auto& m=package.ModelInfo;
+			if (!safeRelative(m.rom_path) || !safeRelative(m.interface_path)
+				|| (!m.flash_path.empty() && !safeRelative(m.flash_path))
+				|| (!m.board_path.empty() && !safeRelative(m.board_path))) {
+				fail(400,"unsupported-assets"); return;
+			}
+			std::set<std::string> files;
+			for (auto n:{m.rom_path,m.interface_path,m.flash_path}) if (!n.empty()) {
+				n=fs::path(n).generic_string();
+				std::transform(n.begin(),n.end(),n.begin(),[](unsigned char c){return char(std::tolower(c));});
+				if (!files.insert(n).second) { fail(400,"unsupported-assets"); return; }
+			}
+			std::lock_guard lock(importMutex);
+			const auto root=fs::canonical(models);
+			std::string name=req.get_header_value("X-CasioEmu-Package-Name");
+			for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
+			if (name.size()>80) name.resize(80);
+			if (name.empty()) name="model";
+			auto dest=root/name;
+			for (unsigned i=2;fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
+			std::random_device random;
+			auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
+			if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage package");
+			struct Cleanup {fs::path p; ~Cleanup(){std::error_code e; fs::remove_all(p,e);}} cleanup{stage};
+			const auto stagedModel=stage/"model";
+			fs::create_directory(stagedModel);
+			for (const auto& n:{m.rom_path,m.interface_path,m.flash_path})
+				if (!n.empty()) fs::create_directories((stagedModel/n).parent_path());
+			// The existing package stores parsed SVG geometry in config.bin.
+			package.ExtractTo(stagedModel);
+			ModelInfo checked;
+			if (!LoadModelInfoFromFolder(stage/"model",checked) || !checked.sprites.count("rsd_interface") ||
+				(!checked.sprites.count("rsd_pixel") && checked.hardware_id!=HW_SOLARII)) { fail(400,"invalid-model"); return; }
+			if (fs::exists(dest)) { fail(409,"name-collision"); return; }
+			fs::rename(stage/"model",dest);
+			try { catalog.add(dest,false); }
+			catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
+			res.status=201;
+		} catch (const std::exception&) { fail(400,"import-failed"); }
+	});
+	server.Post("/api/local/export/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
+		if (!localRequest(req)) { res.status=403; return; }
+		try {
+			const auto entry=catalog.find(req.matches[1].str());
+			const auto root=fs::canonical(models);
+			if (!entry || entry->folder.parent_path()!=root || fs::canonical(entry->folder)!=entry->folder) { res.status=404; return; }
+			ModelInfo m;
+			if (!LoadModelInfoFromFolder(entry->folder,m)) { res.status=422; return; }
+			for (const auto& n:{m.rom_path,m.interface_path,m.flash_path}) {
+				if (n.empty()) continue;
+				auto path=entry->folder/n;
+				const auto relative=fs::canonical(path).lexically_relative(entry->folder);
+				if (!fs::is_regular_file(path) || relative.empty() || relative.is_absolute() || *relative.begin()==".." ||
+					fs::is_symlink(path) || fs::file_size(path)>5*1024*1024) { res.status=422; return; }
+			}
+			RomPackage package;
+			package.Load(entry->folder);
+			auto password=req.get_header_value("X-CasioEmu-Package-Password");
+			if (!password.empty()) package.Encrypt(password);
+			std::ostringstream out(std::ios::binary);
+			Binary::Write(out,package);
+			res.set_header("Cache-Control","no-store");
+			res.set_content(out.str(),"application/octet-stream");
+		} catch (const std::exception&) { res.status=422; }
+	});
+	server.Get("/api/models", [&](const httplib::Request& req, httplib::Response& res) {
+		res.set_header("Cache-Control","no-store");
+		auto listing = catalog.list();
+		#ifdef CASIOEMU_SERVER_ONLINE
+		listing["onlineModels"] = online && directHost(req);
+#endif
+		res.set_content(listing.dump(-1, ' ', false, Json::error_handler_t::replace), "application/json");
 	});
 	auto start = [&](const std::string& id) {
 		auto entry = catalog.find(id);
 		return entry ? entry->start(executable, portText + "/worker/" + id + "/") : nullptr;
 	};
 	server.Post("/api/instances/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
+		auto model=catalog.find(req.matches[1].str());
+		if (model && model->folder.empty() && !directOrigin(req)) {res.status=403;return;}
 		auto instance = start(req.matches[1].str());
 		if (!instance) { res.status = 404; return; }
 		std::unique_lock lock(instance->mutex);
@@ -527,6 +872,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	server.Delete("/api/instances/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
 		auto entry = catalog.find(req.matches[1].str());
 		if (!entry) { res.status = 404; return; }
+		if (entry->folder.empty() && !directOrigin(req)) {res.status=403;return;}
 		if (auto instance = entry->get()) {
 			instance->stop();
 			std::unique_lock lock(instance->mutex);
@@ -538,15 +884,24 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		auto entry = catalog.find(req.get_param_value("id"));
 		if (!entry) { res.status = 404; return; }
 		res.set_header("Cache-Control","no-store");
+		#ifdef CASIOEMU_SERVER_ONLINE
+		if (entry->folder.empty()) { if(!directHost(req)){res.status=403;return;} res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"); res.set_header("X-Content-Type-Options","nosniff"); res.set_content(entry->renderedPanel,entry->panelMime); return; }
+#endif
 		res.set_file_content(entry->image.string());
 	});
 	server.WebSocket("/worker/([0-9]+)/([0-9]+)", [&](const httplib::Request& req, Socket& ws) {
 		if (auto entry = catalog.find(req.matches[1].str()))
-			if (auto instance = entry->get()) instance->attach(ws, req.matches[2].str(), entry->folder.string());
+			if (auto instance = entry->get()) {
+#ifdef CASIOEMU_SERVER_ONLINE
+				if (entry->folder.empty()) { instance->attach(ws,req.matches[2].str(),entry->onlinePayload); return; }
+#endif
+				instance->attach(ws, req.matches[2].str(), entry->folder.string());
+			}
 	});
 	server.WebSocket("/ws", [&](const httplib::Request& req, Socket& ws) {
 		if (auto entry = catalog.find(req.get_param_value("id")))
-			if (auto instance = entry->get()) instance->client(ws);
+			if (!entry->folder.empty() || directOrigin(req))
+				if (auto instance = entry->get()) instance->client(ws);
 	});
 	server.set_tcp_nodelay(true);
 	if (!server.bind_to_port("127.0.0.1", port)) throw std::runtime_error("Cannot bind local port");
@@ -556,12 +911,12 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		server.listen_after_bind();
 		stopping = true;
 	});
-	printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n", port, catalog.entries.size());
+	std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
+	printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n", port, catalog.list()["models"].size());
 	fflush(stdout);
 	if (!catalog.selected.empty()) start(catalog.selected);
 	while (!stopping) casioemu::platform::SleepMs(100);
-	for (auto& [id, entry] : catalog.entries)
-		if (auto instance = entry->get()) instance->stop();
+	catalog.stopAll();
 	server.stop();
 	network.join();
 	return 0;

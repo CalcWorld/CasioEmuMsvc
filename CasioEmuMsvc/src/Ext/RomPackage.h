@@ -34,6 +34,7 @@ inline void WriteFile(std::filesystem::path pth, const std::vector<unsigned char
 		throw std::runtime_error("Cannot open file.");
 	fs.write((char*)f.data(), f.size());
 	fs.close();
+	if (!fs) throw std::runtime_error("File I/O failed.");
 }
 inline void ReadFile(std::filesystem::path pth, std::vector<unsigned char>& f) {
 	std::ifstream fs(pth, std::ios::binary | std::ios::in);
@@ -44,6 +45,7 @@ inline void ReadFile(std::filesystem::path pth, std::vector<unsigned char>& f) {
 	fs.seekg(0);
 	fs.read((char*)f.data(), f.size());
 	fs.close();
+	if (!fs) throw std::runtime_error("File I/O failed.");
 }
 inline void WriteFile(std::filesystem::path pth, const auto& f) {
 	std::ofstream fs(pth, std::ios::binary | std::ios::out);
@@ -51,6 +53,7 @@ inline void WriteFile(std::filesystem::path pth, const auto& f) {
 		throw std::runtime_error("Cannot open file.");
 	Binary::Write(fs, f);
 	fs.close();
+	if (!fs) throw std::runtime_error("File I/O failed.");
 }
 inline void ReadFile(std::filesystem::path pth, auto& f) {
 	std::ifstream fs(pth, std::ios::binary | std::ios::in);
@@ -58,6 +61,7 @@ inline void ReadFile(std::filesystem::path pth, auto& f) {
 		throw std::runtime_error("Cannot open file.");
 	Binary::Read(fs, f);
 	fs.close();
+	if (!fs) throw std::runtime_error("File I/O failed.");
 }
 
 
@@ -194,6 +198,7 @@ public:
 	}
 
 	void Decrypt(const std::string& key) {
+		if (IsEncrypted && key.empty()) throw std::runtime_error("Password required");
 		if (EncryptionVersion == 0 && !IsEncrypted)
 			return;
 

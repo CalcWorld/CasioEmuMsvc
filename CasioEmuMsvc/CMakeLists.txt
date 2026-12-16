@@ -31,7 +31,12 @@ set(TEMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/temp")
 set(GUI_FONT_SUBSET "${TEMP_DIR}/generated/fonts/CasioEmuGuiCJKSubset.otf")
 file(GLOB GUI_FONT_LOCALE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
-if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+option(CASIOEMU_SERVER_ONLINE "Enable the optional signed model provider in native server builds" ${CASIOEMU_BUILD_DESKTOP})
+set(CASIOEMU_USE_SERVER_ONLINE OFF)
+if(CASIOEMU_SERVER_ONLINE AND CASIOEMU_WITH_NATIVE_SERVER AND NOT ANDROID AND NOT CASIOEMU_WEB)
+    set(CASIOEMU_USE_SERVER_ONLINE ON)
+endif()
+if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
 if(NOT DEFINED CASIOEMU_ONLINE_BUILD_KEY_ID AND DEFINED ENV{CASIOEMU_ONLINE_BUILD_KEY_ID})
     set(CASIOEMU_ONLINE_BUILD_KEY_ID "$ENV{CASIOEMU_ONLINE_BUILD_KEY_ID}")
 endif()
@@ -162,7 +167,7 @@ endif()
 if(NOT CASIOEMU_GIT_COMMIT_DATE)
     set(CASIOEMU_GIT_COMMIT_DATE "1970-01-01")
 endif()
-if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
     configure_file(
         "${SOURCE_DIR}/StartupUi/OnlineBuildConfig.h.in"
         "${ONLINE_GENERATED_DIR}/OnlineBuildConfig.h"
@@ -427,7 +432,7 @@ endif()
 target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
 target_include_directories(${TARGET_NAME} BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
 
-if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
     FetchContent_Declare(monocypher
         GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
         GIT_TAG ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f
@@ -441,6 +446,25 @@ if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
         "${monocypher_SOURCE_DIR}/src"
         "${monocypher_SOURCE_DIR}/src/optional"
     )
+endif()
+
+if(CASIOEMU_USE_SERVER_ONLINE)
+    target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SERVER_ONLINE)
+    if(NOT CASIOEMU_BUILD_DESKTOP)
+        find_package(CURL REQUIRED)
+        target_sources(${TARGET_NAME} PRIVATE
+            "${SOURCE_DIR}/StartupUi/OnlineModelClient.cpp"
+            "${SOURCE_DIR}/StartupUi/OnlineDeviceIdentity.cpp"
+            "${SOURCE_DIR}/StartupUi/OnlineModelPackage.cpp")
+        target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
+        if(WIN32)
+            target_link_libraries(${TARGET_NAME} PRIVATE crypt32)
+        elseif(APPLE)
+            find_library(ONLINE_SECURITY Security REQUIRED)
+            find_library(ONLINE_COREFOUNDATION CoreFoundation REQUIRED)
+            target_link_libraries(${TARGET_NAME} PRIVATE "${ONLINE_SECURITY}" "${ONLINE_COREFOUNDATION}")
+        endif()
+    endif()
 endif()
 
 if(CASIOEMU_WEB)
