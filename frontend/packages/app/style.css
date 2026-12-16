@@ -33,7 +33,43 @@ article.running { border-color:#69a799 }
 .info b { margin:9px 0 4px; font-size:17px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
 .launch { color:#056f5e; font-weight:600; margin-top:auto; overflow-wrap:anywhere }
 .running .launch { max-width:calc(100% - 78px) }
-.stop { position:absolute; bottom:15px; right:12px; padding:6px 9px; color:#9e4237; font-size:13px; background:#fff1eb; border-radius:7px }
+.launcher .tool-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: 4px;
+  color: #30534e;
+  background: #f5f8f7;
+  border: 1px solid #d5dfdc;
+}
+.launcher .tool-action.primary {
+  color: white;
+  background: #126e60;
+  border-color: #126e60;
+  --hover-bg: #0b5d51;
+  --hover-border: #0b5d51;
+}
+.launcher .tool-action.stop {
+  color: #923f33;
+  background: #fff1eb;
+  border-color: #eed8d2;
+  --hover-bg: #ffe3d8;
+  --hover-border: #dfb6ac;
+}
+.launcher .tool-action:not(:disabled):hover {
+  background: var(--hover-bg, #edf4f1);
+  border-color: var(--hover-border, #9db7b1);
+}
+.launcher .tool-action:focus-visible { outline: 2px solid #12796b; outline-offset: 2px; }
+.launcher button:disabled { cursor: default; }
+.launcher article .tool-action { min-height: 34px; padding: 5px 9px; font-size: 13px; }
+@media (max-width: 520px) {
+  .launcher .tool-action { min-height: 42px; }
+  .launcher article .tool-action { min-height: 38px; }
+}
 .workspace { background:#17191a; width:100%; height:100dvh; display:flex; overflow:hidden; user-select:none }
 .stage { flex:1; min-width:0; min-height:0; container-type:size; display:grid; place-items:center }
 .machine { position:relative; isolation:isolate; touch-action:none }

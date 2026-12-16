@@ -3,20 +3,41 @@ import { decode, encode } from '@msgpack/msgpack'
 export type Rect = [number, number, number, number]
 export type Button = [code: number, name: string, bounds: Rect, shape: string]
 export type Entry = {
+  instanceId: string|null,
   version?: string | null,
   checksum?: {status: string, actual: number|null, expected: number|null},
   id: string, name: string, folder: string, width: number, height: number, source: Rect,
   hardware: number, board: boolean, real: boolean, state: 'off'|'starting'|'closing'|'running'
 }
-export type OnlineInstance = {id:string, name:string, state:"starting"|"running"|"closing"}
-export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean, onlineInstances?: OnlineInstance[]}> {
-  const res = await fetch('/api/models')
+export type OnlineModel = {
+  id:string, name:string, family:string, real:boolean, instanceId:string|null,
+  width?:number, height?:number, state:Entry['state']
+}
+export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean}> {
+  const res = await fetch('/api/local/models')
   if (!res.ok) throw Error('Catalog request failed: '+res.status)
   return res.json()
 }
-export async function instance(id: string, start: boolean) {
-  const res = await fetch('/api/instances/'+encodeURIComponent(id), {method:start?'POST':'DELETE'})
-  if (!res.ok) throw Error('Instance request failed: '+res.status)
+export const panelUrl = (id:string) => '/api/instances/'+encodeURIComponent(id)+'/panel'
+export async function instances(): Promise<{id:string,modelId:string,online:boolean,state:Entry['state']}[]> {
+  const res=await fetch('/api/instances')
+  if(!res.ok) throw Error('Instance list failed: '+res.status)
+  return (await res.json()).instances
+}
+export async function launchLocal(id:string) {
+  const res=await fetch('/api/local/launch',{method:'POST',body:id})
+  if(!res.ok) throw Error('Launch failed: '+res.status)
+}
+export async function stopInstance(id:string) {
+  const res=await fetch('/api/instances/'+encodeURIComponent(id),{method:'DELETE'})
+  if(!res.ok) throw Error('Stop failed: '+res.status)
+  return res.status===204
+}
+export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'address'|'launch'|'refresh',body?:string) {
+  const read=op==='status'||op==='models'
+  const res=await fetch('/api/online/'+op,read?{}:{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'},body})
+  if(!res.ok) throw Error(res.status===401?'expired':'Online request failed: '+res.status)
+  return res.status===204?null:await res.json()
 }
 export type Buzzer = [sampleRate:number,period:number,high:number,tempo:number,audible:boolean,remainingMs:number]
 export type Model = {

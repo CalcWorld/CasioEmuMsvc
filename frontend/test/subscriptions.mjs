@@ -5,7 +5,7 @@ import {decode,encode} from '@msgpack/msgpack'
 import {Client} from '../packages/sdk/index.ts'
 
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
-const models=(await (await fetch(base+'/api/models')).json()).models
+const models=(await (await fetch(base+'/api/local/models')).json()).models
 async function until(test){
   for(let i=0;i<500;i++){
     if(test())return
@@ -21,7 +21,7 @@ const a=new Client(), b=new Client()
 let frame,peerFrame
 a.onFrame=f=>frame=f
 b.onFrame=f=>peerFrame=f
-assert.equal((await fetch(url,{method:'POST'})).status,204)
+assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
 try {
   a.connect(endpoint)
   b.connect(endpoint)

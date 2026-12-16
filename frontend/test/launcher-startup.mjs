@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+import {readFileSync,readdirSync} from 'node:fs'
+import {parseLocale} from '../packages/app/locale.ts'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:8796'
 const latest='stable-20261105000000-9f214ed'
@@ -30,6 +32,31 @@ async function setup(w=1440) {
     empty:()=>{empty=true}}
 }
 try {
+  const dir=new URL('../../CasioEmuMsvc/locales/',import.meta.url)
+  const context=await browser.newContext({viewport:{width:390,height:844}})
+  await context.route('**/api/startup/update',route=>route.fulfill({status:204}))
+  const page=await context.newPage()
+  page.setDefaultTimeout(5000)
+  const dialog=page.getByRole('dialog')
+  await page.goto(base)
+  for(const file of readdirSync(dir).filter(name=>name.endsWith('.lc'))){
+    const id=file.slice(0,-3)
+    const messages=parseLocale(readFileSync(new URL(file,dir),'utf8'))
+    const button=key=>dialog.getByRole('button',{name:messages[key],exact:true})
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({state:'hidden'})
+    await page.locator('header select').selectOption(id)
+    await page.reload()
+    await dialog.getByRole('checkbox',{name:messages['CopyrightWatermark.HideToday']}).waitFor()
+    await button('CopyrightWatermark.ViewLicenses').click()
+    assert.match(await dialog.locator('pre').innerText(),/GNU GENERAL PUBLIC LICENSE/)
+    await button('CallAnalysis.Close').click()
+    await dialog.waitFor({state:'hidden'})
+    await page.reload()
+    console.log('PASS startup locale',id)
+  }
+  await context.close()
   for(const width of [1440,390]) {
     const c=await setup(width)
     await c.go(); await c.license()

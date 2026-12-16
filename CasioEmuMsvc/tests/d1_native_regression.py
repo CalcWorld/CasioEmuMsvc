@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='cd1-debug-sdk-') as tmp:
             for _ in range(100):
                 if srv.poll() is not None:raise RuntimeError('native server exited')
                 try:
-                    models=json.load(urllib.request.urlopen(url+'/api/models',timeout=1))['models']
+                    models=json.load(urllib.request.urlopen(url+'/api/local/models',timeout=1))['models']
                     break
                 except OSError:time.sleep(.05)
             else:raise RuntimeError('native server did not advertise catalog')

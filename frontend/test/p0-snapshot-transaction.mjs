@@ -18,7 +18,7 @@ async function check(model){
   const readDisk=()=>fs.existsSync(file) ? fs.readFileSync(file) : undefined
   const staging=()=>fs.readdirSync(modelPath).filter(name=>name.startsWith('.casioemu-snapshot-') || name==='snapshots.snapshot.tmp')
   async function start(){
-    assert.equal((await fetch(target,{method:'POST'})).status,204,'model worker start')
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204,'model worker start')
     client=connect(model.id)
     await until(()=>client.frame)
     client.send('pause',true)
@@ -29,7 +29,7 @@ async function check(model){
     client=undefined
     await fetch(target,{method:'DELETE'})
     for(let i=0;i<160;i++){
-      const r=await (await fetch(base+'/api/models')).json()
+      const r=await (await fetch(base+'/api/local/models')).json()
       if(r.models.find(n=>n.id===model.id).state==='off')return
       await delay(25)
     }

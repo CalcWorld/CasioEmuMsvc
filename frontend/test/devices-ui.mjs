@@ -52,7 +52,7 @@ async function run(m){
   const row=snap.locator('.row button[aria-pressed]')
   const shot=async key=>{if(process.env.CAPTURE)await p.screenshot({path:process.env.CAPTURE+'/devices-'+m.hardware+'-'+key+'.png'})}
   try{
-    assert.equal((await fetch(url,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
     await p.goto(base+'/debugger/?id='+m.id)
     await tab('hardware')
     await hardware.locator('canvas').waitFor()

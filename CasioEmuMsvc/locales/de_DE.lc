@@ -50,6 +50,8 @@ StartupUI.ShortcutIconOptional=Leer lassen, um das Standard-Anwendungssymbol zu 
 StartupUI.ShortcutCreated=Verknüpfung erfolgreich erstellt!
 StartupUI.ShortcutFailed=Erstellung der Verknüpfung fehlgeschlagen.
 CopyrightWatermark.Dismiss=Schließen
+CopyrightWatermark.HideToday=Heute nicht mehr anzeigen
+CopyrightWatermark.ViewLicenses=Lizenzen anzeigen
 CopyrightWatermark.Licenses=Lizenzen
 CopyrightWatermark.VisitOfficialRepo=Repository anzeigen
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=Hardwarefamilie
 Web.AllFamilies=Alle Familien
 Web.EnterShort=Öffnen
 Web.EndOnlineSession=Lokale Online-Sitzung beenden
+Web.OptionalPackagePassword=Paketpasswort (optional)
 Web.PackagePassword=Paketpasswort
 Web.OnlineStopFailed=Online-Modell konnte nicht gestoppt werden
 Web.OnlineRequestFailed=Die Online-Anfrage ist fehlgeschlagen. Bitte erneut versuchen.

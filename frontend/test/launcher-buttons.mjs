@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+const {chromium}=createRequire(import.meta.url)('playwright')
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+const base=process.env.EMU_URL||'http://127.0.0.1:8796'
+try {
+  const page=await browser.newPage({locale:'en-US'})
+  page.setDefaultTimeout(10000)
+  let signedIn=false
+  const model={name:'Example',width:750,height:1270,state:'running'}
+  await page.route('**/api/startup',route=>route.fulfill({status:204}))
+  await page.route('**/api/local/models',route=>route.fulfill({json:{
+    models:[{...model,id:'1',folder:'demo',hardware:4,real:true,source:[0,0,750,1270]}],
+    onlineModels:true
+  }}))
+  await page.route('**/api/instances/*/panel',route=>route.fulfill({status:204}))
+  await page.route('**/api/online/status',route=>route.fulfill({json:{signedIn,address:'http://127.0.0.1:8788'}}))
+  let active=false
+  const demo={id:'3',name:'Demo',family:'CW',real:true}
+  const listing=()=>[{...model,id:'remote',instanceId:'2',family:'ES',real:false},
+    {...demo,state:active?'running':'off',instanceId:active?'4':null}]
+  for(const op of ['refresh','models'])
+    await page.route('**/api/online/'+op,route=>route.fulfill({json:{models:listing()}}))
+  await page.route('**/api/online/launch',async route=>{
+    assert.equal(route.request().postData(),'3')
+    active=true
+    await route.fulfill({json:listing()[1]})
+  })
+  await page.route('**/api/online/logout',route=>{
+    signedIn=active=false
+    return route.fulfill({status:204})
+  })
+  await page.addInitScript(()=>{window.open=()=>null})
+  const button=name=>page.getByRole('button',{name,exact:true})
+  async function hovered(el) {
+    await el.hover()
+    return el.evaluate(node=>{
+      const s=getComputedStyle(node)
+      return [s.color,s.backgroundColor,s.borderColor,s.padding,s.fontSize,s.minHeight]
+    })
+  }
+  for(const width of [1366,375]){
+    await page.setViewportSize({width,height:900})
+    await page.goto(base)
+    await button('Enter').waitFor()
+    assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models'])
+    assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
+    const localEnter=await hovered(button('Enter'))
+    const localStop=await hovered(button('Stop'))
+    assert.deepEqual(localEnter.slice(0,2),['rgb(255, 255, 255)','rgb(11, 93, 81)'])
+    signedIn=false
+    await button('Online models').click()
+    await page.waitForSelector('.online-address button.primary:enabled')
+    assert.deepEqual((await hovered(button('Sign in'))).slice(0,3),localEnter.slice(0,3))
+    assert.equal(await button('Save').evaluate(el=>getComputedStyle(el).cursor),'default')
+    assert.equal(await page.locator('.online-grid article').count(),0)
+    signedIn=true
+    await button('Refresh').click()
+    await button('Enter').waitFor()
+    assert.deepEqual(await page.locator('.online-grid .launch-group button').allTextContents(),['Stop','Enter'])
+    assert.deepEqual(await hovered(button('Enter')),localEnter)
+    assert.deepEqual(await hovered(button('Stop')),localStop)
+    assert.deepEqual(await hovered(button('Launch')),localEnter)
+    const cards=page.locator('.online-grid article')
+    assert.equal(await page.locator('.online-grid').count(),1)
+    assert.deepEqual(await cards.locator('b').allTextContents(),['Example','Demo'])
+    assert.deepEqual(await cards.locator('small').allTextContents(),['ES · EMU','CW · REAL'])
+    assert.doesNotMatch(await cards.first().innerText(),/Running/)
+    const [running,available]=await cards.evaluateAll(items=>items.map(el=>({
+      top:el.getBoundingClientRect().top,background:getComputedStyle(el).backgroundColor
+    })))
+    assert.equal(running.background,available.background)
+    assert.equal(running.top===available.top,width===1366)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    await button('Launch').click()
+    await cards.last().getByText('Enter',{exact:true}).waitFor({timeout:1200})
+    assert.equal(await cards.count(),2)
+    assert.equal(await button('Launch').count(),0)
+    await page.locator('.online-address button').last().click()
+    await button('Sign in').waitFor()
+    assert.equal(await cards.count(),0)
+    console.log('PASS launcher button order and hover',width)
+  }
+} finally {await browser.close()}

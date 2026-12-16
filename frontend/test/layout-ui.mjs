@@ -18,7 +18,7 @@ async function show(folder){
   const model=models.find(m=>m.folder===folder)
   assert.equal(model?.state,'off')
   const url=base+'/api/instances/'+model.id
-  assert.equal((await fetch(url,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
   opened.push(url)
   await page.goto(base+'/emu/?id='+model.id)
   await el('.key').first().waitFor({state:'attached'})

@@ -8,7 +8,7 @@ assert.ok(model && flash)
 const instance = m => base+'/api/instances/'+m.id
 const request = (m,method) => fetch(instance(m),{method,signal:AbortSignal.timeout(10000)})
 async function start(m) {
-  assert.equal((await request(m,'POST')).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id,signal:AbortSignal.timeout(10000)})).status,204)
   const c = connect(m.id)
   await until(()=>c.frame)
   c.send('pause',true)

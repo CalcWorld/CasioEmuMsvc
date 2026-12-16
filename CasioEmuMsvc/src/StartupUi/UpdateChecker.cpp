@@ -20,7 +20,10 @@
 namespace casioemu {
 namespace {
 template<class... Args> void Log(const char* format, Args... args) {
-	std::fprintf(stderr,format,args...);
+	if constexpr (sizeof...(args) == 0)
+		std::fputs(format, stderr);
+	else
+		std::fprintf(stderr, format, args...);
 	std::fputc('\n',stderr);
 }
 

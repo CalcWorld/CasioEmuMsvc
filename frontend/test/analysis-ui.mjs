@@ -8,7 +8,7 @@ const browser=await chromium.launch({headless:true,executablePath:process.env.CH
 async function check(m){
   const url=base+'/api/instances/'+m.id
   assert.equal(m.state,'off')
-  assert.equal((await fetch(url,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
   const a=connect(m.id)
   const tool=async(...args)=>{
     const r=await a.debug('tool',...args)

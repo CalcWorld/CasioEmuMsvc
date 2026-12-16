@@ -561,40 +561,101 @@ struct Catalog {
 		return it == entries.end() ? nullptr : it->second;
 	}
 
-#ifdef CASIOEMU_SERVER_ONLINE
-	Json onlineInstances() {
+	static std::string state(const std::shared_ptr<Entry>& entry) {
+		if (auto instance=entry->get()) {
+			std::lock_guard lock(instance->mutex);
+			if (!instance->exited) return instance->closing?"closing":instance->latest?"running":"starting";
+		}
+		return "off";
+	}
+
+	Json instances(bool includeOnline) {
 		std::lock_guard lock(mutex);
-		Json result=Json::array();
+		Json items=Json::array();
+		for (const auto& [id,entry]:entries) {
+			const bool online=entry->folder.empty();
+			if (online && !includeOnline) continue;
+			auto status=state(entry);
+			if (status!="off") items.push_back({{"id",id},{"modelId",online?entry->info.at("modelId"):Json(id)},
+				{"online",online},{"name",entry->info.at("name")},{"state",status}});
+		}
+		return {{"instances",std::move(items)}};
+	}
+
+#ifdef CASIOEMU_SERVER_ONLINE
+	// Keep polling independent of provider I/O. Only the serialized online
+	// command handler may download or publish a new model.
+	std::vector<OnlineModelEntry> onlineModels;
+	std::string downloading;
+	Json onlineList() {
+		std::lock_guard lock(mutex);
+		std::map<std::string,Json> active;
 		for (auto it=entries.begin();it!=entries.end();) {
 			auto entry=it->second;
 			if (!entry->folder.empty()) {++it;continue;}
-			auto instance=entry->get();
-			if (instance) {
-				std::lock_guard stateLock(instance->mutex);
-				if (!instance->exited) {
-					result.push_back({{"id",it->first},{"name",entry->info.at("name")},
-						{"state",instance->closing?"closing":instance->latest?"running":"starting"}});
-					++it;continue;
-				}
-			} else {
-				// The single launcher thread may just have reserved this entry.
-				++it;continue;
+			auto status=state(entry);
+			if (status=="off") {
+				if (!entry->get()) {++it;continue;}
+				it=entries.erase(it);
+				continue;
 			}
-			it=entries.erase(it);
+			auto info=entry->info;
+			const auto modelId=info.at("modelId").get<std::string>();
+			info.erase("modelId");
+			info["id"]=modelId;
+			info["instanceId"]=it->first;
+			info["state"]=status;
+			active.emplace(modelId,std::move(info));
+			++it;
 		}
-		return result;
+		Json items=Json::array();
+		for (const auto& m:onlineModels) {
+			if (auto it=active.find(m.id);it!=active.end()) {
+				items.push_back(std::move(it->second));
+				active.erase(it);
+			} else items.push_back({{"id",m.id},{"name",m.name},{"family",m.model_type},{"real",m.real_hardware},
+				{"instanceId",nullptr},{"state",downloading==m.id?"starting":"off"}});
+		}
+		// A provider may delist a model while its instance is still running.
+		for (auto& [id,info]:active) items.push_back(std::move(info));
+		return items;
+	}
+
+	void clearOnline() {
+		std::vector<std::shared_ptr<Instance>> stopping;
+		{
+			std::lock_guard lock(mutex);
+			onlineModels.clear();
+			downloading.clear();
+			for (auto it=entries.begin();it!=entries.end();) {
+				if (!it->second->folder.empty()) {++it;continue;}
+				if (auto instance=it->second->get()) stopping.push_back(instance);
+				it=entries.erase(it);
+			}
+		}
+		for (auto& instance:stopping) instance->stop();
+		const auto deadline=std::chrono::steady_clock::now()+3s;
+		for (auto& instance:stopping) {
+			std::unique_lock lock(instance->mutex);
+			if (!instance->changed.wait_until(lock,deadline,[&]{return instance->exited;}) && instance->cancelProcess)
+				instance->cancelProcess();
+		}
 	}
 	void discardUnstarted(const std::string& id) {
 		std::lock_guard lock(mutex);
 		auto i=entries.find(id);
 		if(i!=entries.end() && i->second->folder.empty() && !i->second->get()) entries.erase(i);
 	}
-	std::string addOnline(const std::string& modelId, const Bytes& archive) {
+	std::string addOnline(const OnlineModelEntry& model, const Bytes& archive) {
+		const auto& modelId=model.id;
 		auto resources=LoadOnlineModelPackage(archive,modelId);
 		ModelInfo m;
 		if (!LoadModelInfoFromResourceStore(*resources,m)) throw std::runtime_error("Invalid online model");
 		auto entry=std::make_shared<Entry>();
-		entry->info={{"name",m.model_name}};
+		const auto& face=m.sprites.at("rsd_interface").dest;
+		if (face.w<=0 || face.h<=0) throw std::runtime_error("Invalid online panel size");
+		entry->info={{"modelId",modelId},{"name",model.name},{"width",face.w},{"height",face.h},
+			{"family",model.model_type},{"real",model.real_hardware}};
 		entry->onlinePayload=std::string(1,'\0')+modelId+std::string(1,'\0');
 		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
 		auto panel=resources->Read(m.interface_path);
@@ -602,19 +663,6 @@ struct Catalog {
 		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
 		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
 		std::lock_guard lock(mutex);
-		size_t onlineCount=0;
-		for (auto it=entries.begin();it!=entries.end();) {
-			if (!it->second->folder.empty()) {++it;continue;}
-			auto old=it->second;
-			std::lock_guard lockEntry(old->mutex);
-			if (old->current) {
-				std::lock_guard lockState(old->current->mutex);
-				if(old->current->exited) {old->retired=true;it=entries.erase(it);continue;}
-			}
-			++onlineCount;
-			++it;
-		}
-		if (onlineCount>=4) throw std::runtime_error("Stop an online model before opening another");
 		std::random_device r;
 		std::string id;
 		do { id=std::to_string((uint64_t(r())<<32)|r()); } while (entries.contains(id));
@@ -648,12 +696,8 @@ struct Catalog {
 		for (auto& [id, entry] : entries) {
 			if (entry->folder.empty()) continue; // Online launches never enter the local library.
 			auto info = entry->info;
-			info["state"] = "off";
-			if (auto instance = entry->get()) {
-				std::lock_guard lock(instance->mutex);
-				if (!instance->exited) info["state"] = instance->closing ? "closing" :
-					instance->latest ? "running" : "starting";
-			}
+			info["state"]=state(entry);
+			info["instanceId"]=info["state"]=="off"?Json(nullptr):Json(id);
 			items.push_back(std::move(info));
 		}
 		return {{"models",items},{"selected",selected}};
@@ -740,30 +784,76 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	std::mutex onlineMutex;
 	std::unique_ptr<OnlineModelClient> onlineClient;
 	std::string onlineToken, onlineState;
+	auto loadOnlineModels=[&] {
+		auto models=onlineClient->ListModels(onlineToken);
+		std::set<std::string> seen;
+		std::lock_guard lock(catalog.mutex);
+		catalog.onlineModels.clear();
+		for (auto& model:models)
+			if (seen.insert(model.id).second) catalog.onlineModels.push_back(std::move(model));
+	};
+	auto provider=savedProvider();
+	bool sessionOnly=false;
+	auto restoreLogin=[&] {
+		if (!validProvider(provider)) return;
+		try {
+			auto client=std::make_unique<OnlineModelClient>(provider);
+			auto token=LoadOnlineToken(client->ApiBase());
+			if (!token.empty()) {
+				onlineClient=std::move(client);
+				onlineToken=std::move(token);
+			}
+		} catch (const std::exception&) {
+			// A missing or inaccessible credential store must not block startup.
+		}
+	};
+	auto forgetLogin=[&] {
+		if (onlineClient) ClearOnlineToken(onlineClient->ApiBase());
+		catalog.clearOnline();
+		onlineToken.clear();
+		onlineState.clear();
+		onlineClient.reset();
+		sessionOnly=false;
+	};
+	restoreLogin();
 	std::chrono::steady_clock::time_point onlineExpiry{};
 	auto onlineReply=[](httplib::Response& res,const Json& data) {
 		res.set_header("Cache-Control","no-store");
 		res.set_content(data.dump(),"application/json");
 	};
 	{
-		server.Post("/api/local/online/([a-z]+)", [&](const httplib::Request& req, httplib::Response& res) {
+		server.Get("/api/online/status", [&](const httplib::Request& req, httplib::Response& res) {
+			if (!directHost(req)) {res.status=403;return;}
+			std::lock_guard lock(onlineMutex);
+			onlineReply(res,{{"address",provider},{"signedIn",!onlineToken.empty()},{"sessionOnly",sessionOnly}});
+		});
+		server.Get("/api/online/models", [&](const httplib::Request& req, httplib::Response& res) {
+			if (!directHost(req)) {res.status=403;return;}
+			onlineReply(res,{{"models",catalog.onlineList()}});
+		});
+		server.Post("/api/online/([a-z]+)", [&](const httplib::Request& req, httplib::Response& res) {
 			if (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1") { res.status=403; return; }
 			std::lock_guard lock(onlineMutex);
 			try {
 				const auto op=req.matches[1].str();
 				if (op=="address") {
+					if (!onlineToken.empty()) {res.status=409;return;}
 					if (!req.body.empty() && !validProvider(req.body)) {res.status=400;return;}
 					std::ofstream settings{"online_api.cfg",std::ios::trunc};
 					if (!settings) {res.status=500;return;}
 					settings<<req.body;
 					settings.close();
 					if (!settings) {res.status=500;return;}
-					onlineToken.clear(); onlineState.clear(); onlineClient.reset();
+					onlineState.clear();
+					onlineClient.reset();
+					provider=req.body;
+					restoreLogin();
 					res.status=204;
-				} else if (op=="start") {
-					auto provider=savedProvider();
+				} else if (op=="login") {
+					if (!onlineToken.empty()) {res.status=409;return;}
 					if (!validProvider(provider)) {res.status=400;return;}
-					onlineClient=std::make_unique<OnlineModelClient>(std::move(provider));
+					onlineClient=std::make_unique<OnlineModelClient>(provider);
+					ClearOnlineToken(onlineClient->ApiBase());
 					std::random_device r;
 					onlineState.clear();
 					for (int i=0;i<5;++i) onlineState+=std::to_string(r());
@@ -772,25 +862,48 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 					if (!(auth.verification_uri.starts_with("https://") ||
 						auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
 					onlineReply(res,{{"verificationUrl",auth.verification_uri}});
-				} else if (op=="status") {
-					onlineReply(res,{{"address",savedProvider()},{"signedIn",!onlineToken.empty()}});
 				} else if (op=="logout") {
-					onlineToken.clear(); onlineState.clear(); onlineClient.reset();
+					if (onlineClient && !onlineToken.empty()) {
+						try { onlineClient->RevokeDevice(onlineToken); }
+						catch (const std::exception&) { /* Always finish local logout. */ }
+					}
+					forgetLogin();
 					res.status=204;
 				} else if (!onlineClient || onlineToken.empty()) {
 					res.status=401;
-				} else if (op=="list") {
-					auto list=Json::array();
-					for (const auto& m:onlineClient->ListModels(onlineToken))
-						list.push_back({{"id",m.id},{"name",m.name},{"family",m.model_type},{"real",m.real_hardware}});
-					onlineReply(res,{{"models",std::move(list)}});
+				} else if (op=="refresh") {
+					loadOnlineModels();
+					onlineReply(res,{{"models",catalog.onlineList()}});
 				} else if (op=="launch") {
 					if (req.body.size()>80 || req.body.empty() || req.body.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos) {res.status=400; return;}
-					if(catalog.onlineInstances().size()>=4) {res.status=409;return;}
+					size_t count=0;
+					for (const auto& item:catalog.onlineList()) {
+						if (item.at("state")=="off") continue;
+						if (item.at("id")==req.body) {
+							if (item.at("state")=="running") onlineReply(res,item);
+							else res.status=409;
+							return;
+						}
+						++count;
+					}
+					if(count>=4) {res.status=409;return;}
+					auto findModel=[&] {
+						return std::find_if(catalog.onlineModels.begin(),catalog.onlineModels.end(),
+							[&](const auto& m){return m.id==req.body;});
+					};
+					if (findModel()==catalog.onlineModels.end()) loadOnlineModels();
+					auto model=findModel();
+					if (model==catalog.onlineModels.end()) {res.status=404;return;}
+					struct Download {
+						Catalog& catalog;
+						~Download() {std::lock_guard lock(catalog.mutex);catalog.downloading.clear();}
+					} download{catalog};
+					{std::lock_guard lock(catalog.mutex);catalog.downloading=req.body;}
 					auto archive=onlineClient->DownloadModel(onlineToken,req.body);
-					const auto id=catalog.addOnline(req.body,archive);
+					const auto id=catalog.addOnline(*model,archive);
 					std::shared_ptr<Instance> instance;
-					try {instance=catalog.find(id)->start(executable,portText+"/worker/"+id+"/");}
+					auto entry=catalog.find(id);
+					try {instance=entry->start(executable,portText+"/worker/"+id+"/");}
 					catch (...) {catalog.discardUnstarted(id);throw;}
 					if(!instance) {catalog.discardUnstarted(id);res.status=503;return;}
 					{
@@ -803,9 +916,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 							res.status=503;return;
 						}
 					}
-					onlineReply(res,{{"id",id}});
+					for (const auto& item:catalog.onlineList())
+						if (item.at("instanceId")==id && item.at("state")=="running") {onlineReply(res,item);return;}
+					res.status=409;
 				} else res.status=404;
-			} catch(const OnlineAuthenticationError&) { onlineToken.clear(); res.status=401; }
+			} catch(const OnlineAuthenticationError&) { forgetLogin(); res.status=401; }
 			catch(const std::exception&) { res.status=502; }
 		});
 		server.Get("/online-approval/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res){
@@ -816,6 +931,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			onlineState.clear();
 			try {
 				onlineClient->PollAuthorization(req.get_param_value("approval_grant"),onlineToken);
+				sessionOnly=!OnlineTokenPersistenceAvailable();
+				if (!sessionOnly) {
+					try { SaveOnlineToken(onlineClient->ApiBase(),onlineToken); }
+					catch (const std::exception&) { sessionOnly=true; }
+				}
 				res.set_header("Cache-Control","no-store");
 				res.set_redirect("/");
 			} catch(const std::exception&) { res.status=401; }
@@ -823,7 +943,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	}
 #endif
 	std::mutex importMutex;
-	server.Post("/api/local/rescan", [&](const httplib::Request& req, httplib::Response& res) {
+	server.Post("/api/local/refresh", [&](const httplib::Request& req, httplib::Response& res) {
 		if (!localRequest(req)) {res.status=403; return;}
 		try {
 			std::lock_guard lock(importMutex);
@@ -953,12 +1073,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			{"tag",GIT_LATEST_TAG},{"commit",GIT_COMMIT_HASH}}.dump(-1,' ',false,Json::error_handler_t::replace),
 			"application/json");
 	});
-	server.Get("/api/models", [&](const httplib::Request& req, httplib::Response& res) {
+	server.Get("/api/local/models", [&](const httplib::Request& req, httplib::Response& res) {
 		res.set_header("Cache-Control","no-store");
 		auto listing = catalog.list();
 		#ifdef CASIOEMU_SERVER_ONLINE
 		listing["onlineModels"] = directHost(req);
-		if (directHost(req)) listing["onlineInstances"] = catalog.onlineInstances();
 #endif
 		res.set_content(listing.dump(-1, ' ', false, Json::error_handler_t::replace), "application/json");
 	});
@@ -966,11 +1085,15 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		auto entry = catalog.find(id);
 		return entry ? entry->start(executable, portText + "/worker/" + id + "/") : nullptr;
 	};
-	server.Post("/api/instances/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
-		auto model=catalog.find(req.matches[1].str());
-		const bool onlineModel=model && model->folder.empty();
-		if (onlineModel && !directOrigin(req)) {res.status=403;return;}
-		auto instance = onlineModel ? model->get() : start(req.matches[1].str());
+	server.Get("/api/instances", [&](const httplib::Request& req, httplib::Response& res) {
+		res.set_header("Cache-Control","no-store");
+		res.set_content(catalog.instances(directHost(req)).dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+	});
+	server.Post("/api/local/launch", [&](const httplib::Request& req, httplib::Response& res) {
+		if (req.body.empty() || req.body.size()>20 || req.body.find_first_not_of("0123456789")!=std::string::npos) {res.status=400;return;}
+		auto model=catalog.find(req.body);
+		if (!model || model->folder.empty()) {res.status=404;return;}
+		auto instance=model->start(executable,portText+"/worker/"+req.body+"/");
 		if (!instance) { res.status = 404; return; }
 		std::unique_lock lock(instance->mutex);
 		instance->changed.wait_for(lock, 12s, [&] { return instance->closing || instance->latest; });
@@ -990,8 +1113,8 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		}
 		res.status = 204;
 	});
-	server.Get("/panel", [&](const httplib::Request& req, httplib::Response& res) {
-		auto entry = catalog.find(req.get_param_value("id"));
+	server.Get("/api/instances/([0-9]+)/panel", [&](const httplib::Request& req, httplib::Response& res) {
+		auto entry = catalog.find(req.matches[1].str());
 		if (!entry) { res.status = 404; return; }
 		res.set_header("Cache-Control","no-store");
 		#ifdef CASIOEMU_SERVER_ONLINE

@@ -15,7 +15,7 @@ const byFolder = name => {
 }
 const url = model => base + '/api/instances/' + model.id
 const start = async model => {
-  assert.equal((await fetch(url(model), {method:'POST'})).status, 204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status, 204)
   const c = connect(model.id)
   c.ws.addEventListener('message', event => {
     const msg = decode(event.data)

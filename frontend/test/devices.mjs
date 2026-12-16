@@ -8,7 +8,7 @@ async function run(m){
   const url=base+'/api/instances/'+m.id
   let a
   async function start(){
-    assert.equal((await fetch(url,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
     a=connect(m.id)
     await until(()=>a.frame)
     a.send('pause',true)
@@ -18,7 +18,7 @@ async function run(m){
     a.ws.close()
     await fetch(url,{method:'DELETE'})
     for(let i=0;i<100;i++){
-      const state=(await(await fetch(base+'/api/models')).json()).models.find(x=>x.id===m.id).state
+      const state=(await(await fetch(base+'/api/local/models')).json()).models.find(x=>x.id===m.id).state
       if(state==='off')return
       await delay(25)
     }

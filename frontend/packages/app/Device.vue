@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { Client, catalog, instance, type Model, type Frame } from '../sdk'
+import { Client, instances, launchLocal, panelUrl, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
@@ -10,7 +10,7 @@ import { t } from './i18n'
 import { displayRect, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
 const props = defineProps<{ id: string, debug: boolean }>()
-const url = '/panel?id='+encodeURIComponent(props.id)
+const url = panelUrl(props.id)
 const client = new Client()
 const model = shallowRef<Model>()
 const frame = shallowRef<Frame>()
@@ -90,8 +90,7 @@ client.onDisconnect = async () => {
   ready.value = false
   error.value = 'Web.Offline'
   try {
-    const listing=await catalog()
-    const state = [...listing.models,...listing.onlineInstances??[]].find(m => m.id === props.id)?.state
+    const state = (await instances()).find(m => m.id === props.id)?.state
     if (!ready.value && (!state || state === 'off' || state === 'closing')) {
       client.close()
       error.value = 'Web.Stopped'
@@ -100,7 +99,9 @@ client.onDisconnect = async () => {
 }
 async function connect() {
   try {
-    await instance(props.id,true)
+    const current=(await instances()).find(m=>m.id===props.id)
+    if (!current || (!current.online && current.state==='starting')) await launchLocal(props.id)
+    window.opener?.postMessage({type:'instance-ready',id:props.id},location.origin)
     client.connect((location.protocol === 'https:'?'wss://':'ws://')+location.host+'/ws?id='+encodeURIComponent(props.id))
   } catch { error.value = 'Web.StartFailed' }
 }

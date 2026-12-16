@@ -1,72 +1,118 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { catalog, instance, type Entry, type OnlineInstance } from '../sdk'
+import { catalog, stopInstance, onlineRequest, panelUrl, type Entry, type OnlineModel } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
 import StartupNotices from './StartupNotices.vue'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 const models = ref<Entry[]>([])
-const search = ref(''), filter = ref('all'), error = ref('')
+const filter = ref('all'), error = ref('')
 const recent = ref<string[]>(JSON.parse(localStorage.getItem('recentModels') || '[]'))
 const selected = ref('')
-type OnlineModel = {id:string, name:string, family:string, real:boolean}
 const onlineEnabled=ref(false), signedIn=ref(false), onlineBusy=ref(false)
-const onlineRunning=ref<OnlineInstance[]>([])
-async function stopOnline(id:string) {
+let onlineRevision=0
+async function stopOnline(m:OnlineModel) {
+  const id=m.instanceId
+  if (!id || onlineBusy.value) return
+  ++onlineRevision
+  onlineBusy.value=true
+  m.state='closing'
   try {
-    const response=await fetch('/api/instances/'+encodeURIComponent(id),{method:'DELETE'})
-    if(!response.ok)throw Error()
-    await refresh()
-  } catch { onlineStatus.value=t('Web.OnlineStopFailed') }
+    if(await stopInstance(id)) {
+      windows.get(id)?.close()
+      windows.delete(id)
+      m.state='off'
+      m.instanceId=null
+    }
+  } catch {
+    m.state='running'
+    onlineStatus.value=t('Web.OnlineStopFailed')
+  } finally {onlineBusy.value=false}
 }
 const onlineAddress=ref(''), savedOnlineAddress=ref('')
-const onlineStatus=ref(''), onlineSearch=ref(''), onlineEntries=ref<OnlineModel[]>([])
-const onlineFamily=ref(''), hideOnlineEmu=ref(false)
+const onlineStatus=ref(''), onlineEntries=ref<OnlineModel[]>([])
+const online = computed(() => filter.value === 'online')
+const localFilters = ref({family:'', kind:'', search:''})
+const onlineFilters = ref({family:'', kind:'', search:''})
+const currentFilters = computed(() => online.value ? onlineFilters.value : localFilters.value)
 const onlineFamilies=computed(()=>[...new Set(onlineEntries.value.map(m=>m.family))].sort())
-const onlineVisible=computed(()=>onlineEntries.value.filter(m=>
-  (!onlineFamily.value||m.family===onlineFamily.value)&&(!hideOnlineEmu.value||m.real)&&
-  [m.id,m.name,m.family].join(' ').toLowerCase().includes(onlineSearch.value.trim().toLowerCase())))
-function enterOnline(id:string) {
-  const url='/emu/?id='+encodeURIComponent(id)
-  if(!window.open(url,'emu-'+id,'popup')) location.assign(url)
+function matches(filters: typeof localFilters.value, family: string, real: boolean, fields: (string | null | undefined)[]) {
+  return (!filters.family || family===filters.family) &&
+    (!filters.kind || (real ? 'real' : 'emu')===filters.kind) &&
+    fields.join(' ').toLowerCase().includes(filters.search.trim().toLowerCase())
 }
-async function onlineApi(op:string,body?:string) {
-  const res=await fetch('/api/local/online/'+op,{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'},body})
-  if(res.status===401){signedIn.value=false;onlineEntries.value=[]}
-  if(!res.ok)throw Error()
-  return res.status===204?null:await res.json()
+const onlineCards=computed(()=>onlineEntries.value.filter(m=>
+  matches(onlineFilters.value,m.family,m.real,[m.id,m.name,m.family]))
+  .sort((a,b)=>Number(a.state==='off')-Number(b.state==='off')))
+let authorizationDeadline=0
+const sessionOnly=ref(false)
+function clearOnline() {
+  for(const m of onlineEntries.value) if(m.instanceId) {
+    windows.get(m.instanceId)?.close()
+    windows.delete(m.instanceId)
+  }
+  signedIn.value=false
+  onlineEntries.value=[]
+  authorizationDeadline=0
 }
-async function onlineAction(op:string,model?:OnlineModel) {
+async function pollOnline() {
+  if (onlineBusy.value || !signedIn.value) return
+  const revision=++onlineRevision
+  try {
+    const result=await onlineRequest('models')
+    if (revision!==onlineRevision) return
+    if (!result.models.length) {
+      const status=await onlineRequest('status')
+      if (revision!==onlineRevision) return
+      if (!status.signedIn) return clearOnline()
+    }
+    onlineEntries.value=result.models
+  } catch { /* Retry on the next poll. */ }
+}
+function enterOnline(m:OnlineModel, fallback=true) {
+  if(m.instanceId) openWindow({...m,id:m.instanceId},fallback)
+}
+async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',model?:OnlineModel) {
   if(onlineBusy.value)return
+  ++onlineRevision
   onlineBusy.value=true
   onlineStatus.value=''
-  const popup=(op==='start'||op==='launch')? window.open('about:blank','_blank'):null
+  const popup=op==='login'? window.open('about:blank','_blank'):null
   try {
-    if(op==='address'){
-      await onlineApi('address',onlineAddress.value.trim())
-      savedOnlineAddress.value=onlineAddress.value=onlineAddress.value.trim()
-      signedIn.value=false;onlineEntries.value=[]
-    } else if(op==='start'){
-      const data=await onlineApi('start')
+    if(op==='login'){
+      const data=await onlineRequest('login')
+      authorizationDeadline=Date.now()+600000
       if(popup)popup.location.replace(data.verificationUrl)
       else location.assign(data.verificationUrl)
     } else if(op==='launch'&&model){
-      const data=await onlineApi('launch',model.id)
-      await refresh()
-      const url='/emu/?id='+encodeURIComponent(data.id)
-      if(popup)popup.location.replace(url)
-      else location.assign(url)
+      model.state='starting'
+      const data:OnlineModel=await onlineRequest('launch',model.id)
+      Object.assign(model,data)
+      enterOnline(model,false)
     } else if(op==='logout'){
-      await onlineApi('logout');signedIn.value=false;onlineEntries.value=[]
+      await onlineRequest('logout')
+      clearOnline()
     } else {
-      const state=await onlineApi('status')
+      if(op==='address'){
+        await onlineRequest('address',onlineAddress.value.trim())
+        authorizationDeadline=0
+      }
+      const state=await onlineRequest('status')
       savedOnlineAddress.value=onlineAddress.value=state.address
       signedIn.value=Boolean(state.signedIn)
-      if(op==='list' && signedIn.value)onlineEntries.value=(await onlineApi('list')).models
+      if (!signedIn.value) onlineEntries.value=[]
+      else {
+        authorizationDeadline=0
+        sessionOnly.value=Boolean(state.sessionOnly)
+        onlineEntries.value=(await onlineRequest('refresh')).models
+        if (!onlineFamilies.value.includes(onlineFilters.value.family)) onlineFilters.value.family=''
+      }
     }
-  } catch {
+  } catch (err) {
+    if(model?.state==='starting') model.state='off'
+    if(err instanceof Error && err.message==='expired') clearOnline()
     popup?.close()
-    onlineStatus.value=t('Web.OnlineRequestFailed')
+    onlineStatus.value=t(err instanceof Error && err.message==='expired'?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
   } finally {onlineBusy.value=false}
 }
 const pendingPackage = ref<File>(), password = ref(''), needsPassword = ref(false)
@@ -93,7 +139,7 @@ async function importPackage() {
       'X-CasioEmu-Local-Manager':'1','Content-Type':'application/octet-stream',
       'X-CasioEmu-Package-Name':file.name.replace(/\.package$/i,'').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,80)
     }
-    if (needsPassword.value) headers['X-CasioEmu-Package-Password']=password.value
+    if (needsPassword.value) headers['X-CasioEmu-Package-Password']=passwordHeader(password.value)
     const res=await fetch('/api/local/import',{method:'POST',body:file,headers})
     if (res.ok) {
       cancelPackage()
@@ -109,9 +155,28 @@ async function importPackage() {
   } catch { managementStatus.value=t('Web.ImportFailed') }
   finally { password.value=''; managementBusy.value=false }
 }
-async function exportPackage(m: Entry) {
+const exportDialog = ref<HTMLDialogElement>()
+const exportTarget = ref<Entry>()
+const exportPassword = ref('')
+const exporting = ref(false)
+function openExport(model: Entry) {
+  exportTarget.value = model
+  exportPassword.value = ''
+  managementStatus.value = ''
+  exportDialog.value?.showModal()
+}
+// Fetch accepts byte strings for header values. The desktop packer uses UTF-8 bytes.
+function passwordHeader(value: string) {
+  return String.fromCharCode(...new TextEncoder().encode(value))
+}
+async function exportPackage() {
+  const m = exportTarget.value
+  if (!m || exporting.value) return
+  exporting.value = true
   try {
-    const res=await fetch('/api/local/export/'+encodeURIComponent(m.id),{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'}})
+    const headers: Record<string,string> = {'X-CasioEmu-Local-Manager':'1'}
+    if (exportPassword.value) headers['X-CasioEmu-Package-Password'] = passwordHeader(exportPassword.value)
+    const res=await fetch('/api/local/export/'+encodeURIComponent(m.id),{method:'POST',headers})
     if(!res.ok) throw Error()
     const url=URL.createObjectURL(await res.blob())
     const link=document.createElement('a')
@@ -120,67 +185,96 @@ async function exportPackage(m: Entry) {
     link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
   } catch { managementStatus.value=t('Web.ExportFailed') }
+  finally {
+    exporting.value = false
+    exportDialog.value?.close()
+  }
 }
 async function rescan() {
   try {
-    const response = await fetch('/api/local/rescan', {method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'}})
+    const response = await fetch('/api/local/refresh', {method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'}})
     if (!response.ok) throw Error()
     await refresh()
   } catch { error.value='Web.Retry' }
 }
-const family = ref(''), kind = ref('')
 const familyOptions = computed(() => [...new Set(models.value.map(m => m.hardware))].sort((a,b)=>a-b))
 const sumText = (n: number|null) => n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus = (status:string) => t('Web.Checksum.'+status)
 const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
 const filters = computed(() => [
+  ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length],
   ['all',t('Web.LocalModels'),models.value.length],
-  ...(onlineEnabled.value ? [['online',t('Web.OnlineModels'),null]] : []),
-  ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length]
+  ...(onlineEnabled.value ? [['online',t('Web.OnlineModels'),null]] : [])
 ])
 const visible = computed(() => models.value.filter(m =>
   (filter.value === 'all' || recent.value.includes(m.id)) &&
-  (!family.value || String(m.hardware)===family.value) &&
-  (!kind.value || (m.real ? "real" : "emu")===kind.value) &&
-  [m.name,m.folder,families[m.hardware],m.version].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())
+  matches(localFilters.value,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version])
 ).sort((a,b) => {
   if (filter.value === 'recent') return recent.value.indexOf(a.id)-recent.value.indexOf(b.id)
   const order = (m: Entry) => m.id === selected.value ? -1 : m.state !== 'off' ? 0 : m.name.startsWith('fx-') ? 1 : 2
   return order(a)-order(b) || a.name.localeCompare(b.name,'en',{numeric:true})
 }))
-let refreshTimer: number
+let refreshTimer: number, localRevision=0
 async function refresh() {
   try {
+    const revision=++localRevision
     const result = await catalog()
+    if(revision!==localRevision) return
     models.value = result.models
     selected.value = result.selected
     onlineEnabled.value = Boolean(result.onlineModels)
-    onlineRunning.value=result.onlineInstances??[]
     if(!onlineEnabled.value && filter.value==='online') filter.value='all'
     error.value = ''
   } catch { error.value = 'Web.Retry' }
 }
 function selectTab(tab:string) {
   filter.value=tab
-  if(tab==='online') void onlineAction('list')
+  if(tab==='online') void onlineAction('refresh')
+  else void refresh()
 }
-onMounted(() => { refresh(); refreshTimer = window.setInterval(refresh,2500) })
-onUnmounted(() => clearInterval(refreshTimer))
+function pollLauncher() {
+  if (!online.value) return void refresh()
+  if (!authorizationDeadline) return void pollOnline()
+  if (Date.now()<authorizationDeadline) return void onlineAction('refresh')
+  authorizationDeadline=0
+  onlineStatus.value=t('StartupUI.OnlineAuthorizationExpired')
+}
+function instanceReady(event:MessageEvent) {
+  if(event.origin===location.origin && event.data?.type==='instance-ready' && windows.get(event.data.id)===event.source)
+    void refresh()
+}
+onMounted(() => {
+  window.addEventListener('message',instanceReady)
+  refresh()
+  refreshTimer = window.setInterval(pollLauncher,2500)
+})
+onUnmounted(() => {
+  window.removeEventListener('message',instanceReady)
+  clearInterval(refreshTimer)
+})
 const windows = new Map<string,Window>()
 function open(m: Entry) {
   recent.value = [m.id,...recent.value.filter(id => id !== m.id)].slice(0,12)
   localStorage.setItem('recentModels',JSON.stringify(recent.value))
+  if(m.state==='off') {
+    ++localRevision
+    m.state='starting'
+  }
+  openWindow(m)
+}
+function openWindow(m: {id:string, width?:number, height?:number, state?:string}, fallback=true) {
   const old = windows.get(m.id)
   if (old && !old.closed && m.state === 'running') { old.focus(); return }
   const h = Math.min(890,screen.availHeight-100)
   const url = '/emu/?id='+m.id
-  const popup = window.open(url,'emu-'+m.id,'popup,width='+Math.round(h*m.width/m.height)+',height='+h)
+  const width = m.width && m.height ? Math.round(h*m.width/m.height) : Math.round(h*0.5)
+  const popup = window.open(url,'emu-'+m.id,'popup,width='+width+',height='+h)
   if (popup) { windows.set(m.id,popup); popup.focus() }
-  else location.assign(url)
+  else if (fallback) location.assign(url)
 }
 async function stop(m: Entry) {
   try {
-    await instance(m.id,false)
+    await stopInstance(m.id)
     windows.get(m.id)?.close()
     windows.delete(m.id)
     await refresh()
@@ -198,19 +292,25 @@ async function stop(m: Entry) {
     <section class="library">
       <div class="heading">
         <h1>{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
-        <div v-if="filter!=='online'" class="launcher-search">
-        <div class="launcher-filters">
-        <select v-model="family" :aria-label="t('Web.HardwareFamily')">
-          <option value="">{{ t('Web.AllFamilies') }}</option>
-          <option v-for="h in familyOptions" :key="h" :value="String(h)">{{ families[h] || h }}</option>
-        </select>
-        <select v-model="kind" :aria-label="t('Web.FirmwareType')">
-          <option value="">{{ t('Web.AllFirmware') }}</option><option value="real">REAL</option><option value="emu">EMU</option>
-        </select>
-        </div>
-        <label><svg viewBox="0 0 24 24" width="18" stroke="currentColor" stroke-width="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
-          <input v-model="search" type="search" :placeholder="t('Web.Search')" :aria-label="t('Web.Search')">
-        </label>
+        <div v-if="!online || signedIn" class="launcher-search">
+          <div class="launcher-filters">
+            <select v-model="currentFilters.family" :aria-label="t('Web.HardwareFamily')">
+              <option value="">{{ t('Web.AllFamilies') }}</option>
+              <template v-if="online">
+                <option v-for="name in onlineFamilies" :key="name" :value="name">{{ name }}</option>
+              </template>
+              <template v-else>
+                <option v-for="h in familyOptions" :key="h" :value="String(h)">{{ families[h] || h }}</option>
+              </template>
+            </select>
+            <select v-model="currentFilters.kind" :aria-label="t('Web.FirmwareType')">
+              <option value="">{{ t('Web.AllFirmware') }}</option><option value="real">REAL</option><option value="emu">EMU</option>
+            </select>
+          </div>
+          <label>
+            <svg viewBox="0 0 24 24" width="18" stroke="currentColor" stroke-width="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
+            <input v-model="currentFilters.search" type="search" :placeholder="t(online?'StartupUI.SearchBoxHeader':'Web.Search')" :aria-label="t(online?'StartupUI.SearchBoxHeader':'Web.Search')">
+          </label>
         </div>
       </div>
       <nav><button v-for="[key,text,count] in filters" :key="String(key)" :class="{chosen:filter===key}" @click="selectTab(String(key))">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
@@ -231,35 +331,28 @@ async function stop(m: Entry) {
         <p v-if="managementStatus" class="package-status" role="status">{{ managementStatus }}</p>
       </section>
       <section v-if="onlineEnabled && filter==='online'" class="online-tools">
-        <div>
-          <form class="online-address" @submit.prevent="onlineAction('address')">
-            <input v-model="onlineAddress" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="t('StartupUI.OnlineApiAddress')" :placeholder="t('StartupUI.OnlineApiAddress')">
-            <button type="submit" :disabled="onlineBusy||onlineAddress.trim()===savedOnlineAddress">{{ t('Button.Save') }}</button>
-          </form>
-          <button v-if="!signedIn" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('start')">{{ t('StartupUI.OnlineLogin') }}</button>
-          <button :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('list')">{{ t('Button.Refresh') }}</button>
-          <button v-if="signedIn" :disabled="onlineBusy" @click="onlineAction('logout')">{{ t('Web.EndOnlineSession') }}</button>
-          <input v-if="signedIn" v-model="onlineSearch" type="search" :aria-label="t('StartupUI.SearchBoxHeader')">
-          <div v-if="signedIn" class="launcher-filters">
-            <select v-model="onlineFamily" :aria-label="t('Web.HardwareFamily')">
-              <option value="">{{ t('Web.AllFamilies') }}</option>
-              <option v-for="value in onlineFamilies" :key="value">{{ value }}</option>
-            </select>
-            <label><input v-model="hideOnlineEmu" type="checkbox" style="width:auto">{{ t('StartupUI.DontShowEmuRom') }}</label>
-          </div>
-          <ul v-if="signedIn">
-            <li v-for="m in onlineVisible" :key="m.id">{{ m.name }} • {{ m.family }}
-              <button :disabled="onlineBusy" @click="onlineAction('launch',m)">{{ t('StartupUI.OnlineLaunch') }}</button>
-            </li>
-          </ul>
-          <ul v-if="onlineRunning.length">
-            <li v-for="m in onlineRunning" :key="m.id">
-              {{ m.name }}
-              <button :disabled="m.state!=='running'" @click="enterOnline(m.id)">{{ t('Web.EnterShort') }}</button>
-              <button :disabled="m.state==='closing'" @click="stopOnline(m.id)">{{ t(m.state==='closing'?'Web.Stopping':'CallAnalysis.Stop') }}</button>
-            </li>
-          </ul>
-          <p v-if="onlineStatus" role="status">{{ onlineStatus }}</p>
+        <form class="launcher-tools online-address" @submit.prevent="onlineAction('address')">
+          <input v-model="onlineAddress" :disabled="signedIn || onlineBusy" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="t('StartupUI.OnlineApiAddress')" :placeholder="t('StartupUI.OnlineApiAddress')">
+          <button class="tool-action" type="submit" :disabled="signedIn||onlineBusy||onlineAddress.trim()===savedOnlineAddress">{{ t('Button.Save') }}</button>
+          <button v-if="!signedIn" class="tool-action primary" type="button" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('login')">{{ t('StartupUI.OnlineLogin') }}</button>
+          <button class="tool-action" type="button" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('refresh')">{{ t('Button.Refresh') }}</button>
+          <button v-if="signedIn" class="tool-action" type="button" :disabled="onlineBusy" @click="onlineAction('logout')">{{ t('StartupUI.OnlineLogout') }}</button>
+        </form>
+        <p v-if="onlineStatus" role="status">{{ onlineStatus }}</p>
+        <p v-else-if="signedIn && sessionOnly" role="status">{{ t('StartupUI.OnlineLoginSessionOnly') }}</p>
+        <div class="online-grid">
+          <article v-for="m in onlineCards" :key="m.id">
+            <div>
+              <small>{{ m.family }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
+              <b>{{ m.name }}</b>
+            </div>
+            <div v-if="m.instanceId" class="launch-group">
+              <button class="tool-action stop" :disabled="onlineBusy||m.state==='closing'" @click="stopOnline(m)">{{ t('CallAnalysis.Stop') }}</button>
+              <button class="tool-action primary" :disabled="m.state!=='running'" @click="enterOnline(m)">{{ t(m.state==='running'?'Web.EnterShort':m.state==='closing'?'Web.Stopping':'Web.Starting') }}</button>
+            </div>
+            <button v-else class="tool-action primary" :disabled="onlineBusy||m.state!=='off'" @click="onlineAction('launch',m)">{{ t(m.state==='starting'?'Web.Starting':'StartupUI.OnlineLaunch') }}</button>
+          </article>
+          <p v-if="signedIn && !onlineCards.length && !onlineBusy && !onlineStatus">{{ t('Web.Empty') }}</p>
         </div>
       </section>
       <p v-if="filter!=='online' && error" role="alert">{{ t(error) }}</p>
@@ -269,7 +362,7 @@ async function stop(m: Entry) {
           <div class="choose" :title="m.folder">
             <span class="photo">
               <span :style="{aspectRatio:m.width+'/'+m.height}">
-                <img loading="lazy" :src="'/panel?id='+m.id" alt="" :class="{board:m.board}">
+                <img loading="lazy" :src="panelUrl(m.id)" alt="" :class="{board:m.board}">
               </span>
             </span>
             <span class="info">
@@ -284,7 +377,7 @@ async function stop(m: Entry) {
             </span>
           </div>
           <div class="card-actions">
-          <button class="tool-action" @click="exportPackage(m)">{{ t('Web.Export') }}</button>
+          <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
           <div class="launch-group">
             <button v-if="m.state!=='off'" class="tool-action stop" @click="stop(m)" :disabled="m.state==='closing'">{{ t('CallAnalysis.Stop') }}</button>
             <button class="tool-action primary launch-action" @click="open(m)" :disabled="m.state==='closing'">{{ t(m.state==='off'?'Files.Open':m.state==='running'?'Web.EnterShort':m.state==='closing'?'Web.Stopping':'Web.Starting') }}</button>
@@ -293,6 +386,22 @@ async function stop(m: Entry) {
         </article>
       </section>
     </section>
+    <dialog ref="exportDialog" class="export-dialog" aria-labelledby="export-title"
+      @cancel="exporting && $event.preventDefault()" @close="exportPassword=''; exportTarget=undefined">
+      <form @submit.prevent="exportPackage">
+        <h2 id="export-title">{{ t('Web.Export') }}</h2>
+        <span class="package-name">{{ exportTarget?.folder }}.package</span>
+        <label>
+          {{ t('Web.OptionalPackagePassword') }}
+          <input v-model="exportPassword" autofocus type="password" autocomplete="new-password"
+            pattern="[^ \t](.*[^ \t])?" maxlength="512" :disabled="exporting">
+        </label>
+        <div>
+          <button class="tool-action" type="button" :disabled="exporting" @click="exportDialog?.close()">{{ t('Button.Negative') }}</button>
+          <button class="tool-action primary" type="submit" :disabled="exporting">{{ t(exportPassword?'StartupUI.ExportRomPackage':'Web.Export') }}</button>
+        </div>
+      </form>
+    </dialog>
     <StartupNotices/>
   </main>
 </template>
@@ -321,8 +430,8 @@ async function stop(m: Entry) {
   gap: 8px;
   min-width: 0;
 }
-.tool-action, .launcher-filters select, .package-picker, .package-form input,
-.online-tools input, .online-tools button {
+.launcher-filters select, .package-picker, .package-form input,
+.online-address input {
   width: auto;
   max-width: 100%;
   margin: 0;
@@ -343,26 +452,54 @@ async function stop(m: Entry) {
   height: 100%;
   opacity: 0;
 }
-.tool-action:hover, .package-picker:hover, .launcher-filters select:hover, .online-tools button:hover {
+.package-picker:hover, .launcher-filters select:hover {
   border-color: #9db7b1;
   background: #edf4f1;
 }
-.tool-action:focus-visible, .launcher-filters select:focus-visible, .package-picker:focus-within,
-.package-form input:focus-visible, .online-tools :is(input,button):focus-visible {
+.launcher-filters select:focus-visible, .package-picker:focus-within,
+.package-form input:focus-visible, .online-address input:focus-visible {
   outline: 2px solid #12796b;
   outline-offset: 2px;
 }
-.tool-action.primary { color: #fff; background: #126e60; border-color: #126e60; }
 .package-form { flex: 1 1 100%; }
 .package-form input { flex: 0 1 190px; }
 .package-name { color: #516a66; min-width: 0; overflow-wrap: anywhere; }
 .package-status { flex: 1 1 100%; color: #516a66; margin: 0; overflow-wrap: anywhere; }
-.online-tools { margin: 0 0 16px; }
-.online-tools > div { margin-top: 8px; }
-.online-address { display:flex; flex-wrap:nowrap; gap:8px; margin-bottom:8px; }
-.online-address input { flex:0 1 320px; min-width:0; }
-.online-address button { flex:none; white-space:nowrap; }
-.online-tools > div > :is(button,input) { margin: 0 6px 6px 0; }
+.export-dialog {
+  width: min(390px,92vw);
+  border: 1px solid #d5dfdc;
+  border-radius: 10px;
+  padding: 22px;
+  color: inherit;
+  box-shadow: 0 16px 60px #12332f22;
+}
+.export-dialog::backdrop { background: #0d27254d; }
+.export-dialog h2 { font-size: 19px; margin: 0 0 6px; }
+.export-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: #30534e; }
+.export-dialog input { display: block; padding: 9px 10px; border: 1px solid #c5d6d2; border-radius: 4px; margin-top: 6px; }
+.export-dialog input:focus { outline: 2px solid #12796b; }
+.export-dialog form > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.online-address { gap: 8px; }
+.online-address input { flex: 0 1 320px; min-width: 0; background: white; }
+.online-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,340px),1fr)); gap: 14px; }
+.online-grid article {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.online-grid b { display: block; font-size: 16px; }
+.online-grid small + b { margin-top: 5px; }
+.online-grid .launch-group { flex-shrink: 0; max-width: 100%; }
+.online-grid article:has(.launch-group) { flex-wrap: wrap; }
+.online-grid small { color: #637773; font-size: 12px; }
+@media (max-width: 760px) {
+  .online-address input { flex-basis: 100%; }
+  .online-address button { flex: 1 1 auto; }
+}
 .cards > article { display: flex; flex-direction: column; }
 .cards .choose { flex: 1; }
 .card-actions {
@@ -371,12 +508,9 @@ async function stop(m: Entry) {
   border-top: 1px solid #edf1ef;
   background: #fbfcfb;
 }
-.card-actions .tool-action { min-height: 34px; padding: 5px 9px; font-size: 13px; }
-.card-actions .stop { position: static; color: #923f33; background: #fff1eb; border-color: #eed8d2; }
 .launcher-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .launcher-search > label { width: min(100%,310px); width: clamp(180px,24vw,310px); min-width: 0; }
-.launch-group { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.card-actions .tool-action.primary:hover { background: #0b5d51; border-color: #0b5d51; }
+.launch-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
 .info .warning { color: #9e4237; font-weight: 600; }
 @media (max-width: 520px) {
@@ -386,7 +520,6 @@ async function stop(m: Entry) {
   .launcher-filters select { flex: 1 1 0; width: 0; min-width: 0; }
   .launcher-search > label { width: 100%; }
   .launcher-operations > * { flex: 1 1 125px; min-width: 0; }
-  .tool-action, .launcher-filters select, .package-picker { min-height: 42px; }
-  .card-actions .tool-action { min-height: 38px; }
+  .launcher-filters select, .package-picker { min-height: 42px; }
 }
 </style>

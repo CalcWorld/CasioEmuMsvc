@@ -4,7 +4,7 @@ import { encode, decode } from '@msgpack/msgpack'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const base = process.env.EMU_URL || 'http://127.0.0.1:8796'
-const models = (await (await fetch(base+'/api/models')).json()).models
+const models = (await (await fetch(base+'/api/local/models')).json()).models
 async function until(test) {
   for (let i=0;i<400;i++) {
     if (test()) return

@@ -38,7 +38,7 @@ async function check(m){
       return samples.some(x=>Math.abs(x)>0.1)
     }
   })
-  assert.equal((await fetch(url,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
   const a=connect(m.id)
   async function tool(...args){
     const r=await a.debug('tool',...args)

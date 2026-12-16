@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import {computed,nextTick,onMounted,onUnmounted,ref} from 'vue'
-import {locale,t} from './i18n'
+import {nextTick,onMounted,onUnmounted,ref} from 'vue'
+import {t} from './i18n'
 
 type Build = {notice:string,licenses:string,tag:string,commit:string}
 type Release = {tag:string,url:string,title:string,notes:string}
 const licenseKey='casioemu.startup.license.day'
 const updateKey='casioemu.startup.upstream-dismissal.v1'
-const zh=computed(()=>locale.value.startsWith('zh'))
 const dialog=ref<HTMLDialogElement>()
 const build=ref<Build>()
 const release=ref<Release>()
@@ -95,17 +94,17 @@ onUnmounted(()=>abort.abort())
       <p v-if="release.title && release.title!==release.tag">{{ release.title }}</p>
       <pre v-if="release.notes">{{ release.notes }}</pre>
       <footer>
-        <button type="button" autofocus @click="dialog?.close()">{{ t('StartupUI.UpdateLater') }}</button>
-        <button type="button" @click="dismissUpdateToday">{{ t('StartupUI.UpdateDismissToday') }}</button>
-        <a :href="release.url" target="_blank" rel="noopener noreferrer" @click="dialog?.close()">{{ t('StartupUI.OpenReleasePage') }}</a>
+        <button class="tool-action" type="button" autofocus @click="dialog?.close()">{{ t('StartupUI.UpdateLater') }}</button>
+        <button class="tool-action" type="button" @click="dismissUpdateToday">{{ t('StartupUI.UpdateDismissToday') }}</button>
+        <a class="tool-action primary" :href="release.url" target="_blank" rel="noopener noreferrer" @click="dialog?.close()">{{ t('StartupUI.OpenReleasePage') }}</a>
       </footer>
     </template>
     <template v-else-if="build && showing">
       <pre>{{ showing==='notice'?build.notice:build.licenses }}</pre>
       <footer>
-        <label v-if="showing==='notice' || suppressLicense" class="skip"><input v-model="suppressLicense" type="checkbox">{{ zh?'今日不再显示':'Do not show again today' }}</label>
-        <button v-if="showing==='notice'" type="button" @click="show('licenses')">{{ zh?'查看许可证':'View licenses' }}</button>
-        <button type="button" autofocus @click="dialog?.close()">{{ zh?'关闭':'Close' }}</button>
+        <label v-if="showing==='notice' || suppressLicense" class="skip"><input v-model="suppressLicense" type="checkbox">{{ t('CopyrightWatermark.HideToday') }}</label>
+        <button class="tool-action" v-if="showing==='notice'" type="button" @click="show('licenses')">{{ t('CopyrightWatermark.ViewLicenses') }}</button>
+        <button class="tool-action" type="button" autofocus @click="dialog?.close()">{{ t('CallAnalysis.Close') }}</button>
       </footer>
     </template>
   </dialog>
@@ -122,8 +121,6 @@ onUnmounted(()=>abort.abort())
 h2 { margin:0 0 12px; }
 pre { overflow:auto; max-height:min(58dvh,520px); white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.45; background:#f5f8f7; border:1px solid #dde5e2; padding:10px; margin:0 0 12px; }
 footer { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; }
-.startup-dialog footer button,.startup-dialog footer a { border:1px solid #d5dfdc; border-radius:4px; padding:7px 10px; background:#f5f8f7; color:#126e60; }
-.startup-dialog footer button:focus-visible,.startup-dialog footer a:focus-visible { outline:2px solid #12796b; outline-offset:2px; }
 .skip { width:auto; margin-right:auto; padding:4px; border:0; color:inherit; }
 .skip input { width:auto; }
 .release-tag strong { display:inline; }

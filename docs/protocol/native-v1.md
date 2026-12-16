@@ -2,16 +2,26 @@
 
 ## 机型与实例
 
-默认入口为 http://127.0.0.1:8796/ 。以下 id 为机型目录对应的不透明字符串，客户端应从列表读取，不能转成 JS Number。每个目录同一时间最多有一个实例。不同目录的实例可以并行运行。
+默认入口为 http://127.0.0.1:8796/ 。机型 id 和运行实例 instanceId 都是不透明字符串，不能转成 JS Number。本地机型按目录标识，启动后 instanceId 与 id 相同。在线机型按提供方的 id 标识，启动后另分配 instanceId。同一来源的同一机型同时最多运行一个实例。
 
 | HTTP 请求 | 作用 |
 | --- | --- |
-| GET `/api/models` | 返回 models 数组与预启动机型 selected。每项含 id、name、folder、width、height、source、hardware、board、real、state |
-| POST `/api/instances/{id}` | 启动或复用实例。第一帧就绪后返回 204，找不到机型返回 404，启动未成功返回 503 |
-| DELETE `/api/instances/{id}` | 通知对应原生进程退出。客户端通过列表状态确认停止 |
-| GET `/panel?id={id}` | 返回当前机型的面板资源，SVG、PNG 或 BMP 等 |
+| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、hardware、board、real、state、instanceId |
+| POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
+| POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败返回 503 |
+| POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包 |
+| GET `/api/online/status` | 返回 address、signedIn 和 sessionOnly |
+| POST `/api/online/address`、`/api/online/login`、`/api/online/logout` | 保存服务地址、获取授权链接、登出并停止全部在线实例。本地实例不受影响 |
+| GET `/api/online/models` | 只读缓存，返回 models，每项含 id、name、family、real、state、instanceId。已加载的实例还提供 width、height |
+| POST `/api/online/refresh` | 从提供方更新目录并返回与 GET 相同结构的列表 |
+| POST `/api/online/launch` | 请求体为在线机型 id 原文。首帧就绪后返回对应的完整机型记录。已有实例直接复用，正在关闭或超过四个在线实例上限返回 409 |
+| GET `/api/instances` | 返回 instances 数组，每项含 id（实例 ID）、modelId、online、name 和 state |
+| DELETE `/api/instances/{id}` | 停止实例。204 表示停止请求成功，202 表示仍在退出 |
+| GET `/api/instances/{id}/panel` | 返回面板资源。本地机型未启动时也可用机型 id 获取缩略图 |
 
-列表状态有 off、starting、running、closing。页面 `/emu/?id={id}` 与 `/debugger/?id={id}` 连接相同实例。传入命令行 model 时，访问 /panel 和 /ws 可省略 id 以选择该机型。
+列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/?id={id}`、`/debugger/?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
+
+在线接口仅限本机回环地址直连。在线 POST、本地刷新和导入导出需要同源 Origin 以及 `X-CasioEmu-Local-Manager: 1`。停止在线实例也需要直连且同源。在线功能仅在支持该功能的构建中提供。
 
 ## WebSocket 数据
 

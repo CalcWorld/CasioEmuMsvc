@@ -4,7 +4,7 @@ import {base,models,connect,until} from './debug-client.mjs'
 const model=models.find(m=>m.state==='off' && m.folder==='fx-991CN X_emu') || models.find(m=>m.state==='off' && !String(m.folder).startsWith('svg-test-') && m.hardware===models.find(x=>x.folder==='fx-991CN X_emu')?.hardware)
 assert.ok(model,'No nX model available')
 const url=base+'/api/instances/'+model.id
-assert.equal((await fetch(url,{method:'POST'})).status,204)
+assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
 const client=connect(model.id)
 try {
   await until(()=>client.frame)

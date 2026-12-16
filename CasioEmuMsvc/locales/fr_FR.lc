@@ -50,6 +50,8 @@ StartupUI.ShortcutIconOptional=Laissez vide pour utiliser l'icône par défaut d
 StartupUI.ShortcutCreated=Raccourci créé avec succès !
 StartupUI.ShortcutFailed=Échec de la création du raccourci.
 CopyrightWatermark.Dismiss=Fermer
+CopyrightWatermark.HideToday=Ne plus afficher aujourd’hui
+CopyrightWatermark.ViewLicenses=Voir les licences
 CopyrightWatermark.Licenses=Licences
 CopyrightWatermark.VisitOfficialRepo=Voir le dépôt
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=Famille de matériel
 Web.AllFamilies=Toutes les familles
 Web.EnterShort=Ouvrir
 Web.EndOnlineSession=Fermer la session en ligne locale
+Web.OptionalPackagePassword=Mot de passe du paquet (facultatif)
 Web.PackagePassword=Mot de passe du paquet
 Web.OnlineStopFailed=Impossible d’arrêter le modèle en ligne
 Web.OnlineRequestFailed=La demande en ligne a échoué. Réessayez.

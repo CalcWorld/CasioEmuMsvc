@@ -50,6 +50,8 @@ StartupUI.ShortcutIconOptional=Оставьте пустым для исполь
 StartupUI.ShortcutCreated=Ярлык успешно создан!
 StartupUI.ShortcutFailed=Не удалось создать ярлык.
 CopyrightWatermark.Dismiss=Закрыть
+CopyrightWatermark.HideToday=Больше не показывать сегодня
+CopyrightWatermark.ViewLicenses=Просмотреть лицензии
 CopyrightWatermark.Licenses=Лицензии
 CopyrightWatermark.VisitOfficialRepo=Открыть репозиторий
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=Семейство устройств
 Web.AllFamilies=Все семейства
 Web.EnterShort=Открыть
 Web.EndOnlineSession=Завершить локальный сетевой сеанс
+Web.OptionalPackagePassword=Пароль пакета (необязательно)
 Web.PackagePassword=Пароль пакета
 Web.OnlineStopFailed=Не удалось остановить сетевую модель
 Web.OnlineRequestFailed=Сетевой запрос не удался. Повторите попытку.

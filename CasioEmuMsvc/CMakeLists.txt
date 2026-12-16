@@ -447,6 +447,17 @@ if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
     )
 endif()
 
+if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT CASIOEMU_WEB AND (CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE))
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
+        if(LIBSECRET_FOUND)
+            target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::LIBSECRET)
+            target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_HAS_LIBSECRET=1)
+        endif()
+    endif()
+endif()
+
 if(CASIOEMU_USE_SERVER_ONLINE)
     target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SERVER_ONLINE)
     if(NOT CASIOEMU_BUILD_DESKTOP)
@@ -617,14 +628,6 @@ elseif(BUILD_EXECUTABLE)
             ${SECURITY_FRAMEWORK}
         )
     else()
-        find_package(PkgConfig QUIET)
-        if(PkgConfig_FOUND)
-            pkg_check_modules(LIBSECRET QUIET IMPORTED_TARGET libsecret-1)
-            if(LIBSECRET_FOUND)
-                target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::LIBSECRET)
-                target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_HAS_LIBSECRET=1)
-            endif()
-        endif()
         target_link_libraries(${TARGET_NAME} PRIVATE
             -Wl,--start-group
             -lpthread

@@ -89,12 +89,12 @@ def run(executable, webroot, use_classic_entry=True):
                     raise RuntimeError("Server failed to advertise HTTP static files")
                 if os.name == "posix":
                     import fcntl
-                    with urllib.request.urlopen(env["EMU_URL"] + "/api/models") as response:
+                    with urllib.request.urlopen(env["EMU_URL"] + "/api/local/models") as response:
                         listing = json.load(response)["models"]
                     target = next(m for m in listing if m["folder"] == "fixture-cwii")
                     with (model_dir / "fixture-cwii" / ".casioemu-session.lock").open("w") as lease:
                         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        request = urllib.request.Request(f'{env["EMU_URL"]}/api/instances/{target["id"]}', method="POST")
+                        request = urllib.request.Request(env["EMU_URL"] + "/api/local/launch", data=target["id"].encode(), method="POST")
                         try:
                             with urllib.request.urlopen(request, timeout=15):
                                 raise AssertionError("Server started a second writer")

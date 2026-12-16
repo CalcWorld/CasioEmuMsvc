@@ -50,6 +50,8 @@ StartupUI.ShortcutIconOptional=기본 앱 아이콘을 사용하려면 비워 �
 StartupUI.ShortcutCreated=바로 가기가 성공적으로 생성되었습니다!
 StartupUI.ShortcutFailed=바로 가기를 생성하지 못했습니다.
 CopyrightWatermark.Dismiss=닫기
+CopyrightWatermark.HideToday=오늘 다시 표시하지 않기
+CopyrightWatermark.ViewLicenses=라이선스 보기
 CopyrightWatermark.Licenses=라이선스
 CopyrightWatermark.VisitOfficialRepo=저장소 보기
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=하드웨어 계열
 Web.AllFamilies=모든 계열
 Web.EnterShort=열기
 Web.EndOnlineSession=로컬 온라인 세션 종료
+Web.OptionalPackagePassword=패키지 비밀번호 (선택 사항)
 Web.PackagePassword=패키지 암호
 Web.OnlineStopFailed=온라인 모델을 중지할 수 없습니다
 Web.OnlineRequestFailed=온라인 요청에 실패했습니다. 다시 시도하세요.

@@ -8,7 +8,7 @@ const group=[5,4].map(hw=>models.find(m=>m.hardware===hw && m.state==='off'))
 const opened=[],observer=new Client()
 async function open(m){
   const url=base+'/api/instances/'+m.id
-  assert.equal((await fetch(url,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
   const a=connect(m.id)
   opened.push([url,a])
   await until(()=>a.frame)

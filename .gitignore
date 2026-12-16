@@ -387,3 +387,8 @@ build-parent-check/
 /CasioEmuMsvc/temp/
 
 app/src/main/assets/
+
+online_api.cfg
+online_device_*.bin
+online_token_*.bin
+update-check.json

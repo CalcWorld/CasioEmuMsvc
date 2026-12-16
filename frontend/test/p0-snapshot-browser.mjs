@@ -16,7 +16,7 @@ const before=process.env.CASIOEMU_TEST_SNAPSHOT_BROWSER==='before'
 const endpoint=base+'/api/instances/'+model.id
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM})
 try{
-  assert.equal((await fetch(endpoint,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
   const page=await browser.newPage({locale:'en-US',viewport:{width:1100,height:850}})
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))

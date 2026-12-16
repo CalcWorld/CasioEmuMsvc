@@ -9,7 +9,7 @@ const endpoint=base+'/api/instances/'+model.id
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM})
 let client
 try {
-  assert.equal((await fetch(endpoint,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
   client=connect(model.id)
   await until(()=>client.frame)
   client.send('pause',true)

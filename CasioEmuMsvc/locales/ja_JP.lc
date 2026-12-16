@@ -49,6 +49,8 @@ StartupUI.ShortcutIconOptional=空欄の場合はデフォルトのアプリア�
 StartupUI.ShortcutCreated=ショートカットを作成しました！
 StartupUI.ShortcutFailed=ショートカットの作成に失敗しました。
 CopyrightWatermark.Dismiss=無視
+CopyrightWatermark.HideToday=今日は再表示しない
+CopyrightWatermark.ViewLicenses=ライセンスを表示
 CopyrightWatermark.Licenses=ライセンス
 CopyrightWatermark.VisitOfficialRepo=公式リポジトリにアクセス
 
@@ -531,6 +533,7 @@ Web.HardwareFamily=ハードウェア系列
 Web.AllFamilies=すべての系列
 Web.EnterShort=開く
 Web.EndOnlineSession=ローカルのオンラインセッションを終了
+Web.OptionalPackagePassword=パッケージのパスワード（任意）
 Web.PackagePassword=パッケージのパスワード
 Web.OnlineStopFailed=オンライン機種を停止できません
 Web.OnlineRequestFailed=オンライン操作に失敗しました。もう一度お試しください。

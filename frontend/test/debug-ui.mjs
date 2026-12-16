@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
-const models=(await(await fetch(base+'/api/models')).json()).models
+const models=(await(await fetch(base+'/api/local/models')).json()).models
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM})
 try{
 for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991CN X (VerF) [CY239FR]','ELW550TG','ti30xb-svg']){
@@ -16,7 +16,7 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)})
   const tab=async id=>page.locator('#tab-'+id).click()
   try{
-    assert.equal((await fetch(url,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
     await page.goto(base+'/debugger/?id='+model.id)
     await page.locator('#tab-watch').waitFor()
     if(await page.locator('#tab-WRAM').count()){

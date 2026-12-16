@@ -49,6 +49,8 @@ StartupUI.ShortcutIconOptional=留空则使用默认应用图标。
 StartupUI.ShortcutCreated=快捷方式创建成功！
 StartupUI.ShortcutFailed=创建快捷方式失败。
 CopyrightWatermark.Dismiss=忽略
+CopyrightWatermark.HideToday=今日不再显示
+CopyrightWatermark.ViewLicenses=查看许可证
 CopyrightWatermark.Licenses=许可证
 CopyrightWatermark.VisitOfficialRepo=访问官方仓库
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=硬件系列
 Web.AllFamilies=所有系列
 Web.EnterShort=进入
 Web.EndOnlineSession=结束本地在线会话
+Web.OptionalPackagePassword=包密码（可选）
 Web.PackagePassword=包密码
 Web.OnlineStopFailed=无法停止在线模型
 Web.OnlineRequestFailed=在线模型操作失败，请重试。

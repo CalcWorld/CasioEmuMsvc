@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
-const models=(await(await fetch(base+'/api/models')).json()).models
+const models=(await(await fetch(base+'/api/local/models')).json()).models
 const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM})
 const errors=[]
 async function run(folder,color,full){
@@ -96,7 +96,7 @@ async function run(folder,color,full){
     assert.equal(await cell.inputValue(),original)
   }
   try{
-    assert.equal((await fetch(url,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
     if(folder==='ELW550TG'){
       await page.goto(base+'/debugger/?id='+m.id)
       await page.locator('.watch-more summary').last().click()

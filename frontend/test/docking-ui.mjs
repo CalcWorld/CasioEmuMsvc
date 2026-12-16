@@ -35,7 +35,7 @@ async function check(folder,mem){
     await page.mouse.up()
   }
   try{
-    assert.equal((await fetch(url,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
     await page.goto(base+'/debugger/?id='+model.id)
     await tab(mem).waitFor()
     const order=()=>el('.debug-tabs button').evaluateAll(bs=>bs.map(b=>b.id))

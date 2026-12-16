@@ -6,7 +6,7 @@ import {base,connect,models,until} from './debug-client.mjs'
 const m=models.find(m=>m.hardware===5&&m.state==='off')
 assert.ok(m,'An idle ClassWiz II model is required')
 const url=base+'/api/instances/'+m.id
-assert.equal((await fetch(url,{method:'POST'})).status,204)
+assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
 const a=connect(m.id)
 try {
   await until(()=>a.frame)

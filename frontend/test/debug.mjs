@@ -59,7 +59,7 @@ async function checkTiEditors(a,b,tool,caps) {
 async function check(model) {
   const url=base+'/api/instances/'+model.id
   assert.equal(model.state,'off')
-  assert.equal((await fetch(url,{method:'POST'})).status,204)
+  assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
   const a=connect(model.id), b=connect(model.id)
   try {
     await until(()=>a.frame && b.frame)

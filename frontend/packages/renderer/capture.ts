@@ -1,3 +1,4 @@
+import { panelUrl } from '../sdk'
 import type {Frame,Model,Rect} from '../sdk'
 import {displayRect,drawLcd,prepareSprites,statusImage} from './index'
 
@@ -10,7 +11,7 @@ async function image(src:string){
 
 // Compose only the LCD bounds. Segmented machines may consist entirely of icons.
 export async function prepareDisplay(m:Model,id:string){
-  const face=await image('/panel?id='+encodeURIComponent(id))
+  const face=await image(panelUrl(id))
   const sprites=prepareSprites(face,m)
   const icons=await Promise.all(m.icons.map(async(icon,i)=>{
     if(!icon?.[2])return sprites[i]

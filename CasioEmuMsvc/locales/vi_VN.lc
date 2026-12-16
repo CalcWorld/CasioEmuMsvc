@@ -51,6 +51,8 @@ StartupUI.ShortcutIconOptional=Để trống để sử dụng biểu tượng �
 StartupUI.ShortcutCreated=Đã tạo lối tắt thành công!
 StartupUI.ShortcutFailed=Không thể tạo lối tắt.
 CopyrightWatermark.Dismiss=Bỏ qua
+CopyrightWatermark.HideToday=Không hiển thị lại hôm nay
+CopyrightWatermark.ViewLicenses=Xem giấy phép
 CopyrightWatermark.Licenses=Giấy phép
 CopyrightWatermark.VisitOfficialRepo=Truy cập repo chính thức
 
@@ -531,6 +533,7 @@ Web.HardwareFamily=Họ phần cứng
 Web.AllFamilies=Tất cả các họ
 Web.EnterShort=Mở
 Web.EndOnlineSession=Kết thúc phiên trực tuyến cục bộ
+Web.OptionalPackagePassword=Mật khẩu gói (không bắt buộc)
 Web.PackagePassword=Mật khẩu gói
 Web.OnlineStopFailed=Không thể dừng mẫu trực tuyến
 Web.OnlineRequestFailed=Yêu cầu trực tuyến thất bại. Vui lòng thử lại.

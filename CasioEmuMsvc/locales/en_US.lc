@@ -50,6 +50,8 @@ StartupUI.ShortcutIconOptional=Leave empty to use the default application icon.
 StartupUI.ShortcutCreated=Shortcut created successfully!
 StartupUI.ShortcutFailed=Failed to create shortcut.
 CopyrightWatermark.Dismiss=Dismiss
+CopyrightWatermark.HideToday=Do not show again today
+CopyrightWatermark.ViewLicenses=View licenses
 CopyrightWatermark.Licenses=Licenses
 CopyrightWatermark.VisitOfficialRepo=View Repository
 
@@ -529,6 +531,7 @@ Web.HardwareFamily=Hardware family
 Web.AllFamilies=All families
 Web.EnterShort=Enter
 Web.EndOnlineSession=End local online session
+Web.OptionalPackagePassword=Package password (optional)
 Web.PackagePassword=Package password
 Web.OnlineStopFailed=Cannot stop online model
 Web.OnlineRequestFailed=Online model request failed. Please retry.

@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix='casioemu-p0-snap-') as tmp:
                 if server.poll() is not None: raise RuntimeError('server stopped unexpectedly')
                 conn=http.client.HTTPConnection('127.0.0.1',port,timeout=.8)
                 try:
-                    conn.request('GET','/api/models')
+                    conn.request('GET','/api/local/models')
                     response=conn.getresponse()
                     assert response.status==200
                     catalogue=json.loads(response.read())['models']

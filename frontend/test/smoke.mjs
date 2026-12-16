@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { encode, decode } from '@msgpack/msgpack'
 const base = process.env.EMU_URL || 'http://127.0.0.1:8796'
-const list = async () => (await (await fetch(base+'/api/models')).json()).models
+const list = async () => (await (await fetch(base+'/api/local/models')).json()).models
 const until = async (predicate, timeout=4000) => {
   const limit = Date.now()+timeout
   do {
@@ -29,9 +29,9 @@ async function run(m) {
   const endpoint = base+'/api/instances/'+m.id
   let a,b
   try {
-    const image = await fetch(base+'/panel?id='+m.id)
+    const image = await fetch(endpoint+'/panel')
     assert.ok(image.ok && (await image.arrayBuffer()).byteLength)
-    assert.equal((await fetch(endpoint,{method:'POST'})).status,204)
+    assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
     a = await connect(m.id)
     const [,version,name,,,buttons,w,h,,,icons,board] = a.model
     assert.equal(version,1)
