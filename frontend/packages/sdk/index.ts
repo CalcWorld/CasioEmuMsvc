@@ -8,7 +8,8 @@ export type Entry = {
   id: string, name: string, folder: string, width: number, height: number, source: Rect,
   hardware: number, board: boolean, real: boolean, state: 'off'|'starting'|'closing'|'running'
 }
-export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean}> {
+export type OnlineInstance = {id:string, name:string, state:"starting"|"running"|"closing"}
+export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean, onlineInstances?: OnlineInstance[]}> {
   const res = await fetch('/api/models')
   if (!res.ok) throw Error('Catalog request failed: '+res.status)
   return res.json()

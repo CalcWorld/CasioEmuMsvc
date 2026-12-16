@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { catalog, instance, type Entry } from '../sdk'
+import { catalog, instance, type Entry, type OnlineInstance } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
 import StartupNotices from './StartupNotices.vue'
 import icon from '../../../CasioEmuMsvc/icon.ico'
@@ -11,17 +11,25 @@ const recent = ref<string[]>(JSON.parse(localStorage.getItem('recentModels') || 
 const selected = ref('')
 type OnlineModel = {id:string, name:string, family:string, real:boolean}
 const onlineEnabled=ref(false), signedIn=ref(false), onlineBusy=ref(false)
-const onlineRunning=ref<{id:string,name:string}[]>([])
+const onlineRunning=ref<OnlineInstance[]>([])
 async function stopOnline(id:string) {
   try {
     const response=await fetch('/api/instances/'+encodeURIComponent(id),{method:'DELETE'})
     if(!response.ok)throw Error()
-    onlineRunning.value=onlineRunning.value.filter(m=>m.id!==id)
-  } catch { onlineStatus.value=zh.value?'无法停止在线模型':'Cannot stop online model' }
+    await refresh()
+  } catch { onlineStatus.value=t('Web.OnlineStopFailed') }
 }
 const onlineAddress=ref(''), savedOnlineAddress=ref('')
 const onlineStatus=ref(''), onlineSearch=ref(''), onlineEntries=ref<OnlineModel[]>([])
-const onlineVisible=computed(()=>onlineEntries.value.filter(m=>[m.id,m.name,m.family].join(' ').toLowerCase().includes(onlineSearch.value.trim().toLowerCase())))
+const onlineFamily=ref(''), hideOnlineEmu=ref(false)
+const onlineFamilies=computed(()=>[...new Set(onlineEntries.value.map(m=>m.family))].sort())
+const onlineVisible=computed(()=>onlineEntries.value.filter(m=>
+  (!onlineFamily.value||m.family===onlineFamily.value)&&(!hideOnlineEmu.value||m.real)&&
+  [m.id,m.name,m.family].join(' ').toLowerCase().includes(onlineSearch.value.trim().toLowerCase())))
+function enterOnline(id:string) {
+  const url='/emu/?id='+encodeURIComponent(id)
+  if(!window.open(url,'emu-'+id,'popup')) location.assign(url)
+}
 async function onlineApi(op:string,body?:string) {
   const res=await fetch('/api/local/online/'+op,{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'},body})
   if(res.status===401){signedIn.value=false;onlineEntries.value=[]}
@@ -44,7 +52,7 @@ async function onlineAction(op:string,model?:OnlineModel) {
       else location.assign(data.verificationUrl)
     } else if(op==='launch'&&model){
       const data=await onlineApi('launch',model.id)
-      onlineRunning.value.push({id:data.id,name:model.name})
+      await refresh()
       const url='/emu/?id='+encodeURIComponent(data.id)
       if(popup)popup.location.replace(url)
       else location.assign(url)
@@ -58,7 +66,7 @@ async function onlineAction(op:string,model?:OnlineModel) {
     }
   } catch {
     popup?.close()
-    onlineStatus.value=zh.value?'在线模型操作失败，请重试。':'Online model request failed. Please retry.'
+    onlineStatus.value=t('Web.OnlineRequestFailed')
   } finally {onlineBusy.value=false}
 }
 const pendingPackage = ref<File>(), password = ref(''), needsPassword = ref(false)
@@ -89,16 +97,16 @@ async function importPackage() {
     const res=await fetch('/api/local/import',{method:'POST',body:file,headers})
     if (res.ok) {
       cancelPackage()
-      managementStatus.value=zh.value?'导入完成':'Model imported'
+      managementStatus.value=t('Web.ImportComplete')
       await refresh()
     } else {
       const code=(await res.json().catch(()=>({}))).error
       needsPassword.value=code==='password-required'||code==='password-invalid'
-      managementStatus.value=code==='password-required'?(zh.value?'请输入密码':'Password required'):
-        code==='password-invalid'?(zh.value?'密码错误或包校验失败':'Wrong password or damaged package'):
-        (zh.value?'导入失败（模型目录未修改）':'Import failed (model folder unchanged)')
+      managementStatus.value=code==='password-required'?(t('Web.PasswordRequired')):
+        code==='password-invalid'?(t('Web.PackagePasswordInvalid')):
+        (t('Web.ImportUnchanged'))
     }
-  } catch { managementStatus.value=zh.value?'导入失败':'Import failed' }
+  } catch { managementStatus.value=t('Web.ImportFailed') }
   finally { password.value=''; managementBusy.value=false }
 }
 async function exportPackage(m: Entry) {
@@ -111,7 +119,7 @@ async function exportPackage(m: Entry) {
     link.download=m.folder+'.package'
     link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
-  } catch { managementStatus.value=zh.value?'无法导出这个模型':'Cannot export this model' }
+  } catch { managementStatus.value=t('Web.ExportFailed') }
 }
 async function rescan() {
   try {
@@ -121,14 +129,13 @@ async function rescan() {
   } catch { error.value='Web.Retry' }
 }
 const family = ref(''), kind = ref('')
-const zh = computed(() => locale.value.startsWith('zh'))
 const familyOptions = computed(() => [...new Set(models.value.map(m => m.hardware))].sort((a,b)=>a-b))
 const sumText = (n: number|null) => n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
-const sumStatus = (s: string) => zh.value ? ({match:'匹配',mismatch:'不匹配',unsupported:'不支持',unchecked:'未校验',unavailable:'无法读取'} as Record<string,string>)[s] ?? s : s
+const sumStatus = (status:string) => t('Web.Checksum.'+status)
 const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
 const filters = computed(() => [
-  ['all',zh.value?'本地机型':'Local models',models.value.length],
-  ...(onlineEnabled.value ? [['online',zh.value?'在线机型':'Online models',null]] : []),
+  ['all',t('Web.LocalModels'),models.value.length],
+  ...(onlineEnabled.value ? [['online',t('Web.OnlineModels'),null]] : []),
   ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length]
 ])
 const visible = computed(() => models.value.filter(m =>
@@ -148,6 +155,7 @@ async function refresh() {
     models.value = result.models
     selected.value = result.selected
     onlineEnabled.value = Boolean(result.onlineModels)
+    onlineRunning.value=result.onlineInstances??[]
     if(!onlineEnabled.value && filter.value==='online') filter.value='all'
     error.value = ''
   } catch { error.value = 'Web.Retry' }
@@ -192,12 +200,12 @@ async function stop(m: Entry) {
         <h1>{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
         <div v-if="filter!=='online'" class="launcher-search">
         <div class="launcher-filters">
-        <select v-model="family" :aria-label="zh?'硬件系列':'Hardware family'">
-          <option value="">{{ zh?'所有系列':'All families' }}</option>
+        <select v-model="family" :aria-label="t('Web.HardwareFamily')">
+          <option value="">{{ t('Web.AllFamilies') }}</option>
           <option v-for="h in familyOptions" :key="h" :value="String(h)">{{ families[h] || h }}</option>
         </select>
-        <select v-model="kind" :aria-label="zh?'固件类型':'Firmware type'">
-          <option value="">{{ zh?'所有固件':'All firmware' }}</option><option value="real">REAL</option><option value="emu">EMU</option>
+        <select v-model="kind" :aria-label="t('Web.FirmwareType')">
+          <option value="">{{ t('Web.AllFirmware') }}</option><option value="real">REAL</option><option value="emu">EMU</option>
         </select>
         </div>
         <label><svg viewBox="0 0 24 24" width="18" stroke="currentColor" stroke-width="2" fill="none"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>
@@ -206,38 +214,51 @@ async function stop(m: Entry) {
         </div>
       </div>
       <nav><button v-for="[key,text,count] in filters" :key="String(key)" :class="{chosen:filter===key}" @click="selectTab(String(key))">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
-      <section v-if="filter!=='online'" class="launcher-tools" :aria-label="zh?'模型筛选与管理':'Model filters and management'">
+      <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
           <label class="package-picker">
-            <span>{{ zh?'导入':'Import' }}</span>
+            <span>{{ t('Web.Import') }}</span>
             <input type="file" accept=".package" @change="choosePackage"/>
           </label>
-          <button class="tool-action" @click="rescan">{{ zh?'重新扫描':'Rescan models' }}</button>
+          <button class="tool-action" @click="rescan">{{ t('Web.RescanModels') }}</button>
         </div>
         <form v-if="pendingPackage" class="package-form" @submit.prevent="importPackage">
           <span class="package-name">{{ pendingPackage.name }}</span>
-          <input v-if="needsPassword" v-model="password" type="password" autocomplete="off" :aria-label="zh?'包密码':'Package password'" required/>
-          <button class="tool-action primary" :disabled="managementBusy">{{ zh?'导入':'Import' }}</button>
-          <button class="tool-action" type="button" :disabled="managementBusy" @click="cancelPackage">{{ zh?'取消':'Cancel' }}</button>
+          <input v-if="needsPassword" v-model="password" type="password" autocomplete="off" :aria-label="t('Web.PackagePassword')" required/>
+          <button class="tool-action primary" :disabled="managementBusy">{{ t('Web.Import') }}</button>
+          <button class="tool-action" type="button" :disabled="managementBusy" @click="cancelPackage">{{ t('Button.Negative') }}</button>
         </form>
         <p v-if="managementStatus" class="package-status" role="status">{{ managementStatus }}</p>
       </section>
       <section v-if="onlineEnabled && filter==='online'" class="online-tools">
         <div>
           <form class="online-address" @submit.prevent="onlineAction('address')">
-            <input v-model="onlineAddress" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="zh?'服务地址':'Service address'" :placeholder="zh?'服务地址':'Service address'">
-            <button type="submit" :disabled="onlineBusy||onlineAddress.trim()===savedOnlineAddress">{{ zh?'保存':'Save' }}</button>
+            <input v-model="onlineAddress" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="t('StartupUI.OnlineApiAddress')" :placeholder="t('StartupUI.OnlineApiAddress')">
+            <button type="submit" :disabled="onlineBusy||onlineAddress.trim()===savedOnlineAddress">{{ t('Button.Save') }}</button>
           </form>
-          <button v-if="!signedIn" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('start')">{{ zh?'登录':'Sign in' }}</button>
-          <button :disabled="onlineBusy||!signedIn" @click="onlineAction('list')">{{ zh?'刷新':'Refresh' }}</button>
-          <button v-if="signedIn" :disabled="onlineBusy" @click="onlineAction('logout')">{{ zh?'结束本地在线会话':'End local online session' }}</button>
-          <input v-if="signedIn" v-model="onlineSearch" type="search" :aria-label="zh?'搜索在线模型':'Search online models'">
+          <button v-if="!signedIn" :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('start')">{{ t('StartupUI.OnlineLogin') }}</button>
+          <button :disabled="onlineBusy||!savedOnlineAddress" @click="onlineAction('list')">{{ t('Button.Refresh') }}</button>
+          <button v-if="signedIn" :disabled="onlineBusy" @click="onlineAction('logout')">{{ t('Web.EndOnlineSession') }}</button>
+          <input v-if="signedIn" v-model="onlineSearch" type="search" :aria-label="t('StartupUI.SearchBoxHeader')">
+          <div v-if="signedIn" class="launcher-filters">
+            <select v-model="onlineFamily" :aria-label="t('Web.HardwareFamily')">
+              <option value="">{{ t('Web.AllFamilies') }}</option>
+              <option v-for="value in onlineFamilies" :key="value">{{ value }}</option>
+            </select>
+            <label><input v-model="hideOnlineEmu" type="checkbox" style="width:auto">{{ t('StartupUI.DontShowEmuRom') }}</label>
+          </div>
           <ul v-if="signedIn">
             <li v-for="m in onlineVisible" :key="m.id">{{ m.name }} • {{ m.family }}
-              <button :disabled="onlineBusy" @click="onlineAction('launch',m)">{{ zh?'启动':'Launch' }}</button>
+              <button :disabled="onlineBusy" @click="onlineAction('launch',m)">{{ t('StartupUI.OnlineLaunch') }}</button>
             </li>
           </ul>
-          <ul v-if="onlineRunning.length"><li v-for="m in onlineRunning" :key="m.id">{{ m.name }} <button @click="stopOnline(m.id)">{{ zh?'停止':'Stop' }}</button></li></ul>
+          <ul v-if="onlineRunning.length">
+            <li v-for="m in onlineRunning" :key="m.id">
+              {{ m.name }}
+              <button :disabled="m.state!=='running'" @click="enterOnline(m.id)">{{ t('Web.EnterShort') }}</button>
+              <button :disabled="m.state==='closing'" @click="stopOnline(m.id)">{{ t(m.state==='closing'?'Web.Stopping':'CallAnalysis.Stop') }}</button>
+            </li>
+          </ul>
           <p v-if="onlineStatus" role="status">{{ onlineStatus }}</p>
         </div>
       </section>
@@ -257,16 +278,16 @@ async function stop(m: Entry) {
               <span class="folder">{{ m.folder }}</span>
               <small v-if="m.version">{{ m.version }}</small>
               <small v-if="m.checksum" :class="{warning:m.checksum.status==='mismatch'}">
-                {{ zh?'校验和':'Checksum' }}: {{ sumStatus(m.checksum.status) }}
+                {{ t('StartupUI.RomSum') }}: {{ sumStatus(m.checksum.status) }}
                 <template v-if="m.checksum.actual!==null">({{ sumText(m.checksum.actual) }}<template v-if="m.checksum.actual!==m.checksum.expected"> / {{ sumText(m.checksum.expected) }}</template>)</template>
               </small>
             </span>
           </div>
           <div class="card-actions">
-          <button class="tool-action" @click="exportPackage(m)">{{ zh?'导出':'Export' }}</button>
+          <button class="tool-action" @click="exportPackage(m)">{{ t('Web.Export') }}</button>
           <div class="launch-group">
             <button v-if="m.state!=='off'" class="tool-action stop" @click="stop(m)" :disabled="m.state==='closing'">{{ t('CallAnalysis.Stop') }}</button>
-            <button class="tool-action primary launch-action" @click="open(m)" :disabled="m.state==='closing'">{{ m.state==='running' && zh ? '进入' : t(m.state==='off'?'Files.Open':m.state==='running'?'Web.Enter':m.state==='closing'?'Web.Stopping':'Web.Starting') }}</button>
+            <button class="tool-action primary launch-action" @click="open(m)" :disabled="m.state==='closing'">{{ t(m.state==='off'?'Files.Open':m.state==='running'?'Web.EnterShort':m.state==='closing'?'Web.Stopping':'Web.Starting') }}</button>
           </div>
           </div>
         </article>

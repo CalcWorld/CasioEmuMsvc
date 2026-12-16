@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -20,10 +21,10 @@ public:
 	~UpdateChecker();
 	void Start();
 	bool Ready() const;
-	UpdateInfo TakeResult();
+	UpdateInfo TakeResult(bool honorDesktopDismissal = true);
 	void DismissForToday(const std::string& tag) const;
 private:
-	struct State { std::mutex mutex; UpdateInfo result; std::atomic<bool> ready{false}; };
+	struct State { std::mutex mutex; UpdateInfo result; std::chrono::steady_clock::time_point startedAt{}; std::chrono::steady_clock::duration validFor{}; std::atomic<bool> ready{false}; };
 	std::shared_ptr<State> state_;
 	std::atomic<bool> started_{false};
 };

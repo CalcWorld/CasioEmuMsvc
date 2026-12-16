@@ -13,6 +13,7 @@
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "StartupUi/OnlineModelPackage.h"
 #include "StartupUi/OnlineModelClient.h"
+#include "StartupUi/UpdateChecker.h"
 #endif
 #include "Subscriptions.hpp"
 #include <charconv>
@@ -252,6 +253,7 @@ struct Instance {
 	uint64_t generation = 0;
 	std::set<int> validKeys;
 	bool closing = false, exited = false;
+	std::function<void()> cancelProcess;
 
 	void stop() {
 		std::lock_guard lock(mutex);
@@ -439,6 +441,7 @@ struct Entry {
 		if (current) {
 			std::lock_guard stateLock(current->mutex);
 			if (!current->exited) return current;
+			if (folder.empty()) return {};
 		}
 		if (retired) return {};
 		auto instance = std::make_shared<Instance>();
@@ -449,7 +452,7 @@ struct Entry {
 			std::lock_guard lock(instance->mutex);
 			instance->closing = instance->exited = true;
 			instance->changed.notify_all();
-		})) return {};
+		}, folder.empty()? &instance->cancelProcess : nullptr)) return {};
 		return current = instance;
 	}
 };
@@ -559,11 +562,39 @@ struct Catalog {
 	}
 
 #ifdef CASIOEMU_SERVER_ONLINE
+	Json onlineInstances() {
+		std::lock_guard lock(mutex);
+		Json result=Json::array();
+		for (auto it=entries.begin();it!=entries.end();) {
+			auto entry=it->second;
+			if (!entry->folder.empty()) {++it;continue;}
+			auto instance=entry->get();
+			if (instance) {
+				std::lock_guard stateLock(instance->mutex);
+				if (!instance->exited) {
+					result.push_back({{"id",it->first},{"name",entry->info.at("name")},
+						{"state",instance->closing?"closing":instance->latest?"running":"starting"}});
+					++it;continue;
+				}
+			} else {
+				// The single launcher thread may just have reserved this entry.
+				++it;continue;
+			}
+			it=entries.erase(it);
+		}
+		return result;
+	}
+	void discardUnstarted(const std::string& id) {
+		std::lock_guard lock(mutex);
+		auto i=entries.find(id);
+		if(i!=entries.end() && i->second->folder.empty() && !i->second->get()) entries.erase(i);
+	}
 	std::string addOnline(const std::string& modelId, const Bytes& archive) {
 		auto resources=LoadOnlineModelPackage(archive,modelId);
 		ModelInfo m;
 		if (!LoadModelInfoFromResourceStore(*resources,m)) throw std::runtime_error("Invalid online model");
 		auto entry=std::make_shared<Entry>();
+		entry->info={{"name",m.model_name}};
 		entry->onlinePayload=std::string(1,'\0')+modelId+std::string(1,'\0');
 		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
 		auto panel=resources->Read(m.interface_path);
@@ -755,8 +786,24 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 					onlineReply(res,{{"models",std::move(list)}});
 				} else if (op=="launch") {
 					if (req.body.size()>80 || req.body.empty() || req.body.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos) {res.status=400; return;}
+					if(catalog.onlineInstances().size()>=4) {res.status=409;return;}
 					auto archive=onlineClient->DownloadModel(onlineToken,req.body);
-					onlineReply(res,{{"id",catalog.addOnline(req.body,archive)}});
+					const auto id=catalog.addOnline(req.body,archive);
+					std::shared_ptr<Instance> instance;
+					try {instance=catalog.find(id)->start(executable,portText+"/worker/"+id+"/");}
+					catch (...) {catalog.discardUnstarted(id);throw;}
+					if(!instance) {catalog.discardUnstarted(id);res.status=503;return;}
+					{
+						std::unique_lock lock(instance->mutex);
+						instance->changed.wait_for(lock,12s,[&]{return instance->closing||instance->latest;});
+						if(instance->closing||!instance->latest) {
+							lock.unlock();
+							instance->stop();
+							if(instance->cancelProcess)instance->cancelProcess();
+							res.status=503;return;
+						}
+					}
+					onlineReply(res,{{"id",id}});
 				} else res.status=404;
 			} catch(const OnlineAuthenticationError&) { onlineToken.clear(); res.status=401; }
 			catch(const std::exception&) { res.status=502; }
@@ -888,6 +935,18 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			res.set_content(out.str(),"application/octet-stream");
 		} catch (const std::exception&) { res.status=422; }
 	});
+#ifdef CASIOEMU_SERVER_ONLINE
+	UpdateChecker updateChecker;
+	server.Get("/api/startup/update", [&](const httplib::Request&, httplib::Response& res) {
+		res.set_header("Cache-Control","no-store");
+		updateChecker.Start();
+		if(!updateChecker.Ready()) {res.status=202;return;}
+		const auto result=updateChecker.TakeResult(false);
+		if(result.tag.empty()) {res.status=204;return;}
+		res.set_content(Json{{"tag",result.tag},{"url",result.url},{"title",result.title},{"notes",result.notes}}
+			.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+	});
+#endif
 	server.Get("/api/startup", [&](const httplib::Request&, httplib::Response& res) {
 		res.set_header("Cache-Control", "no-store");
 		res.set_content(Json{{"notice",startup_copyright_warn},{"licenses",licenses_str},
@@ -899,6 +958,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		auto listing = catalog.list();
 		#ifdef CASIOEMU_SERVER_ONLINE
 		listing["onlineModels"] = directHost(req);
+		if (directHost(req)) listing["onlineInstances"] = catalog.onlineInstances();
 #endif
 		res.set_content(listing.dump(-1, ' ', false, Json::error_handler_t::replace), "application/json");
 	});
@@ -908,8 +968,9 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	};
 	server.Post("/api/instances/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
 		auto model=catalog.find(req.matches[1].str());
-		if (model && model->folder.empty() && !directOrigin(req)) {res.status=403;return;}
-		auto instance = start(req.matches[1].str());
+		const bool onlineModel=model && model->folder.empty();
+		if (onlineModel && !directOrigin(req)) {res.status=403;return;}
+		auto instance = onlineModel ? model->get() : start(req.matches[1].str());
 		if (!instance) { res.status = 404; return; }
 		std::unique_lock lock(instance->mutex);
 		instance->changed.wait_for(lock, 12s, [&] { return instance->closing || instance->latest; });
@@ -922,7 +983,10 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		if (auto instance = entry->get()) {
 			instance->stop();
 			std::unique_lock lock(instance->mutex);
-			instance->changed.wait_for(lock, 3s, [&] { return instance->exited; });
+			if(!instance->changed.wait_for(lock, 3s, [&] { return instance->exited; }) && entry->folder.empty()) {
+				if(instance->cancelProcess)instance->cancelProcess();
+				res.status=202;return;
+			}
 		}
 		res.status = 204;
 	});

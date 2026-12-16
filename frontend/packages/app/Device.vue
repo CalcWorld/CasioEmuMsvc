@@ -90,7 +90,8 @@ client.onDisconnect = async () => {
   ready.value = false
   error.value = 'Web.Offline'
   try {
-    const state = (await catalog()).models.find(m => m.id === props.id)?.state
+    const listing=await catalog()
+    const state = [...listing.models,...listing.onlineInstances??[]].find(m => m.id === props.id)?.state
     if (!ready.value && (!state || state === 'off' || state === 'closing')) {
       client.close()
       error.value = 'Web.Stopped'

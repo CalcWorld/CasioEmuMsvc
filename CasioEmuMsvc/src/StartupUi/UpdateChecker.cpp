@@ -15,10 +15,15 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
-#include <SDL.h>
+#include <cstdio>
 
 namespace casioemu {
 namespace {
+template<class... Args> void Log(const char* format, Args... args) {
+	std::fprintf(stderr,format,args...);
+	std::fputc('\n',stderr);
+}
+
 constexpr const char* kApi = "https://api.github.com/repos/telecomadm1145/CasioEmuMsvc/releases?per_page=1";
 constexpr const char* kReleaseBase = "https://github.com/telecomadm1145/CasioEmuMsvc/releases/tag/";
 constexpr const char* kCachePath = "update-check.json";
@@ -48,18 +53,18 @@ bool SetTrustedReleaseUrl(UpdateInfo& release) {
 }
 
 UpdateInfo EvaluateRelease(UpdateInfo release) {
-	SDL_Log("[UpdateChecker] Local commit=%s ref=%s remote tag=%s", GIT_COMMIT_HASH, GIT_LATEST_TAG, release.tag.c_str());
+	Log("[UpdateChecker] Local commit=%s ref=%s remote tag=%s", GIT_COMMIT_HASH, GIT_LATEST_TAG, release.tag.c_str());
 	if (release.tag.empty() || release.tag == GIT_LATEST_TAG || release.tag.find(GIT_COMMIT_HASH) != std::string::npos) {
-		SDL_Log("[UpdateChecker] No update available");
+		Log("[UpdateChecker] No update available");
 		return {};
 	}
-	SDL_Log("[UpdateChecker] Update available: %s", release.tag.c_str());
+	Log("[UpdateChecker] Update available: %s", release.tag.c_str());
 	return release;
 }
 
 std::string LocalDate();
 
-std::optional<UpdateInfo> LoadCachedRelease() {
+std::optional<UpdateInfo> LoadCachedRelease(std::chrono::steady_clock::duration& validFor) {
 	std::ifstream input{kCachePath, std::ios::binary};
 	if (!input) return std::nullopt;
 	try {
@@ -68,23 +73,21 @@ std::optional<UpdateInfo> LoadCachedRelease() {
 		const auto now = std::chrono::duration_cast<std::chrono::seconds>(
 			std::chrono::system_clock::now().time_since_epoch()).count();
 		if (checked_at <= 0 || now < checked_at || now - checked_at >= std::chrono::duration_cast<std::chrono::seconds>(kCacheLifetime).count()) {
-			SDL_Log("[UpdateChecker] Cached result expired");
+			Log("[UpdateChecker] Cached result expired");
 			return std::nullopt;
 		}
 		UpdateInfo release{cache.value("tag", ""), {}, cache.value("title", ""), cache.value("notes", "")};
 		if (!SetTrustedReleaseUrl(release)) {
-			SDL_Log("[UpdateChecker] Ignoring cache with invalid release tag");
+			Log("[UpdateChecker] Ignoring cache with invalid release tag");
 			return std::nullopt;
 		}
-		SDL_Log("[UpdateChecker] Using cached release result: %s", release.tag.c_str());
-		if (!release.tag.empty() && cache.value("dismissed_tag", "") == release.tag && cache.value("dismissed_on", "") == LocalDate()) {
-			SDL_Log("[UpdateChecker] Update reminder suppressed for today: %s", release.tag.c_str());
-			return UpdateInfo{};
-		}
+		Log("[UpdateChecker] Using cached release result: %s", release.tag.c_str());
+		validFor=kCacheLifetime-std::chrono::seconds(now-checked_at);
+
 		return release;
 	}
 	catch (const std::exception& e) {
-		SDL_Log("[UpdateChecker] Ignoring invalid cache: %s", e.what());
+		Log("[UpdateChecker] Ignoring invalid cache: %s", e.what());
 		return std::nullopt;
 	}
 }
@@ -93,16 +96,22 @@ void SaveCachedRelease(const UpdateInfo& release) {
 	try {
 		const auto checked_at = std::chrono::duration_cast<std::chrono::seconds>(
 			std::chrono::system_clock::now().time_since_epoch()).count();
-		const nlohmann::json cache{{"checked_at", checked_at}, {"tag", release.tag},
+		nlohmann::json cache{{"checked_at", checked_at}, {"tag", release.tag},
 			{"title", release.title}, {"notes", release.notes}};
+		try {
+			std::ifstream prior{kCachePath,std::ios::binary};
+			const auto old=nlohmann::json::parse(prior);
+			cache["dismissed_tag"]=old.value("dismissed_tag","");
+			cache["dismissed_on"]=old.value("dismissed_on","");
+		} catch (...) {}
 		std::ofstream output{kCachePath, std::ios::binary | std::ios::trunc};
 		if (!output) throw std::runtime_error("cannot open cache file");
 		output << cache.dump();
 		if (!output) throw std::runtime_error("cannot write cache file");
-		SDL_Log("[UpdateChecker] Cached release result for 1 hour");
+		Log("[UpdateChecker] Cached release result for 1 hour");
 	}
 	catch (const std::exception& e) {
-		SDL_Log("[UpdateChecker] Failed to save cache: %s", e.what());
+		Log("[UpdateChecker] Failed to save cache: %s", e.what());
 	}
 }
 
@@ -119,6 +128,15 @@ std::string LocalDate() {
 	return value;
 }
 
+bool DismissedToday(const std::string& tag) {
+	std::ifstream input{kCachePath, std::ios::binary};
+	if(!input)return false;
+	try {
+		const auto cache=nlohmann::json::parse(input);
+		return cache.value("dismissed_tag","")==tag && cache.value("dismissed_on","")==LocalDate();
+	} catch (...) {return false;}
+}
+
 void SaveDismissal(const std::string& tag) {
 	try {
 		std::ifstream input{kCachePath, std::ios::binary};
@@ -130,18 +148,18 @@ void SaveDismissal(const std::string& tag) {
 		if (!output) throw std::runtime_error("cannot open cache file");
 		output << cache.dump();
 		if (!output) throw std::runtime_error("cannot write cache file");
-		SDL_Log("[UpdateChecker] Suppressed %s for today", tag.c_str());
+		Log("[UpdateChecker] Suppressed %s for today", tag.c_str());
 	}
 	catch (const std::exception& e) {
-		SDL_Log("[UpdateChecker] Failed to save dismissal: %s", e.what());
+		Log("[UpdateChecker] Failed to save dismissal: %s", e.what());
 	}
 }
 
-UpdateInfo Check() {
-	if (auto cached = LoadCachedRelease()) return EvaluateRelease(std::move(*cached));
+UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
+	if (auto cached = LoadCachedRelease(validFor)) return EvaluateRelease(std::move(*cached));
 	std::string body;
 	const char* api = kApi;
-	SDL_Log("[UpdateChecker] Checking releases: %s", api);
+	Log("[UpdateChecker] Checking releases: %s", api);
 #ifdef __ANDROID__
 	auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
 	if (!env) throw std::runtime_error("Android runtime unavailable");
@@ -162,11 +180,11 @@ UpdateInfo Check() {
 	curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 10000L); curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, Write); curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
 	const auto code = curl_easy_perform(c); long status = 0; curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-	SDL_Log("[UpdateChecker] HTTP result: curl=%d status=%ld bytes=%zu", static_cast<int>(code), status, body.size());
+	Log("[UpdateChecker] HTTP result: curl=%d status=%ld bytes=%zu", static_cast<int>(code), status, body.size());
 	curl_slist_free_all(h); curl_easy_cleanup(c); if (code != CURLE_OK || status < 200 || status >= 300) throw std::runtime_error("release request failed");
 
 #endif
-	const auto releases = nlohmann::json::parse(body); if (!releases.is_array() || releases.empty()) { SDL_Log("[UpdateChecker] No releases returned"); return {}; }
+	const auto releases = nlohmann::json::parse(body); if (!releases.is_array() || releases.empty()) { Log("[UpdateChecker] No releases returned"); return {}; }
 	const auto& json = releases.front();
 	const auto string_value = [&json](const char* name) {
 		const auto it = json.find(name);
@@ -174,7 +192,7 @@ UpdateInfo Check() {
 	};
 	UpdateInfo release{string_value("tag_name"), {}, string_value("name"), string_value("body")};
 	if (!SetTrustedReleaseUrl(release)) {
-		SDL_Log("[UpdateChecker] Ignoring release with invalid tag: %s", release.tag.c_str());
+		Log("[UpdateChecker] Ignoring release with invalid tag: %s", release.tag.c_str());
 		return {};
 	}
 	SaveCachedRelease(release);
@@ -184,18 +202,30 @@ UpdateInfo Check() {
 UpdateChecker::UpdateChecker() : state_(std::make_shared<State>()) {}
 UpdateChecker::~UpdateChecker() = default;
 void UpdateChecker::Start() {
-	if (started_.exchange(true)) return;
 	auto state = state_;
+	{
+		std::lock_guard lock(state->mutex);
+		const auto now=std::chrono::steady_clock::now();
+		if(started_ && (!state->ready || now-state->startedAt<state->validFor))return;
+		started_=true;
+		state->startedAt=now;
+		state->ready=false;
+	}
 	std::thread([state]() {
 		UpdateInfo result;
-		try { result = Check(); }
-		catch (const std::exception& e) { SDL_Log("[UpdateChecker] Check failed: %s", e.what()); }
-		catch (...) { SDL_Log("[UpdateChecker] Check failed: unknown error"); }
-		{ std::lock_guard lock(state->mutex); state->result = std::move(result); }
+		std::chrono::steady_clock::duration validFor=kCacheLifetime;
+		try { result = Check(validFor); }
+		catch (const std::exception& e) { Log("[UpdateChecker] Check failed: %s", e.what()); }
+		catch (...) { Log("[UpdateChecker] Check failed: unknown error"); }
+		{ std::lock_guard lock(state->mutex); state->result = std::move(result); state->validFor=validFor; }
 		state->ready.store(true, std::memory_order_release);
 	}).detach();
 }
 bool UpdateChecker::Ready() const { return state_->ready.load(std::memory_order_acquire); }
-UpdateInfo UpdateChecker::TakeResult() { std::lock_guard lock(state_->mutex); return state_->result; }
+UpdateInfo UpdateChecker::TakeResult(bool honorDesktopDismissal) {
+	std::lock_guard lock(state_->mutex);
+	if(honorDesktopDismissal && !state_->result.tag.empty() && DismissedToday(state_->result.tag))return {};
+	return state_->result;
+}
 void UpdateChecker::DismissForToday(const std::string& tag) const { SaveDismissal(tag); }
 }

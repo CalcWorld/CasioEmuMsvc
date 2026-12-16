@@ -3,12 +3,8 @@ import {computed,nextTick,onMounted,onUnmounted,ref} from 'vue'
 import {locale,t} from './i18n'
 
 type Build = {notice:string,licenses:string,tag:string,commit:string}
-type Release = {tag:string,title:string,notes:string}
-const upstream='https://api.github.com/repos/telecomadm1145/CasioEmuMsvc/releases?per_page=1'
-const releaseRoot='https://github.com/telecomadm1145/CasioEmuMsvc/releases/tag/'
-const stableTag=/^stable-\d{14}-[A-Fa-f0-9]{7,40}$/
+type Release = {tag:string,url:string,title:string,notes:string}
 const licenseKey='casioemu.startup.license.day'
-const cacheKey='casioemu.startup.upstream-stable.v1'
 const updateKey='casioemu.startup.upstream-dismissal.v1'
 const zh=computed(()=>locale.value.startsWith('zh'))
 const dialog=ref<HTMLDialogElement>()
@@ -51,55 +47,22 @@ function dismissUpdateToday() {
   if(release.value)set(updateKey,JSON.stringify({tag:release.value.tag,day:today()}))
   dialog.value?.close()
 }
-function valid(value:unknown):value is Release {
-  if(!value||typeof value!=='object')return false
-  const r=value as Release
-  return typeof r.tag==='string' && stableTag.test(r.tag) && typeof r.title==='string' && typeof r.notes==='string'
-}
-async function readReleaseResponse(res:Response) {
-  if(!res.body)return null
-  const reader=res.body.getReader(), decoder=new TextDecoder()
-  let size=0,json=''
+async function checkUpdate() {
+  // The native service queries and validates the upstream release; the browser
+  // only waits briefly for its local result and remembers its own dismissal.
   try {
-    while(true) {
-      const {value,done}=await reader.read()
-      if(done)break
-      size+=value.byteLength
-      if(size>1024*1024){await reader.cancel();return null}
-      json+=decoder.decode(value,{stream:true})
+    for(let i=0;i<30&&!abort.signal.aborted;i++){
+      const res=await fetch('/api/startup/update',{signal:abort.signal})
+      if(res.status===202){await new Promise(resolve=>setTimeout(resolve,400));continue}
+      if(!res.ok||res.status===204)return
+      const releaseInfo:Release=await res.json()
+      const skip=getJson(updateKey)
+      if(abort.signal.aborted || (skip?.tag===releaseInfo.tag&&skip.day===today()))return
+      release.value=releaseInfo
+      maybeUpdate()
+      return
     }
-    return JSON.parse(json+decoder.decode())
-  }finally{reader.releaseLock()}
-}
-async function checkUpdate(info:Build) {
-  let candidate:Release|undefined
-  const remembered=getJson(cacheKey)
-  const now=Date.now()
-  if(remembered && Number.isFinite(remembered.at) && remembered.at<=now && now-remembered.at<3600000 && valid(remembered.release)) {
-    candidate=remembered.release
-  } else {
-    const request=new AbortController()
-    const cancel=()=>request.abort()
-    abort.signal.addEventListener('abort',cancel,{once:true})
-    const timer=window.setTimeout(cancel,10000)
-    try {
-      const res=await fetch(upstream,{headers:{Accept:'application/vnd.github+json'},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:request.signal})
-      if(!res.ok)return
-      const body=await readReleaseResponse(res)
-      if(!Array.isArray(body)||!body.length)return
-      const item=body[0]
-      const r={tag:item?.tag_name,title:typeof item?.name==='string'?item.name.slice(0,500):'',notes:typeof item?.body==='string'?item.body.slice(0,15000):''}
-      if(!valid(r))return
-      candidate=r
-      set(cacheKey,JSON.stringify({at:now,release:r}))
-    }catch{return}
-    finally{window.clearTimeout(timer);abort.signal.removeEventListener('abort',cancel)}
-  }
-  if(abort.signal.aborted||!candidate||candidate.tag===info.tag||(info.commit&&candidate.tag.includes(info.commit)))return
-  const skip=getJson(updateKey)
-  if(skip?.tag===candidate.tag&&skip.day===today())return
-  release.value=candidate
-  maybeUpdate()
+  }catch{/* Release checks never block the launcher. */}
 }
 onMounted(async()=>{
   try {
@@ -109,7 +72,7 @@ onMounted(async()=>{
     if(abort.signal.aborted || typeof data.notice!=='string'||typeof data.licenses!=='string'||typeof data.tag!=='string'||typeof data.commit!=='string')return
     build.value=data
     if(get(licenseKey)!==today())show('notice')
-    void checkUpdate(data)
+    void checkUpdate()
   }catch{/* Keep launcher usable offline or on an older native build. */}
 })
 onUnmounted(()=>abort.abort())
@@ -134,7 +97,7 @@ onUnmounted(()=>abort.abort())
       <footer>
         <button type="button" autofocus @click="dialog?.close()">{{ t('StartupUI.UpdateLater') }}</button>
         <button type="button" @click="dismissUpdateToday">{{ t('StartupUI.UpdateDismissToday') }}</button>
-        <a :href="releaseRoot+release.tag" target="_blank" rel="noopener noreferrer" @click="dialog?.close()">{{ t('StartupUI.OpenReleasePage') }}</a>
+        <a :href="release.url" target="_blank" rel="noopener noreferrer" @click="dialog?.close()">{{ t('StartupUI.OpenReleasePage') }}</a>
       </footer>
     </template>
     <template v-else-if="build && showing">

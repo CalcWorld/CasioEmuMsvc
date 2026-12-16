@@ -12,6 +12,7 @@ test('every native locale contains all UI strings used by the web app',()=>{
     assert.doesNotMatch(source, /\saria-label="[^"]*\p{Script=Han}/u, file+' has an untranslated accessible name')
     for (const [,key] of source.matchAll(/'([A-Z]\w*\.\w+)'/g)) keys.add(key)
   }
+  for (const status of ['match','mismatch','unsupported','unchecked','unavailable']) keys.add('Web.Checksum.'+status)
   for(const key of ['ScreenshotBtn','PopUpScreenBtn','RecordStartBtn','RecordStopBtn','RecordStatus'])keys.add(key)
   assert.ok(keys.size > 30)
   for (const file of readdirSync(dir).filter(name=>name.endsWith('.lc'))) {

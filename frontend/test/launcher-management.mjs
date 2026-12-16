@@ -13,7 +13,7 @@ assert.ok(original,'the selected model is required')
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
   const context=await browser.newContext({locale:'en-US',acceptDownloads:true})
-  await context.route('https://api.github.com/repos/telecomadm1145/CasioEmuMsvc/releases?per_page=1',route=>route.abort())
+  await context.route('**/api/startup/update',route=>route.fulfill({status:204}))
   const page=await context.newPage()
   await page.goto(base)
   await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click()
