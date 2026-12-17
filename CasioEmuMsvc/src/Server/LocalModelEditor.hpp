@@ -76,9 +76,9 @@ namespace casioemu::local_editor {
 		};
 	}
 
-	inline int Int(const Json& value, const char* field, int min=std::numeric_limits<int>::min(), int max=std::numeric_limits<int>::max()) {
+	inline int Int(const Json& value, const char* field, int min=(std::numeric_limits<int>::min)(), int max=(std::numeric_limits<int>::max)()) {
 		if (!value.is_number_integer()) throw Invalid("integer",field);
-		if (value.is_number_unsigned() && value.get<uint64_t>() > static_cast<uint64_t>(std::numeric_limits<int>::max()))
+		if (value.is_number_unsigned() && value.get<uint64_t>() > static_cast<uint64_t>((std::numeric_limits<int>::max)()))
 			throw Invalid("range",field);
 		const auto n=value.get<int64_t>();
 		if (n < min || n > max) throw Invalid("range",field);
@@ -91,8 +91,8 @@ namespace casioemu::local_editor {
 	}
 
 	inline void CheckRect(const Rect& r, const char* field) {
-		if (r.w <= 0 || r.h <= 0 || static_cast<int64_t>(r.x) + r.w > std::numeric_limits<int>::max()
-			|| static_cast<int64_t>(r.y) + r.h > std::numeric_limits<int>::max())
+		if (r.w <= 0 || r.h <= 0 || static_cast<int64_t>(r.x) + r.w > (std::numeric_limits<int>::max)()
+			|| static_cast<int64_t>(r.y) + r.h > (std::numeric_limits<int>::max)())
 			throw Invalid("rectangle",field);
 	}
 

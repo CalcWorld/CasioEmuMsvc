@@ -48,7 +48,7 @@ inline void ReadFile(std::filesystem::path pth, std::vector<unsigned char>& f) {
 		throw std::runtime_error("Cannot open file.");
 	fs.seekg(0, std::ios::end);
 	const auto end = fs.tellg();
-	if (end < 0 || static_cast<std::uintmax_t>(end) > std::numeric_limits<std::size_t>::max())
+	if (end < 0 || static_cast<std::uintmax_t>(end) > (std::numeric_limits<std::size_t>::max)())
 		throw std::runtime_error("File I/O failed.");
 	f.resize(static_cast<std::size_t>(end));
 	fs.seekg(0);
