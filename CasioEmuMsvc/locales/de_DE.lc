@@ -573,7 +573,6 @@ Web.Editor.SelectKey=Wähle eine Taste am Modell aus.
 Web.Editor.DragKey=Taste ziehen zum Verschieben, Ecke rechts unten ziehen zum Skalieren.
 Web.Editor.BoardKeys=KIKO und Tastenpositionen stammen aus dem SVG-Layout.
 Web.Editor.Binding=Tastaturbelegung
-Web.Editor.BindingHint=Die Belegung ändert die Rechnertaste nicht.
 Web.Editor.Capture=Taste erfassen
 Web.Editor.Clear=Leeren
 Web.Editor.PressKey=Drücke eine Taste oder Esc zum Abbrechen.

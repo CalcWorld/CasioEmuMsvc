@@ -575,7 +575,6 @@ Web.Editor.SelectKey=Chọn một phím trên mẫu máy để sửa.
 Web.Editor.DragKey=Kéo phím để di chuyển hoặc kéo góc dưới bên phải để đổi kích thước.
 Web.Editor.BoardKeys=KIKO và tọa độ phím lấy từ bố cục SVG.
 Web.Editor.Binding=Phím trên bàn phím máy tính
-Web.Editor.BindingHint=Đổi phím gán không làm thay đổi phím trên máy tính.
 Web.Editor.Capture=Ghi phím
 Web.Editor.Clear=Xóa
 Web.Editor.PressKey=Nhấn phím hoặc Esc để hủy.

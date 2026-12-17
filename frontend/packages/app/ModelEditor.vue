@@ -297,7 +297,7 @@ const fieldLabel:Record<string,string> = {
               <div v-if="capture" ref="captureField" class="capture-field" tabindex="0" @keydown.stop="record" @blur="capture=false">
                 {{ t('Web.Editor.PressKey') }}
               </div>
-              <p class="editor-note">{{ t(duplicateBinding?'Web.Editor.BindingConflict':'Web.Editor.BindingHint') }}</p>
+              <p v-if="duplicateBinding" class="editor-note">{{ t('Web.Editor.BindingConflict') }}</p>
               <div v-if="model.board" class="readonly-fields">
                 <p>{{ t('Web.Editor.BoardKeys') }}</p>
                 <dl>

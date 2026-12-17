@@ -573,7 +573,6 @@ Web.Editor.SelectKey=点选机身上的按键即可编辑。
 Web.Editor.DragKey=拖动按键可移动；拖动右下角可调整大小。
 Web.Editor.BoardKeys=KIKO 和按键坐标来自 SVG 板图，不在这里修改。
 Web.Editor.Binding=电脑键盘绑定
-Web.Editor.BindingHint=修改绑定不会改变计算器按键本身。
 Web.Editor.Capture=录入按键
 Web.Editor.Clear=清空
 Web.Editor.PressKey=按下要绑定的键，或按 Esc 取消。

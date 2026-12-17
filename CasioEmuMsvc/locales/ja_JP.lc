@@ -575,7 +575,6 @@ Web.Editor.SelectKey=モデル上のキーを選択して編集します。
 Web.Editor.DragKey=キーをドラッグして移動し、右下の角をドラッグしてサイズを変更します。
 Web.Editor.BoardKeys=KIKO とキーの座標は SVG パネルから読み込まれます。
 Web.Editor.Binding=PC キー割り当て
-Web.Editor.BindingHint=割り当てを変更しても電卓のキー自体は変わりません。
 Web.Editor.Capture=キーを入力
 Web.Editor.Clear=クリア
 Web.Editor.PressKey=キーを押してください。Esc でキャンセルします。

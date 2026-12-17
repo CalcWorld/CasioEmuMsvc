@@ -573,7 +573,6 @@ Web.Editor.SelectKey=Select a key on the model to edit it.
 Web.Editor.DragKey=Drag the key to move it. Drag its bottom-right corner to resize it.
 Web.Editor.BoardKeys=KIKO and key geometry come from the SVG board.
 Web.Editor.Binding=Computer keyboard binding
-Web.Editor.BindingHint=This binding does not change the calculator key itself.
 Web.Editor.Capture=Record key
 Web.Editor.Clear=Clear
 Web.Editor.PressKey=Press a key, or Esc to cancel.

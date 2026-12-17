@@ -573,7 +573,6 @@ Web.Editor.SelectKey=Selecciona una tecla del modelo para editarla.
 Web.Editor.DragKey=Arrastra la tecla para moverla o su esquina inferior derecha para cambiar su tamaño.
 Web.Editor.BoardKeys=KIKO y la geometría proceden del panel SVG.
 Web.Editor.Binding=Tecla del ordenador
-Web.Editor.BindingHint=La asignación no cambia la tecla de la calculadora.
 Web.Editor.Capture=Registrar tecla
 Web.Editor.Clear=Borrar
 Web.Editor.PressKey=Pulsa una tecla o Esc para cancelar.

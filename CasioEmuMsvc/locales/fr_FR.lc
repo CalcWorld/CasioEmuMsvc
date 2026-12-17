@@ -573,7 +573,6 @@ Web.Editor.SelectKey=Sélectionnez une touche du modèle pour la modifier.
 Web.Editor.DragKey=Faites glisser la touche pour la déplacer, ou son coin inférieur droit pour la redimensionner.
 Web.Editor.BoardKeys=Le KIKO et la géométrie des touches proviennent du plan SVG.
 Web.Editor.Binding=Raccourci clavier
-Web.Editor.BindingHint=Le raccourci ne modifie pas la touche de la calculatrice.
 Web.Editor.Capture=Enregistrer une touche
 Web.Editor.Clear=Effacer
 Web.Editor.PressKey=Appuyez sur une touche, ou sur Échap pour annuler.

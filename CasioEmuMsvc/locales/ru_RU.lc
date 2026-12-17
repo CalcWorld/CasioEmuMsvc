@@ -573,7 +573,6 @@ Web.Editor.SelectKey=Выберите клавишу на модели для р
 Web.Editor.DragKey=Перетащите клавишу для перемещения или её правый нижний угол для изменения размера.
 Web.Editor.BoardKeys=KIKO и геометрия клавиш берутся из панели SVG.
 Web.Editor.Binding=Назначение клавиши ПК
-Web.Editor.BindingHint=Назначение не меняет клавишу калькулятора.
 Web.Editor.Capture=Записать клавишу
 Web.Editor.Clear=Очистить
 Web.Editor.PressKey=Нажмите клавишу или Esc для отмены.

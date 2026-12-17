@@ -573,7 +573,6 @@ Web.Editor.SelectKey=편집할 모델의 키를 선택하세요.
 Web.Editor.DragKey=키를 끌어 이동하고 오른쪽 아래 모서리를 끌어 크기를 조절하세요.
 Web.Editor.BoardKeys=KIKO와 키 좌표는 SVG 패널에서 읽어옵니다.
 Web.Editor.Binding=컴퓨터 키보드 연결
-Web.Editor.BindingHint=키보드 연결을 바꿔도 계산기 키 자체는 바뀌지 않습니다.
 Web.Editor.Capture=키 입력
 Web.Editor.Clear=지우기
 Web.Editor.PressKey=키를 누르거나 Esc로 취소하세요.
