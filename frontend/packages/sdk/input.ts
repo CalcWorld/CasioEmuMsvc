@@ -16,12 +16,6 @@ export function bindingName(e:KeyboardEvent) {
   return physicalBinding(e.code) ?? e.key
 }
 
-export function modifierKey(e:KeyboardEvent) {
-  if(e.isComposing || e.metaKey || e.shiftKey || e.getModifierState('AltGraph')) return false
-  return /^Control(Left|Right)$/.test(e.code) && e.key==='Control' && !e.altKey ||
-    /^Alt(Left|Right)$/.test(e.code) && e.key==='Alt' && !e.ctrlKey
-}
-
 // Match SDL key names in model order. Keep explicit bindings ahead of aliases.
 const aliases: Record<string, string> = {
   return: 'enter', esc: 'escape', ' ': 'space', 'page up': 'pageup',
@@ -79,6 +73,7 @@ export class InputState {
     this.sources.delete(source)
     if (![...this.sources.values()].includes(code)) this.send(code, false)
   }
+  hasSource(source: string) { return this.sources.has(source) }
   locked(code: number) { return this.sources.has('lock:'+code) }
   toggle(code: number) {
     if (this.locked(code)) this.up('lock:'+code)

@@ -2,7 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
 import { Client, instances, launchLocal, panelUrl, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
-import { InputState, shortcuts, modifierKey } from '../sdk/input'
+import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
@@ -38,11 +38,6 @@ const input = new InputState((code, down) => {
   client.key(code,down)
 })
 let lookup = shortcuts([])
-let heldModifier:{physical:string,code:number}|undefined
-function releaseInputs(clearLocks=false) {
-  heldModifier=undefined
-  input.release(clearLocks)
-}
 const display = computed(() => displayRect(model.value!))
 const areas = computed(() => model.value?.keys.map(([code,name,bounds,shape]) =>
   ({code,name,bounds,shape:geometry(shape)})))
@@ -92,7 +87,7 @@ client.onModel = m => {
   nextTick(loadFace)
 }
 client.onFrame = f => {
-  if ((f.paused && !frame.value?.paused) || (frame.value && f.resetId !== frame.value.resetId)) releaseInputs()
+  if ((f.paused && !frame.value?.paused) || (frame.value && f.resetId !== frame.value.resetId)) input.release()
   frame.value = f
   ready.value = true
   error.value = ''
@@ -101,7 +96,7 @@ client.onFrame = f => {
 }
 client.onDisconnect = async () => {
   stopBuzzer()
-  releaseInputs()
+  input.release()
   ready.value = false
   error.value = 'Web.Offline'
   try {
@@ -124,7 +119,6 @@ async function connect() {
   } catch { error.value = 'Web.StartFailed'; settleLaunch(false) }
 }
 function press(e: PointerEvent, code: number) {
-  heldModifier=undefined
   menu.value = undefined
   if (!ready.value || frame.value?.paused) return
   if (e.button!==0) return
@@ -141,41 +135,24 @@ function release(e: PointerEvent, code: number) {
   input.up('p'+e.pointerId)
 }
 function keyboard(e: KeyboardEvent) {
-  // Do not send a calculator key for a Ctrl/Alt prefix until we know it
-  // was pressed on its own. Browser/OS combinations remain untouched.
-  if (heldModifier && heldModifier.physical!==e.code) heldModifier=undefined
   if (e.target instanceof HTMLInputElement || (e.target as Element)?.closest?.('.debug')) return
   if (e.key==='Escape' && menu.value) { menu.value=undefined; return }
   if (e.key==='F10' && e.shiftKey) { e.preventDefault(); showMenu(12,12); return }
   if (e.target instanceof HTMLButtonElement && ['Enter',' '].includes(e.key)) return
   if (!ready.value || frame.value?.paused || menu.value || e.isComposing) return
-  if(modifierKey(e)) {
-    const code=lookup(e.key,e.code,true)
-    if(code!==undefined && !e.repeat) heldModifier={physical:e.code,code}
-    return
-  }
-  if(e.ctrlKey || e.altKey || e.metaKey) return
-  const code=lookup(e.key,e.code)
+  if(e.metaKey || e.getModifierState('AltGraph')) return
+  // Only consume Ctrl/Alt combinations when the modifier itself is bound.
+  const modifier=/^(Control|Alt)(Left|Right)$/.test(e.code)
+  if (e.ctrlKey && e.key!=='Control' && !input.hasSource('kControlLeft') && !input.hasSource('kControlRight')) return
+  if (e.altKey && e.key!=='Alt' && !input.hasSource('kAltLeft') && !input.hasSource('kAltRight')) return
+  const code=lookup(e.key,e.code,modifier)
   if (code===undefined) return
   e.preventDefault()
   if (!e.repeat) input.down('k'+(e.code || e.key),code)
 }
-function keyup(e:KeyboardEvent) {
-  const source='k'+(e.code || e.key)
-  if(heldModifier?.physical===e.code){
-    const {code}=heldModifier
-    heldModifier=undefined
-    if(modifierKey(e) && ready.value && !frame.value?.paused && !menu.value &&
-       !(e.target instanceof HTMLInputElement) && !(e.target as Element)?.closest?.('.debug')){
-      e.preventDefault()
-      input.down(source,code)
-    }
-  }
-  input.up(source)
-}
-function blur() { releaseInputs(true) }
+function keyup(e:KeyboardEvent) { input.up('k'+(e.code || e.key)) }
+function blur() { input.release(true) }
 function contextMenu(e:MouseEvent) {
-  heldModifier=undefined
   // Resolve the key and the menu in a single event, even when the browser
   // retargets contextmenu to an ancestor of the SVG path.
   const hit = document.elementFromPoint(e.clientX,e.clientY)

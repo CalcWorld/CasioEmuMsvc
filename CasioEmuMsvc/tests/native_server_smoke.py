@@ -162,21 +162,16 @@ def model_asset_path_smoke(base, parent):
 
     disguised = shared / "text.png"
     disguised.write_bytes(b"harmless non-image data")
-    invalid_png = shared / "broken.png"
-    invalid_png.write_bytes(bytes.fromhex("89504e470d0a1a0a") + bytes(25))
-    disguised_binary = shared / "binary.png"
-    disguised_binary.write_bytes(bytes(range(256)) * 64)
-    cfg = parent / entry["folder"] / "config.json"
-    before = cfg.read_bytes()
-    for bad in (disguised, invalid_png, disguised_binary):
-        _, value = request(route)
-        draft = json.loads(value)
-        draft["general"]["interfacePath"] = str(bad)
-        code, error = request(route, "PUT", json.dumps(draft).encode(), {"Content-Type": "application/json"})
-        assert code == 422 and json.loads(error) == {"error": "panel-image", "field": "interfacePath"}, (code, error)
-        assert cfg.read_bytes() == before
-        assert request(route + "/panel") == (200, artwork)
-        assert request("/api/instances/" + entry["id"] + "/panel") == (200, artwork)
+    # Saving a path does not decode the image. The HTTP endpoint must still
+    # decline to return unrelated data even when it has a .png extension.
+    change_path(disguised)
+    assert request(route + "/panel")[0] == 404
+    assert request("/api/instances/" + entry["id"] + "/panel")[0] == 404
+    _, value = request(route)
+    draft = json.loads(value)
+    draft["general"]["interfacePath"] = str(shared / "missing.png")
+    code, error = request(route, "PUT", json.dumps(draft).encode(), {"Content-Type": "application/json"})
+    assert code == 422 and json.loads(error) == {"error": "asset", "field": "interfacePath"}, (code, error)
 
     # The desktop loader can use PNM even though the web endpoint does not
     # serve it. The editor must not use the browser MIME list as a save policy.

@@ -597,7 +597,6 @@ Web.Editor.Starting=The instance is still starting. Try saving again once it is 
 Web.Editor.LoadError=Could not load the model configuration.
 Web.Editor.SaveError=Could not save the model configuration.
 Web.Editor.AssetError=Enter the path to an existing local file. Relative paths start in the model folder.
-Web.Editor.PanelImageError=Choose a valid interface image.
 Web.Editor.RomFormatError=This ROM is invalid for the selected hardware or configured ROM format.
 Web.Editor.Fx5800pFlashError=The fx-5800P requires a separate Flash image of exactly 512 KiB.
 Web.Editor.EpsFlashError=The configured EPS Flash image must be at least 64 KiB.

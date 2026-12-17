@@ -597,7 +597,6 @@ Web.Editor.Starting=L’instance démarre encore. Réessayez une fois qu’elle 
 Web.Editor.LoadError=Impossible de charger la configuration du modèle.
 Web.Editor.SaveError=Impossible d’enregistrer la configuration du modèle.
 Web.Editor.AssetError=Indiquez le chemin d’un fichier local existant. Les chemins relatifs partent du dossier du modèle.
-Web.Editor.PanelImageError=Choisissez une image d’interface valide.
 Web.Editor.RomFormatError=La ROM est incompatible avec le matériel sélectionné ou le format ROM configuré.
 Web.Editor.Fx5800pFlashError=Le fx-5800P nécessite une image Flash distincte de 512 Kio exactement.
 Web.Editor.EpsFlashError=L’image Flash EPS configurée doit faire au moins 64 Kio.

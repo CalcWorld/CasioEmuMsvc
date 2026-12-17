@@ -599,7 +599,6 @@ Web.Editor.Starting=インスタンスは起動中です。起動してから保
 Web.Editor.LoadError=モデル設定を読み込めませんでした。
 Web.Editor.SaveError=モデル設定を保存できませんでした。
 Web.Editor.AssetError=既存のローカルファイルのパスを入力してください。相対パスはモデルフォルダーを基準にします。
-Web.Editor.PanelImageError=有効な本体画像を選択してください。
 Web.Editor.RomFormatError=選択したハードウェアまたは設定されている ROM 形式に対応していません。
 Web.Editor.Fx5800pFlashError=fx-5800P には、サイズが正確に 512 KiB の別個の Flash イメージが必要です。
 Web.Editor.EpsFlashError=設定された EPS の Flash イメージは 64 KiB 以上である必要があります。

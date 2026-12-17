@@ -597,7 +597,6 @@ Web.Editor.Starting=实例正在启动，启动完成后请重试保存。
 Web.Editor.LoadError=无法读取机型配置。
 Web.Editor.SaveError=无法保存机型配置。
 Web.Editor.AssetError=请填写本机已有文件的路径。相对路径以机型目录为准。
-Web.Editor.PanelImageError=请选择有效的面板图片。
 Web.Editor.RomFormatError=ROM 不符合所选硬件或配置的 ROM 格式。
 Web.Editor.Fx5800pFlashError=fx-5800P 必须使用单独的 Flash 镜像，且大小恰为 512 KiB。
 Web.Editor.EpsFlashError=已配置的 EPS Flash 镜像不得小于 64 KiB。

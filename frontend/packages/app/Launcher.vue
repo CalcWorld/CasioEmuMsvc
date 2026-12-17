@@ -29,11 +29,12 @@ function matches(filters: typeof localFilters.value, family: string, real: boole
     (!filters.kind || (real ? 'real' : 'emu')===filters.kind) &&
     fields.join(' ').toLowerCase().includes(filters.search.trim().toLowerCase())
 }
+const runningFirst=(a:Entry['state'],b:Entry['state'])=>Number(b==='running')-Number(a==='running')
 const onlineCards=computed(()=>{
   const order=[...readyOnline.value].reverse()
   const rank=(m:OnlineModel)=>m.instanceId && order.includes(m.instanceId)?order.indexOf(m.instanceId):order.length
   return onlineEntries.value.filter(m=>matches(onlineFilters.value,m.family,m.real,[m.id,m.name,m.family]))
-    .sort((a,b)=>rank(a)-rank(b))
+    .sort((a,b)=>runningFirst(a.state,b.state) || rank(a)-rank(b))
 })
 let authorizationDeadline=0, onlineRead=0, onlineSession=0
 const sessionOnly=ref(false)
@@ -263,6 +264,8 @@ const visible = computed(() => models.value.filter(m =>
   (filter.value === 'all' || recent.value.includes(m.id)) &&
   matches(localFilters.value,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version])
 ).sort((a,b) => {
+  const byState=runningFirst(a.state,b.state)
+  if (byState) return byState
   const recentRank=(id:string)=>{
     const rank=recent.value.indexOf(id)
     return rank<0?recent.value.length:rank

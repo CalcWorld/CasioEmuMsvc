@@ -599,7 +599,6 @@ Web.Editor.Starting=Phiên đang khởi động. Hãy thử lưu lại khi đã 
 Web.Editor.LoadError=Không thể tải cấu hình mẫu máy.
 Web.Editor.SaveError=Không thể lưu cấu hình mẫu máy.
 Web.Editor.AssetError=Nhập đường dẫn tới tệp cục bộ có sẵn. Đường dẫn tương đối tính từ thư mục mẫu máy.
-Web.Editor.PanelImageError=Hãy chọn ảnh giao diện hợp lệ.
 Web.Editor.RomFormatError=ROM không hợp lệ với phần cứng hoặc định dạng ROM đã chọn.
 Web.Editor.Fx5800pFlashError=fx-5800P cần ảnh Flash riêng có kích thước đúng 512 KiB.
 Web.Editor.EpsFlashError=Ảnh Flash EPS đã thiết lập phải có dung lượng tối thiểu 64 KiB.

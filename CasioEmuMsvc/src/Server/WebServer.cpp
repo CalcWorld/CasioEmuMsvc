@@ -44,8 +44,6 @@ std::string newPresentationRevision() {
 	return std::to_string(serial.fetch_add(1,std::memory_order_relaxed));
 }
 
-// Separate local/native validation from the HTTP MIME allowlist. An image
-// usable by the native frontend need not be browser-served (e.g. TIFF, PNM).
 struct PanelFile {
 	std::shared_ptr<std::ifstream> file;
 	size_t size=0;
@@ -61,9 +59,9 @@ struct PanelFile {
 		size=static_cast<size_t>(end);
 		if (!file->read(head.data(),tag().size())) size=0;
 	}
-	uint32_t number(size_t position, size_t bytes, bool bigEndian) const {
+	uint32_t littleEndian32(size_t position) const {
 		uint32_t value=0;
-		for (size_t i=0;i<bytes;++i) value=(value<<8)|uint8_t(head[position+(bigEndian?i:bytes-i-1)]);
+		for (size_t i=0;i<4;++i) value=(value<<8)|uint8_t(head[position+3-i]);
 		return value;
 	}
 	const char* rasterMime() const {
@@ -72,7 +70,7 @@ struct PanelFile {
 		if (h.starts_with("\xFF\xD8\xFF")) return "image/jpeg";
 		if (h.starts_with("GIF87a") || h.starts_with("GIF89a")) return "image/gif";
 		if (h.size()>=18 && h.starts_with("BM")) {
-			const auto offset=number(10,4,false), dibSize=number(14,4,false);
+			const auto offset=littleEndian32(10), dibSize=littleEndian32(14);
 			if (dibSize>=12 && offset>=14 && dibSize<=offset-14 && offset<size) return "image/bmp";
 		}
 		if (h.starts_with("RIFF") && h.size()>=12 && h.substr(8,4)=="WEBP") return "image/webp";
@@ -97,117 +95,6 @@ struct PanelFile {
 		if (!root || (std::string_view(root->Name())!="svg" && !std::string_view(root->Name()).ends_with(":svg"))
 			|| root->NextSiblingElement()) return {};
 		return contents;
-	}
-	bool jpegFrame() const {
-		file->seekg(2);
-		while (file->get()==0xff) {
-			int marker;
-			do { marker=file->get(); } while (marker==0xff);
-			if (marker<0 || marker==0xd9 || marker==0xda) return false; // No frame header.
-			if (marker==1 || (marker>=0xd0 && marker<=0xd7)) continue;
-			const int high=file->get(), low=file->get();
-			if (high<0 || low<0) return false;
-			const auto length=unsigned((high<<8)|low);
-			const auto at=static_cast<std::uintmax_t>(file->tellg());
-			if (length<2 || at>size || length-2>size-at) return false;
-			if (marker>=0xc0 && marker<=0xcf && marker!=0xc4 && marker!=0xc8 && marker!=0xcc) {
-				if (length<8) return false;
-				std::array<unsigned char,6> frame{};
-				return bool(file->read(reinterpret_cast<char*>(frame.data()),frame.size()))
-					&& (frame[3]||frame[4]) && frame[5];
-			}
-			file->seekg(length-2,std::ios::cur);
-		}
-		return false;
-	}
-	bool pnmHeader() const {
-		file->seekg(2);
-		const auto field=[&]() -> uint32_t {
-			for (;;) {
-				const int c=file->peek();
-				if (c=='#') { file->ignore((std::numeric_limits<std::streamsize>::max)(),'\n'); continue; }
-				if (c!=EOF && std::isspace(static_cast<unsigned char>(c))) { file->get(); continue; }
-				break;
-			}
-			uint64_t value=0;
-			while (file->peek()>='0' && file->peek()<='9') {
-				value=value*10+unsigned(file->get()-'0');
-				if (value>UINT32_MAX) return 0;
-			}
-			return static_cast<uint32_t>(value);
-		};
-		return field() && field() && ((head[1]=='1'||head[1]=='4') || field());
-	}
-	bool structurallyValidRaster(const char* mime) const {
-		const std::string_view type=mime;
-		if (type=="image/png") {
-			const auto h=tag();
-			if (size<33 || number(8,4,true)!=13 || h.substr(12,4)!="IHDR"
-				|| !number(16,4,true) || !number(20,4,true)) return false;
-			bool hasPixels=false;
-			for (size_t at=33; size-at>=12;) {
-				std::array<unsigned char,8> chunk{};
-				file->seekg(at);
-				if (!file->read(reinterpret_cast<char*>(chunk.data()),chunk.size())) return false;
-				uint32_t length=0;
-				for (int i=0;i<4;++i) length=(length<<8)|chunk[i];
-				if (length>size-at-12) return false;
-				const std::string_view kind(reinterpret_cast<const char*>(chunk.data()+4),4);
-				if (kind=="IDAT" && length) hasPixels=true;
-				if (kind=="IEND") return hasPixels && length==0;
-				at+=length+12;
-			}
-			return false;
-		}
-		if (type=="image/gif") return size>=14 && number(6,2,false) && number(8,2,false);
-		if (type=="image/webp") return size>=20 && number(4,4,false)<=size-8 && tag().substr(12,3)=="VP8";
-		if (type=="image/jpeg") return jpegFrame();
-		if (type=="image/bmp") return size>=26 && (number(14,4,false)==12
-			? number(18,2,false)&&number(20,2,false) : number(18,4,false)&&number(22,4,false));
-		if (type=="image/x-icon") return number(4,2,false)!=0;
-		return true; // AVIF is identified by its image container brand.
-	}
-	bool possiblyNativeImage(const fs::path& path) const {
-		using namespace std::literals::string_view_literals;
-		if (!size) return false;
-		if (const auto mime=rasterMime()) return structurallyValidRaster(mime);
-		const auto h=tag();
-		if (h.starts_with("BM") || h.starts_with("GIF8") || h.starts_with("RIFF")) return false;
-		if (h.size()>4 && h[0]=='P' && h[1]>='1' && h[1]<='6') return pnmHeader();
-		if (h.starts_with("/* XPM */") || h.starts_with("P7 332")) return true;
-		// Match the native SDL_image formats independently of HTTP support.
-		if (h.size()>=8 && (h.starts_with("II*\0"sv) || h.starts_with("MM\0*"sv)
-			|| h.starts_with("II+\0"sv) || h.starts_with("MM\0+"sv))) return true; // TIFF / BigTIFF
-		if (h.size()>=22 && h.starts_with("\0\0\x02\0"sv)) return number(4,2,false)!=0; // CUR
-		if (h.size()>14 && h.starts_with("gimp xcf ")) return true;
-		if (h.size()>=18 && h.starts_with("qoif"))
-			return number(4,4,true) && number(8,4,true) && (head[12]==3 || head[12]==4);
-		if (h.size()>12 && h.starts_with("FORM") && (h.substr(8,4)=="PBM " || h.substr(8,4)=="ILBM")) return true;
-		if (h.size()>128 && uint8_t(h[0])==10 && uint8_t(h[1])==5 && uint8_t(h[2])<=1)
-			return number(8,2,false)>=number(4,2,false) && number(10,2,false)>=number(6,2,false); // PCX
-		if (h.size()>12 && (h.starts_with("\xff\x0a"sv) || h.starts_with("\0\0\0\x0cJXL \r\n\x87\n"sv))) return true;
-
-		// ImageIO also handles these native-only containers. Recognize their
-		// content even on the graphics-free build, without serving such files.
-		if (h.size()>12 && (h.starts_with("8BPS") || h.starts_with("icns") || h.starts_with("%PDF-")
-			|| h.starts_with("\0\0\0\x0c" "jP  \r\n\x87\n"sv) || h.starts_with("\xff\x4f\xff\x51"sv)
-			|| h.starts_with("\x76\x2f\x31\x01"sv) || h.starts_with("FUJIFILMCCD-RAW ")
-			|| h.starts_with("#?RADIANCE") || h.starts_with("#?RGBE"))) return true;
-		if (h.size()>=16 && h.substr(4,4)=="ftyp") {
-			const auto end=std::min<size_t>(number(0,4,true),h.size());
-			for (size_t i=8;i+4<=end;i+=4) if (i!=12) {
-				const auto brand=h.substr(i,4);
-				if (brand=="avif" || brand=="avis" || brand=="heic" || brand=="heix" || brand=="hevc"
-					|| brand=="hevx" || brand=="mif1" || brand=="msf1" || brand=="crx ") return true;
-			}
-		}
-		if (maybeXml()) return !svg().empty();
-		// TGA is deliberately magicless; SDL dispatches it by extension.
-		auto extension=path.extension().string();
-		std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
-		return extension==".tga" && h.size()>=18 && (uint8_t(h[2])==1 || uint8_t(h[2])==2 || uint8_t(h[2])==3 ||
-			uint8_t(h[2])==9 || uint8_t(h[2])==10 || uint8_t(h[2])==11)
-			&& number(12,2,false) && number(14,2,false);
 	}
 };
 
@@ -251,8 +138,7 @@ void validateEditedResources(const fs::path& folder, const ModelInfo& m) {
 		if (end<0) throw Invalid("asset",field);
 		return static_cast<std::uintmax_t>(end);
 	};
-	if (m.interface_path.empty() || !PanelFile(folder/m.interface_path).possiblyNativeImage(folder/m.interface_path))
-		throw Invalid("panel-image","interfacePath");
+	resourceSize(m.interface_path,"interfacePath");
 	const auto romSize=resourceSize(m.rom_path,"romPath");
 	if (!romSize || (m.hardware_id==HW_TI_MULTI_VIEW && !ValidT4xRomSize(romSize)))
 		throw Invalid("rom-format","romPath");
