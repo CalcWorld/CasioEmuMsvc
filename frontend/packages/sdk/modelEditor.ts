@@ -39,17 +39,5 @@ export async function saveEditorModel(id:string, model:EditorModel) {
   }))
 }
 
-const keysByCode:Record<string,string> = {
-  Enter:'Return', Escape:'Escape', Space:'Space', PageUp:'PageUp', PageDown:'PageDown',
-  ArrowLeft:'Left', ArrowRight:'Right', ArrowUp:'Up', ArrowDown:'Down',
-  ShiftLeft:'Left Shift', ShiftRight:'Right Shift', ControlLeft:'Left Ctrl', ControlRight:'Right Ctrl',
-  AltLeft:'Left Alt', AltRight:'Right Alt', CapsLock:'CapsLock',
-  NumpadAdd:'Keypad +', NumpadSubtract:'Keypad -', NumpadMultiply:'Keypad *', NumpadDivide:'Keypad /',
-  NumpadEnter:'Keypad Enter', NumpadDecimal:'Keypad .', NumpadEqual:'Keypad ='
-}
-export function bindingName(e:KeyboardEvent) {
-  if (/^Numpad[0-9]$/.test(e.code)) return 'Keypad '+e.code.at(-1)
-  if (e.code==='Unidentified' || e.key==='Dead' || e.key==='Process' || e.isComposing) return ''
-  return keysByCode[e.code] ?? e.key
-}
+export { bindingName } from './input'
 export const kikoHex = (code:number) => '0x'+Number(code).toString(16).toUpperCase().padStart(2,'0')

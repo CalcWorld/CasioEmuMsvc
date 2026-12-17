@@ -1,5 +1,27 @@
 import type { Button } from './index'
 
+const keysByCode:Record<string,string> = {
+  Enter:'Return', Escape:'Escape', Space:'Space', PageUp:'PageUp', PageDown:'PageDown',
+  ArrowLeft:'Left', ArrowRight:'Right', ArrowUp:'Up', ArrowDown:'Down',
+  ShiftLeft:'Left Shift', ShiftRight:'Right Shift', ControlLeft:'Left Ctrl', ControlRight:'Right Ctrl',
+  AltLeft:'Left Alt', AltRight:'Right Alt', CapsLock:'CapsLock',
+  NumpadAdd:'Keypad +', NumpadSubtract:'Keypad -', NumpadMultiply:'Keypad *', NumpadDivide:'Keypad /',
+  NumpadEnter:'Keypad Enter', NumpadDecimal:'Keypad .', NumpadComma:'Keypad ,', NumpadEqual:'Keypad ='
+}
+function physicalBinding(code:string) {
+  return /^Numpad[0-9]$/.test(code)?'Keypad '+code.at(-1):keysByCode[code]
+}
+export function bindingName(e:KeyboardEvent) {
+  if (e.code==='Unidentified' || e.key==='Dead' || e.key==='Process' || e.isComposing) return ''
+  return physicalBinding(e.code) ?? e.key
+}
+
+export function modifierKey(e:KeyboardEvent) {
+  if(e.isComposing || e.metaKey || e.shiftKey || e.getModifierState('AltGraph')) return false
+  return /^Control(Left|Right)$/.test(e.code) && e.key==='Control' && !e.altKey ||
+    /^Alt(Left|Right)$/.test(e.code) && e.key==='Alt' && !e.ctrlKey
+}
+
 // Match SDL key names in model order. Keep explicit bindings ahead of aliases.
 const aliases: Record<string, string> = {
   return: 'enter', esc: 'escape', ' ': 'space', 'page up': 'pageup',
@@ -26,10 +48,16 @@ export function shortcuts(buttons: Button[]) {
     if (key === 'backspace') bind('delete', code)
   }
   if (keys.has('enter')) bind('=', keys.get('enter')!)
-  return (key: string, physical: string) => {
-    const k = normalizeBinding(key)
-    return (physical.startsWith('Numpad') ? keys.get('keypad '+k) : undefined)
-      ?? keys.get(physical.toLowerCase()) ?? keys.get(k)
+  return (key:string, physical:string, physicalOnly=false) => {
+    const k=normalizeBinding(key)
+    const exact=keys.get(physical.toLowerCase())
+    if(physicalOnly) return exact
+    const named=physical.startsWith('Numpad')?physicalBinding(physical):undefined
+    // Physical keypad names match the editor even when NumLock or the locale
+    // changes the logical character. Retain literal-code, legacy locale and
+    // unqualified aliases as fallbacks, in that order.
+    return (named?keys.get(normalizeBinding(named)):undefined) ?? exact
+      ?? (physical.startsWith('Numpad')?keys.get('keypad '+k):undefined) ?? keys.get(k)
   }
 }
 

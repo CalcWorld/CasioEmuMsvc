@@ -25,6 +25,8 @@ namespace casioemu {
 		std::string* error = nullptr);
 	// Commit only the edited model fields, preserving the rest of an existing source config.
 	// The candidate is replaced by the model the native loader will actually see.
-	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate);
+	using EditedModelCheck = void (*)(const std::filesystem::path&, const ModelInfo&);
+	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate,
+		EditedModelCheck check = nullptr);
 	void SaveModelInfoJson(const std::filesystem::path& model_path, const ModelInfo& model);
 }

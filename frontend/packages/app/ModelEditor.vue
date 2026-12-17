@@ -165,7 +165,8 @@ function updateInk(e:Event) {
 }
 const errors:Record<string,string> = {
   'not-found':'NotFound', 'stale':'Stale', 'starting':'Starting',
-  'load':'LoadError','save':'SaveError','asset':'AssetError',
+  'load':'LoadError','save':'SaveError','asset':'AssetError','panel-image':'PanelImageError',
+  'rom-format':'RomFormatError','flash-fx5800p':'Fx5800pFlashError','flash-eps':'EpsFlashError','screen':'ScreenFormatError',
   'integer':'RangeError','range':'RangeError','rectangle':'RectError',
   'kiko-conflict':'KeyConflict','board-readonly':'BoardKeys','missing-board':'MissingBoard'
 }

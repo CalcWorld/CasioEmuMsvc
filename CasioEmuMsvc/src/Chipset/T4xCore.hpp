@@ -1,4 +1,5 @@
 #pragma once
+#include "ModelFirmware.hpp"
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -110,7 +111,7 @@ namespace casioemu {
 	private:
 		mutable std::mutex mutex;
 		const unsigned dram_banks;
-		std::array<uint16_t, 65536> rom{};
+		std::array<uint16_t, T4xRomWords> rom{};
 		State state{};
 		std::deque<uint8_t> keys;
 		// CPU accesses use these views; debugger reads/writes deliberately bypass them.

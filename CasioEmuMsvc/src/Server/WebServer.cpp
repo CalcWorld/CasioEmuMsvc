@@ -5,6 +5,8 @@
 #include "API/NativeSession.hpp"
 #include "ModelConfig.h"
 #include "LocalModelEditor.hpp"
+#include "Chipset/ModelFirmware.hpp"
+#include "Peripheral/EpsScreen.hpp"
 #include "Ext/3rd_licenses.h"
 #include "Ext/Romu.h"
 #include "Ext/RomPackage.h"
@@ -20,6 +22,7 @@
 #include "Subscriptions.hpp"
 #include <array>
 #include <charconv>
+#include <cctype>
 #include <limits>
 #include <csignal>
 #include <deque>
@@ -36,56 +39,185 @@ std::atomic<bool> stopping{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 void stopServer(int) { stopping.store(true); }
 
-void localPanel(const fs::path& path, httplib::Response& res) {
-	// Only a model's saved interface reaches this function. Check contents
-	// rather than turning a configured filename (or extension) into a
-	// generic file response. In particular, a renamed text file isn't art.
-	res.status=404;
-	std::error_code ec;
-	if (!fs::is_regular_file(path,ec)) return;
-	auto file=std::make_shared<std::ifstream>(path,std::ios::binary|std::ios::ate);
-	const auto end=file->tellg();
-	if (end<=0 || static_cast<std::uintmax_t>(end)>std::numeric_limits<size_t>::max()) return;
-	const auto size=static_cast<size_t>(end);
-	std::array<char,32> header{};
-	file->seekg(0);
-	const auto signatureSize=std::min(size,header.size());
-	if (!file->read(header.data(),signatureSize)) return;
-	const std::string_view tag(header.data(),signatureSize);
-	const char* mime=nullptr;
-	if (tag.starts_with("\x89PNG\r\n\x1A\n")) mime="image/png";
-	else if (tag.starts_with("\xFF\xD8\xFF")) mime="image/jpeg";
-	else if (tag.starts_with("GIF87a") || tag.starts_with("GIF89a")) mime="image/gif";
-	else if (tag.size()>=18 && tag.starts_with("BM")) {
-		auto le32=[&](size_t position) {
-			uint32_t value=0;
-			for (unsigned i=0;i<4;++i) value|=uint32_t(uint8_t(tag[position+i]))<<(8*i);
-			return value;
-		};
-		const auto offset=le32(10), dibSize=le32(14);
-		if (dibSize>=12 && offset>=14 && dibSize<=offset-14 && offset<size) mime="image/bmp";
-	}
-	else if (tag.starts_with("RIFF") && tag.size()>=12 && tag.substr(8,4)=="WEBP") mime="image/webp";
-	else if (tag.size()>=16 && tag.substr(4,4)=="ftyp" && (tag.substr(8,4)=="avif" || tag.substr(8,4)=="avis")) mime="image/avif";
-	else if (tag.size()>=22 && tag.starts_with(std::string_view("\0\0\x01\0",4))) mime="image/x-icon";
+std::string newPresentationRevision() {
+	static std::atomic<uint64_t> serial{static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
+	return std::to_string(serial.fetch_add(1,std::memory_order_relaxed));
+}
 
-	if (!mime) {
-		auto xmlStart=tag;
-		if (xmlStart.starts_with("\xEF\xBB\xBF")) xmlStart.remove_prefix(3);
-		auto start=xmlStart.find_first_not_of(" \r\n\t");
-		if (start!=std::string_view::npos && xmlStart[start]!='<') return;
-		std::string svg(size,'\0');
+// Separate local/native validation from the HTTP MIME allowlist. An image
+// usable by the native frontend need not be browser-served (e.g. TIFF, PNM).
+struct PanelFile {
+	std::shared_ptr<std::ifstream> file;
+	size_t size=0;
+	std::array<char,512> head{};
+	std::string_view tag() const { return {head.data(),std::min(size,head.size())}; }
+	explicit PanelFile(const fs::path& path) {
+		std::error_code ec;
+		if (!fs::is_regular_file(path,ec)) return;
+		file=std::make_shared<std::ifstream>(path,std::ios::binary|std::ios::ate);
+		const auto end=file->tellg();
+		if (end<=0 || static_cast<std::uintmax_t>(end)>(std::numeric_limits<size_t>::max)()) return;
 		file->seekg(0);
-		if (!file->read(svg.data(),size)) return;
+		size=static_cast<size_t>(end);
+		if (!file->read(head.data(),tag().size())) size=0;
+	}
+	uint32_t number(size_t position, size_t bytes, bool bigEndian) const {
+		uint32_t value=0;
+		for (size_t i=0;i<bytes;++i) value=(value<<8)|uint8_t(head[position+(bigEndian?i:bytes-i-1)]);
+		return value;
+	}
+	const char* rasterMime() const {
+		const auto h=tag();
+		if (h.starts_with("\x89PNG\r\n\x1A\n")) return "image/png";
+		if (h.starts_with("\xFF\xD8\xFF")) return "image/jpeg";
+		if (h.starts_with("GIF87a") || h.starts_with("GIF89a")) return "image/gif";
+		if (h.size()>=18 && h.starts_with("BM")) {
+			const auto offset=number(10,4,false), dibSize=number(14,4,false);
+			if (dibSize>=12 && offset>=14 && dibSize<=offset-14 && offset<size) return "image/bmp";
+		}
+		if (h.starts_with("RIFF") && h.size()>=12 && h.substr(8,4)=="WEBP") return "image/webp";
+		if (h.size()>=16 && h.substr(4,4)=="ftyp" && (h.substr(8,4)=="avif" || h.substr(8,4)=="avis")) return "image/avif";
+		if (h.size()>=22 && h.starts_with(std::string_view("\0\0\x01\0",4))) return "image/x-icon";
+		return nullptr;
+	}
+	bool maybeXml() const {
+		auto prefix=tag();
+		if (prefix.starts_with("\xEF\xBB\xBF")) prefix.remove_prefix(3);
+		const auto start=prefix.find_first_not_of(" \r\n\t");
+		return start==std::string_view::npos || prefix[start]=='<';
+	}
+	std::string svg() const {
+		if (!size || !maybeXml()) return {};
+		std::string contents(size,'\0');
+		file->seekg(0);
+		if (!file->read(contents.data(),size)) return {};
 		tinyxml2::XMLDocument xml;
-		if (xml.Parse(svg.data(),svg.size())!=tinyxml2::XML_SUCCESS) return;
+		if (xml.Parse(contents.data(),contents.size())!=tinyxml2::XML_SUCCESS) return {};
 		const auto* root=xml.RootElement();
 		if (!root || (std::string_view(root->Name())!="svg" && !std::string_view(root->Name()).ends_with(":svg"))
-			|| root->NextSiblingElement()) return;
-		res.set_content(std::move(svg),"image/svg+xml");
+			|| root->NextSiblingElement()) return {};
+		return contents;
 	}
-	else {
-		res.set_content_provider(size,mime,[file](size_t offset,size_t length,httplib::DataSink& sink) {
+	bool jpegFrame() const {
+		file->seekg(2);
+		while (file->get()==0xff) {
+			int marker;
+			do { marker=file->get(); } while (marker==0xff);
+			if (marker<0 || marker==0xd9 || marker==0xda) return false; // No frame header.
+			if (marker==1 || (marker>=0xd0 && marker<=0xd7)) continue;
+			const int high=file->get(), low=file->get();
+			if (high<0 || low<0) return false;
+			const auto length=unsigned((high<<8)|low);
+			const auto at=static_cast<std::uintmax_t>(file->tellg());
+			if (length<2 || at>size || length-2>size-at) return false;
+			if (marker>=0xc0 && marker<=0xcf && marker!=0xc4 && marker!=0xc8 && marker!=0xcc) {
+				if (length<8) return false;
+				std::array<unsigned char,6> frame{};
+				return bool(file->read(reinterpret_cast<char*>(frame.data()),frame.size()))
+					&& (frame[3]||frame[4]) && frame[5];
+			}
+			file->seekg(length-2,std::ios::cur);
+		}
+		return false;
+	}
+	bool pnmHeader() const {
+		file->seekg(2);
+		const auto field=[&]() -> uint32_t {
+			for (;;) {
+				const int c=file->peek();
+				if (c=='#') { file->ignore((std::numeric_limits<std::streamsize>::max)(),'\n'); continue; }
+				if (c!=EOF && std::isspace(static_cast<unsigned char>(c))) { file->get(); continue; }
+				break;
+			}
+			uint64_t value=0;
+			while (file->peek()>='0' && file->peek()<='9') {
+				value=value*10+unsigned(file->get()-'0');
+				if (value>UINT32_MAX) return 0;
+			}
+			return static_cast<uint32_t>(value);
+		};
+		return field() && field() && ((head[1]=='1'||head[1]=='4') || field());
+	}
+	bool structurallyValidRaster(const char* mime) const {
+		const std::string_view type=mime;
+		if (type=="image/png") {
+			const auto h=tag();
+			if (size<33 || number(8,4,true)!=13 || h.substr(12,4)!="IHDR"
+				|| !number(16,4,true) || !number(20,4,true)) return false;
+			bool hasPixels=false;
+			for (size_t at=33; size-at>=12;) {
+				std::array<unsigned char,8> chunk{};
+				file->seekg(at);
+				if (!file->read(reinterpret_cast<char*>(chunk.data()),chunk.size())) return false;
+				uint32_t length=0;
+				for (int i=0;i<4;++i) length=(length<<8)|chunk[i];
+				if (length>size-at-12) return false;
+				const std::string_view kind(reinterpret_cast<const char*>(chunk.data()+4),4);
+				if (kind=="IDAT" && length) hasPixels=true;
+				if (kind=="IEND") return hasPixels && length==0;
+				at+=length+12;
+			}
+			return false;
+		}
+		if (type=="image/gif") return size>=14 && number(6,2,false) && number(8,2,false);
+		if (type=="image/webp") return size>=20 && number(4,4,false)<=size-8 && tag().substr(12,3)=="VP8";
+		if (type=="image/jpeg") return jpegFrame();
+		if (type=="image/bmp") return size>=26 && (number(14,4,false)==12
+			? number(18,2,false)&&number(20,2,false) : number(18,4,false)&&number(22,4,false));
+		if (type=="image/x-icon") return number(4,2,false)!=0;
+		return true; // AVIF is identified by its image container brand.
+	}
+	bool possiblyNativeImage(const fs::path& path) const {
+		using namespace std::literals::string_view_literals;
+		if (!size) return false;
+		if (const auto mime=rasterMime()) return structurallyValidRaster(mime);
+		const auto h=tag();
+		if (h.starts_with("BM") || h.starts_with("GIF8") || h.starts_with("RIFF")) return false;
+		if (h.size()>4 && h[0]=='P' && h[1]>='1' && h[1]<='6') return pnmHeader();
+		if (h.starts_with("/* XPM */") || h.starts_with("P7 332")) return true;
+		// Match the native SDL_image formats independently of HTTP support.
+		if (h.size()>=8 && (h.starts_with("II*\0"sv) || h.starts_with("MM\0*"sv)
+			|| h.starts_with("II+\0"sv) || h.starts_with("MM\0+"sv))) return true; // TIFF / BigTIFF
+		if (h.size()>=22 && h.starts_with("\0\0\x02\0"sv)) return number(4,2,false)!=0; // CUR
+		if (h.size()>14 && h.starts_with("gimp xcf ")) return true;
+		if (h.size()>=18 && h.starts_with("qoif"))
+			return number(4,4,true) && number(8,4,true) && (head[12]==3 || head[12]==4);
+		if (h.size()>12 && h.starts_with("FORM") && (h.substr(8,4)=="PBM " || h.substr(8,4)=="ILBM")) return true;
+		if (h.size()>128 && uint8_t(h[0])==10 && uint8_t(h[1])==5 && uint8_t(h[2])<=1)
+			return number(8,2,false)>=number(4,2,false) && number(10,2,false)>=number(6,2,false); // PCX
+		if (h.size()>12 && (h.starts_with("\xff\x0a"sv) || h.starts_with("\0\0\0\x0cJXL \r\n\x87\n"sv))) return true;
+
+		// ImageIO also handles these native-only containers. Recognize their
+		// content even on the graphics-free build, without serving such files.
+		if (h.size()>12 && (h.starts_with("8BPS") || h.starts_with("icns") || h.starts_with("%PDF-")
+			|| h.starts_with("\0\0\0\x0c" "jP  \r\n\x87\n"sv) || h.starts_with("\xff\x4f\xff\x51"sv)
+			|| h.starts_with("\x76\x2f\x31\x01"sv) || h.starts_with("FUJIFILMCCD-RAW ")
+			|| h.starts_with("#?RADIANCE") || h.starts_with("#?RGBE"))) return true;
+		if (h.size()>=16 && h.substr(4,4)=="ftyp") {
+			const auto end=std::min<size_t>(number(0,4,true),h.size());
+			for (size_t i=8;i+4<=end;i+=4) if (i!=12) {
+				const auto brand=h.substr(i,4);
+				if (brand=="avif" || brand=="avis" || brand=="heic" || brand=="heix" || brand=="hevc"
+					|| brand=="hevx" || brand=="mif1" || brand=="msf1" || brand=="crx ") return true;
+			}
+		}
+		if (maybeXml()) return !svg().empty();
+		// TGA is deliberately magicless; SDL dispatches it by extension.
+		auto extension=path.extension().string();
+		std::transform(extension.begin(),extension.end(),extension.begin(),[](unsigned char c){return char(std::tolower(c));});
+		return extension==".tga" && h.size()>=18 && (uint8_t(h[2])==1 || uint8_t(h[2])==2 || uint8_t(h[2])==3 ||
+			uint8_t(h[2])==9 || uint8_t(h[2])==10 || uint8_t(h[2])==11)
+			&& number(12,2,false) && number(14,2,false);
+	}
+};
+
+void localPanel(const fs::path& path, httplib::Response& res) {
+	// Only saved model references reach this function; never serve generic files.
+	res.status=404;
+	PanelFile panel(path);
+	if (!panel.size) return;
+	if (const char* mime=panel.rasterMime()) {
+		res.set_content_provider(panel.size,mime,[file=panel.file](size_t offset,size_t length,httplib::DataSink& sink) {
 			file->clear();
 			file->seekg(offset);
 			std::array<char,64*1024> block{};
@@ -97,10 +229,54 @@ void localPanel(const fs::path& path, httplib::Response& res) {
 			return true;
 		});
 	}
+	else {
+		auto svg=panel.svg();
+		if (svg.empty()) return;
+		res.set_content(std::move(svg),"image/svg+xml");
+	}
 	res.status=200;
 	res.set_header("Cache-Control","no-store");
 	res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
 	res.set_header("X-Content-Type-Options","nosniff");
+}
+
+void validateEditedResources(const fs::path& folder, const ModelInfo& m) {
+	using local_editor::Invalid;
+	const auto resourceSize=[&](const std::string& name,const char* field) {
+		std::error_code error;
+		const auto path=folder/name;
+		if (name.empty() || !fs::is_regular_file(path,error)) throw Invalid("asset",field);
+		std::ifstream source(path,std::ios::binary|std::ios::ate);
+		const auto end=source.tellg();
+		if (end<0) throw Invalid("asset",field);
+		return static_cast<std::uintmax_t>(end);
+	};
+	if (m.interface_path.empty() || !PanelFile(folder/m.interface_path).possiblyNativeImage(folder/m.interface_path))
+		throw Invalid("panel-image","interfacePath");
+	const auto romSize=resourceSize(m.rom_path,"romPath");
+	if (!romSize || (m.hardware_id==HW_TI_MULTI_VIEW && !ValidT4xRomSize(romSize)))
+		throw Invalid("rom-format","romPath");
+	if (m.hardware_id==HW_FX_5800P) {
+		if (m.flash_path.empty() || resourceSize(m.flash_path,"flashPath")!=Fx5800PFlashBytes)
+			throw Invalid("flash-fx5800p","flashPath");
+	}
+	else if (IsEpsFamily(m.hardware_id)) {
+		const bool unpacked=UnpackedEpsRom(m);
+		if (!ValidEpsRomSize(romSize,unpacked)) throw Invalid("rom-format","romPath");
+		if (unpacked) {
+			std::vector<unsigned char> data(static_cast<size_t>(romSize));
+			std::ifstream rom(folder/m.rom_path,std::ios::binary);
+			if (!rom.read(reinterpret_cast<char*>(data.data()),data.size()) || !ValidEpsNibbles(data))
+				throw Invalid("rom-format","romPath");
+		}
+		if (!m.flash_path.empty() && resourceSize(m.flash_path,"flashPath")<EpsFlashBytes)
+			throw Invalid("flash-eps","flashPath");
+		const auto spec=GetEpsScreenSpec(static_cast<HardwareId>(m.hardware_id),m.screen_width,m.screen_height);
+		if (!NativeSession::ValidLcdDimensions(spec.export_width,spec.export_height,IsEpsSegmentLcd(m.hardware_id)))
+			throw Invalid("screen","hardware");
+	}
+	if (!m.sprites.count("rsd_interface") || (!m.sprites.count("rsd_pixel") && m.hardware_id!=HW_SOLARII))
+		throw Invalid("screen","hardware");
 }
 
 Json rect(Rect r) { return {r.x, r.y, r.w, r.h}; }
@@ -307,7 +483,8 @@ struct Worker {
 // One connection to an isolated native worker per model directory. Each browser
 // holds its own keys. Only first-down and last-up reach the emulated matrix.
 struct Instance {
-	fs::path panel; // Held for the lifetime of the instance; edits apply on the next launch.
+	fs::path panel; // Launch-time reference; editing a model does not replace it.
+	Json presentation; // Immutable launch-time name and dimensions.
 	std::mutex mutex;
 	std::condition_variable changed;
 	Socket* worker = nullptr; // valid only under mutex during attach()
@@ -500,6 +677,9 @@ struct Entry {
 	Json info;
 	std::set<int> keys;
 	unsigned editorRevision=0;
+	// Disk and launch operations serialize only within this model. Never wait
+	// for this mutex while holding Catalog::mutex or the short state mutex.
+	std::mutex operationMutex;
 	std::mutex mutex;
 	std::shared_ptr<Instance> current;
 	bool retired=false;
@@ -510,6 +690,7 @@ struct Entry {
 	}
 
 	std::shared_ptr<Instance> start(const char* executable, const std::string& endpoint) {
+		std::lock_guard operation(operationMutex);
 		std::lock_guard lock(mutex);
 		if (current) {
 			std::lock_guard stateLock(current->mutex);
@@ -520,6 +701,7 @@ struct Entry {
 		auto instance = std::make_shared<Instance>();
 		instance->validKeys = keys;
 		instance->panel = image;
+		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
 		std::random_device random;
 		for (int i = 0; i < 4; ++i) instance->ticket += std::to_string(random());
 		if (!LaunchCore(executable, endpoint + instance->ticket, [instance] {
@@ -570,27 +752,32 @@ struct Catalog {
 	std::map<std::string, std::shared_ptr<Entry>> entries;
 	std::string selected;
 	std::vector<std::pair<std::shared_ptr<Entry>,ModelInfo>> waitingForFirmware;
-	void add(const fs::path& folder, bool initial, bool deferFirmware=false) {
+	// Import and directory rescan serialize at the caller; rescanning a known
+	// directory also serializes with that model's editor, export and startup.
+	std::string add(const fs::path& folder, bool initial, bool deferFirmware=false, bool rescan=false) {
 		const auto canonical = fs::canonical(folder);
 		uint64_t hash = 14695981039346656037ull;
 		for (unsigned char c : canonical.string()) hash = (hash ^ c) * 1099511628211ull;
 		const auto id = std::to_string(hash);
-		{
-			std::lock_guard lock(mutex);
-			if (entries.contains(id)) {
-				if (entries.at(id)->folder != canonical) throw std::runtime_error("Model ID collision");
-				if (initial) selected=id;
-				return;
+		auto previous=find(id);
+		std::unique_lock<std::mutex> operation;
+		if (previous) {
+			if (previous->folder!=canonical) throw std::runtime_error("Model ID collision");
+			if (!rescan) {
+				if (initial) { std::lock_guard lock(mutex); selected=id; }
+				return id;
 			}
+			operation=std::unique_lock(previous->operationMutex);
 		}
 		ModelInfo m{};
 		std::string error;
-		if (!LoadModelInfoFromFolder(folder, m, nullptr, &error) ||
+		// Do not rewrite the cache while an existing worker may be starting.
+		if (!LoadModelInfoFromFolder(folder,m,nullptr,&error,!rescan) ||
 			!m.sprites.count("rsd_interface") || (!m.sprites.count("rsd_pixel") && m.hardware_id != HW_SOLARII) ||
 			!fs::is_regular_file(folder/m.rom_path) || !fs::is_regular_file(folder/m.interface_path) ||
 			(!m.flash_path.empty() && !fs::is_regular_file(folder/m.flash_path))) {
 			if (initial) throw std::runtime_error("Cannot load model: " + error);
-			return;
+			return {};
 		}
 		auto& face = m.sprites.at("rsd_interface");
 		auto entry = std::make_shared<Entry>();
@@ -599,15 +786,27 @@ struct Catalog {
 		auto filename = folder.filename().u8string();
 		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
 			{"width",face.dest.w},{"height",face.dest.h},{"source",rect(face.src)},
-			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware}};
+			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware},
+			{"panelRevision",newPresentationRevision()}};
 		if (deferFirmware)
 			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
 		else entry->info.update(inspectFirmware(folder,m));
 		for (const auto& button : m.buttons) entry->keys.insert(button.kiko);
 		std::lock_guard lock(mutex);
-		if (deferFirmware) waitingForFirmware.emplace_back(entry,std::move(m));
-		entries.try_emplace(id,std::move(entry));
+		if (previous) {
+			// Keep identity/current worker; only the next-launch configuration
+			// changes. operationMutex excludes retirement during preparation.
+			std::lock_guard stateLock(previous->mutex);
+			previous->info=std::move(entry->info);
+			previous->image=std::move(entry->image);
+			previous->keys=std::move(entry->keys);
+			++previous->editorRevision;
+		} else {
+			if (deferFirmware) waitingForFirmware.emplace_back(entry,std::move(m));
+			entries.try_emplace(id,std::move(entry));
+		}
 		if (initial) selected = id;
+		return id;
 	}
 
 	void inspectWaiting(std::stop_token stop) {
@@ -616,10 +815,12 @@ struct Catalog {
 			try {
 				auto info=inspectFirmware(entry->folder,model);
 				std::lock_guard lock(mutex);
-				if (!entry->editorRevision) entry->info.update(info);
+				std::lock_guard stateLock(entry->mutex);
+				if (!entry->retired && !entry->editorRevision) entry->info.update(info);
 			} catch(const std::exception&) {
 				std::lock_guard lock(mutex);
-				if (!entry->editorRevision) entry->info["checksum"]["status"]="unavailable";
+				std::lock_guard stateLock(entry->mutex);
+				if (!entry->retired && !entry->editorRevision) entry->info["checksum"]["status"]="unavailable";
 			}
 		}
 		waitingForFirmware.clear();
@@ -631,13 +832,18 @@ struct Catalog {
 		return it == entries.end() ? nullptr : it->second;
 	}
 
-	static std::string state(const std::shared_ptr<Entry>& entry) {
+	static std::pair<std::shared_ptr<Instance>,const char*> active(const std::shared_ptr<Entry>& entry) {
 		if (auto instance=entry->get()) {
 			std::lock_guard lock(instance->mutex);
-			if (!instance->exited) return instance->closing?"closing":instance->latest?"running":"starting";
+			if (!instance->exited) {
+				auto state=instance->closing?"closing":instance->latest?"running":"starting";
+				return {std::move(instance),state};
+			}
 		}
-		return "off";
+		return {nullptr,"off"};
 	}
+
+	static std::string state(const std::shared_ptr<Entry>& entry) { return active(entry).second; }
 
 	Json instances(bool includeOnline) {
 		std::lock_guard lock(mutex);
@@ -645,9 +851,12 @@ struct Catalog {
 		for (const auto& [id,entry]:entries) {
 			const bool online=entry->folder.empty();
 			if (online && !includeOnline) continue;
-			auto status=state(entry);
-			if (status!="off") items.push_back({{"id",id},{"modelId",online?entry->info.at("modelId"):Json(id)},
-				{"online",online},{"name",entry->info.at("name")},{"state",status}});
+			const auto [instance,status]=active(entry);
+			if (instance) {
+				auto info=instance->presentation;
+				info.update(Json{{"id",id},{"modelId",online?entry->info.at("modelId"):Json(id)},{"online",online},{"state",status}});
+				items.push_back(std::move(info));
+			}
 		}
 		return {{"instances",std::move(items)}};
 	}
@@ -740,20 +949,26 @@ struct Catalog {
 		return id;
 	}
 #endif
-	void mergeScan(Catalog& scanned, const fs::path& root) {
-		std::lock_guard lock(mutex);
-		for (auto it=entries.begin();it!=entries.end();) {
-			auto old=it->second;
-			if (old->folder.parent_path()!=root) { ++it; continue; }
-			std::lock_guard entryLock(old->mutex);
-			if (old->current) {
-				std::lock_guard stateLock(old->current->mutex);
-				if (!old->current->exited) { ++it; continue; }
-			}
-			old->retired=true;
-			it=entries.erase(it);
+	void removeMissing(const fs::path& root, const std::set<std::string>& seen) {
+		std::vector<std::pair<std::string,std::shared_ptr<Entry>>> missing;
+		{
+			std::lock_guard lock(mutex);
+			for (const auto& [id,entry]:entries)
+				if (entry->folder.parent_path()==root && !seen.contains(id)) missing.emplace_back(id,entry);
 		}
-		entries.merge(scanned.entries);
+		for (const auto& [id,entry]:missing) {
+			std::lock_guard operation(entry->operationMutex);
+			std::lock_guard lock(mutex);
+			const auto it=entries.find(id);
+			if (it==entries.end() || it->second!=entry) continue;
+			std::lock_guard stateLock(entry->mutex);
+			if (entry->current) {
+				std::lock_guard instanceLock(entry->current->mutex);
+				if (!entry->current->exited) continue;
+			}
+			entry->retired=true;
+			entries.erase(it);
+		}
 	}
 	void stopAll() {
 		std::lock_guard lock(mutex);
@@ -766,8 +981,10 @@ struct Catalog {
 		for (auto& [id, entry] : entries) {
 			if (entry->folder.empty()) continue; // Online launches never enter the local library.
 			auto info = entry->info;
-			info["state"]=state(entry);
-			info["instanceId"]=info["state"]=="off"?Json(nullptr):Json(id);
+			const auto [instance,status]=active(entry);
+			info["state"]=status;
+			info["instanceId"]=instance?Json(id):Json(nullptr);
+			info["activePresentation"]=instance?instance->presentation:Json(nullptr);
 			items.push_back(std::move(info));
 		}
 		return {{"models",items},{"selected",selected}};
@@ -1012,18 +1229,20 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		});
 	}
 #endif
+	// Directory topology (import destinations and rescan), not model saves.
 	std::mutex importMutex;
 	server.Post("/api/local/refresh", [&](const httplib::Request& req, httplib::Response& res) {
 		if (!localRequest(req)) {res.status=403; return;}
 		try {
 			std::lock_guard lock(importMutex);
 			const auto root = fs::canonical(models);
-			Catalog scanned;
+			std::set<std::string> seen;
 			for (const auto& file: fs::directory_iterator(root)) {
 				if (file.is_symlink() || !file.is_directory() || file.path().filename().string().starts_with(".")) continue;
-				try { scanned.add(file.path(),false); } catch (const std::exception&) {}
+				try { auto id=catalog.add(file.path(),false,false,true); if (!id.empty()) seen.insert(std::move(id)); }
+				catch (const std::exception&) {}
 			}
-			catalog.mergeScan(scanned,root);
+			catalog.removeMissing(root,seen);
 			res.status=204;
 		} catch (const std::exception&) { res.status=500; }
 	});
@@ -1102,15 +1321,16 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	});
 	server.Post("/api/local/export/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
 		if (!localRequest(req)) { res.status=403; return; }
-		std::lock_guard maintenance(importMutex);
 		auto fail=[&](const char* code) {
 			res.status=422;
 			res.set_content(Json{{"error",code}}.dump(),"application/json");
 		};
 		try {
 			const auto entry=catalog.find(req.matches[1].str());
+			if (!entry || entry->folder.empty()) { res.status=404; return; }
+			std::lock_guard operation(entry->operationMutex);
 			const auto root=fs::canonical(models);
-			if (!entry || entry->folder.parent_path()!=root || fs::canonical(entry->folder)!=entry->folder) { res.status=404; return; }
+			if (entry->retired || entry->folder.parent_path()!=root || fs::canonical(entry->folder)!=entry->folder) { res.status=404; return; }
 			RomPackage package;
 			// Use the same portable path and read rules as desktop export.
 			package.Load(entry->folder);
@@ -1131,9 +1351,10 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		// Same local management channel as import/export. GET browsers need
 		// not send Origin; cross-origin requests cannot send this header.
 		if (req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
-		std::lock_guard maintenance(importMutex);
 		const auto entry=catalog.find(req.matches[1].str());
 		if (!entry || entry->folder.empty()) {res.status=404;return;}
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired) {res.status=404;return;}
 		try {
 			ModelInfo model;
 			std::string error;
@@ -1145,26 +1366,26 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		}
 	});
 	server.Get("/api/local/editor/([0-9]{1,20})/panel", [&](const httplib::Request& req, httplib::Response& res) {
-		std::lock_guard maintenance(importMutex);
 		const auto entry=catalog.find(req.matches[1].str());
 		if (!entry || entry->folder.empty()) {res.status=404;return;}
-		// The caller gets the image from the saved model, never from a
-		// path supplied in a URL. This also follows native edits on reopen.
-		ModelInfo model;
-		if (!LoadModelInfoFromFolder(entry->folder,model,nullptr,nullptr,false)) {res.status=404;return;}
-		localPanel(entry->folder/model.interface_path,res);
+		// Follow native edits on reopen, never a path supplied by the caller.
+		fs::path panel;
+		{
+			std::lock_guard operation(entry->operationMutex);
+			ModelInfo model;
+			if (entry->retired || !LoadModelInfoFromFolder(entry->folder,model,nullptr,nullptr,false)) {res.status=404;return;}
+			panel=entry->folder/model.interface_path;
+		}
+		localPanel(panel,res);
 	});
 	server.Put("/api/local/editor/([0-9]{1,20})", [&](const httplib::Request& req, httplib::Response& res) {
 		if (!localRequest(req)) {res.status=403;return;}
 		if (req.body.empty() || req.body.size()>4*1024*1024) {res.status=413;return;}
-		std::lock_guard maintenance(importMutex);
-		const auto id=req.matches[1].str();
-		std::lock_guard catalogLock(catalog.mutex);
-		const auto found=catalog.entries.find(id);
-		if (found==catalog.entries.end() || found->second->folder.empty()) {res.status=404;return;}
-		const auto entry=found->second;
-		std::lock_guard entryLock(entry->mutex);
-		if (const auto& instance=entry->current) {
+		const auto entry=catalog.find(req.matches[1].str());
+		if (!entry || entry->folder.empty()) {res.status=404;return;}
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired) {res.status=404;return;}
+		if (const auto instance=entry->get()) {
 			std::lock_guard stateLock(instance->mutex);
 			if (!instance->exited && !instance->latest) {
 				res.status=409;
@@ -1184,15 +1405,24 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			}
 			auto update=local_editor::Apply(entry->folder,before,change);
 			auto info=inspectFirmware(entry->folder,update);
-			SaveEditedModelInfo(entry->folder,before,update);
+			SaveEditedModelInfo(entry->folder,before,update,validateEditedResources);
 			const auto& face=update.sprites.at("rsd_interface");
-			entry->info.update(info);
-			entry->info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
-				{"source",rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware}});
-			entry->image=entry->folder/update.interface_path;
-			entry->keys.clear();
-			for (const auto& button:update.buttons) entry->keys.insert(button.kiko);
-			++entry->editorRevision;
+			info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
+				{"source",rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware},
+				{"panelRevision",newPresentationRevision()}});
+			auto image=entry->folder/update.interface_path;
+			std::set<int> keys;
+			for (const auto& button:update.buttons) keys.insert(button.kiko);
+			{
+				// Keep saved metadata and path/key snapshot in sync. Retirement
+				// takes the same operation lock and cannot replace this entry.
+				std::lock_guard catalogLock(catalog.mutex);
+				std::lock_guard stateLock(entry->mutex);
+				entry->info.update(info);
+				entry->image=std::move(image);
+				entry->keys=std::move(keys);
+				++entry->editorRevision;
+			}
 			editorReply(res,local_editor::Snapshot(entry->folder,update));
 		} catch (const local_editor::Invalid& e) {
 			res.status=422;
@@ -1262,6 +1492,16 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			}
 		}
 		res.status = 204;
+	});
+	server.Get("/api/local/models/([0-9]+)/panel", [&](const httplib::Request& req, httplib::Response& res) {
+		const auto entry=catalog.find(req.matches[1].str());
+		if (!entry || entry->folder.empty()) {res.status=404;return;}
+		fs::path panel;
+		{
+			std::lock_guard lock(entry->mutex);
+			panel=entry->image;
+		}
+		localPanel(panel,res);
 	});
 	server.Get("/api/instances/([0-9]+)/panel", [&](const httplib::Request& req, httplib::Response& res) {
 		auto entry = catalog.find(req.matches[1].str());

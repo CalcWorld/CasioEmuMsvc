@@ -1,3 +1,4 @@
+#include "ModelFirmware.hpp"
 #include "Platform/Clock.hpp"
 #include "Chipset.hpp"
 
@@ -745,10 +746,7 @@ namespace casioemu {
 			return;
 		}
 		if (IsEpsFamily(emulator.hardware_id)) {
-			const auto unpacked_entry = emulator.ModelDefinition.extra.find("is_unpacked_nibbles");
-			const bool is_unpacked_nibbles = unpacked_entry != emulator.ModelDefinition.extra.end() &&
-				unpacked_entry->second != "0" && unpacked_entry->second != "false";
-			const auto rom_format = is_unpacked_nibbles ? Eps6800RomFormat::UnpackedNibbles :
+			const auto rom_format = UnpackedEpsRom(emulator.ModelDefinition) ? Eps6800RomFormat::UnpackedNibbles :
 				Eps6800RomFormat::PackedLittleEndian;
 			if (!epscpu || !epscpu->LoadRom(rom_data, rom_format))
 				PANIC("Invalid EPS6800 ROM for configured format %s\n", Eps6800RomFormatName(rom_format));
@@ -759,11 +757,10 @@ namespace casioemu {
 				catch (const std::exception& error) {
 					PANIC("Failed to read EPS flash: %s\n", error.what());
 				}
-				constexpr size_t eps_flash_bytes = 0x10000;
-				if (flash_data.size() < eps_flash_bytes)
+				if (flash_data.size() < EpsFlashBytes)
 					PANIC("Invalid EPS flash size %zu (expected at least %zu bytes)\n",
-						flash_data.size(), eps_flash_bytes);
-				flash_data.resize(eps_flash_bytes);
+						flash_data.size(), EpsFlashBytes);
+				flash_data.resize(EpsFlashBytes);
 				if (!epscpu->LoadFlash(flash_data))
 					PANIC("Failed to load EPS flash image\n");
 			}
@@ -811,10 +808,9 @@ namespace casioemu {
 			catch (const std::exception& error) {
 				PANIC("Failed to read flash: %s\n", error.what());
 			}
-			constexpr size_t fx5800p_flash_bytes = 0x80000;
-			if (flash_data.size() != fx5800p_flash_bytes)
+			if (flash_data.size() != Fx5800PFlashBytes)
 				PANIC("Invalid FX-5800P flash size %zu (expected %zu bytes)\n",
-					flash_data.size(), fx5800p_flash_bytes);
+					flash_data.size(), Fx5800PFlashBytes);
 			//memset(&flash_data[0x20000], 0xff, 0x10000); // TODO: check clear ram flag
 			//memset(&flash_data[0x30000], 0, 0x8000);
 			//memset(&flash_data[0x38000], 0xff, 0x8000);

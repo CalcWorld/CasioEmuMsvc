@@ -4,6 +4,8 @@ export type Rect = [number, number, number, number]
 export type Button = [code: number, name: string, bounds: Rect, shape: string]
 export type Entry = {
   instanceId: string|null,
+  panelRevision: string,
+  activePresentation: {name:string,width:number,height:number}|null,
   version?: string | null,
   checksum?: {status: string, actual: number|null, expected: number|null},
   id: string, name: string, folder: string, width: number, height: number, source: Rect,
@@ -19,6 +21,7 @@ export async function catalog(): Promise<{models: Entry[], selected: string, onl
   return res.json()
 }
 export const panelUrl = (id:string) => '/api/instances/'+encodeURIComponent(id)+'/panel'
+export const modelPanelUrl = (m:Entry) => '/api/local/models/'+encodeURIComponent(m.id)+'/panel?v='+encodeURIComponent(m.panelRevision)
 export async function instances(): Promise<{id:string,modelId:string,online:boolean,state:Entry['state']}[]> {
   const res=await fetch('/api/instances')
   if(!res.ok) throw Error('Instance list failed: '+res.status)

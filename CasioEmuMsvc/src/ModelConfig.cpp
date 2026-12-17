@@ -651,7 +651,8 @@ namespace casioemu {
 		}
 	}
 
-	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate) {
+	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate,
+		EditedModelCheck check) {
 		namespace fs = std::filesystem;
 		const auto json_path = model_path / MODEL_CONFIG_JSON;
 		const auto bin_path = model_path / MODEL_CONFIG_BIN;
@@ -707,6 +708,7 @@ namespace casioemu {
 			}
 		}
 		ValidateStatusIndicators(candidate);
+		if (check) check(model_path, candidate);
 
 		std::random_device random;
 		const auto staging = model_path / (".model-edit-" + std::to_string(random()) + "-" + std::to_string(random()));

@@ -21,7 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 def make_models(parent):
     rect = lambda x, y, w, h: dict(x=x, y=y, w=w, h=h)
     sprite = lambda area: dict(src=area, dest=area)
-    for name, hw in (("fixture-cwii", 5), ("fixture-svg", 5), ("fixture-5800p", 6)):
+    for name, hw in (("fixture-cwii", 5), ("fixture-svg", 5), ("fixture-5800p", 6), ("fixture-eps6009", 10)):
         folder = parent / name
         folder.mkdir(parents=True)
         config = dict(model_name=name, hardware_id=hw, csr_mask=15,
@@ -44,12 +44,14 @@ def make_models(parent):
             config["sprites"]["rsd_s"] = {"index": 0}
             config.pop("buttons")
             pieces.append('<svg id="status" x="4" y="4" width="192" height="4"><rect x="2" y="0" width="6" height="3" fill="#333"/></svg>')
+        if hw == 10:
+            config.update(screen_width=247, screen_height=93)
         if hw == 6:
             config["flash_path"] = "flash.dmp"
             (folder / "flash.dmp").write_bytes(bytes([255]) * 0x80000)
         (folder / "config.json").write_text(json.dumps(config))
         (folder / "face.svg").write_text("".join(pieces) + "</svg>")
-        (folder / "zero.bin").write_bytes(bytes(0x80000))
+        (folder / "zero.bin").write_bytes(bytes(0x30000 if hw == 10 else 0x80000))
 
 
 def model_editor_smoke(base, parent):
@@ -160,9 +162,28 @@ def model_asset_path_smoke(base, parent):
 
     disguised = shared / "text.png"
     disguised.write_bytes(b"harmless non-image data")
-    change_path(disguised)
+    invalid_png = shared / "broken.png"
+    invalid_png.write_bytes(bytes.fromhex("89504e470d0a1a0a") + bytes(25))
+    disguised_binary = shared / "binary.png"
+    disguised_binary.write_bytes(bytes(range(256)) * 64)
+    cfg = parent / entry["folder"] / "config.json"
+    before = cfg.read_bytes()
+    for bad in (disguised, invalid_png, disguised_binary):
+        _, value = request(route)
+        draft = json.loads(value)
+        draft["general"]["interfacePath"] = str(bad)
+        code, error = request(route, "PUT", json.dumps(draft).encode(), {"Content-Type": "application/json"})
+        assert code == 422 and json.loads(error) == {"error": "panel-image", "field": "interfacePath"}, (code, error)
+        assert cfg.read_bytes() == before
+        assert request(route + "/panel") == (200, artwork)
+        assert request("/api/instances/" + entry["id"] + "/panel") == (200, artwork)
+
+    # The desktop loader can use PNM even though the web endpoint does not
+    # serve it. The editor must not use the browser MIME list as a save policy.
+    native_panel = shared / "native.ppm"
+    native_panel.write_bytes(b"P3\n1 1\n255\n255 0 0\n")
+    change_path(native_panel)
     assert request(route + "/panel")[0] == 404
-    assert request("/api/instances/" + entry["id"] + "/panel")[0] == 404
 
     # A legal portable asset above the former web-only export limit, but
     # comfortably below the existing web upload budget.
@@ -176,6 +197,57 @@ def model_asset_path_smoke(base, parent):
     assert status == 201, (status, response)
     assert (parent / "path-roundtrip" / "portable.svg").read_bytes() == big
     print("PASS native asset paths: saved-image preview, portable archive boundaries, >5 MiB roundtrip")
+
+
+def editor_hardware_smoke(base, parent):
+    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1", "Content-Type": "application/json"}
+
+    def call(route, method="GET", body=None):
+        req = urllib.request.Request(base + route, headers=headers, method=method,
+                                     data=json.dumps(body).encode() if isinstance(body, dict) else body)
+        try:
+            with urllib.request.urlopen(req, timeout=16) as res:
+                return res.status, res.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    _, data = call("/api/local/models")
+    by_folder = {m["folder"]: m["id"] for m in json.loads(data)["models"]}
+
+    def update(folder, fields, expected=None):
+        route = "/api/local/editor/" + by_folder[folder]
+        files = [parent / folder / name for name in ("config.json", "config.bin")]
+        before = [file.read_bytes() if file.is_file() else None for file in files]
+        _, data = call(route)
+        draft = json.loads(data)
+        draft["general"].update(fields)
+        code, result = call(route, "PUT", draft)
+        if expected:
+            assert code == 422 and json.loads(result) == expected, (folder, code, result)
+            assert [file.read_bytes() if file.is_file() else None for file in files] == before
+        else:
+            assert code == 200, (folder, code, result)
+        return json.loads(result)
+
+    flash_error = {"error": "flash-fx5800p", "field": "flashPath"}
+    update("fixture-5800p", {"flashPath": ""}, flash_error)
+    (parent / "fixture-5800p" / "short.flash").write_bytes(b"x")
+    update("fixture-5800p", {"flashPath": "short.flash"}, flash_error)
+    update("fixture-5800p", {"name": "Valid 5800P"})
+
+    (parent / "fixture-cwii" / "odd.bin").write_bytes(b"x")
+    update("fixture-cwii", {"hardware": 13, "romPath": "odd.bin"},
+           {"error": "rom-format", "field": "romPath"})
+
+    (parent / "fixture-eps6009" / "short.flash").write_bytes(bytes(65535))
+    update("fixture-eps6009", {"flashPath": "short.flash"},
+           {"error": "flash-eps", "field": "flashPath"})
+    update("fixture-eps6009", {"name": "Valid 247×93 EPS6009"})
+    for folder in ("fixture-5800p", "fixture-eps6009"):
+        id = by_folder[folder]
+        assert call("/api/local/launch", "POST", id.encode())[0] == 204, folder
+        assert call("/api/instances/" + id, "DELETE")[0] == 204, folder
+    print("PASS editor hardware preflight: no invalid writes, 5800P and 247x93 EPS6009 launch after save")
 
 
 def run(executable, webroot, use_classic_entry=True):
@@ -218,6 +290,7 @@ def run(executable, webroot, use_classic_entry=True):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
                 model_editor_smoke(env["EMU_URL"], model_dir)
                 model_asset_path_smoke(env["EMU_URL"], model_dir)
+                editor_hardware_smoke(env["EMU_URL"], model_dir)
                 assert not list(model_dir.rglob(".casioemu-session.lock")), "Unexpected model writer lock file"
             finally:
                 if server.poll() is None:

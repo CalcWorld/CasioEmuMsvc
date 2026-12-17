@@ -5,6 +5,7 @@
  * and is licensed under GPL-3.0-or-later, matching this project.
  */
 #include "ePSCpu.h"
+#include "ModelFirmware.hpp"
 
 #include "EPS6800Core/eps6800.h"
 #include "EPS6800Core/machine.h"
@@ -30,7 +31,7 @@ namespace {
 	constexpr uint32_t kMaximumSnapshotSize = 1024 * 1024;
 	constexpr size_t kPackedBytesPerWord = 2;
 	constexpr size_t kUnpackedBytesPerWord = 4;
-	constexpr size_t kMaximumRomWords = 96 * 1024;
+	constexpr size_t kMaximumRomWords = casioemu::EpsMaximumRomWords;
 	constexpr size_t kFlashWords = 32 * 1024;
 	constexpr size_t kLcdHistoryCapacity = 16384;
 
@@ -41,8 +42,7 @@ namespace {
 
 	bool ConvertUnpackedNibbles(const std::vector<unsigned char>& source,
 		std::vector<unsigned char>& packed) {
-		if (source.empty() || source.size() % kUnpackedBytesPerWord != 0 ||
-			source.size() / kUnpackedBytesPerWord > kMaximumRomWords)
+		if (!casioemu::ValidEpsRomSize(source.size(), true) || !casioemu::ValidEpsNibbles(source))
 			return false;
 		packed.resize(source.size() / 2);
 		for (size_t source_offset = 0, packed_offset = 0;
@@ -52,8 +52,6 @@ namespace {
 			const auto nibble1 = source[source_offset + 1];
 			const auto nibble2 = source[source_offset + 2];
 			const auto nibble3 = source[source_offset + 3];
-			if (nibble0 > 0x0f || nibble1 > 0x0f || nibble2 > 0x0f || nibble3 > 0x0f)
-				return false;
 			packed[packed_offset] = static_cast<unsigned char>((nibble2 << 4) | nibble3);
 			packed[packed_offset + 1] = static_cast<unsigned char>((nibble0 << 4) | nibble1);
 		}
@@ -116,8 +114,7 @@ namespace casioemu {
 			data = packed.data();
 			size = packed.size();
 		}
-		else if (rom.empty() || rom.size() % kPackedBytesPerWord != 0 ||
-			rom.size() / kPackedBytesPerWord > kMaximumRomWords) {
+		else if (!ValidEpsRomSize(rom.size(), false)) {
 			return false;
 		}
 		if (!machine_state_load_rom_image(state_, data, size))

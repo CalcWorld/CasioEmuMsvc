@@ -27,6 +27,14 @@ public:
 	std::vector<uint8_t> pixels, status;
 	int width, height;
 
+	static bool ValidLcdDimensions(int width, int frameHeight, bool epsSegments) {
+		const int height = frameHeight - (epsSegments ? 0 : 1);
+		// EPS6009 publishes a segment layout, not a view into the pixel buffer.
+		constexpr size_t maxPixelBytes = 1024 * 1024;
+		return width > 0 && height > 0 && size_t(width) <= maxPixelBytes / size_t(height)
+			&& (epsSegments || (width <= ScreenAlphaFrame::Stride && frameHeight <= ScreenAlphaFrame::Rows));
+	}
+
 	NativeSession(const ModelInfo& model, const std::string& path, std::shared_ptr<ModelResourceStore> resources = {})
 		: emu(model, false, true, path, std::move(resources)) {
 		keyboard = emu.chipset.QueryInterface<IKeyboardAutomation>();
@@ -39,11 +47,7 @@ public:
 		const int frameHeight = screen->GetFrameHeight();
 		const bool epsSegments = IsEpsSegmentLcd(emu.hardware_id);
 		height = frameHeight - (epsSegments ? 0 : 1);
-		// EPS6009 geometry is the segment layout, not a view into the point-matrix buffer.
-		// Limit its zero pixel plane independently to keep frame allocations bounded.
-		constexpr size_t maxPixelBytes = 1024 * 1024;
-		if (width <= 0 || height <= 0 || size_t(width) > maxPixelBytes / size_t(height)
-			|| (!epsSegments && (width > ScreenAlphaFrame::Stride || frameHeight > ScreenAlphaFrame::Rows)))
+		if (!ValidLcdDimensions(width, frameHeight, epsSegments))
 			throw std::runtime_error("Invalid LCD dimensions");
 		const int statusCount = screen->GetStatusAlphaCount();
 		if (statusCount < 0 || statusCount > ScreenAlphaFrame::Capacity)

@@ -21,7 +21,7 @@ namespace casioemu {
 	}
 	bool T4xCore::LoadRom(const std::vector<uint8_t>& bytes) {
 		const std::lock_guard lock(mutex);
-		if (bytes.empty() || bytes.size() > rom.size() * 2 || bytes.size() % 2)
+		if (!ValidT4xRomSize(bytes.size()))
 			return false;
 		rom.fill(0);
 		for (size_t i = 0; i < bytes.size() / 2; ++i)
