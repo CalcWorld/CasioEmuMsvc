@@ -13,6 +13,7 @@ import tempfile
 import time
 import urllib.request
 import urllib.error
+import urllib.parse
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -49,6 +50,132 @@ def make_models(parent):
         (folder / "config.json").write_text(json.dumps(config))
         (folder / "face.svg").write_text("".join(pieces) + "</svg>")
         (folder / "zero.bin").write_bytes(bytes(0x80000))
+
+
+def model_editor_smoke(base, parent):
+    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1", "Content-Type": "application/json"}
+
+    def call(route, body=None):
+        req = urllib.request.Request(base + route,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     method="PUT" if body is not None else "GET", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=3) as response:
+                return response.status, json.load(response)
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.load(exc)
+
+    _, catalog = call("/api/local/models")
+    index = {m["folder"]: m["id"] for m in catalog["models"]}
+    routes = {key: "/api/local/editor/" + value for key, value in index.items()}
+    route = routes["fixture-cwii"]
+    cfg = parent / "fixture-cwii" / "config.json"
+    data = json.loads(cfg.read_text())
+    data["editor_roundtrip"] = {"unrecognized": "preserved"}
+    cfg.write_text(json.dumps(data))
+    code, original = call(route)
+    assert code == 200
+    _, draft = call(route)
+    draft["general"]["name"] += " saved"
+    draft["keys"][0]["keyname"] = "F8"
+    draft["keys"][0]["rect"][0] += 2
+    code, saved = call(route, draft)
+    assert code == 200, saved
+    assert saved["keys"][0]["keyname"] == "F8" and saved["keys"][0]["rect"][0] == 6
+    assert json.loads(cfg.read_text())["editor_roundtrip"] == data["editor_roundtrip"]
+    assert (cfg.parent / "config.json.bak").is_file()
+    assert (cfg.parent / "config.bin.bak").is_file()
+    assert call(route, original)[0] == 409
+    good_config = cfg.read_bytes()
+
+    # Fault the second replacement while leaving the original source valid.
+    # The attempted edit must not alter the source or become active.
+    cache, hold = cfg.parent / "config.bin", cfg.parent / "config.test-hold"
+    cache.rename(hold)
+    cache.mkdir()
+    try:
+        code, draft = call(route)
+        assert code == 200
+        draft["general"]["name"] += " must not be written"
+        assert call(route, draft)[0] == 422
+        assert cfg.read_bytes() == good_config
+    finally:
+        cache.rmdir()
+        hold.rename(cache)
+
+    board_route = routes["fixture-svg"]
+    _, board = call(board_route)
+    assert board["board"] and board["boardSource"]
+    board["keys"][0]["kiko"] += 1
+    assert call(board_route, board)[0] == 422
+    _, board = call(board_route)
+    board["keys"][0]["keyname"] = "F9"
+    face = parent / "fixture-svg" / "face.svg"
+    source = face.read_bytes()
+    assert call(board_route, board)[0] == 200
+    assert face.read_bytes() == source
+    _, result = call(board_route)
+    assert result["keys"][0]["keyname"] == "F9"
+    _, instances = call("/api/instances")
+    assert not instances["instances"], "Editing a model must not start an instance"
+    print("PASS model editor: native reload, stale revision, rollback, SVG keys and source preservation")
+
+
+def model_asset_path_smoke(base, parent):
+    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1"}
+    def request(route, method="GET", body=None, extra=None):
+        req = urllib.request.Request(base + route, method=method, data=body,
+                                     headers={**headers, **(extra or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read()
+
+    _, value = request("/api/local/models")
+    entry = next(m for m in json.loads(value)["models"] if m["folder"] == "fixture-cwii")
+    route = "/api/local/editor/" + entry["id"]
+    export = "/api/local/export/" + entry["id"]
+
+    def change_path(name):
+        _, payload = request(route)
+        current = json.loads(payload)
+        current["general"]["interfacePath"] = str(name)
+        status, output = request(route, "PUT", json.dumps(current).encode(), {"Content-Type": "application/json"})
+        assert status == 200, output
+        assert json.loads(output)["general"]["interfacePath"] == str(name)
+
+    shared = parent.parent / "shared"
+    shared.mkdir()
+    panel = shared / "face.svg"
+    artwork = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100"/></svg>'
+    panel.write_bytes(artwork)
+    _, old = request(route + "/panel")
+    assert request(route + "/panel?" + urllib.parse.urlencode({"path": str(panel)})) == (200, old)
+    for name in (panel, "../../shared/face.svg"):
+        change_path(name)
+        assert request(route + "/panel") == (200, artwork)
+        code, error = request(export, "POST", b"")
+        assert code == 422 and json.loads(error)["error"] == "nonportable-path"
+
+    disguised = shared / "text.png"
+    disguised.write_bytes(b"harmless non-image data")
+    change_path(disguised)
+    assert request(route + "/panel")[0] == 404
+    assert request("/api/instances/" + entry["id"] + "/panel")[0] == 404
+
+    # A legal portable asset above the former web-only export limit, but
+    # comfortably below the existing web upload budget.
+    big = b'<!--' + b'x' * (5*1024*1024) + b'-->' + artwork
+    (parent / entry["folder"] / "portable.svg").write_bytes(big)
+    change_path("portable.svg")
+    status, package = request(export, "POST", b"")
+    assert status == 200 and len(big) < len(package) < 16*1024*1024
+    status, response = request("/api/local/import", "POST", package,
+                               {"X-CasioEmu-Package-Name": "path-roundtrip", "Content-Type": "application/octet-stream"})
+    assert status == 201, (status, response)
+    assert (parent / "path-roundtrip" / "portable.svg").read_bytes() == big
+    print("PASS native asset paths: saved-image preview, portable archive boundaries, >5 MiB roundtrip")
 
 
 def run(executable, webroot, use_classic_entry=True):
@@ -89,6 +216,8 @@ def run(executable, webroot, use_classic_entry=True):
                     raise RuntimeError("Server failed to advertise HTTP static files")
                 for test in ("native-boundary.mjs", "headless.mjs"):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
+                model_editor_smoke(env["EMU_URL"], model_dir)
+                model_asset_path_smoke(env["EMU_URL"], model_dir)
                 assert not list(model_dir.rglob(".casioemu-session.lock")), "Unexpected model writer lock file"
             finally:
                 if server.poll() is None:

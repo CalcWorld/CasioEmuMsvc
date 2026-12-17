@@ -416,9 +416,7 @@ public:
 							if (ImGui::InputText("ModelEditor.KeyName"_lc, buffer, 260)) {
 								btninfo->keyname = buffer;
 							}
-							if (ImGui::InputText("ModelEditor.KIKO"_lc, buffer2, 12)) {
-								btninfo->kiko = SDL_strtol(buffer2, 0, 16);
-							}
+							ImGui::Text("%s: 0x%X", "ModelEditor.KIKO"_lc, btninfo->kiko);
 						}
 						else {
 							ImGui::Text("Select a button from the preview to edit.");

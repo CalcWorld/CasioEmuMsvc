@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { catalog, stopInstance, onlineRequest, panelUrl, type Entry, type OnlineModel } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
 import StartupNotices from './StartupNotices.vue'
+const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 const models = ref<Entry[]>([])
@@ -177,7 +178,11 @@ async function exportPackage() {
     const headers: Record<string,string> = {'X-CasioEmu-Local-Manager':'1'}
     if (exportPassword.value) headers['X-CasioEmu-Package-Password'] = passwordHeader(exportPassword.value)
     const res=await fetch('/api/local/export/'+encodeURIComponent(m.id),{method:'POST',headers})
-    if(!res.ok) throw Error()
+    if(!res.ok) {
+      const code=(await res.json().catch(()=>({}))).error
+      managementStatus.value=t(code==='nonportable-path'?'Web.ExportNonportablePath':'Web.ExportFailed')
+      return
+    }
     const url=URL.createObjectURL(await res.blob())
     const link=document.createElement('a')
     link.href=url
@@ -214,6 +219,60 @@ const visible = computed(() => models.value.filter(m =>
   const order = (m: Entry) => m.id === selected.value ? -1 : m.state !== 'off' ? 0 : m.name.startsWith('fx-') ? 1 : 2
   return order(a)-order(b) || a.name.localeCompare(b.name,'en',{numeric:true})
 }))
+// Keep this launcher mounted so editor navigation does not reset its filters,
+// scroll, focus or local instance windows.
+function editParam() {
+  const id=new URLSearchParams(location.search).get('edit')
+  return id && /^[0-9]{1,20}$/.test(id)?id:null
+}
+const editing=ref(editParam())
+const editor=ref<InstanceType<typeof ModelEditor>>()
+let editorScroll=0, editorTrigger:HTMLElement|undefined, skipLeaveConfirmation=false
+function editorUrl(id:string|null) {
+  const url=new URL(location.href)
+  if (id) url.searchParams.set('edit',id)
+  else url.searchParams.delete('edit')
+  return url
+}
+function showEditor(id:string,event:MouseEvent) {
+  editorScroll=window.scrollY
+  editorTrigger=event.currentTarget as HTMLElement
+  history.pushState({casioLocalEditor:true,editorScroll},'',editorUrl(id))
+  editing.value=id
+  void nextTick(()=>window.scrollTo(0,0))
+}
+function setEditor(id:string|null) {
+  editing.value=id
+  void nextTick(()=>{
+    if (id) window.scrollTo(0,0)
+    else {
+      window.scrollTo(0,editorScroll)
+      if (editorTrigger?.isConnected) editorTrigger.focus({preventScroll:true})
+    }
+  })
+}
+function editorNavigation() {
+  const next=editParam()
+  if (next===editing.value) return
+  if (!skipLeaveConfirmation && editing.value && editor.value?.isDirty()
+      && !window.confirm(t('Web.Editor.DiscardHint'))) {
+    history.pushState({casioLocalEditor:true,editorScroll},'',editorUrl(editing.value))
+    return
+  }
+  skipLeaveConfirmation=false
+  if (next) editorScroll=history.state?.editorScroll??window.scrollY
+  setEditor(next)
+}
+function closeEditor() {
+  if (history.state?.casioLocalEditor) {
+    skipLeaveConfirmation=true
+    history.back()
+  } else {
+    history.replaceState(history.state,'',editorUrl(null))
+    setEditor(null)
+  }
+}
+
 let refreshTimer: number, localRevision=0
 async function refresh() {
   try {
@@ -245,11 +304,13 @@ function instanceReady(event:MessageEvent) {
 }
 onMounted(() => {
   window.addEventListener('message',instanceReady)
+  window.addEventListener('popstate',editorNavigation)
   refresh()
   refreshTimer = window.setInterval(pollLauncher,2500)
 })
 onUnmounted(() => {
   window.removeEventListener('message',instanceReady)
+  window.removeEventListener('popstate',editorNavigation)
   clearInterval(refreshTimer)
 })
 const windows = new Map<string,Window>()
@@ -283,7 +344,7 @@ async function stop(m: Entry) {
 </script>
 
 <template>
-  <main class="launcher">
+  <main v-show="!editing" class="launcher">
     <header><strong><img :src="icon" width="34" height="34" alt="">CasioEmu</strong>
       <select :value="locale" :aria-label="t('Ui.ChangeLang')" @change="setLocale(($event.target as HTMLSelectElement).value)">
         <option v-for="lang in languages" :key="lang.id" :lang="lang.id.replace('_','-')" :value="lang.id">{{ lang.name }}</option>
@@ -378,6 +439,7 @@ async function stop(m: Entry) {
           </div>
           <div class="card-actions">
           <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
+          <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
           <div class="launch-group">
             <button v-if="m.state!=='off'" class="tool-action stop" @click="stop(m)" :disabled="m.state==='closing'">{{ t('CallAnalysis.Stop') }}</button>
             <button class="tool-action primary launch-action" @click="open(m)" :disabled="m.state==='closing'">{{ t(m.state==='off'?'Files.Open':m.state==='running'?'Web.EnterShort':m.state==='closing'?'Web.Stopping':'Web.Starting') }}</button>
@@ -402,8 +464,10 @@ async function stop(m: Entry) {
         </div>
       </form>
     </dialog>
-    <StartupNotices/>
+    <StartupNotices :inactive="!!editing"/>
   </main>
+  <ModelEditor v-if="editing" :key="editing" ref="editor"
+    :id="editing" :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh"/>
 </template>
 
 <style scoped>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import {nextTick,onMounted,onUnmounted,ref} from 'vue'
+import {nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {t} from './i18n'
+
+const props=defineProps<{inactive?:boolean}>()
 
 type Build = {notice:string,licenses:string,tag:string,commit:string}
 type Release = {tag:string,url:string,title:string,notes:string}
@@ -11,7 +13,7 @@ const build=ref<Build>()
 const release=ref<Release>()
 const showing=ref<'notice'|'licenses'|'update'|null>(null)
 const suppressLicense=ref(false)
-let promptedUpdate=false
+let promptedUpdate=false, offeredNotice=false
 const abort=new AbortController()
 function today() {
   const d=new Date()
@@ -29,8 +31,13 @@ function show(kind:'notice'|'licenses'|'update') {
     modal.querySelector<HTMLElement>('[autofocus]')?.focus()
   })
 }
+function maybeNotice() {
+  if(props.inactive || !build.value || offeredNotice)return
+  offeredNotice=true
+  if(get(licenseKey)!==today())show('notice')
+}
 function maybeUpdate() {
-  if(showing.value || !release.value || promptedUpdate)return
+  if(props.inactive || showing.value || !release.value || promptedUpdate)return
   promptedUpdate=true
   show('update')
 }
@@ -70,10 +77,11 @@ onMounted(async()=>{
     const data:Build=await res.json()
     if(abort.signal.aborted || typeof data.notice!=='string'||typeof data.licenses!=='string'||typeof data.tag!=='string'||typeof data.commit!=='string')return
     build.value=data
-    if(get(licenseKey)!==today())show('notice')
+    maybeNotice()
     void checkUpdate()
   }catch{/* Keep launcher usable offline or on an older native build. */}
 })
+watch(()=>props.inactive,inactive=>{if(!inactive){maybeNotice();maybeUpdate()}})
 onUnmounted(()=>abort.abort())
 </script>
 

@@ -17,10 +17,14 @@ namespace casioemu {
 		const std::filesystem::path& model_path,
 		ModelInfo& model,
 		std::string* loaded_from = nullptr,
-		std::string* error = nullptr);
+		std::string* error = nullptr,
+		bool update_cache = true);
 	bool LoadModelInfoFromResourceStore(
 		const ModelResourceStore& resources,
 		ModelInfo& model,
 		std::string* error = nullptr);
+	// Commit only the edited model fields, preserving the rest of an existing source config.
+	// The candidate is replaced by the model the native loader will actually see.
+	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate);
 	void SaveModelInfoJson(const std::filesystem::path& model_path, const ModelInfo& model);
 }

@@ -10,7 +10,9 @@
 #include <fstream>
 #include <initializer_list>
 #include <map>
+#include <random>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -469,11 +471,39 @@ namespace casioemu {
 		}
 	}
 
+	static void ReadFolderJsonModel(const std::filesystem::path& model_path, const json& value, ModelInfo& model) {
+		RequireBaseModelFields(value);
+		const std::string requested_board = ReadJsonString(value, {"board_path"});
+		const std::string requested_interface = ReadJsonString(value, {"interface_path"});
+		const std::string requested_rom = ReadJsonString(value, {"rom_path"});
+		const std::string requested_flash = ReadJsonString(value, {"flash_path"});
+		if (!requested_board.empty()) {
+			RequireBoardModelFields(value);
+			unsigned short hardware_id{};
+			ReadHardwareId(value, hardware_id);
+			const auto requested_status_indexes = ReadBoardStatusSpriteMap(value);
+			const int display_w = RequireJsonInt(value, {"screen_width"}, "screen_width");
+			const int display_h = RequireJsonInt(value, {"screen_height"}, "screen_height");
+			const double screen_scale_y = RequireJsonNumber(value, {"screen_scale_y"}, "screen_scale_y");
+			const SpriteInfo interface_sprite = RequireBoardInterfaceSprite(value);
+			model = LoadSvgBoardModelInfo(model_path, hardware_id, requested_board, requested_interface, requested_rom, requested_flash, interface_sprite.src, interface_sprite.dest, display_w, display_h, screen_scale_y, requested_status_indexes);
+			ApplyModelInfoJsonValue(value, model, false);
+			if (RequiresEpsStatusMetadata(hardware_id) && model.status_indicators.size() != requested_status_indexes.size())
+				throw std::runtime_error("EPS board SVG must define data-status-byte and data-status-bit for every status sprite.");
+		}
+		else {
+			RequireSpriteModelFields(value);
+			ApplyModelInfoJsonValue(value, model, true);
+		}
+		ValidateStatusIndicators(model);
+	}
+
 	bool LoadModelInfoFromFolder(
 		const std::filesystem::path& model_path,
 		ModelInfo& model,
 		std::string* loaded_from,
-		std::string* error) {
+		std::string* error,
+		bool update_cache) {
 		try {
 			const auto json_path = model_path / MODEL_CONFIG_JSON;
 			const auto bin_path = model_path / MODEL_CONFIG_BIN;
@@ -508,33 +538,11 @@ namespace casioemu {
 				if (!stream)
 					throw std::runtime_error("Cannot open config.json.");
 				json value = json::parse(stream);
-				RequireBaseModelFields(value);
-				const std::string requested_board = ReadJsonString(value, {"board_path"});
-				const std::string requested_interface = ReadJsonString(value, {"interface_path"});
-				const std::string requested_rom = ReadJsonString(value, {"rom_path"});
-				const std::string requested_flash = ReadJsonString(value, {"flash_path"});
-				if (!requested_board.empty()) {
-					RequireBoardModelFields(value);
-					unsigned short hardware_id{};
-					ReadHardwareId(value, hardware_id);
-					const auto requested_status_indexes = ReadBoardStatusSpriteMap(value);
-					const int display_w = RequireJsonInt(value, {"screen_width"}, "screen_width");
-					const int display_h = RequireJsonInt(value, {"screen_height"}, "screen_height");
-					const double screen_scale_y = RequireJsonNumber(value, {"screen_scale_y"}, "screen_scale_y");
-					const SpriteInfo interface_sprite = RequireBoardInterfaceSprite(value);
-					model = LoadSvgBoardModelInfo(model_path, hardware_id, requested_board, requested_interface, requested_rom, requested_flash, interface_sprite.src, interface_sprite.dest, display_w, display_h, screen_scale_y, requested_status_indexes);
-					ApplyModelInfoJsonValue(value, model, false);
-					if (RequiresEpsStatusMetadata(hardware_id) && model.status_indicators.size() != requested_status_indexes.size())
-						throw std::runtime_error("EPS board SVG must define data-status-byte and data-status-bit for every status sprite.");
-				}
-				else {
-					RequireSpriteModelFields(value);
-					ApplyModelInfoJsonValue(value, model, true);
-				}
-				ValidateStatusIndicators(model);
+				ReadFolderJsonModel(model_path, value, model);
 				if (loaded_from)
 					*loaded_from = MODEL_CONFIG_JSON;
-				SaveModelInfoBinCache(model_path, model);
+				if (update_cache)
+					SaveModelInfoBinCache(model_path, model);
 				return true;
 			}
 
@@ -587,6 +595,179 @@ namespace casioemu {
 		catch (const std::exception& ex) {
 			if (error) *error = ex.what();
 			return false;
+		}
+	}
+
+	namespace {
+		// Keep fields not presented by the editor, including unknown members in nested
+		// objects. ModelInfo's writer is used to identify actual changes, not to
+		// replace the entire input document with the editor's view of it.
+		void MergeEditedJson(json& source, const json& before, const json& after) {
+			if (before == after)
+				return;
+			if (source.is_object() && before.is_object() && after.is_object()) {
+				for (auto it = before.begin(); it != before.end(); ++it) {
+					if (!after.contains(it.key()))
+						source.erase(it.key());
+				}
+				for (auto it = after.begin(); it != after.end(); ++it) {
+					if (!before.contains(it.key()))
+						source[it.key()] = it.value();
+					else if (source.contains(it.key()))
+						MergeEditedJson(source[it.key()], before.at(it.key()), it.value());
+					else if (before.at(it.key()) != it.value())
+						source[it.key()] = it.value();
+				}
+				return;
+			}
+			if (source.is_array() && before.is_array() && after.is_array() &&
+				source.size() == before.size() && source.size() == after.size()) {
+				for (size_t i = 0; i < after.size(); ++i)
+					MergeEditedJson(source[i], before[i], after[i]);
+				return;
+			}
+			source = after;
+		}
+
+		json ModelJson(const ModelInfo& model) {
+			std::ostringstream serialized;
+			WriteModelInfoJson(serialized, model);
+			return json::parse(serialized.str());
+		}
+
+		void WriteCheckedFile(const std::filesystem::path& file, const auto& write) {
+			std::ofstream output(file, std::ios::binary);
+			if (!output)
+				throw std::runtime_error("Cannot write " + file.filename().string());
+			write(output);
+			output.close();
+			if (!output)
+				throw std::runtime_error("Cannot finish " + file.filename().string());
+		}
+
+		void CopyConfig(const std::filesystem::path& from, const std::filesystem::path& to) {
+			std::filesystem::copy_file(from, to);
+			std::filesystem::last_write_time(to, std::filesystem::last_write_time(from));
+		}
+	}
+
+	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate) {
+		namespace fs = std::filesystem;
+		const auto json_path = model_path / MODEL_CONFIG_JSON;
+		const auto bin_path = model_path / MODEL_CONFIG_BIN;
+		const bool has_json = FileExists(json_path);
+		const bool has_bin = FileExists(bin_path);
+		const auto board = ResolveModelFilePath(model_path, candidate.board_path);
+		const bool has_board = !candidate.board_path.empty() && FileExists(board);
+		const bool status_changed = before.status_sprite_indexes != candidate.status_sprite_indexes;
+		if (status_changed && !has_board)
+			throw std::runtime_error("The original board SVG is needed to change status indexes.");
+		if (!has_json && !has_bin)
+			throw std::runtime_error("Model configuration has disappeared.");
+
+		json edited;
+		if (has_json) {
+			std::ifstream input(json_path);
+			edited = json::parse(input);
+			auto previous = ModelJson(before);
+			auto next = ModelJson(candidate);
+			if (!candidate.board_path.empty()) {
+				// A source can override just a handful of keys. Preserve that
+				// sparse list and any fields other tools placed on its entries.
+				previous.erase("buttons");
+				next.erase("buttons");
+				for (size_t i = 0; i < before.buttons.size(); ++i) {
+					const auto& key = candidate.buttons.at(i);
+					if (before.buttons[i].keyname == key.keyname)
+						continue;
+					if (!edited.contains("buttons"))
+						edited["buttons"] = json::array();
+					auto& entries = edited.at("buttons");
+					if (!entries.is_array())
+						throw std::runtime_error("config.json field buttons must be an array.");
+					auto it = std::find_if(entries.begin(), entries.end(), [&](const auto& b) {
+						return b.is_object() && b.contains("kiko") && b.at("kiko") == key.kiko;
+					});
+					if (it != entries.end()) (*it)["keyname"] = key.keyname;
+					else entries.push_back({{"kiko",key.kiko},{"keyname",key.keyname}});
+				}
+			}
+			MergeEditedJson(edited, previous, next);
+		}
+		// Parse without the cache. Board status slots, byte/bit information and
+		// hit geometry are all derived together from the source in this step.
+		if (has_board || (has_json && candidate.board_path.empty())) {
+			json to_load = has_json ? edited : ModelJson(candidate);
+			if (status_changed)
+				to_load.erase("status");
+			ReadFolderJsonModel(model_path, to_load, candidate);
+			if (status_changed && has_json && edited.contains("status")) {
+				if (candidate.status_indicators.empty()) edited.erase("status");
+				else edited["status"] = ModelJson(candidate).at("status");
+			}
+		}
+		ValidateStatusIndicators(candidate);
+
+		std::random_device random;
+		const auto staging = model_path / (".model-edit-" + std::to_string(random()) + "-" + std::to_string(random()));
+		if (!fs::create_directory(staging))
+			throw std::runtime_error("Cannot stage model configuration.");
+		struct Cleanup {
+			fs::path path;
+			~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+		} cleanup{staging};
+
+		const auto staged_bin = staging / MODEL_CONFIG_BIN;
+		const auto staged_json = staging / MODEL_CONFIG_JSON;
+		if (has_json)
+			WriteCheckedFile(staged_json, [&](auto& output) { output << edited.dump(2) << '\n'; });
+		WriteCheckedFile(staged_bin, [&](auto& output) { candidate.Write(output); });
+		{
+			std::ifstream input(staged_bin, std::ios::binary);
+			ModelInfo reread;
+			reread.Read(input);
+			std::ostringstream expected, actual;
+			candidate.Write(expected);
+			reread.Write(actual);
+			if (input.bad() || expected.str() != actual.str())
+				throw std::runtime_error("Saved binary configuration did not round-trip.");
+		}
+		auto stamp = fs::last_write_time(staged_bin);
+		if (has_json) stamp = std::max({stamp, fs::last_write_time(staged_json), fs::last_write_time(json_path)});
+		if (has_board) stamp = std::max(stamp, fs::last_write_time(board));
+		fs::last_write_time(staged_bin, stamp);
+
+		// Make a recoverable copy before replacing either original. A packaged
+		// board with no source is binary-authoritative; replace that file first.
+		// Without a source SVG, never convert a bin-only board into JSON.
+		auto backup = [&](const fs::path& file) {
+			const auto copy = staging / (file.filename().string() + ".bak");
+			CopyConfig(file, copy);
+			fs::rename(copy, file.string() + ".bak");
+		};
+		if (has_bin) backup(bin_path);
+		if (has_json) backup(json_path);
+		auto restore = [&](const fs::path& file) {
+			const auto copy = staging / (file.filename().string() + ".restore");
+			CopyConfig(file.string() + ".bak", copy);
+			fs::rename(copy, file);
+		};
+		if (!has_json) {
+			fs::rename(staged_bin, bin_path);
+		}
+		else if (!has_board && !candidate.board_path.empty()) {
+			fs::rename(staged_bin, bin_path);
+			try { fs::rename(staged_json, json_path); }
+			catch (...) {
+				if (has_bin) restore(bin_path);
+				else fs::remove(bin_path);
+				throw;
+			}
+		}
+		else {
+			fs::rename(staged_json, json_path);
+			try { fs::rename(staged_bin, bin_path); }
+			catch (...) { restore(json_path); throw; }
 		}
 	}
 

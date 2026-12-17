@@ -1,5 +1,6 @@
 #include "Platform/Clock.hpp"
 #include "Keyboard.hpp"
+#include "KeyboardLayout.hpp"
 #include "Chipset/T4xCore.hpp"
 
 #include "Chipset/Chipset.hpp"
@@ -20,34 +21,11 @@
 
 namespace casioemu {
 	namespace {
-		constexpr int EPS_KBD_ROW_COUNT = 16;
-		constexpr int EPS_KBD_COL_COUNT = 8;
-		constexpr int EPS_MATRIX_SLOT_COUNT = EPS_KBD_ROW_COUNT * EPS_KBD_COL_COUNT;
-		constexpr int BUTTON_SLOT_COUNT = EPS_MATRIX_SLOT_COUNT + 2;
 		uint32_t MinimumPressDuration(int hardware_id) {
 			const auto* descriptor = FindHardwareDescriptor(static_cast<unsigned short>(hardware_id));
 			return descriptor ? descriptor->minimum_press_ms : 25;
 		}
 
-		int EpsMatrixIndexForButtonCode(uint8_t code) {
-			const int ko = (code >> 4) & 0x0f;
-			const int ki = code & 0x0f;
-			if (ki >= EPS_KBD_COL_COUNT)
-				return -1;
-			return ko * EPS_KBD_COL_COUNT + ki;
-		}
-
-		int ButtonSlotForCode(uint8_t code, unsigned short hardware_id) {
-			if (code == BUTTON_KIKO_POWER)
-				return EPS_MATRIX_SLOT_COUNT;
-			if (code == BUTTON_KIKO_RESET)
-				return EPS_MATRIX_SLOT_COUNT + 1;
-			if (hardware_id == HW_TI_MATH_PRINT || hardware_id == HW_TI_MULTI_VIEW)
-				return code;
-			if (IsEpsFamily(hardware_id))
-				return EpsMatrixIndexForButtonCode(code);
-			return ((code >> 1) & 0x38) | (code & 0x07);
-		}
 	}
 
 	class Keyboard : public Peripheral, public IKeyboardAutomation {

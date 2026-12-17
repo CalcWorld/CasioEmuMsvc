@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -36,12 +37,20 @@ inline void WriteFile(std::filesystem::path pth, const std::vector<unsigned char
 	fs.close();
 	if (!fs) throw std::runtime_error("File I/O failed.");
 }
+class RomPackageNonPortablePath : public std::runtime_error {
+public:
+	RomPackageNonPortablePath() : std::runtime_error("Path traversal detected") {}
+};
+
 inline void ReadFile(std::filesystem::path pth, std::vector<unsigned char>& f) {
 	std::ifstream fs(pth, std::ios::binary | std::ios::in);
 	if (!fs)
 		throw std::runtime_error("Cannot open file.");
 	fs.seekg(0, std::ios::end);
-	f.resize((size_t)fs.tellg());
+	const auto end = fs.tellg();
+	if (end < 0 || static_cast<std::uintmax_t>(end) > std::numeric_limits<std::size_t>::max())
+		throw std::runtime_error("File I/O failed.");
+	f.resize(static_cast<std::size_t>(end));
 	fs.seekg(0);
 	fs.read((char*)f.data(), f.size());
 	fs.close();
@@ -291,7 +300,7 @@ public:
 		if (!isPathSafe(ModelInfo.rom_path) ||
 			(!ModelInfo.flash_path.empty() && !isPathSafe(ModelInfo.flash_path)) ||
 			!isPathSafe(ModelInfo.interface_path))
-			throw std::runtime_error("Path traversal detected");
+			throw RomPackageNonPortablePath();
 		ReadFile(pth / ModelInfo.rom_path, RomData);
 		if (!ModelInfo.flash_path.empty())
 			ReadFile(pth / ModelInfo.flash_path, FlashData);

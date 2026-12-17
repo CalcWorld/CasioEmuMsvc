@@ -4,11 +4,13 @@
 #include "../../../McpPlugin/json.hpp"
 #include "API/NativeSession.hpp"
 #include "ModelConfig.h"
+#include "LocalModelEditor.hpp"
 #include "Ext/3rd_licenses.h"
 #include "Ext/Romu.h"
 #include "Ext/RomPackage.h"
 #include <sstream>
 #include <fstream>
+#include "tinyxml2/tinyxml2.h"
 #include "CoreProcess.hpp"
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "StartupUi/OnlineModelPackage.h"
@@ -16,7 +18,9 @@
 #include "StartupUi/UpdateChecker.h"
 #endif
 #include "Subscriptions.hpp"
+#include <array>
 #include <charconv>
+#include <limits>
 #include <csignal>
 #include <deque>
 #include <set>
@@ -31,6 +35,73 @@ using namespace std::chrono_literals;
 std::atomic<bool> stopping{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 void stopServer(int) { stopping.store(true); }
+
+void localPanel(const fs::path& path, httplib::Response& res) {
+	// Only a model's saved interface reaches this function. Check contents
+	// rather than turning a configured filename (or extension) into a
+	// generic file response. In particular, a renamed text file isn't art.
+	res.status=404;
+	std::error_code ec;
+	if (!fs::is_regular_file(path,ec)) return;
+	auto file=std::make_shared<std::ifstream>(path,std::ios::binary|std::ios::ate);
+	const auto end=file->tellg();
+	if (end<=0 || static_cast<std::uintmax_t>(end)>std::numeric_limits<size_t>::max()) return;
+	const auto size=static_cast<size_t>(end);
+	std::array<char,32> header{};
+	file->seekg(0);
+	const auto signatureSize=std::min(size,header.size());
+	if (!file->read(header.data(),signatureSize)) return;
+	const std::string_view tag(header.data(),signatureSize);
+	const char* mime=nullptr;
+	if (tag.starts_with("\x89PNG\r\n\x1A\n")) mime="image/png";
+	else if (tag.starts_with("\xFF\xD8\xFF")) mime="image/jpeg";
+	else if (tag.starts_with("GIF87a") || tag.starts_with("GIF89a")) mime="image/gif";
+	else if (tag.size()>=18 && tag.starts_with("BM")) {
+		auto le32=[&](size_t position) {
+			uint32_t value=0;
+			for (unsigned i=0;i<4;++i) value|=uint32_t(uint8_t(tag[position+i]))<<(8*i);
+			return value;
+		};
+		const auto offset=le32(10), dibSize=le32(14);
+		if (dibSize>=12 && offset>=14 && dibSize<=offset-14 && offset<size) mime="image/bmp";
+	}
+	else if (tag.starts_with("RIFF") && tag.size()>=12 && tag.substr(8,4)=="WEBP") mime="image/webp";
+	else if (tag.size()>=16 && tag.substr(4,4)=="ftyp" && (tag.substr(8,4)=="avif" || tag.substr(8,4)=="avis")) mime="image/avif";
+	else if (tag.size()>=22 && tag.starts_with(std::string_view("\0\0\x01\0",4))) mime="image/x-icon";
+
+	if (!mime) {
+		auto xmlStart=tag;
+		if (xmlStart.starts_with("\xEF\xBB\xBF")) xmlStart.remove_prefix(3);
+		auto start=xmlStart.find_first_not_of(" \r\n\t");
+		if (start!=std::string_view::npos && xmlStart[start]!='<') return;
+		std::string svg(size,'\0');
+		file->seekg(0);
+		if (!file->read(svg.data(),size)) return;
+		tinyxml2::XMLDocument xml;
+		if (xml.Parse(svg.data(),svg.size())!=tinyxml2::XML_SUCCESS) return;
+		const auto* root=xml.RootElement();
+		if (!root || (std::string_view(root->Name())!="svg" && !std::string_view(root->Name()).ends_with(":svg"))
+			|| root->NextSiblingElement()) return;
+		res.set_content(std::move(svg),"image/svg+xml");
+	}
+	else {
+		res.set_content_provider(size,mime,[file](size_t offset,size_t length,httplib::DataSink& sink) {
+			file->clear();
+			file->seekg(offset);
+			std::array<char,64*1024> block{};
+			while (length) {
+				const auto count=std::min(block.size(),length);
+				if (!file->read(block.data(),count) || !sink.write(block.data(),count)) return false;
+				length-=count;
+			}
+			return true;
+		});
+	}
+	res.status=200;
+	res.set_header("Cache-Control","no-store");
+	res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+	res.set_header("X-Content-Type-Options","nosniff");
+}
 
 Json rect(Rect r) { return {r.x, r.y, r.w, r.h}; }
 
@@ -236,6 +307,7 @@ struct Worker {
 // One connection to an isolated native worker per model directory. Each browser
 // holds its own keys. Only first-down and last-up reach the emulated matrix.
 struct Instance {
+	fs::path panel; // Held for the lifetime of the instance; edits apply on the next launch.
 	std::mutex mutex;
 	std::condition_variable changed;
 	Socket* worker = nullptr; // valid only under mutex during attach()
@@ -427,6 +499,7 @@ struct Entry {
 #endif
 	Json info;
 	std::set<int> keys;
+	unsigned editorRevision=0;
 	std::mutex mutex;
 	std::shared_ptr<Instance> current;
 	bool retired=false;
@@ -446,6 +519,7 @@ struct Entry {
 		if (retired) return {};
 		auto instance = std::make_shared<Instance>();
 		instance->validKeys = keys;
+		instance->panel = image;
 		std::random_device random;
 		for (int i = 0; i < 4; ++i) instance->ticket += std::to_string(random());
 		if (!LaunchCore(executable, endpoint + instance->ticket, [instance] {
@@ -466,10 +540,6 @@ Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
 		std::error_code error;
 		auto path = fs::canonical(folder/relative,error);
 		if (error || !fs::is_regular_file(path,error)) return false;
-		auto canonicalFolder = fs::canonical(folder,error);
-		if (error) return false;
-		auto inside = path.lexically_relative(canonicalFolder);
-		if (inside.empty() || inside.is_absolute() || *inside.begin()=="..") return false;
 		auto n = fs::file_size(path,error);
 		if (error || !n || n > 16*1024*1024) return false;
 		std::ifstream in(path,std::ios::binary);
@@ -546,10 +616,10 @@ struct Catalog {
 			try {
 				auto info=inspectFirmware(entry->folder,model);
 				std::lock_guard lock(mutex);
-				entry->info.update(info);
+				if (!entry->editorRevision) entry->info.update(info);
 			} catch(const std::exception&) {
 				std::lock_guard lock(mutex);
-				entry->info["checksum"]["status"]="unavailable";
+				if (!entry->editorRevision) entry->info["checksum"]["status"]="unavailable";
 			}
 		}
 		waitingForFirmware.clear();
@@ -1032,28 +1102,108 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	});
 	server.Post("/api/local/export/([0-9]+)", [&](const httplib::Request& req, httplib::Response& res) {
 		if (!localRequest(req)) { res.status=403; return; }
+		std::lock_guard maintenance(importMutex);
+		auto fail=[&](const char* code) {
+			res.status=422;
+			res.set_content(Json{{"error",code}}.dump(),"application/json");
+		};
 		try {
 			const auto entry=catalog.find(req.matches[1].str());
 			const auto root=fs::canonical(models);
 			if (!entry || entry->folder.parent_path()!=root || fs::canonical(entry->folder)!=entry->folder) { res.status=404; return; }
-			ModelInfo m;
-			if (!LoadModelInfoFromFolder(entry->folder,m)) { res.status=422; return; }
-			for (const auto& n:{m.rom_path,m.interface_path,m.flash_path}) {
-				if (n.empty()) continue;
-				auto path=entry->folder/n;
-				const auto relative=fs::canonical(path).lexically_relative(entry->folder);
-				if (!fs::is_regular_file(path) || relative.empty() || relative.is_absolute() || *relative.begin()==".." ||
-					fs::is_symlink(path) || fs::file_size(path)>5*1024*1024) { res.status=422; return; }
-			}
 			RomPackage package;
+			// Use the same portable path and read rules as desktop export.
 			package.Load(entry->folder);
 			auto password=req.get_header_value("X-CasioEmu-Package-Password");
 			if (!password.empty()) package.Encrypt(password);
 			std::ostringstream out(std::ios::binary);
 			Binary::Write(out,package);
 			res.set_header("Cache-Control","no-store");
-			res.set_content(out.str(),"application/octet-stream");
-		} catch (const std::exception&) { res.status=422; }
+			res.set_content(std::move(out).str(),"application/octet-stream");
+		} catch (const RomPackageNonPortablePath&) { fail("nonportable-path"); }
+		catch (const std::exception&) { fail("export-failed"); }
+	});
+	auto editorReply=[](httplib::Response& response, const Json& value) {
+		response.set_header("Cache-Control","no-store");
+		response.set_content(value.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+	};
+	server.Get("/api/local/editor/([0-9]{1,20})", [&](const httplib::Request& req, httplib::Response& res) {
+		// Same local management channel as import/export. GET browsers need
+		// not send Origin; cross-origin requests cannot send this header.
+		if (req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
+		std::lock_guard maintenance(importMutex);
+		const auto entry=catalog.find(req.matches[1].str());
+		if (!entry || entry->folder.empty()) {res.status=404;return;}
+		try {
+			ModelInfo model;
+			std::string error;
+			if (!LoadModelInfoFromFolder(entry->folder,model,nullptr,&error,false)) throw std::runtime_error(error);
+			editorReply(res,local_editor::Snapshot(entry->folder,model));
+		} catch (const std::exception& e) {
+			res.status=422;
+			editorReply(res,{{"error","load"},{"detail",e.what()}});
+		}
+	});
+	server.Get("/api/local/editor/([0-9]{1,20})/panel", [&](const httplib::Request& req, httplib::Response& res) {
+		std::lock_guard maintenance(importMutex);
+		const auto entry=catalog.find(req.matches[1].str());
+		if (!entry || entry->folder.empty()) {res.status=404;return;}
+		// The caller gets the image from the saved model, never from a
+		// path supplied in a URL. This also follows native edits on reopen.
+		ModelInfo model;
+		if (!LoadModelInfoFromFolder(entry->folder,model,nullptr,nullptr,false)) {res.status=404;return;}
+		localPanel(entry->folder/model.interface_path,res);
+	});
+	server.Put("/api/local/editor/([0-9]{1,20})", [&](const httplib::Request& req, httplib::Response& res) {
+		if (!localRequest(req)) {res.status=403;return;}
+		if (req.body.empty() || req.body.size()>4*1024*1024) {res.status=413;return;}
+		std::lock_guard maintenance(importMutex);
+		const auto id=req.matches[1].str();
+		std::lock_guard catalogLock(catalog.mutex);
+		const auto found=catalog.entries.find(id);
+		if (found==catalog.entries.end() || found->second->folder.empty()) {res.status=404;return;}
+		const auto entry=found->second;
+		std::lock_guard entryLock(entry->mutex);
+		if (const auto& instance=entry->current) {
+			std::lock_guard stateLock(instance->mutex);
+			if (!instance->exited && !instance->latest) {
+				res.status=409;
+				editorReply(res,{{"error","starting"}});
+				return;
+			}
+		}
+		try {
+			const auto change=Json::parse(req.body);
+			ModelInfo before;
+			std::string error;
+			if (!LoadModelInfoFromFolder(entry->folder,before,nullptr,&error,false)) throw std::runtime_error(error);
+			if (change.at("revision")!=local_editor::Revision(entry->folder,before)) {
+				res.status=409;
+				editorReply(res,{{"error","stale"}});
+				return;
+			}
+			auto update=local_editor::Apply(entry->folder,before,change);
+			auto info=inspectFirmware(entry->folder,update);
+			SaveEditedModelInfo(entry->folder,before,update);
+			const auto& face=update.sprites.at("rsd_interface");
+			entry->info.update(info);
+			entry->info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
+				{"source",rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware}});
+			entry->image=entry->folder/update.interface_path;
+			entry->keys.clear();
+			for (const auto& button:update.buttons) entry->keys.insert(button.kiko);
+			++entry->editorRevision;
+			editorReply(res,local_editor::Snapshot(entry->folder,update));
+		} catch (const local_editor::Invalid& e) {
+			res.status=422;
+			editorReply(res,{{"error",e.what()},{"field",e.field}});
+		} catch (const Json::exception&) {
+			res.status=400;
+			editorReply(res,{{"error","invalid"}});
+		} catch (const std::exception& e) {
+			res.status=422;
+			editorReply(res,{{"error","save"},{"detail",e.what()}});
+		}
 	});
 #ifdef CASIOEMU_SERVER_ONLINE
 	UpdateChecker updateChecker;
@@ -1120,7 +1270,16 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		#ifdef CASIOEMU_SERVER_ONLINE
 		if (entry->folder.empty()) { if(!directHost(req)){res.status=403;return;} res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"); res.set_header("X-Content-Type-Options","nosniff"); res.set_content(entry->renderedPanel,entry->panelMime); return; }
 #endif
-		res.set_file_content(entry->image.string());
+		fs::path panel;
+		{
+			std::lock_guard entryLock(entry->mutex);
+			panel=entry->image;
+			if (const auto& instance=entry->current) {
+				std::lock_guard stateLock(instance->mutex);
+				if (!instance->exited) panel=instance->panel;
+			}
+		}
+		localPanel(panel,res);
 	});
 	server.WebSocket("/worker/([0-9]+)/([0-9]+)", [&](const httplib::Request& req, Socket& ws) {
 		if (auto entry = catalog.find(req.matches[1].str()))

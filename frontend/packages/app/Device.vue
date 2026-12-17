@@ -7,7 +7,7 @@ import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
-import { displayRect, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
+import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
 const props = defineProps<{ id: string, debug: boolean }>()
 const url = panelUrl(props.id)
@@ -45,7 +45,7 @@ function loadFace() {
   if (!m || !panel.value?.naturalWidth) return
   backgroundColor.value = panelBackground(panel.value)
   prepared = prepareSprites(panel.value,m)
-  if (face.value) face.value.getContext('2d')!.drawImage(panel.value,...m.source,...m.face)
+  if (face.value) drawFace(face.value,panel.value,m.source,m.face)
   render()
 }
 watchEffect(()=>{

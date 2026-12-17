@@ -7,7 +7,7 @@ const aliases: Record<string, string> = {
   'left shift': 'shiftleft', 'right shift': 'shiftright',
   'left alt': 'altleft', 'right alt': 'altright', 'caps lock': 'capslock'
 }
-const normal = (s: string) => {
+export const normalizeBinding = (s: string) => {
   const key = s.toLowerCase().replace(/^arrow/, '')
   return aliases[key] ?? key
 }
@@ -17,17 +17,17 @@ export function shortcuts(buttons: Button[]) {
   function bind(s: string, code: number) {
     if (s && !keys.has(s)) keys.set(s, code)
   }
-  for (const [code, name] of buttons) bind(normal(name), code)
+  for (const [code, name] of buttons) bind(normalizeBinding(name), code)
   for (const [code, name] of buttons) {
-    const key = normal(name)
+    const key = normalizeBinding(name)
     if (!key) continue
-    if (key.startsWith('keypad ')) bind(normal(key.slice(7)), code)
+    if (key.startsWith('keypad ')) bind(normalizeBinding(key.slice(7)), code)
     if (key === 'delete') bind('backspace', code)
     if (key === 'backspace') bind('delete', code)
   }
   if (keys.has('enter')) bind('=', keys.get('enter')!)
   return (key: string, physical: string) => {
-    const k = normal(key)
+    const k = normalizeBinding(key)
     return (physical.startsWith('Numpad') ? keys.get('keypad '+k) : undefined)
       ?? keys.get(physical.toLowerCase()) ?? keys.get(k)
   }

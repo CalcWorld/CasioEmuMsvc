@@ -4,6 +4,12 @@ export function position([x,y,w,h]: Rect, [, ,width,height]: Rect) {
   return { left: x/width*100+'%', top:y/height*100+'%', width:w/width*100+'%', height:h/height*100+'%' }
 }
 
+export function drawFace(canvas:HTMLCanvasElement,panel:HTMLImageElement,source:Rect,face:Rect) {
+  const ctx=canvas.getContext('2d')!
+  ctx.clearRect(0,0,canvas.width,canvas.height)
+  ctx.drawImage(panel,...source,...face)
+}
+
 export function displayRect(m: Model): Rect {
   const [x,y,w,h] = m.pixel
   if (m.board) return m.pixel
@@ -64,7 +70,7 @@ export function panelBackground(panel: HTMLImageElement) {
 
 // Older interfaces store white alpha masks alongside the face. Tint only
 // these masks, keeping artwork with its own colours intact. Cache per model.
-export function prepareSprites(panel: HTMLImageElement, m: Model) {
+export function prepareSprites(panel: HTMLImageElement, m: Pick<Model,'icons'|'ink'>) {
   return m.icons.map(icon => {
     if (!icon || icon[2]) return null
     const [,,w,h] = icon[0]
@@ -85,7 +91,7 @@ export function prepareSprites(panel: HTMLImageElement, m: Model) {
   })
 }
 
-export function drawSprites(canvas: HTMLCanvasElement, m: Model, f: Frame, prepared: ReturnType<typeof prepareSprites>) {
+export function drawSprites(canvas: HTMLCanvasElement, m: Pick<Model,'icons'>, f: Pick<Frame,'icons'>, prepared: ReturnType<typeof prepareSprites>) {
   const ctx = canvas.getContext('2d')!
   ctx.clearRect(0,0,canvas.width,canvas.height)
   prepared.forEach((sprite,i) => {
