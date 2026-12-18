@@ -94,6 +94,14 @@ node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-mu
 
 调试测试只接受完整目录名，需要未运行的机型，会读写并还原测试寄存器、复位、单步、恢复运行和停止实例。建议使用独立的测试服务。默认还会验证内存边界、写入恢复、实际执行断点和机型专属能力。设置 DEBUG_TOOLS=0 可只运行旧版 CPU 测试。
 
+要验证 Vue 启动器、模型编辑器与真实原生进程（无需真实机型），先构建前端，再运行合成夹具：
+
+```sh
+python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsvc --webroot frontend/dist --browser
+```
+
+纯服务构建可加 `--server-only`。需要 Playwright 和 Chromium；可用 `CHROMIUM` 指定 Chromium 路径。夹具检查实际首帧、按键改变 LCD、当前实例保留原配置、重启加载新配置；Linux 另验证延迟退出时的 202 和正常存盘，不访问在线机型服务。
+
 浏览器测试为 `node frontend/test/debug-ui.mjs`，需要 Playwright 和 Chromium。默认连接本地 18796，可用 EMU_URL 指定测试服务，CHROMIUM 指定可执行文件，CAPTURE 指定截图目录。
 
 运行 `node frontend/test/virtual-ui.mjs` 可验证虚拟滚动、内存编辑和背景取色。使用同样的浏览器配置，需要空闲的 FY528R、CY239FR 和 ELW550TG。测试会修改 RAM、ROM 和 SP，请使用机型副本。

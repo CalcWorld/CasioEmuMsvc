@@ -7,7 +7,9 @@ import argparse
 import json
 import os
 from pathlib import Path
+import signal
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -52,6 +54,38 @@ def make_models(parent):
         (folder / "config.json").write_text(json.dumps(config))
         (folder / "face.svg").write_text("".join(pieces) + "</svg>")
         (folder / "zero.bin").write_bytes(bytes(0x30000 if hw == 10 else 0x80000))
+
+
+def make_browser_model(parent):
+    """Generated nX smoke program: mirror one matrix contact onto one LCD dot."""
+    folder = parent / "fixture-browser"
+    folder.mkdir()
+    source = parent / "fixture-cwii"
+    cfg = json.loads((source / "config.json").read_text())
+    cfg.update(model_name="Browser fixture", rom_path="test.bin")
+    (folder / "config.json").write_text(json.dumps(cfg))
+    face = (source / "face.svg").read_text()
+    (folder / "face.svg").write_text(face)
+    (folder / "updated.svg").write_text(face.replace("#283343", "#1448ac"))
+
+    rom = bytearray(0x80000)
+    struct.pack_into("<HH", rom, 0, 0x9FFE, 0x0100)  # Initial SP and PC.
+    boot = (
+        0x0001, 0x9011, 0xF03D,  # Power the LCD.
+        0x0015, 0x9011, 0xF031,  # Dot/status rendering without vertical flip.
+        0x001F, 0x9011, 0xF032,  # Contrast.
+        0x0002, 0x9011, 0xF046,  # Drive KO1.
+        0x01FF,                  # No previously sampled value.
+    )
+    loop = 0x100 + 2 * len(boot)
+    sample = (
+        0x9010, 0xF040, 0x2002, 0x4002,  # Read KI, isolate and invert KI1.
+        0x8017, 0xC9FA,                  # Compare previous value; repeat if unchanged.
+        0x8100, 0x9011, 0xF820,          # Save the sample; write bit 1 of dot row 1.
+        0xF000, loop,                    # Repeat.
+    )
+    struct.pack_into(f"<{len(boot + sample)}H", rom, 0x100, *(boot + sample))
+    (folder / cfg["rom_path"]).write_bytes(rom)
 
 
 def model_editor_smoke(base, parent):
@@ -116,6 +150,21 @@ def model_editor_smoke(base, parent):
     source = face.read_bytes()
     assert call(board_route, board)[0] == 200
     assert face.read_bytes() == source
+
+    # The board file's contents/size are identical. Only its subsecond
+    # modification time changes, while the editor is open.
+    base_ns = (face.stat().st_mtime_ns // 10**9) * 10**9
+    atime_ns = face.stat().st_atime_ns
+    os.utime(face, ns=(atime_ns, base_ns + 100_000))
+    original_stamp = face.stat().st_mtime_ns
+    _, before_tick = call(board_route)
+    os.utime(face, ns=(atime_ns, base_ns + 200_000))
+    if face.stat().st_mtime_ns != original_stamp:
+        assert face.stat().st_mtime_ns // 10**9 == original_stamp // 10**9
+        before_tick["general"]["name"] += " stale"
+        assert call(board_route, before_tick)[0] == 409
+        assert face.read_bytes() == source
+        print("PASS subsecond board timestamp invalidates old editor revision")
     _, result = call(board_route)
     assert result["keys"][0]["keyname"] == "F9"
     _, instances = call("/api/instances")
@@ -245,11 +294,13 @@ def editor_hardware_smoke(base, parent):
     print("PASS editor hardware preflight: no invalid writes, 5800P and 247x93 EPS6009 launch after save")
 
 
-def run(executable, webroot, use_classic_entry=True):
+def run(executable, webroot, use_classic_entry=True, browser=False):
     with tempfile.TemporaryDirectory(prefix="casioemu-smoke-") as work:
         work = Path(work)
         model_dir = work / "models"
         make_models(model_dir)
+        if browser:
+            make_browser_model(model_dir)
         if webroot is None:
             webroot = work / "web"
             webroot.mkdir()
@@ -283,11 +334,30 @@ def run(executable, webroot, use_classic_entry=True):
                     raise RuntimeError("Server failed to advertise HTTP static files")
                 for test in ("native-boundary.mjs", "headless.mjs"):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
+                subprocess.run(["node", "--experimental-strip-types", "--test", "frontend/test/protocol.mjs"],
+                               env=env, cwd=REPO, timeout=20, check=True)
                 model_editor_smoke(env["EMU_URL"], model_dir)
                 model_asset_path_smoke(env["EMU_URL"], model_dir)
                 editor_hardware_smoke(env["EMU_URL"], model_dir)
+                if browser:
+                    # The Chromium test may pause only a worker owned by this
+                    # harness, to deterministically test a late graceful exit.
+                    env["CASIOEMU_TEST_SERVER_PID"] = str(server.pid)
+                    env["CASIOEMU_TEST_PAUSED_PID"] = str(work / "paused-worker.pid")
+                    subprocess.run(["node", "frontend/test/model-editor-native.mjs"],
+                                   env=env, cwd=REPO, timeout=65, check=True)
                 assert not list(model_dir.rglob(".casioemu-session.lock")), "Unexpected model writer lock file"
             finally:
+                # If the Node test itself timed out after pausing its own
+                # child, make sure that worker can still shut down normally.
+                if browser and server.poll() is None:
+                    try:
+                        child = int((work / "paused-worker.pid").read_text())
+                        status = Path(f"/proc/{child}/status").read_text()
+                        if f"PPid:\t{server.pid}\n" in status:
+                            os.kill(child, signal.SIGCONT)
+                    except (OSError, ValueError):
+                        pass
                 if server.poll() is None:
                     server.terminate()
                 try:
@@ -306,5 +376,9 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("--webroot", type=Path, default=None)
     parser.add_argument("--server-only", action="store_true")
+    parser.add_argument("--browser", action="store_true",
+                        help="also exercise the served Vue app (requires Playwright and a built webroot)")
     args = parser.parse_args()
-    run(args.executable.resolve(), args.webroot and args.webroot.resolve(), not args.server_only)
+    if args.browser and (args.webroot is None or not (args.webroot / "index.html").is_file()):
+        parser.error("--browser requires --webroot with the built Vue frontend")
+    run(args.executable.resolve(), args.webroot and args.webroot.resolve(), not args.server_only, args.browser)

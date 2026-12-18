@@ -4,6 +4,7 @@
 #include "ModelConfig.h"
 #include "../../../McpPlugin/json.hpp"
 #include <algorithm>
+#include <climits>
 #include <limits>
 #include <map>
 #include <sstream>
@@ -22,14 +23,37 @@ namespace casioemu::local_editor {
 	inline Json RectJson(const Rect& r) { return {r.x, r.y, r.w, r.h}; }
 	inline bool Equal(const Rect& a, const Rect& b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 
+	// file_time_type::duration::rep can be wider than the stream's integer
+	// overloads (e.g. signed 128-bit on Darwin). Do not narrow the ticks or
+	// negate the whole value: the minimum signed value has no positive peer.
+	template<class Rep>
+	inline void WriteRevisionTicks(std::ostream& stream, Rep ticks) {
+		char digits[sizeof(Rep) * CHAR_BIT + 1];
+		auto* end = digits + sizeof(digits);
+		auto* first = end;
+		const bool negative = ticks < 0;
+		do {
+			const auto digit = static_cast<int>(ticks % 10);
+			*--first = static_cast<char>('0' + (digit < 0 ? -digit : digit));
+			ticks /= 10;
+		} while (ticks != 0);
+		if (negative) *--first = '-';
+		stream.write(first, end - first);
+	}
+
 	inline std::string Revision(const fs::path& folder, const ModelInfo& model) {
 		std::ostringstream data;
 		model.Write(data);
 		for (const auto& file : {folder / MODEL_CONFIG_JSON, folder / MODEL_CONFIG_BIN, folder / model.board_path}) {
 			std::error_code error;
 			if (!fs::is_regular_file(file,error)) continue;
-			data << '\n' << fs::last_write_time(file,error).time_since_epoch().count();
-			data << '\n' << fs::file_size(file,error);
+			const auto stamp = fs::last_write_time(file,error);
+			if (error) continue;
+			const auto size = fs::file_size(file,error);
+			if (error) continue;
+			data.put('\n');
+			WriteRevisionTicks(data, stamp.time_since_epoch().count());
+			data << '\n' << size;
 		}
 		uint64_t key = 14695981039346656037ull;
 		for (unsigned char c : data.str()) key = (key ^ c) * 1099511628211ull;

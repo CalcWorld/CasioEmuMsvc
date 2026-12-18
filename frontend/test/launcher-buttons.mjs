@@ -14,11 +14,11 @@ try {
       return open(url,name,features)
     }
   })
-  let signedIn=false, launchGate
+  let signedIn=false, launchGate, localState='running'
   const model={name:'Example',width:750,height:1270,state:'running'}
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
   await page.route('**/api/local/models',route=>route.fulfill({json:{
-    models:[{...model,id:'1',checksum:{status:'unchecked',actual:null},folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},
+    models:[{...model,id:'1',state:localState,checksum:{status:'unchecked',actual:null},folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},
       {...model,id:'9',checksum:{status:'unsupported',actual:null},name:'fx-1',state:'off',folder:'other',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'}],
     onlineModels:true
   }}))
@@ -51,12 +51,33 @@ try {
       await route.fulfill({status:202})
     },{times:1})
     const request=page.waitForRequest(path)
+    const response=page.waitForResponse(path)
     await button('Stop').click()
     await request
+    const refreshed=id==='1'?page.waitForResponse('**/api/local/models'):null
     try {
       assert.ok(await button('Enter').isDisabled())
       assert.ok(await button('Stop').isDisabled())
     } finally { finish() }
+    assert.equal((await response).status(),202)
+    if(refreshed){
+      // Even if the first refreshed catalog still shows the model running,
+      // keep both original controls disabled until the catalog shows exit.
+      await (await refreshed).finished()
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+      const card=page.locator('.cards article').filter({hasText:'Example'})
+      assert.deepEqual(await card.locator('.launch-group button').allTextContents(),['Stop','Enter'])
+      assert.ok(await button('Stop').isDisabled())
+      assert.ok(await button('Enter').isDisabled())
+      assert.doesNotMatch(await card.innerText(),/\bStopping\b/)
+      assert.ok(await card.getByRole('button',{name:'Edit',exact:true}).isEnabled())
+      assert.ok(await card.getByRole('button',{name:'Export',exact:true}).isEnabled())
+      assert.ok(await button('Launch').isEnabled())
+      localState='off'
+      await card.locator('.launch-group button:enabled').filter({hasText:'Launch'}).waitFor()
+      assert.equal(await card.getByRole('button',{name:'Stop',exact:true}).count(),0)
+      localState='running'
+    }
     await page.getByRole('button',{name:'Enter',exact:true,disabled:false}).waitFor()
   }
   async function hovered(el) {

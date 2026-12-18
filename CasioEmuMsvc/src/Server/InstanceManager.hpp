@@ -45,8 +45,10 @@ struct InstanceManager {
 		if (auto instance = entry->get()) {
 			instance->stop();
 			std::unique_lock lock(instance->mutex);
-			if(!instance->changed.wait_for(lock, 3s, [&] { return instance->exited; }) && entry->folder.empty()) {
-				if(instance->cancelProcess)instance->cancelProcess();
+			if (!instance->changed.wait_for(lock, 3s, [&] { return instance->exited; })) {
+				// A local worker may still be finishing its normal save. Report
+				// the wait accurately but never force it to exit.
+				if (entry->folder.empty() && instance->cancelProcess) instance->cancelProcess();
 				return false;
 			}
 		}

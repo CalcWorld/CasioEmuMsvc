@@ -309,7 +309,8 @@ let refreshTimer: number, localRevision=0
 const windows = new Map<string,Window>()
 const attempts = new Map<string,{token:string,online:boolean,popup:Window,deadline:number}>()
 const localPending = ref(new Set<string>()), localStopping = ref(new Set<string>())
-const localState=(m:Entry)=>localStopping.value.has(m.id)?'closing':m.state
+const localStopRequests = ref(new Set<string>())
+const localState=(m:Entry)=>localStopping.value.has(m.id)||localStopRequests.value.has(m.id)?'closing':m.state
 const actionLabel=(state:Entry['state'])=>state==='running'||state==='closing'?'Web.EnterShort':'StartupUI.OnlineLaunch'
 async function refresh() {
   const revision=++localRevision
@@ -318,6 +319,10 @@ async function refresh() {
     if(revision!==localRevision) return
     models.value = result.models
     selected.value = result.selected
+    for (const id of localStopping.value) {
+      const state=result.models.find(m=>m.id===id)?.state
+      if (!state || state==='off') finishLocalStop(id)
+    }
     for (const id of readyLocal.value) {
       if (!result.models.some(m=>m.id===id&&(m.state==='running'||m.state==='closing'))) readyLocal.value.delete(id)
     }
@@ -341,6 +346,7 @@ function pollLauncher() {
     }
   }
   if (!online.value) return void refresh()
+  if (localStopping.value.size) void refresh()
   if (!authorizationDeadline) return void pollOnline()
   if (Date.now()<authorizationDeadline) return void onlineAction('refresh',undefined,true)
   authorizationDeadline=0
@@ -388,7 +394,7 @@ onUnmounted(() => {
   clearTimeout(toastTimer)
 })
 function open(m: Entry) {
-  if (localPending.value.has(m.id)||localStopping.value.has(m.id)) return
+  if (localPending.value.has(m.id)||localState(m)==='closing') return
   openWindow(m.activePresentation?{...m,...m.activePresentation}:m,false)
 }
 function popupSize(m:Pick<Entry,'width'|'height'>) {
@@ -417,21 +423,23 @@ function openWindow(m: Pick<Entry,'id'|'width'|'height'|'state'>, isOnline:boole
     location.assign(url)
   }
 }
+function finishLocalStop(id:string) {
+  localStopping.value.delete(id)
+  windows.get(id)?.close()
+  windows.delete(id)
+  readyLocal.value.delete(id)
+}
 async function stop(m: Entry) {
-  if(localStopping.value.has(m.id)) return
-  localStopping.value.add(m.id)
+  if (localState(m)!=='running') return
+  localStopRequests.value.add(m.id)
   attempts.delete(m.id)
   localPending.value.delete(m.id)
   try {
-    const stopped=await stopInstance(m.id)
-    if(stopped) {
-      windows.get(m.id)?.close()
-      windows.delete(m.id)
-      readyLocal.value.delete(m.id)
-    }
+    if (await stopInstance(m.id)) finishLocalStop(m.id)
+    else localStopping.value.add(m.id)
     await refresh()
   } catch { notify('Web.StopFailed') }
-  finally { localStopping.value.delete(m.id) }
+  finally { localStopRequests.value.delete(m.id) }
 }
 </script>
 

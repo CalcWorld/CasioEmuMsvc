@@ -98,13 +98,16 @@ client.onDisconnect = async () => {
   stopBuzzer()
   input.release()
   ready.value = false
-  error.value = 'Web.Offline'
+  if (error.value!=='Web.Stopping') error.value = 'Web.Offline'
   try {
-    const state = (await instances()).find(m => m.id === props.id)?.state
-    if (!ready.value && (!state || state === 'off' || state === 'closing')) {
+    const current = (await instances()).find(m => m.id === props.id)
+    if (ready.value) return
+    if (!current || current.state==='off' || (current.online && current.state==='closing')) {
       client.close()
       error.value = 'Web.Stopped'
       settleLaunch(false)
+    } else if (current.state==='closing') {
+      error.value = 'Web.Stopping'
     }
   } catch { /* retry when the service returns */ }
 }
