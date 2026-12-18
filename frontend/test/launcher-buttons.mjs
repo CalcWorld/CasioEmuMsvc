@@ -6,12 +6,20 @@ const base=process.env.EMU_URL||'http://127.0.0.1:8796'
 try {
   const page=await browser.newPage({locale:'en-US'})
   page.setDefaultTimeout(10000)
-  let signedIn=false
+  await page.addInitScript(()=>{
+    window.openCalls=[]
+    const open=window.open.bind(window)
+    window.open=(url,name,features)=>{
+      window.openCalls.push({url,features})
+      return open(url,name,features)
+    }
+  })
+  let signedIn=false, launchGate
   const model={name:'Example',width:750,height:1270,state:'running'}
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
   await page.route('**/api/local/models',route=>route.fulfill({json:{
-    models:[{...model,id:'1',folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},
-      {...model,id:'9',name:'fx-1',state:'off',folder:'other',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'}],
+    models:[{...model,id:'1',checksum:{status:'unchecked',actual:null},folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},
+      {...model,id:'9',checksum:{status:'unsupported',actual:null},name:'fx-1',state:'off',folder:'other',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'}],
     onlineModels:true
   }}))
   await page.route('**/api/local/models/*/panel?*',route=>route.fulfill({status:204}))
@@ -24,8 +32,9 @@ try {
     await page.route('**/api/online/'+op,route=>route.fulfill({json:{models:listing()}}))
   await page.route('**/api/online/launch',async route=>{
     assert.equal(route.request().postData(),'3')
+    await launchGate
     active=true
-    await route.fulfill({json:listing()[0]})
+    await route.fulfill({json:{...listing()[0],width:model.width,height:model.height}})
   })
   await page.route('**/api/online/logout',route=>{
     signedIn=active=false
@@ -33,6 +42,23 @@ try {
   })
   await page.context().route('**/emu/**',route=>route.fulfill({contentType:'text/html',body:'test emulator'}))
   const button=name=>page.getByRole('button',{name,exact:true})
+  async function checkStopping(id) {
+    let finish
+    const gate=new Promise(resolve=>{finish=resolve})
+    const path='**/api/instances/'+id
+    await page.route(path,async route=>{
+      await gate
+      await route.fulfill({status:202})
+    },{times:1})
+    const request=page.waitForRequest(path)
+    await button('Stop').click()
+    await request
+    try {
+      assert.ok(await button('Enter').isDisabled())
+      assert.ok(await button('Stop').isDisabled())
+    } finally { finish() }
+    await page.getByRole('button',{name:'Enter',exact:true,disabled:false}).waitFor()
+  }
   async function hovered(el) {
     await el.hover()
     return el.evaluate(node=>{
@@ -51,7 +77,19 @@ try {
     assert.equal(await page.locator('.cards article b').first().innerText(),'Example')
     const localEnter=await hovered(button('Enter'))
     const localStop=await hovered(button('Stop'))
+    await checkStopping('1')
     assert.deepEqual(localEnter.slice(0,2),['rgb(255, 255, 255)','rgb(11, 93, 81)'])
+    assert.equal(await page.locator('.cards small').filter({hasText:'N/A'}).count(),2)
+    const localEvent=page.waitForEvent('popup')
+    await button('Launch').click()
+    const local=await localEvent
+    assert.ok(await button('Launch').isDisabled())
+    const expected=await page.evaluate(()=>{
+      const h=Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth*1270/750))
+      return 'popup,width='+Math.round(h*750/1270)+',height='+h
+    })
+    assert.equal(await page.evaluate(()=>window.openCalls[0].features),expected)
+    await local.close()
     signedIn=false
     await button('Online models').click()
     await page.waitForSelector('.online-address button.primary:enabled')
@@ -64,6 +102,7 @@ try {
     assert.deepEqual(await page.locator('.online-grid .launch-group button').allTextContents(),['Stop','Enter'])
     assert.deepEqual(await hovered(button('Enter')),localEnter)
     assert.deepEqual(await hovered(button('Stop')),localStop)
+    await checkStopping('2')
     assert.deepEqual(await hovered(button('Launch')),localEnter)
     const cards=page.locator('.online-grid article')
     assert.equal(await page.locator('.online-grid').count(),1)
@@ -76,11 +115,22 @@ try {
     assert.equal(running.background,available.background)
     assert.equal(running.top===available.top,width===1366)
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    let finishLaunch
+    launchGate=new Promise(resolve=>{finishLaunch=resolve})
+    const request=page.waitForRequest('**/api/online/launch')
     const popupEvent=page.waitForEvent('popup')
     await button('Launch').click()
+    await request
+    assert.ok(await button('Launch').isDisabled())
+    assert.equal(await page.evaluate(()=>window.openCalls.length),1)
+    finishLaunch()
     const popup=await popupEvent
     await popup.waitForURL('**/emu/**')
     assert.equal(new URL(popup.url()).searchParams.get('id'),'4')
+    const calls=await page.evaluate(()=>window.openCalls)
+    assert.equal(calls.length,2)
+    assert.match(calls[1].url,/^\/emu\/\?/)
+    assert.equal(calls[1].features,expected)
     await popup.close()
     await cards.filter({hasText:'Demo'}).getByText('Enter',{exact:true}).waitFor({timeout:1200})
     assert.equal(await cards.count(),2)

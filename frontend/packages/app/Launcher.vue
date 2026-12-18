@@ -38,7 +38,6 @@ const onlineCards=computed(()=>{
 })
 let authorizationDeadline=0, onlineRead=0, onlineSession=0
 const sessionOnly=ref(false)
-const reservedOnlineWindows = new Map<string,Window>()
 const toast = ref<{key:string,id:number}>()
 let toastTimer=0, toastId=0
 function dismissToast() {
@@ -53,8 +52,6 @@ function notify(key:string) {
 function clearOnline() {
   ++onlineSession
   ++onlineRead
-  for(const popup of reservedOnlineWindows.values()) popup.close()
-  reservedOnlineWindows.clear()
   for(const m of onlineEntries.value) if(m.instanceId) {
     attempts.delete(m.instanceId)
     windows.get(m.instanceId)?.close()
@@ -100,18 +97,16 @@ async function stopOnline(m:OnlineModel) {
   finally { onlinePending.value.delete(key) }
 }
 function enterOnline(m:OnlineModel) {
-  if(m.instanceId) openWindow({...m,id:m.instanceId},true)
+  const {instanceId:id,width,height,state}=m
+  if(!id || !width || !height) return notify('Web.OnlineRequestFailed')
+  openWindow({id,width,height,state},true)
 }
 async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',model?:OnlineModel,background=false) {
   const key=actionKey(op,model?.id)
   if (onlinePending.value.has(key)) return
   onlinePending.value.add(key)
   const session=onlineSession
-  // Reserve a window in the click handler; opening after a network await
-  // loses user activation in browsers with stricter popup blocking.
-  const popup=op==='login'?window.open('about:blank','_blank'):
-    op==='launch'?window.open('about:blank','_blank',popupSize(model??{})):null
-  if(op==='launch'&&model&&popup) reservedOnlineWindows.set(model.id,popup)
+  const popup=op==='login'?window.open('about:blank','_blank'):null
   try {
     if(op==='login'){
       const data=await onlineRequest('login')
@@ -121,11 +116,10 @@ async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',mod
       else if(!popup) location.assign(data.verificationUrl)
     } else if(op==='launch'&&model){
       const data:OnlineModel=await onlineRequest('launch',model.id)
-      if(session!==onlineSession){popup?.close();return}
+      if(session!==onlineSession) return
       ++onlineRead
       onlineEntries.value=onlineEntries.value.map(m=>m.id===data.id?data:m)
-      if(data.instanceId && !popup?.closed) openWindow({...data,id:data.instanceId},true,popup)
-      else popup?.close()
+      enterOnline(data)
     } else if(op==='logout'){
       await onlineRequest('logout')
       if(session===onlineSession) clearOnline()
@@ -161,7 +155,6 @@ async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',mod
     if (!background && (session===onlineSession || expired || op==='address'))
       notify(expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
   } finally {
-    if(op==='launch'&&model) reservedOnlineWindows.delete(model.id)
     onlinePending.value.delete(key)
   }
 }
@@ -235,7 +228,7 @@ async function rescan() {
 }
 const familyOptions = computed(() => [...new Set(models.value.map(m => m.hardware))].sort((a,b)=>a-b))
 const sumText = (n: number|null) => n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
-const sumStatus = (status:string) => t('Web.Checksum.'+status)
+const sumStatus = (status:string) => status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
 const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
 const filters = computed(() => [
   ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length],
@@ -316,10 +309,8 @@ let refreshTimer: number, localRevision=0
 const windows = new Map<string,Window>()
 const attempts = new Map<string,{token:string,online:boolean,popup:Window,deadline:number}>()
 const localPending = ref(new Set<string>()), localStopping = ref(new Set<string>())
-const localState=(m:Entry)=>localStopping.value.has(m.id)?'closing':
-  localPending.value.has(m.id)?'starting':m.state
-const actionLabel=(state:Entry['state'])=>state==='off'?'StartupUI.OnlineLaunch':
-  state==='running'?'Web.EnterShort':state==='closing'?'Web.Stopping':'Web.Starting'
+const localState=(m:Entry)=>localStopping.value.has(m.id)?'closing':m.state
+const actionLabel=(state:Entry['state'])=>state==='running'||state==='closing'?'Web.EnterShort':'StartupUI.OnlineLaunch'
 async function refresh() {
   const revision=++localRevision
   try {
@@ -400,36 +391,26 @@ function open(m: Entry) {
   if (localPending.value.has(m.id)||localStopping.value.has(m.id)) return
   openWindow(m.activePresentation?{...m,...m.activePresentation}:m,false)
 }
-function popupDimensions(m:{width?:number,height?:number}) {
-  const height=Math.max(100,Math.min(890,screen.availHeight-100))
-  const width=m.width && m.height?Math.round(height*m.width/m.height):Math.round(height*0.5)
-  return {width,height}
+function popupSize(m:Pick<Entry,'width'|'height'>) {
+  const ratio=m.width/m.height
+  const height=Math.max(100,Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth/ratio)))
+  return 'popup,width='+Math.round(height*ratio)+',height='+height
 }
-function popupSize(m:{width?:number,height?:number}) {
-  const {width,height}=popupDimensions(m)
-  return 'popup,width='+width+',height='+height
-}
-function openWindow(m: {id:string, width?:number, height?:number, state?:string}, isOnline:boolean, reserved?:Window|null) {
+function openWindow(m: Pick<Entry,'id'|'width'|'height'|'state'>, isOnline:boolean) {
   const old = windows.get(m.id)
-  if(old && !old.closed && attempts.has(m.id)) { reserved?.close(); old.focus(); return }
+  if(old && !old.closed && attempts.has(m.id)) { old.focus(); return }
   if(old && !old.closed && m.state==='running' && (isOnline?readyOnline:readyLocal).value.has(m.id)) {
-    reserved?.close()
     if(!isOnline) recent.value=rememberRecent(m.id)
     old.focus()
     return
   }
   const target:LaunchTarget={id:m.id,token:launchToken(),online:isOnline}
   const url = '/emu/?'+new URLSearchParams({id:m.id,attempt:target.token})
-  const popup = reserved===undefined?window.open(url,'emu-'+m.id,popupSize(m)):reserved
+  const popup = window.open(url,'emu-'+m.id,popupSize(m))
   if (popup) {
     windows.set(m.id,popup)
     attempts.set(m.id,{token:target.token,online:isOnline,popup,deadline:Date.now()+launchReadyTimeout+1000})
     if(!isOnline) localPending.value.add(m.id)
-    if(reserved) {
-      const {width,height}=popupDimensions(m)
-      popup.resizeTo(width,height)
-      popup.location.replace(url)
-    }
     popup.focus()
   } else {
     setSamePageLaunch(target)
@@ -517,11 +498,11 @@ async function stop(m: Entry) {
               <small>{{ m.family }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
               <b>{{ m.name }}</b>
             </div>
-            <div v-if="m.instanceId" class="launch-group">
+            <div v-if="m.instanceId && !launchPending(m) && m.state!=='starting'" class="launch-group">
               <button class="tool-action stop" :disabled="stopPending(m)||m.state==='closing'" @click="stopOnline(m)">{{ t('CallAnalysis.Stop') }}</button>
-              <button class="tool-action primary" :disabled="m.state!=='running'||stopPending(m)" @click="enterOnline(m)">{{ t(actionLabel(stopPending(m)?'closing':m.state)) }}</button>
+              <button class="tool-action primary" :disabled="m.state!=='running'||stopPending(m)" @click="enterOnline(m)">{{ t(actionLabel(m.state)) }}</button>
             </div>
-            <button v-else class="tool-action primary" :disabled="launchPending(m)||m.state!=='off'" @click="onlineAction('launch',m)">{{ t(actionLabel(launchPending(m)?'starting':m.state)) }}</button>
+            <button v-else class="tool-action primary" :disabled="launchPending(m)||m.state!=='off'" @click="onlineAction('launch',m)">{{ t('StartupUI.OnlineLaunch') }}</button>
           </article>
           <p v-if="signedIn && !onlineCards.length && !onlinePending.has('refresh')">{{ t('Web.Empty') }}</p>
         </div>
@@ -551,8 +532,8 @@ async function stop(m: Entry) {
           <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
           <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
           <div class="launch-group">
-            <button v-if="localState(m)!=='off'" class="tool-action stop" @click="stop(m)" :disabled="localState(m)==='closing'">{{ t('CallAnalysis.Stop') }}</button>
-            <button class="tool-action primary launch-action" @click="open(m)" :disabled="localPending.has(m.id)||localState(m)==='closing'">{{ t(actionLabel(localState(m))) }}</button>
+            <button v-if="localState(m)==='running'||localState(m)==='closing'" class="tool-action stop" @click="stop(m)" :disabled="localState(m)==='closing'">{{ t('CallAnalysis.Stop') }}</button>
+            <button class="tool-action primary launch-action" @click="open(m)" :disabled="localPending.has(m.id)||m.state==='starting'||localState(m)==='closing'">{{ t(actionLabel(localState(m))) }}</button>
           </div>
           </div>
         </article>
