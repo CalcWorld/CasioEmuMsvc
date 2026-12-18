@@ -1,3 +1,4 @@
+import {apiFetch,ApiError,managerHeaders,routes} from './protocol.ts'
 import type { Rect } from '.'
 
 export type EditorKey = {kiko:number, keyname:string, rect:Rect, shape:string}
@@ -16,24 +17,24 @@ export type EditorModel = {
 export class ModelEditError extends Error {
   constructor(public code:string, public detail='', public field='') { super(code) }
 }
-const editorPath = (id:string) => '/api/local/editor/'+encodeURIComponent(id)
+const editorPath = routes.editor
 export const editorPanel = (id:string, revision:string) =>
   editorPath(id)+'/panel?v='+encodeURIComponent(revision)
 
-async function responseModel(result:Response): Promise<EditorModel> {
-  if (!result.ok) {
-    const body=await result.json().catch(()=>({}))
-    throw new ModelEditError(body.error ?? (result.status===404?'not-found':'request'),body.detail,body.field)
+async function responseModel(request:Promise<Response>): Promise<EditorModel> {
+  try { return await (await request).json() }
+  catch(e) {
+    if(e instanceof ApiError) throw new ModelEditError(e.code,e.detail,e.field)
+    throw e
   }
-  return result.json()
 }
 export async function loadEditorModel(id:string) {
-  return responseModel(await fetch(editorPath(id),{headers:{'X-CasioEmu-Local-Manager':'1'}}))
+  return responseModel(apiFetch(editorPath(id),{headers:managerHeaders}))
 }
 export async function saveEditorModel(id:string, model:EditorModel) {
   const {revision,general,keys,sprites,status}=model
-  return responseModel(await fetch(editorPath(id),{
-    method:'PUT', headers:{'Content-Type':'application/json','X-CasioEmu-Local-Manager':'1'},
+  return responseModel(apiFetch(editorPath(id),{
+    method:'PUT', headers:{'Content-Type':'application/json',...managerHeaders},
     body:JSON.stringify({revision,general,keys:keys.map(({kiko,keyname,rect})=>({kiko,keyname,rect})),
       sprites:sprites.map(({name,source,dest})=>({name,source,dest})),status:status.map(({name,index})=>({name,index}))})
   }))

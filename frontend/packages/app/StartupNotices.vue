@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {apiFetch,routes} from '../sdk/protocol'
 import {nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {t} from './i18n'
 
@@ -58,9 +59,9 @@ async function checkUpdate() {
   // only waits briefly for its local result and remembers its own dismissal.
   try {
     for(let i=0;i<30&&!abort.signal.aborted;i++){
-      const res=await fetch('/api/startup/update',{signal:abort.signal})
+      const res=await apiFetch(routes.update,{signal:abort.signal})
       if(res.status===202){await new Promise(resolve=>setTimeout(resolve,400));continue}
-      if(!res.ok||res.status===204)return
+      if(res.status===204)return
       const releaseInfo:Release=await res.json()
       const skip=getJson(updateKey)
       if(abort.signal.aborted || (skip?.tag===releaseInfo.tag&&skip.day===today()))return
@@ -72,8 +73,7 @@ async function checkUpdate() {
 }
 onMounted(async()=>{
   try {
-    const res=await fetch('/api/startup',{signal:abort.signal})
-    if(!res.ok)return
+    const res=await apiFetch(routes.startup,{signal:abort.signal})
     const data:Build=await res.json()
     if(abort.signal.aborted || typeof data.notice!=='string'||typeof data.licenses!=='string'||typeof data.tag!=='string'||typeof data.commit!=='string')return
     build.value=data

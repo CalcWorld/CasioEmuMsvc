@@ -1,0 +1,56 @@
+#pragma once
+#include "ModelCatalog.hpp"
+
+namespace casioemu::server {
+struct InstanceManager {
+	Catalog& catalog;
+	const char* executable;
+	std::string portText;
+
+	std::shared_ptr<Instance> start(const std::string& id) {
+		auto entry=catalog.find(id);
+		return entry ? entry->start(executable,portText+"/worker/"+id+"/") : nullptr;
+	}
+
+	static bool ready(const std::shared_ptr<Instance>& instance) {
+		std::unique_lock lock(instance->mutex);
+		instance->changed.wait_for(lock,12s,[&]{return instance->closing || instance->latest;});
+		return !instance->closing && instance->latest;
+	}
+
+	void launchLocal(const std::string& id) {
+		auto entry=catalog.find(id);
+		if (!entry || entry->folder.empty()) throw ServiceError(Failure::missing,"not-found");
+		auto instance=entry->start(executable,portText+"/worker/"+id+"/");
+		if (!instance) throw ServiceError(Failure::missing,"not-found");
+		if (!ready(instance)) throw ServiceError(Failure::unavailable,"launch-failed");
+	}
+
+#ifdef CASIOEMU_SERVER_ONLINE
+	void launchOnline(const std::string& id) {
+		std::shared_ptr<Instance> instance;
+		try { instance=start(id); }
+		catch (...) { catalog.discardUnstarted(id); throw; }
+		if (!instance) catalog.discardUnstarted(id);
+		else if (ready(instance)) return;
+		else {
+			instance->stop();
+			if (instance->cancelProcess) instance->cancelProcess();
+		}
+		throw ServiceError(Failure::unavailable,"launch-failed");
+	}
+#endif
+
+	bool stop(const std::shared_ptr<Entry>& entry) {
+		if (auto instance = entry->get()) {
+			instance->stop();
+			std::unique_lock lock(instance->mutex);
+			if(!instance->changed.wait_for(lock, 3s, [&] { return instance->exited; }) && entry->folder.empty()) {
+				if(instance->cancelProcess)instance->cancelProcess();
+				return false;
+			}
+		}
+		return true;
+	}
+};
+}

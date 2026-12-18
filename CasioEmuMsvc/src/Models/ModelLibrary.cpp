@@ -1,0 +1,197 @@
+#define NOMINMAX
+#include "ModelLibrary.hpp"
+#include "LocalModelEditor.hpp"
+#include "API/NativeSession.hpp"
+#include "Chipset/ModelFirmware.hpp"
+#include "Peripheral/EpsScreen.hpp"
+#include "Ext/Romu.h"
+#include "Ext/RomPackage.h"
+#include <sstream>
+#include <random>
+#include <fstream>
+
+namespace casioemu::library {
+static void validateEditedResources(const fs::path& folder, const ModelInfo& m) {
+	using local_editor::Invalid;
+	const auto resourceSize=[&](const std::string& name,const char* field) {
+		std::error_code error;
+		const auto path=folder/name;
+		if (name.empty() || !fs::is_regular_file(path,error)) throw Invalid("asset",field);
+		std::ifstream source(path,std::ios::binary|std::ios::ate);
+		const auto end=source.tellg();
+		if (end<0) throw Invalid("asset",field);
+		return static_cast<std::uintmax_t>(end);
+	};
+	resourceSize(m.interface_path,"interfacePath");
+	const auto romSize=resourceSize(m.rom_path,"romPath");
+	if (!romSize || (m.hardware_id==HW_TI_MULTI_VIEW && !ValidT4xRomSize(romSize)))
+		throw Invalid("rom-format","romPath");
+	if (m.hardware_id==HW_FX_5800P) {
+		if (m.flash_path.empty() || resourceSize(m.flash_path,"flashPath")!=Fx5800PFlashBytes)
+			throw Invalid("flash-fx5800p","flashPath");
+	}
+	else if (IsEpsFamily(m.hardware_id)) {
+		const bool unpacked=UnpackedEpsRom(m);
+		if (!ValidEpsRomSize(romSize,unpacked)) throw Invalid("rom-format","romPath");
+		if (unpacked) {
+			std::vector<unsigned char> data(static_cast<size_t>(romSize));
+			std::ifstream rom(folder/m.rom_path,std::ios::binary);
+			if (!rom.read(reinterpret_cast<char*>(data.data()),data.size()) || !ValidEpsNibbles(data))
+				throw Invalid("rom-format","romPath");
+		}
+		if (!m.flash_path.empty() && resourceSize(m.flash_path,"flashPath")<EpsFlashBytes)
+			throw Invalid("flash-eps","flashPath");
+		const auto spec=GetEpsScreenSpec(static_cast<HardwareId>(m.hardware_id),m.screen_width,m.screen_height);
+		if (!NativeSession::ValidLcdDimensions(spec.export_width,spec.export_height,IsEpsSegmentLcd(m.hardware_id)))
+			throw Invalid("screen","hardware");
+	}
+	if (!m.sprites.count("rsd_interface") || (!m.sprites.count("rsd_pixel") && m.hardware_id!=HW_SOLARII))
+		throw Invalid("screen","hardware");
+}
+
+// Computed once per catalogue entry, never on the status poll.
+Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
+	Json result = {{"version",nullptr},{"checksum",{{"status","unavailable"},{"actual",nullptr},{"expected",nullptr}}}};
+	auto& sum = result["checksum"];
+	auto read = [&](const fs::path& relative, std::vector<byte>& bytes) {
+		if (relative.empty()) return false;
+		std::error_code error;
+		auto path = fs::canonical(folder/relative,error);
+		if (error || !fs::is_regular_file(path,error)) return false;
+		auto n = fs::file_size(path,error);
+		if (error || !n || n > 16*1024*1024) return false;
+		std::ifstream in(path,std::ios::binary);
+		bytes.resize(static_cast<size_t>(n));
+		return bool(in.read(reinterpret_cast<char*>(bytes.data()),bytes.size()));
+	};
+	std::vector<byte> rom, flash;
+	if (!read(m.rom_path,rom) || (!m.flash_path.empty() && !read(m.flash_path,flash))) return result;
+	if (rom.size()<0x8000) return result;
+	auto ri = rom_info(rom,flash,m.real_hardware);
+	if (ri.ok) {
+		std::string version(ri.ver, std::find(ri.ver,ri.ver+8,'\0'));
+		if (!version.empty() && std::all_of(version.begin(),version.end(),[](unsigned char c){return c>=32 && c<127;}))
+			result["version"] = version;
+	}
+	if (!ri.ok || ri.type==RomInfo::ES) sum["status"]="unsupported";
+	else if (!m.real_hardware) sum["status"]="unchecked";
+	else {
+		sum["status"] = ri.real_sum==ri.desired_sum ? "match" : "mismatch";
+		sum["actual"] = ri.real_sum;
+		sum["expected"] = ri.desired_sum;
+	}
+	return result;
+}
+
+static ModelInfo readConfig(const fs::path& folder) {
+	ModelInfo model;
+	std::string error;
+	if (!LoadModelInfoFromFolder(folder,model,nullptr,&error,false))
+		throw ServiceError(Failure::rejected,"load",{},error);
+	return model;
+}
+
+Json editorSnapshot(const fs::path& folder, const ModelInfo& model) {
+	return local_editor::Snapshot(folder,model);
+}
+
+Json readEditor(const fs::path& folder) {
+	return editorSnapshot(folder,readConfig(folder));
+}
+
+fs::path editorPanel(const fs::path& folder) {
+	ModelInfo model;
+	if (!LoadModelInfoFromFolder(folder,model,nullptr,nullptr,false))
+		throw ServiceError(Failure::missing,"not-found");
+	return folder/model.interface_path;
+}
+
+ModelInfo saveEditor(const fs::path& folder, const Json& change) try {
+	const auto before=readConfig(folder);
+	if (change.at("revision")!=local_editor::Revision(folder,before))
+		throw ServiceError(Failure::conflict,"stale");
+	auto update=local_editor::Apply(folder,before,change);
+	SaveEditedModelInfo(folder,before,update,validateEditedResources);
+	return update;
+} catch (const ServiceError&) { throw; }
+catch (const local_editor::Invalid& e) { throw ServiceError(Failure::rejected,e.what(),e.field); }
+catch (const Json::exception&) { throw ServiceError(Failure::invalid,"invalid"); }
+catch (const std::exception& e) { throw ServiceError(Failure::rejected,"save",{},e.what()); }
+
+void importPackage(const fs::path& root, const std::string& bytes, std::string name,
+		const std::string& password, const std::function<void(const fs::path&)>& publish) try {
+	std::istringstream input(bytes,std::ios::binary);
+	Binary::BoundInput(input);
+	RomPackage package;
+	Binary::Read(input,package);
+	if (!input || input.rdbuf()->in_avail()!=0 || package.EncryptionVersion>2 || package.RomData.empty() || package.InterfaceData.empty()) {
+		throw ServiceError(Failure::invalid,"invalid-package");
+	}
+	if (package.IsEncrypted) {
+		if (password.empty()) { throw ServiceError(Failure::rejected,"password-required"); }
+		if (package.EncryptionVersion==2 &&
+		    (package.Salt.size()!=16 || package.Nonce.size()!=12 || package.Hmac.size()!=32)) {
+			throw ServiceError(Failure::invalid,"invalid-package");
+		}
+		try { package.Decrypt(password); } catch (const std::exception&) { throw ServiceError(Failure::rejected,"password-invalid"); }
+	}
+	const auto safeRelative=[](const std::string& n) {
+		if (n.empty() || n.find_first_of("\\:")!=std::string::npos ||
+			n.find(char(0))!=std::string::npos) return false;
+		const fs::path path(n);
+		if (path.has_root_path()) return false;
+		for (const auto& part:path) {
+			auto name=part.string();
+			std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return char(std::tolower(c));});
+			if (name.empty() || name=="." || name==".." || name=="config.bin" || name=="config.json") return false;
+		}
+		return true;
+	};
+	const auto& m=package.ModelInfo;
+	if (!safeRelative(m.rom_path) || !safeRelative(m.interface_path)
+		|| (!m.flash_path.empty() && !safeRelative(m.flash_path))
+		|| (!m.board_path.empty() && !safeRelative(m.board_path))) {
+		throw ServiceError(Failure::invalid,"unsupported-assets");
+	}
+	std::set<std::string> files;
+	for (auto n:{m.rom_path,m.interface_path,m.flash_path}) if (!n.empty()) {
+		n=fs::path(n).generic_string();
+		std::transform(n.begin(),n.end(),n.begin(),[](unsigned char c){return char(std::tolower(c));});
+		if (!files.insert(n).second) { throw ServiceError(Failure::invalid,"unsupported-assets"); }
+	}
+	for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
+	if (name.size()>80) name.resize(80);
+	if (name.empty()) name="model";
+	auto dest=root/name;
+	for (unsigned i=2;fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
+	std::random_device random;
+	auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
+	if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage package");
+	struct Cleanup {fs::path p; ~Cleanup(){std::error_code e; fs::remove_all(p,e);}} cleanup{stage};
+	const auto stagedModel=stage/"model";
+	fs::create_directory(stagedModel);
+	for (const auto& n:{m.rom_path,m.interface_path,m.flash_path})
+		if (!n.empty()) fs::create_directories((stagedModel/n).parent_path());
+	// The existing package stores parsed SVG geometry in config.bin.
+	package.ExtractTo(stagedModel);
+	ModelInfo checked;
+	if (!LoadModelInfoFromFolder(stage/"model",checked) || !checked.sprites.count("rsd_interface") ||
+		(!checked.sprites.count("rsd_pixel") && checked.hardware_id!=HW_SOLARII)) { throw ServiceError(Failure::invalid,"invalid-model"); }
+	if (fs::exists(dest)) { throw ServiceError(Failure::conflict,"name-collision"); }
+	fs::rename(stage/"model",dest);
+	try { publish(dest); }
+	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
+} catch (const ServiceError&) { throw; }
+catch (const std::exception&) { throw ServiceError(Failure::invalid,"import-failed"); }
+
+std::string exportPackage(const fs::path& folder, const std::string& password) try {
+	RomPackage package;
+	// Use the same portable path and read rules as desktop export.
+	package.Load(folder);
+	if (!password.empty()) package.Encrypt(password);
+	std::ostringstream out(std::ios::binary);
+	Binary::Write(out,package);
+	return std::move(out).str();
+} catch (const RomPackageNonPortablePath&) { throw ServiceError(Failure::rejected,"nonportable-path"); }
+catch (const std::exception&) { throw ServiceError(Failure::rejected,"export-failed"); }
+}

@@ -1,0 +1,318 @@
+#pragma once
+#include "Instance.hpp"
+#include "CoreProcess.hpp"
+#include "Models/ModelLibrary.hpp"
+#include <random>
+#include <thread>
+#ifdef CASIOEMU_SERVER_ONLINE
+#include "StartupUi/OnlineModelPackage.h"
+#include "StartupUi/OnlineModelClient.h"
+#endif
+
+namespace casioemu::server {
+using library::ServiceError;
+using library::Failure;
+
+inline std::string newPresentationRevision() {
+	static std::atomic<uint64_t> serial{static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
+	return std::to_string(serial.fetch_add(1,std::memory_order_relaxed));
+}
+
+struct Entry {
+	fs::path folder, image;
+#ifdef CASIOEMU_SERVER_ONLINE
+	std::string onlinePayload, renderedPanel, panelMime;
+#endif
+	Json info;
+	std::set<int> keys;
+	unsigned editorRevision=0;
+	// Disk and launch operations serialize only within this model. Never wait
+	// for this mutex while holding Catalog::mutex or the short state mutex.
+	std::mutex operationMutex;
+	std::mutex mutex;
+	std::shared_ptr<Instance> current;
+	bool retired=false;
+
+	std::shared_ptr<Instance> get() {
+		std::lock_guard lock(mutex);
+		return current;
+	}
+
+	// The active window keeps its launch-time layout until the worker exits.
+	fs::path instancePanel() {
+		std::lock_guard lock(mutex);
+		if (current) {
+			std::lock_guard stateLock(current->mutex);
+			if (!current->exited) return current->panel;
+		}
+		return image;
+	}
+
+	std::shared_ptr<Instance> start(const char* executable, const std::string& endpoint) {
+		std::lock_guard operation(operationMutex);
+		std::lock_guard lock(mutex);
+		if (current) {
+			std::lock_guard stateLock(current->mutex);
+			if (!current->exited) return current;
+			if (folder.empty()) return {};
+		}
+		if (retired) return {};
+		auto instance = std::make_shared<Instance>();
+		instance->validKeys = keys;
+		instance->panel = image;
+		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
+		std::random_device random;
+		for (int i = 0; i < 4; ++i) instance->ticket += std::to_string(random());
+		if (!LaunchCore(executable, endpoint + instance->ticket, [instance] {
+			std::lock_guard lock(instance->mutex);
+			instance->closing = instance->exited = true;
+			instance->changed.notify_all();
+		}, folder.empty()? &instance->cancelProcess : nullptr)) return {};
+		return current = instance;
+	}
+};
+
+struct Catalog {
+	mutable std::mutex mutex;
+	std::map<std::string, std::shared_ptr<Entry>> entries;
+	std::string selected;
+	std::vector<std::pair<std::shared_ptr<Entry>,ModelInfo>> waitingForFirmware;
+	// Import and directory rescan serialize at the caller; rescanning a known
+	// directory also serializes with that model's editor, export and startup.
+	std::string add(const fs::path& folder, bool initial, bool deferFirmware=false, bool rescan=false) {
+		const auto canonical = fs::canonical(folder);
+		uint64_t hash = 14695981039346656037ull;
+		for (unsigned char c : canonical.string()) hash = (hash ^ c) * 1099511628211ull;
+		const auto id = std::to_string(hash);
+		auto previous=find(id);
+		std::unique_lock<std::mutex> operation;
+		if (previous) {
+			if (previous->folder!=canonical) throw std::runtime_error("Model ID collision");
+			if (!rescan) {
+				if (initial) { std::lock_guard lock(mutex); selected=id; }
+				return id;
+			}
+			operation=std::unique_lock(previous->operationMutex);
+		}
+		ModelInfo m{};
+		std::string error;
+		// Do not rewrite the cache while an existing worker may be starting.
+		if (!LoadModelInfoFromFolder(folder,m,nullptr,&error,!rescan) ||
+			!m.sprites.count("rsd_interface") || (!m.sprites.count("rsd_pixel") && m.hardware_id != HW_SOLARII) ||
+			!fs::is_regular_file(folder/m.rom_path) || !fs::is_regular_file(folder/m.interface_path) ||
+			(!m.flash_path.empty() && !fs::is_regular_file(folder/m.flash_path))) {
+			if (initial) throw std::runtime_error("Cannot load model: " + error);
+			return {};
+		}
+		auto& face = m.sprites.at("rsd_interface");
+		auto entry = std::make_shared<Entry>();
+		entry->folder = canonical;
+		entry->image = entry->folder/m.interface_path;
+		auto filename = folder.filename().u8string();
+		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
+			{"width",face.dest.w},{"height",face.dest.h},{"source",wire::rect(face.src)},
+			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware},
+			{"panelRevision",newPresentationRevision()}};
+		if (deferFirmware)
+			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
+		else entry->info.update(library::inspectFirmware(folder,m));
+		for (const auto& button : m.buttons) entry->keys.insert(button.kiko);
+		std::lock_guard lock(mutex);
+		if (previous) {
+			// Keep identity/current worker; only the next-launch configuration
+			// changes. operationMutex excludes retirement during preparation.
+			std::lock_guard stateLock(previous->mutex);
+			previous->info=std::move(entry->info);
+			previous->image=std::move(entry->image);
+			previous->keys=std::move(entry->keys);
+			++previous->editorRevision;
+		} else {
+			if (deferFirmware) waitingForFirmware.emplace_back(entry,std::move(m));
+			entries.try_emplace(id,std::move(entry));
+		}
+		if (initial) selected = id;
+		return id;
+	}
+
+	void inspectWaiting(std::stop_token stop) {
+		for (const auto& [entry, model]:waitingForFirmware) {
+			if (stop.stop_requested()) break;
+			try {
+				auto info=library::inspectFirmware(entry->folder,model);
+				std::lock_guard lock(mutex);
+				std::lock_guard stateLock(entry->mutex);
+				if (!entry->retired && !entry->editorRevision) entry->info.update(info);
+			} catch(const std::exception&) {
+				std::lock_guard lock(mutex);
+				std::lock_guard stateLock(entry->mutex);
+				if (!entry->retired && !entry->editorRevision) entry->info["checksum"]["status"]="unavailable";
+			}
+		}
+		waitingForFirmware.clear();
+	}
+
+	std::shared_ptr<Entry> find(const std::string& id) const {
+		std::lock_guard lock(mutex);
+		auto it = entries.find(id.empty() ? selected : id);
+		return it == entries.end() ? nullptr : it->second;
+	}
+
+	static std::pair<std::shared_ptr<Instance>,const char*> active(const std::shared_ptr<Entry>& entry) {
+		if (auto instance=entry->get()) {
+			std::lock_guard lock(instance->mutex);
+			if (!instance->exited) {
+				auto state=instance->closing?"closing":instance->latest?"running":"starting";
+				return {std::move(instance),state};
+			}
+		}
+		return {nullptr,"off"};
+	}
+
+	static std::string state(const std::shared_ptr<Entry>& entry) { return active(entry).second; }
+
+	Json instances(bool includeOnline) {
+		std::lock_guard lock(mutex);
+		Json items=Json::array();
+		for (const auto& [id,entry]:entries) {
+			const bool online=entry->folder.empty();
+			if (online && !includeOnline) continue;
+			const auto [instance,status]=active(entry);
+			if (instance) {
+				auto info=instance->presentation;
+				info.update(Json{{"id",id},{"modelId",online?entry->info.at("modelId"):Json(id)},{"online",online},{"state",status}});
+				items.push_back(std::move(info));
+			}
+		}
+		return {{"instances",std::move(items)}};
+	}
+
+#ifdef CASIOEMU_SERVER_ONLINE
+	// Keep polling independent of provider I/O. Only the serialized online
+	// command handler may download or publish a new model.
+	std::vector<OnlineModelEntry> onlineModels;
+	std::string downloading;
+	Json onlineList() {
+		std::lock_guard lock(mutex);
+		std::map<std::string,Json> active;
+		for (auto it=entries.begin();it!=entries.end();) {
+			auto entry=it->second;
+			if (!entry->folder.empty()) {++it;continue;}
+			auto status=state(entry);
+			if (status=="off") {
+				if (!entry->get()) {++it;continue;}
+				it=entries.erase(it);
+				continue;
+			}
+			auto info=entry->info;
+			const auto modelId=info.at("modelId").get<std::string>();
+			info.erase("modelId");
+			info["id"]=modelId;
+			info["instanceId"]=it->first;
+			info["state"]=status;
+			active.emplace(modelId,std::move(info));
+			++it;
+		}
+		Json items=Json::array();
+		for (const auto& m:onlineModels) {
+			if (auto it=active.find(m.id);it!=active.end()) {
+				items.push_back(std::move(it->second));
+				active.erase(it);
+			} else items.push_back({{"id",m.id},{"name",m.name},{"family",m.model_type},{"real",m.real_hardware},
+				{"instanceId",nullptr},{"state",downloading==m.id?"starting":"off"}});
+		}
+		// A provider may delist a model while its instance is still running.
+		for (auto& [id,info]:active) items.push_back(std::move(info));
+		return items;
+	}
+
+	void clearOnline() {
+		std::vector<std::shared_ptr<Instance>> stopping;
+		{
+			std::lock_guard lock(mutex);
+			onlineModels.clear();
+			downloading.clear();
+			for (auto it=entries.begin();it!=entries.end();) {
+				if (!it->second->folder.empty()) {++it;continue;}
+				if (auto instance=it->second->get()) stopping.push_back(instance);
+				it=entries.erase(it);
+			}
+		}
+		for (auto& instance:stopping) instance->stop();
+		const auto deadline=std::chrono::steady_clock::now()+3s;
+		for (auto& instance:stopping) {
+			std::unique_lock lock(instance->mutex);
+			if (!instance->changed.wait_until(lock,deadline,[&]{return instance->exited;}) && instance->cancelProcess)
+				instance->cancelProcess();
+		}
+	}
+	void discardUnstarted(const std::string& id) {
+		std::lock_guard lock(mutex);
+		auto i=entries.find(id);
+		if(i!=entries.end() && i->second->folder.empty() && !i->second->get()) entries.erase(i);
+	}
+	std::string addOnline(const OnlineModelEntry& model, const Bytes& archive) {
+		const auto& modelId=model.id;
+		auto resources=LoadOnlineModelPackage(archive,modelId);
+		ModelInfo m;
+		if (!LoadModelInfoFromResourceStore(*resources,m)) throw std::runtime_error("Invalid online model");
+		auto entry=std::make_shared<Entry>();
+		const auto& face=m.sprites.at("rsd_interface").dest;
+		if (face.w<=0 || face.h<=0) throw std::runtime_error("Invalid online panel size");
+		entry->info={{"modelId",modelId},{"name",model.name},{"width",face.w},{"height",face.h},
+			{"family",model.model_type},{"real",model.real_hardware}};
+		entry->onlinePayload=std::string(1,'\0')+modelId+std::string(1,'\0');
+		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
+		auto panel=resources->Read(m.interface_path);
+		entry->renderedPanel.assign(panel.begin(),panel.end());
+		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
+		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
+		std::lock_guard lock(mutex);
+		std::random_device r;
+		std::string id;
+		do { id=std::to_string((uint64_t(r())<<32)|r()); } while (entries.contains(id));
+		entries.emplace(id,std::move(entry));
+		return id;
+	}
+#endif
+	void removeMissing(const fs::path& root, const std::set<std::string>& seen) {
+		std::vector<std::pair<std::string,std::shared_ptr<Entry>>> missing;
+		{
+			std::lock_guard lock(mutex);
+			for (const auto& [id,entry]:entries)
+				if (entry->folder.parent_path()==root && !seen.contains(id)) missing.emplace_back(id,entry);
+		}
+		for (const auto& [id,entry]:missing) {
+			std::lock_guard operation(entry->operationMutex);
+			std::lock_guard lock(mutex);
+			const auto it=entries.find(id);
+			if (it==entries.end() || it->second!=entry) continue;
+			std::lock_guard stateLock(entry->mutex);
+			if (entry->current) {
+				std::lock_guard instanceLock(entry->current->mutex);
+				if (!entry->current->exited) continue;
+			}
+			entry->retired=true;
+			entries.erase(it);
+		}
+	}
+	void stopAll() {
+		std::lock_guard lock(mutex);
+		for(auto& [id,entry]:entries) if(auto i=entry->get()) i->stop();
+	}
+
+	Json list() {
+		std::lock_guard lock(mutex);
+		Json items = Json::array();
+		for (auto& [id, entry] : entries) {
+			if (entry->folder.empty()) continue; // Online launches never enter the local library.
+			auto info = entry->info;
+			const auto [instance,status]=active(entry);
+			info["state"]=status;
+			info["instanceId"]=instance?Json(id):Json(nullptr);
+			info["activePresentation"]=instance?instance->presentation:Json(nullptr);
+			items.push_back(std::move(info));
+		}
+		return {{"models",items},{"selected",selected}};
+	}
+};
+}

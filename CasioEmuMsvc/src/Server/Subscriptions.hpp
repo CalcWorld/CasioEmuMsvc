@@ -1,6 +1,7 @@
 #pragma once
 #include "API/NativeSession.hpp"
 #include <map>
+#include "Protocol.hpp"
 
 namespace casioemu {
 // Owned and serviced only by the worker thread, between CPU batches.
@@ -50,20 +51,20 @@ class Subscriptions {
 	}
 
 public:
-	static constexpr unsigned slots = 16;
+	static constexpr unsigned slots = server::wire::slots;
 	void configure(const J& cmd) {
 		const uint64_t channel = cmd.back();
-		if (cmd[0]=="detach") {
+		if (cmd[0]==server::wire::detach) {
 			streams.erase(streams.lower_bound({channel,0}),streams.upper_bound({channel,slots-1}));
 			return;
 		}
 		const Key key{channel,cmd[1].get<uint8_t>()};
-		if (cmd[0]=="unsubscribe") {
+		if (cmd[0]==server::wire::unsubscribe) {
 			streams.erase(key);
 			return;
 		}
 		// Internal tool requests include a trailing channel field.
-		J query = {"debug",0,"tool"};
+		J query = {server::wire::debug,0,"tool"};
 		for (size_t i=4;i<cmd.size()-1;++i) query.push_back(cmd[i]);
 		query.push_back(0);
 		streams.insert_or_assign(key,Stream{cmd[2].get<uint32_t>(),cmd[3].get<unsigned>(),std::move(query)});
@@ -90,7 +91,7 @@ public:
 			}
 			const auto& data=entry->second;
 			if (data.is_null() || data!=s.last) {
-				J update={"update",id,s.generation,core.tools.version(),data.is_null()?"invalid":"",data};
+				J update=server::wire::streamUpdate(id,s.generation,core.tools.version(),data);
 				if (s.query[3]=="buzzer" && data.is_array()) {
 					const auto end = data[5].get<uint64_t>();
 					update[5][5] = end > now ? end - now : 0;

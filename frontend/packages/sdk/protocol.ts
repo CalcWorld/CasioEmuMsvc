@@ -1,0 +1,154 @@
+// Native v1. Keep transport details out of the Vue components.
+export const wire = {
+  version:1, slots:16, maxHz:60, maxPending:32,
+  commandBytes:128, maxPacketBytes:256*1024+128, snapshotLabelBytes:1024,
+  model:'model', frame:'frame', debug:'debug', update:'update', key:'key', pause:'pause', reset:'reset', release:'release', subscribe:'subscribe', unsubscribe:'unsubscribe'
+} as const
+
+export type Rect = [number, number, number, number]
+export type Button = [code: number, name: string, bounds: Rect, shape: string]
+export type Entry = {
+  instanceId: string|null,
+  panelRevision: string,
+  activePresentation: {name:string,width:number,height:number}|null,
+  version?: string | null,
+  checksum?: {status: string, actual: number|null, expected: number|null},
+  id: string, name: string, folder: string, width: number, height: number, source: Rect,
+  hardware: number, board: boolean, real: boolean, state: 'off'|'starting'|'closing'|'running'
+}
+export type OnlineModel = {
+  id:string, name:string, family:string, real:boolean, instanceId:string|null,
+  width?:number, height?:number, state:Entry['state']
+}
+export type Buzzer = [sampleRate:number,period:number,high:number,tempo:number,audible:boolean,remainingMs:number]
+export type Model = {
+  buzzer?: boolean
+  name: string, source: Rect, face: Rect, keys: Button[],
+  width: number, height: number, pitch: Rect, pixel: Rect,
+  icons: ([Rect, Rect, string, string] | null)[], board: boolean, defs: string, ink: number[]
+}
+export type Frame = { seq: number, paused: boolean, pixels: Uint8Array, icons: Uint8Array, held: number[], resetId: number, revision:number }
+export type Register = [name:string, value:number, writableMask:number]
+export type CpuState = { error:string, paused:boolean, architecture:string, registers:Register[], data?:unknown }
+export type DebugCommand = ['read'] | ['step'] | ['write',string,number]
+
+export type Space = [name:string,base:number,size:number,bits:number,mapped:boolean]
+export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,rop:boolean,ropCompiler:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
+export type SymbolRow = [string,number,number,string]
+export type ExecPoint = [number,boolean,number,number]
+export type DataPoint = [number,boolean,boolean,boolean,boolean,number,number,number,number]
+export type Hit = {pc:number,count:number,value:number|null,stack?:string,registers?:Record<string,number>}
+export type PointList = {memory:DataPoint[],exec:ExecPoint[],compare:number,target:number}
+export type WatchState = {sp?:number,pc:number,stack:[number,number|null,number,string,number?,number?][],reason:string,trace:boolean,
+  capacity:number,mode?:string,pending?:number,instructions?:number,cycles?:number}
+export type CodePage = {rows:[number,string,string,number,string,string][],index:number,total:number,breaks:ExecPoint[],pc:number,reason:string}
+export type MemoryPage = {pc:number,lr?:number,data:Uint8Array,sp?:number,cursor?:number}
+export type LockRow = [number,number,boolean]
+type VariablePart = [address:number,value:string,hex:string]
+export type Hardware = {cps:number,reference:boolean,threshold?:number,brightness?:number,buffer?:number,pd?:number}
+export type RopPair = [address:number,data:Uint8Array]
+export type RopData = {base:number,size:number,input:Uint8Array,custom:[string,RopPair[]][]}
+export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,message:string}
+export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
+export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
+export type DebugTools = {
+  hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropCustomLoad:true,ropCustomApply:true,
+  ropCompiler:RopCompilerData,ropCompilerCompile:RopCompilerData,ropCompilerDatabaseLoad:RopCompilerData,ropCompilerDatabaseLoadNamed:RopCompilerData,ropCompilerDatabaseUnload:RopCompilerData,ropCompilerClearOutput:RopCompilerData,ropCompilerInject:true,
+  snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
+  snapshotExport:number,snapshotRead:Uint8Array,snapshotChunk:number,snapshotImport:true,
+  qr:{active:boolean,complete:boolean,version:number,data:Uint8Array,current:number,pages:number,partial:Uint8Array,
+    lengths:number[],history:[number,number,Uint8Array][]},
+  variables:{complex:boolean,rows:[string,VariablePart,VariablePart|null][]},
+  bitmap:Uint8Array,
+  files:{at:number,rows:[name:Uint8Array,address:number,length:number,folder:boolean,valid:boolean][]},
+  calls:{epoch:number,active:boolean,full:boolean,total:number,count:number,caller:number|null,callee:number|null,rows:[number,number][]},
+  callStack:string,callControl:true,
+  caps:Capabilities, labels:SymbolRow[], watch:WatchState, points:PointList, hits:Hit[],
+  code:CodePage, find:number|null, export:{text:string,total:number}, memory:MemoryPage,
+  locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
+  run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
+}
+export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'> & {
+  buzzer:Buzzer,
+  cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
+  memory:Omit<MemoryPage,'pc'|'lr'>
+}
+export type StreamArgs<K extends keyof LiveData> =
+  K extends 'calls' ? [pc:number|null,offset:number] :
+  K extends 'bitmap'|'files' ? [address:number,count:number] :
+  K extends 'memory' ? [space:string,start:number,count:number] :
+  K extends 'trace' ? [offset:number] : []
+
+// Trailing fields can be omitted by older v1 workers.
+export type IncomingPacket =
+  | [typeof wire.model, version:number, name:string, source:Model['source'], face:Model['face'],
+     keys:Model['keys'], width:number, height:number, pitch:Model['pitch'], pixel:Model['pixel'],
+     icons:Model['icons'], board:boolean, defs:string, ink:number[], features?:{subscriptions?:boolean,buzzer?:boolean}]
+  | [typeof wire.frame, seq:number, paused:boolean, pixels:Frame['pixels'], icons:Frame['icons'],
+     held:number[], resetId:number, revision?:number]
+  | [typeof wire.debug, id:number, error:string, paused:boolean, architecture:string,
+     registers:CpuState['registers'], data?:unknown]
+  | [typeof wire.update, id:number, generation:number, revision:number, error:string, value:unknown]
+
+const largeTools = new Set(['snapshotChunk','ropInject','ropCustomLoad','ropCompilerCompile',
+  'ropCompilerDatabaseLoad','ropCompilerDatabaseLoadNamed'])
+export function requestLimit(op:string) {
+  if (op==='snapshotSave') return wire.snapshotLabelBytes
+  if (op==='ropLoad') return 2048
+  return largeTools.has(op)?wire.maxPacketBytes:wire.commandBytes
+}
+
+export const routes = {
+  catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
+  importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),
+  editor:(id:string)=>'/api/local/editor/'+encodeURIComponent(id),
+  online:(op:string)=>'/api/online/'+op,
+  instances:'/api/instances', instance:(id:string)=>'/api/instances/'+encodeURIComponent(id),
+  startup:'/api/startup', update:'/api/startup/update',
+  socket:(origin:string,id:string)=>origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(id)
+} as const
+
+export const managerHeaders = {'X-CasioEmu-Local-Manager':'1'} as const
+
+export class ApiError extends Error {
+  status:number
+  code:string
+  field:string
+  detail:string
+  constructor(status:number,code:string,field='',detail='') {
+    super(code)
+    this.name='ApiError'
+    this.status=status
+    this.code=code
+    this.field=field
+    this.detail=detail
+  }
+}
+
+export async function apiFetch(url:string,options?:RequestInit) {
+  const res=await fetch(url,options)
+  if(res.ok) return res
+  const error=await res.json().catch(()=>null)
+  const fallback=res.status===404?'not-found':res.status===401?'expired':'request'
+  throw new ApiError(res.status,error?.error??fallback,error?.field,error?.detail)
+}
+
+export async function importModel(file:File,password:string) {
+  const headers:Record<string,string>={...managerHeaders,'Content-Type':'application/octet-stream',
+    'X-CasioEmu-Package-Name':file.name.replace(/\.package$/i,'').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,80)}
+  if(password) headers['X-CasioEmu-Package-Password']=passwordHeader(password)
+  await apiFetch(routes.importPackage,{method:'POST',body:file,headers})
+}
+
+// Header values are byte strings; the package format uses UTF-8 passwords.
+function passwordHeader(value:string) {
+  return String.fromCharCode(...new TextEncoder().encode(value))
+}
+export async function exportModel(id:string,password:string) {
+  const headers:Record<string,string>={...managerHeaders}
+  if(password) headers['X-CasioEmu-Package-Password']=passwordHeader(password)
+  return (await apiFetch(routes.exportPackage(id),{method:'POST',headers})).blob()
+}
+export async function refreshModels() {
+  await apiFetch(routes.refresh,{method:'POST',headers:managerHeaders})
+}

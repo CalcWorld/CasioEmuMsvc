@@ -1,20 +1,20 @@
 # HTML 启动器与原生模拟器
 
-从仓库根目录运行。使用 Node.js 22.12 或更高版本，按现有 CMake 或 MSVC 流程编译 CasioEmuMsvc。以下 PowerShell 示例使用已有的 x64 Release 构建目录。
+Windows 开发环境从仓库根目录运行下列命令。使用 Node.js 22.12 或更高版本。构建脚本将网页复制到 Release 目录下的 `frontend/dist`，运行脚本以该 Release 目录为工作目录。
 
 ```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run build
-$dir = 'out/build/x64-Release/CasioEmuMsvc/Release'
-& "$dir/CasioEmuMsvc.exe" headless=1
+.\codex-report\build-windows.ps1 -Parallel 6
+.\codex-report\run-windows.ps1 -Server -Background
 ```
+
+只改网页时可用 `.\codex-report\build-windows.ps1 -FrontendOnly` 更新资源。其他平台参见[原生构建矩阵](../docs/native-build-matrix.zh-CN.md)，网页在仓库根目录执行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build` 生成。
 
 打开 [本机启动器](http://127.0.0.1:8796/)。搜索名称、目录或系列，点击卡片打开独立计算器。浏览器决定是否用弹窗或标签页，阻止弹窗时会在当前页面打开。
 
-- 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。只提供本地机型，不包含在线下载和机型编辑。
+- 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建和本机直连，登出会结束所有在线实例。
 - 可加 `"model=$dir/models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
 - 默认绑定本机 8796 端口。通过 `ws=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。
-- 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。
+- 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。验证在线授权请直接访问 8796。
 
 ## 多语言
 
@@ -29,6 +29,14 @@ Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsv
 - 右键点击空白处或按 Shift+F10 打开菜单，可打开机型列表、释放本窗口的按键，或切换内嵌及独立调试面板。暂停和复位位于监视页。
 - 内嵌面板首次打开时浮动。拖动标题栏移动，拖动右下角缩放，可折叠或停靠。停靠后拖动分隔条调整宽度或高度。同一浏览器中的机型共用浮窗位置、大小、停靠模式和横向、纵向停靠比例。独立窗口优先在模拟器旁打开，实际位置受浏览器和屏幕可用空间限制。弹窗被拦截时自动显示内嵌面板。
 - 输入事件即时发给原生端。硬件需要一定采样时间，原生端保留短按和两次独立按键之间的扫描间隔。组合键的按下状态可以重叠，固件对多键的响应随机型而异。
+
+## 调试器分屏
+
+- 拖动标签到标签栏可排序或跨组移动。拖到内容区四边可向对应方向拆分，拖到另一组中央可并入该组。最后一个标签移出后自动收回空组。
+- 每组右上角的布局菜单提供四向拆分、合并所有面板和恢复默认布局。合并保留自定义顺序，恢复默认布局按原生窗口顺序排列。可拖动分隔条调整比例。
+- 浏览器按可用标签集合保存分组、比例、顺序和选中页，同类机型的独立窗口与内嵌面板共用上次保存的布局。已打开的窗口各自操作。空间不足时临时合并显示，放大后自动恢复。损坏的存储记录回退到默认布局。
+- 每个可见页独立刷新，页面快捷键仅由当前操作的面板处理。跳转会选中目标所在组。标签内容保留在固定的组件实例中，移动标签不重建编辑器。刷新网页不保留未提交的草稿。
+- [布局实现](./packages/app/docking.ts)和[浏览器测试](./test/docking-ui.mjs)覆盖多级拆分、拖拽、分隔条、窄屏折叠、焦点、跨组跳转、无效布局及恢复。测试须将 `EMU_URL` 指向使用机型副本的独立服务。
 
 ## 实时刷新
 
@@ -60,8 +68,10 @@ Rop Compiler 页提供源码编译、十六进制输出、诊断、数据库文�
 
 ## 验证
 
+以下脚本从仓库根目录调用。先设置 `$env:EMU_URL = "http://127.0.0.1:8796"`。协议测试核对原生与 SDK 的消息名、大小限制和真实 HTTP 错误响应。
+
 ```powershell
-node --experimental-strip-types --test frontend/test/input.mjs
+node --experimental-strip-types --test frontend/test/input.mjs frontend/test/protocol.mjs
 node frontend/test/debug.mjs 'fx-991CN X_emu' 'fx-5800p'
 node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-multiview'
 ```

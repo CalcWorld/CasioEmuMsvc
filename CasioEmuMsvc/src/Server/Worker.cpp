@@ -1,0 +1,188 @@
+#define NOMINMAX
+#include "Worker.hpp"
+#include "Platform/Clock.hpp"
+#include "../../../McpPlugin/httplib.h"
+#include "Subscriptions.hpp"
+#include "ModelConfig.h"
+#ifdef CASIOEMU_SERVER_ONLINE
+#include "StartupUi/OnlineModelPackage.h"
+#endif
+
+namespace casioemu::server {
+struct Worker {
+	std::atomic<bool> stopping{false};
+	httplib::ws::WebSocketClient link;
+	std::mutex mutex;
+	std::deque<Json> queue;
+	explicit Worker(const std::string& endpoint) : link("ws://127.0.0.1:" + endpoint) {}
+
+	bool send(const Json& value) {
+		auto bytes = Json::to_msgpack(value);
+		return link.send(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+	}
+
+	bool sendUpdate(uint64_t channel, uint8_t id, const Json& value) {
+		std::string packet(1,wire::stream);
+		packet.append(reinterpret_cast<const char*>(&channel),sizeof(channel));
+		packet.push_back(static_cast<char>(id));
+		auto data=Json::to_msgpack(value);
+		packet.append(reinterpret_cast<const char*>(data.data()),data.size());
+		return link.send(packet.data(),packet.size());
+	}
+
+	bool debug(NativeSession& core, const Json& cmd) {
+		const auto& op = cmd[2];
+		std::string error;
+		Json data;
+		if (op=="tool") {
+			try { data=core.request(cmd); }
+			catch (const std::exception&) { error="invalid"; }
+		}
+		else if (op != "read" && !core.paused()) error = "running";
+		else if (op == "step" && !core.step()) error = "idle";
+		else if (op == "write" && !core.debugger.write(cmd[3],cmd[4])) error = "invalid";
+		if (error.empty() && (op=="step" || op=="write")) core.tools.changed();
+		const auto state = op=="tool" ? CpuSnapshot{} : core.debugger.snapshot();
+		Json regs = Json::array();
+		for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});
+		auto response=wire::debugReply(cmd,error,core.paused(),state.architecture,std::move(regs),std::move(data));
+		auto reply=Json::to_msgpack(response);
+		const uint64_t channel = cmd.back();
+		std::string packet(1,wire::directed);
+		packet.append(reinterpret_cast<const char*>(&channel),sizeof(channel));
+		packet.append(reinterpret_cast<const char*>(reply.data()),reply.size());
+		return link.send(packet.data(),packet.size());
+	}
+
+	void receive() {
+		std::string raw;
+		while (link.read(raw) == httplib::ws::Binary) {
+			auto cmd = Json::from_msgpack(raw, true, false);
+			if (!cmd.is_array() || cmd.empty() || cmd[0] == wire::stop) break;
+			std::lock_guard lock(mutex);
+			if (queue.size() > 1024) break;
+			queue.push_back(std::move(cmd));
+		}
+		stopping = true;
+	}
+
+	int run() {
+		link.set_tcp_nodelay(true);
+		std::string path, error;
+		if (!link.connect() || link.read(path) != httplib::ws::Binary) return 1;
+		ModelInfo model{};
+		std::shared_ptr<ModelResourceStore> resources;
+#ifdef CASIOEMU_SERVER_ONLINE
+		if (!path.empty() && path.front()=='\0') {
+			auto end=path.find('\0',1);
+			if (end==std::string::npos || end>81) return 1;
+			auto id=path.substr(1,end-1);
+			resources=LoadOnlineModelPackage(Bytes(path.begin()+end+1,path.end()),id);
+			path.clear();
+			if (!LoadModelInfoFromResourceStore(*resources,model,&error)) throw std::runtime_error(error);
+		} else
+#endif
+		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
+		NativeSession core(model, path, std::move(resources));
+		if (!send(wire::describe(model,core.width,core.height,core.screen->GetStatusAlphaCount(),
+			[&](int i) { return core.screen->StatusSpriteName(i); },core.buzzer!=nullptr))) return 1;
+		auto descriptor = FindHardwareDescriptor(model.hardware_id);
+		if (!descriptor) return 1;
+		const auto interval = descriptor->timer_interval_ms;
+		const auto minHold = std::max(2 * interval, descriptor->minimum_press_ms);
+		std::thread input([this] { receive(); });
+		Bytes pixels, icons;
+		bool paused = false;
+		uint64_t seq = 0, lcdTick = 0, settleUntil = 0, resetId = 0;
+		Subscriptions subscriptions;
+		std::set<int> held;
+		std::array<uint64_t,256> releaseAfter{};
+		std::deque<Json> pending;
+		uint64_t nextStroke = 0;
+		while (!stopping) {
+			{
+				std::lock_guard lock(mutex);
+				if (pending.size() + queue.size() > 1024) break;
+				while (!queue.empty()) {
+					pending.push_back(std::move(queue.front()));
+					queue.pop_front();
+				}
+			}
+			const auto now = casioemu::platform::Milliseconds();
+			auto version=core.tools.version();
+			auto wasPaused=core.paused();
+			core.pump(now);
+			if (!wasPaused && core.paused()) core.tools.stopped();
+			bool changed = version!=core.tools.version();
+			while (!pending.empty()) {
+				const auto& c = pending.front();
+				if (c[0]==wire::subscribe || c[0]==wire::unsubscribe || c[0]==wire::detach) {
+					if(c[0]==wire::detach) core.devices.detach(c.back().get<uint64_t>());
+					subscriptions.configure(c);
+					pending.pop_front();
+					continue;
+				}
+				if (c[0] == wire::debug) {
+					if (!debug(core,c)) stopping = true;
+					if(core.restored){
+						core.restored=false;
+						held.clear();
+						releaseAfter.fill(0);
+						nextStroke=0;
+						++resetId;
+					}
+					if (version!=core.tools.version()) changed = true;
+					pending.pop_front();
+					continue;
+				}
+				if (c[0] == wire::key) {
+					int code = c[1];
+					// Give the firmware a scan of short taps and the gap between
+					// separate strokes. Overlapping downs form a chord immediately.
+					if (c[2].get<bool>()) {
+						if (held.empty() && now < nextStroke) break;
+						held.insert(code);
+						releaseAfter[code] = now + minHold;
+					} else {
+						if (now < releaseAfter[code]) break;
+						held.erase(code);
+						if (held.empty()) nextStroke = now + interval + 2;
+					}
+					core.key(uint8_t(code), c[2]);
+				} else if (c[0] == wire::pause) core.pause(c[1]);
+				else if (c[0] == wire::reset) {
+					core.reset();
+					held.clear();
+					++resetId;
+				}
+				pending.pop_front();
+				changed = true;
+			}
+			core.tools.finishBatch();
+			const auto tick = now*60/1000;
+			// LCD response can still settle after a pause or single step.
+			if (changed) settleUntil=now+500;
+			if (!seq || changed || (tick!=lcdTick && (!core.paused() || now<settleUntil))) {
+				lcdTick = tick;
+				core.capture();
+				if (changed || pixels != core.pixels || icons != core.status || paused != core.paused()) {
+					pixels = core.pixels;
+					icons = core.status;
+					paused = core.paused();
+					if (!send(wire::displayFrame(++seq,paused,pixels,icons,held,resetId,core.tools.version()))) break;
+				}
+			}
+			if (!subscriptions.publish(core,now,version!=core.tools.version(),
+				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
+			casioemu::platform::SleepMs(1);
+		}
+		link.close();
+		input.join();
+		return 0;
+	}
+};
+
+int runWorker(const std::string& endpoint) {
+	return Worker(endpoint).run();
+}
+}

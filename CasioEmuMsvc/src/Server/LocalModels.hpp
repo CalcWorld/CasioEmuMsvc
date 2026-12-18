@@ -1,0 +1,99 @@
+#pragma once
+#include "ModelCatalog.hpp"
+
+namespace casioemu::server {
+class LocalModels {
+	Catalog& catalog;
+	fs::path models;
+	// Only topology changes serialize across model directories.
+	std::mutex importMutex;
+
+	std::shared_ptr<Entry> local(const std::string& id) const {
+		auto entry=catalog.find(id);
+		if (!entry || entry->folder.empty()) throw ServiceError(Failure::missing,"not-found");
+		return entry;
+	}
+
+public:
+	LocalModels(Catalog& catalog, fs::path root) : catalog(catalog), models(std::move(root)) {}
+
+	void scan(bool initial=false) {
+		std::lock_guard lock(importMutex);
+		const auto root=fs::canonical(models);
+		std::set<std::string> seen;
+		for (const auto& file:fs::directory_iterator(root)) {
+			if (file.is_symlink() || !file.is_directory() || file.path().filename().string().starts_with(".")) continue;
+			try {
+				auto id=catalog.add(file.path(),false,initial,!initial);
+				if (!id.empty()) seen.insert(std::move(id));
+			} catch (const std::exception& e) { fprintf(stderr,"Skipping model: %s\n",e.what()); }
+		}
+		if (!initial) catalog.removeMissing(root,seen);
+	}
+
+	void importModel(const std::string& bytes, const std::string& name, const std::string& password) {
+		std::lock_guard lock(importMutex);
+		library::importPackage(fs::canonical(models),bytes,name,password,[this](const fs::path& dest) {
+			if (catalog.add(dest,false).empty()) throw ServiceError(Failure::invalid,"invalid-model");
+		});
+	}
+
+	std::string exportModel(const std::string& id,const std::string& password) {
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired || entry->folder.parent_path()!=fs::canonical(models) || fs::canonical(entry->folder)!=entry->folder)
+			throw ServiceError(Failure::missing,"not-found");
+		return library::exportPackage(entry->folder,password);
+	}
+
+	fs::path panel(const std::string& id) {
+		auto entry=local(id);
+		std::lock_guard lock(entry->mutex);
+		return entry->image;
+	}
+
+	Json editor(const std::string& id) {
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired) throw ServiceError(Failure::missing,"not-found");
+		return library::readEditor(entry->folder);
+	}
+
+	fs::path editorPanel(const std::string& id) {
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired) throw ServiceError(Failure::missing,"not-found");
+		return library::editorPanel(entry->folder);
+	}
+
+	Json save(const std::string& id,const Json& change) {
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired) throw ServiceError(Failure::missing,"not-found");
+		if (const auto instance=entry->get()) {
+			std::lock_guard lock(instance->mutex);
+			if (!instance->exited && !instance->latest) throw ServiceError(Failure::conflict,"starting");
+		}
+		auto update=library::saveEditor(entry->folder,change);
+		auto info=library::inspectFirmware(entry->folder,update);
+		const auto& face=update.sprites.at("rsd_interface");
+		info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
+			{"source",wire::rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware},
+			{"panelRevision",newPresentationRevision()}});
+		auto image=entry->folder/update.interface_path;
+		std::set<int> keys;
+		for (const auto& button:update.buttons) keys.insert(button.kiko);
+		{
+			// Keep saved metadata and path/key snapshot in sync. Retirement
+			// takes the same operation lock and cannot replace this entry.
+			std::lock_guard catalogLock(catalog.mutex);
+			std::lock_guard stateLock(entry->mutex);
+			entry->info.update(info);
+			entry->image=std::move(image);
+			entry->keys=std::move(keys);
+			++entry->editorRevision;
+		}
+		return library::editorSnapshot(entry->folder,update);
+	}
+};
+}

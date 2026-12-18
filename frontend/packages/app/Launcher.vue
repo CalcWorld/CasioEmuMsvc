@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { catalog, stopInstance, onlineRequest, modelPanelUrl, type Entry, type OnlineModel } from '../sdk'
+import { ApiError, importModel, exportModel, refreshModels, catalog, stopInstance, onlineRequest, modelPanelUrl, type Entry, type OnlineModel } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
 import StartupNotices from './StartupNotices.vue'
 import {readRecent, rememberRecent, launchToken, launchReadyTimeout, setSamePageLaunch, consumeSamePageResult, type LaunchTarget} from './launch'
@@ -156,7 +156,7 @@ async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',mod
     }
   } catch (err) {
     popup?.close()
-    const expired=err instanceof Error && err.message==='expired'
+    const expired=err instanceof ApiError && err.status===401
     if (expired && session===onlineSession) clearOnline()
     if (!background && (session===onlineSession || expired || op==='address'))
       notify(expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
@@ -186,23 +186,16 @@ async function importPackage() {
   managementBusy.value = true
   managementStatus.value = ''
   try {
-    const headers: Record<string,string> = {
-      'X-CasioEmu-Local-Manager':'1','Content-Type':'application/octet-stream',
-      'X-CasioEmu-Package-Name':file.name.replace(/\.package$/i,'').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,80)
-    }
-    if (needsPassword.value) headers['X-CasioEmu-Package-Password']=passwordHeader(password.value)
-    const res=await fetch('/api/local/import',{method:'POST',body:file,headers})
-    if (res.ok) {
-      cancelPackage()
-      managementStatus.value=t('Web.ImportComplete')
-      await refresh()
-    } else {
-      const code=(await res.json().catch(()=>({}))).error
-      needsPassword.value=code==='password-required'||code==='password-invalid'
-      if (needsPassword.value) managementStatus.value=t(code==='password-required'?'Web.PasswordRequired':'Web.PackagePasswordInvalid')
-      else notify('Web.ImportUnchanged')
-    }
-  } catch { notify('Web.ImportFailed') }
+    await importModel(file,needsPassword.value?password.value:'')
+    cancelPackage()
+    managementStatus.value=t('Web.ImportComplete')
+    await refresh()
+  } catch (err) {
+    const code=err instanceof ApiError?err.code:''
+    needsPassword.value=code==='password-required'||code==='password-invalid'
+    if (needsPassword.value) managementStatus.value=t(code==='password-required'?'Web.PasswordRequired':'Web.PackagePasswordInvalid')
+    else notify(code?'Web.ImportUnchanged':'Web.ImportFailed')
+  }
   finally { password.value=''; managementBusy.value=false }
 }
 const exportDialog = ref<HTMLDialogElement>()
@@ -215,30 +208,20 @@ function openExport(model: Entry) {
   managementStatus.value = ''
   exportDialog.value?.showModal()
 }
-// Fetch accepts byte strings for header values. The desktop packer uses UTF-8 bytes.
-function passwordHeader(value: string) {
-  return String.fromCharCode(...new TextEncoder().encode(value))
-}
 async function exportPackage() {
   const m = exportTarget.value
   if (!m || exporting.value) return
   exporting.value = true
   try {
-    const headers: Record<string,string> = {'X-CasioEmu-Local-Manager':'1'}
-    if (exportPassword.value) headers['X-CasioEmu-Package-Password'] = passwordHeader(exportPassword.value)
-    const res=await fetch('/api/local/export/'+encodeURIComponent(m.id),{method:'POST',headers})
-    if(!res.ok) {
-      const code=(await res.json().catch(()=>({}))).error
-      notify(code==='nonportable-path'?'Web.ExportNonportablePath':'Web.ExportFailed')
-      return
-    }
-    const url=URL.createObjectURL(await res.blob())
+    const url=URL.createObjectURL(await exportModel(m.id,exportPassword.value))
     const link=document.createElement('a')
     link.href=url
     link.download=m.folder+'.package'
     link.click()
     setTimeout(()=>URL.revokeObjectURL(url),1000)
-  } catch { notify('Web.ExportFailed') }
+  } catch (err) {
+    notify(err instanceof ApiError && err.code==='nonportable-path'?'Web.ExportNonportablePath':'Web.ExportFailed')
+  }
   finally {
     exporting.value = false
     exportDialog.value?.close()
@@ -246,8 +229,7 @@ async function exportPackage() {
 }
 async function rescan() {
   try {
-    const response = await fetch('/api/local/refresh', {method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'}})
-    if (!response.ok) throw Error()
+    await refreshModels()
     await refresh()
   } catch { notify('Web.RescanFailed') }
 }

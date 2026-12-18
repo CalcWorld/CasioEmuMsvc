@@ -18,7 +18,7 @@ cmake --build build-server --config Release -j
 ./build-server/CasioEmuMsvc/CasioEmuMsvc ws=8796 models=/path/to/models webroot=frontend/dist
 ```
 
-服务的监听地址、WebSocket 协议和网页打包方式不变。测试请用机型目录副本；单目录只允许一个原生进程写状态。旧 SNAP v1 保持兼容，桌面 BMP 与网页 LCD 预览仍可互读。
+服务的监听地址、WebSocket 协议和网页打包方式不变。测试请用机型目录副本；避免多个进程同时写同一存档目录。旧 SNAP v1 保持兼容，桌面 BMP 与网页 LCD 预览仍可互读。
 
 ## 回归
 

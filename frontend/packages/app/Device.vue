@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { Client, instances, launchLocal, panelUrl, type Model, type Frame } from '../sdk'
+import { routes, Client, instances, launchLocal, panelUrl, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
@@ -115,7 +115,7 @@ async function connect() {
   try {
     const current=(await instances()).find(m=>m.id===props.id)
     if (!current || (!current.online && current.state==='starting')) await launchLocal(props.id)
-    client.connect((location.protocol === 'https:'?'wss://':'ws://')+location.host+'/ws?id='+encodeURIComponent(props.id))
+    client.connect(routes.socket(location.origin,props.id))
   } catch { error.value = 'Web.StartFailed'; settleLaunch(false) }
 }
 function press(e: PointerEvent, code: number) {

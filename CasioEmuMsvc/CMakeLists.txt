@@ -355,7 +355,10 @@ if(CASIOEMU_WEB)
     list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp")
 endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
-    list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
+    list(APPEND MAIN_SOURCES
+        "${SOURCE_DIR}/Server/WebServer.cpp"
+        "${SOURCE_DIR}/Server/Worker.cpp"
+        "${SOURCE_DIR}/Models/ModelLibrary.cpp")
 endif()
 
 # target_sources(main PRIVATE ${MAIN_SOURCES})

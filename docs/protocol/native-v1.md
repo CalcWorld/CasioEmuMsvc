@@ -1,12 +1,19 @@
 # 原生前端协议 v1
 
+原生端的 [Protocol.hpp](../../CasioEmuMsvc/src/Server/Protocol.hpp) 定义消息、限制及编码，[HttpRoutes.hpp](../../CasioEmuMsvc/src/Server/HttpRoutes.hpp) 注册 HTTP 接口。客户端的 [protocol.ts](../../frontend/packages/sdk/protocol.ts) 定义路由、消息元组、限制与错误类型。修改协议后运行[一致性测试](../../frontend/test/protocol.mjs)。
+
 ## 机型与实例
 
 默认入口为 http://127.0.0.1:8796/ 。机型 id 和运行实例 instanceId 都是不透明字符串，不能转成 JS Number。本地机型按目录标识，启动后 instanceId 与 id 相同。在线机型按提供方的 id 标识，启动后另分配 instanceId。同一来源的同一机型同时最多运行一个实例。
 
 | HTTP 请求 | 作用 |
 | --- | --- |
-| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、hardware、board、real、state、instanceId |
+| GET `/api/startup` | 返回 notice、licenses、tag、commit |
+| GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
+| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
+| GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
+| GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
+| GET `/api/local/editor/{id}/panel` | 从磁盘配置读取面板供编辑器预览 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
 | POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败返回 503 |
 | POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包 |
@@ -22,6 +29,28 @@
 列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/?id={id}`、`/debugger/?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
 
 在线接口仅限本机回环地址直连。在线 POST、本地刷新和导入导出需要同源 Origin 以及 `X-CasioEmu-Local-Manager: 1`。停止在线实例也需要直连且同源。在线功能仅在支持该功能的构建中提供。
+
+### 本地编辑与包管理
+
+读取编辑快照需要管理头 `X-CasioEmu-Local-Manager: 1`。PUT 还要求同源 Origin，JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 给出启动时的名称和尺寸，运行窗口用实例面板接口，启动器用机型面板接口。
+
+导入请求体为非空的原始包数据，最大 16 MiB。可用 `X-CasioEmu-Package-Name` 指定目录名，成功返回 201。导出返回二进制包。两者都可设置 `X-CasioEmu-Package-Password`，值为密码的 UTF-8 字节。导出省略密码则不加密。
+
+### 错误返回
+
+应用层的 HTTP API 失败时返回 JSON，例如 `{"error":"rom-format","field":"romPath"}`。error 是机器可读的错误码，field 和 detail 可选。SDK 抛出 ApiError，含 status、code、field 和 detail。按状态和错误码处理，不依赖详情文字。连接失败仍由 fetch 抛出网络异常。
+
+| HTTP | 示例 |
+| --- | --- |
+| 400 | invalid、invalid-package、invalid-address |
+| 401 / 403 | sign-in-required、expired / forbidden |
+| 404 | not-found |
+| 409 | stale、starting、instance-busy、online-limit |
+| 413 | payload-too-large，也用于空的导入或保存请求体 |
+| 422 | password-required、password-invalid、nonportable-path、rom-format |
+| 500 / 502 / 503 | internal、settings-write-failed / provider-failed / launch-failed |
+
+WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求响应接口。
 
 ## WebSocket 数据
 
@@ -46,7 +75,7 @@
 | `["pause",true]` / `["pause",false]` | 暂停或继续，以帧内的 paused 确认状态 |
 | `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
 
-普通客户端命令最多 128 字节。snapshotSave 消息最多 1024 字节，snapshotChunk 消息最多 256 KiB 加 128 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。snapshotChunk、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
 
 ## 调试数据订阅
 
