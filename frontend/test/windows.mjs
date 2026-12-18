@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { popupRect, fitPanel } from '../packages/app/windows.ts'
+import { popupRect, fitPanel, emulatorPopupFeatures } from '../packages/app/windows.ts'
 
 const screen = {left:0,top:0,width:1440,height:900}
 const host = {left:100,top:30,width:460,height:800}
@@ -24,4 +24,10 @@ test('floating panel stays reachable after rotation and unfolding',()=>{
   const folded = fitPanel(host,320,480,true)
   assert.deepEqual(folded,{left:0,top:30,width:320,height:480})
   assert.equal(fitPanel(folded,320,480,false).top,0)
+})
+
+test('emulator popup keeps the skin ratio within height and width limits',()=>{
+  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1920,availHeight:1080}),'popup,width=526,height=890')
+  assert.equal(emulatorPopupFeatures({width:200,height:100},{availWidth:375,availHeight:900}),'popup,width=374,height=187')
+  assert.equal(emulatorPopupFeatures({width:80,height:144},{availWidth:375,availHeight:190}),'popup,width=56,height=100')
 })

@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { emptyFilters, filterLocalModels, filterOnlineModels } from '../packages/app/launcher/modelFilters.ts'
+
+const local=(id,name,state='off',extra={})=>({id,name,state,folder:id,hardware:5,real:true,...extra})
+const online=(id,name,state='off',extra={})=>({id,name,state,family:'CW II',real:true,
+  instanceId:state==='off'?null:id+'-active',...extra})
+const ids=models=>models.map(m=>m.id)
+
+test('local filters cover name, folder, family, firmware and version',()=>{
+  const rows=[local('fixture-a','First', 'off',{version:'Release Q1'}),
+    local('fixture-b','Second','off',{hardware:3,real:false,version:'Release Q2'})]
+  const filtered=(filters)=>ids(filterLocalModels(rows,filters,'all',[],new Set(),''))
+  assert.deepEqual(filtered({family:'5',kind:'real',search:'  classWiz II  '}),['fixture-a'])
+  assert.deepEqual(filtered({family:'3',kind:'emu',search:'Q2'}),['fixture-b'])
+  assert.deepEqual(filtered({...emptyFilters(),search:'fixture-A'}),['fixture-a'])
+  assert.deepEqual(filtered({family:'5',kind:'emu',search:''}),[])
+})
+
+test('local order preserves running-first, confirmed recency, selection and natural sorting',()=>{
+  const rows=[local('b','Beta','running'),local('a','Alpha','running'),local('10','fx-10'),
+    local('2','fx-2'),local('selected','Selected'),local('last','Other')]
+  const recent=['b','a','10']
+  const ready=new Set(['a','b'])
+  assert.deepEqual(ids(filterLocalModels(rows,emptyFilters(),'all',recent,ready,'selected')),['b','a','selected','2','10','last'])
+  assert.deepEqual(ids(filterLocalModels(rows,emptyFilters(),'recent',recent,ready,'selected')),['b','a','10'])
+  assert.deepEqual(ids(filterLocalModels(rows,emptyFilters(),'all',[],new Set(),'selected')),['a','b','selected','2','10','last'])
+  assert.deepEqual(ids(rows),['b','a','10','2','selected','last'])
+})
+
+test('online keeps provider order within tiers and ranks only confirmed active instance IDs',()=>{
+  const rows=[online('off','Available'),online('b','Second','running'),online('waiting','Pending','starting'),
+    online('a','First','running'),online('es','ES EMU','off',{family:'ES',real:false})]
+  const filters=emptyFilters()
+  assert.deepEqual(ids(filterOnlineModels(rows,filters,new Set(['a']))),['b','a','off','waiting','es'])
+  assert.deepEqual(ids(filterOnlineModels(rows,filters,new Set(['b-active','a-active']))),['a','b','off','waiting','es'])
+  assert.deepEqual(ids(filterOnlineModels(rows,{family:'ES',kind:'emu',search:'  emu  '},new Set())),['es'])
+})

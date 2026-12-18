@@ -1,43 +1,54 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { ApiError, importModel, exportModel, refreshModels, catalog, stopInstance, onlineRequest, modelPanelUrl, type Entry, type OnlineModel } from '../sdk'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { modelPanelUrl } from '../sdk'
 import { languages, locale, setLocale, t } from './i18n'
+import { consumeSamePageResult, type LaunchResult } from './launch'
 import StartupNotices from './StartupNotices.vue'
-import {readRecent, rememberRecent, launchToken, launchReadyTimeout, setSamePageLaunch, consumeSamePageResult, type LaunchTarget} from './launch'
-const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
+import ModelActions from './launcher/ModelActions.vue'
+import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
+import { useEmulatorWindows } from './launcher/useEmulatorWindows'
+import { useLocalModels } from './launcher/useLocalModels'
+import { useOnlineModels } from './launcher/useOnlineModels'
+import { useEditorNavigation } from './launcher/useEditorNavigation'
+import { usePackageManagement } from './launcher/usePackageManagement'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
-const models = ref<Entry[]>([])
-const filter = ref('all'), catalogUnavailable = ref(false)
-const recent = ref(readRecent())
-const selected = ref('')
-const readyLocal = ref(new Set<string>()), readyOnline = ref(new Set<string>())
-const onlineEnabled=ref(false), signedIn=ref(false)
-const onlinePending=ref(new Set<string>())
-const onlineAddress=ref(''), savedOnlineAddress=ref('')
-const onlineEntries=ref<OnlineModel[]>([])
-const online = computed(() => filter.value === 'online')
-const localFilters = ref({family:'', kind:'', search:''})
-const onlineFilters = ref({family:'', kind:'', search:''})
-const currentFilters = computed(() => online.value ? onlineFilters.value : localFilters.value)
-const onlineFamilies=computed(()=>[...new Set(onlineEntries.value.map(m=>m.family))].sort())
-const actionKey=(op:string,id?:string)=>id?op+':'+id:op
-const launchPending=(m:OnlineModel)=>onlinePending.value.has(actionKey('launch',m.id))
-const stopPending=(m:OnlineModel)=>onlinePending.value.has(actionKey('stop',m.id))
-function matches(filters: typeof localFilters.value, family: string, real: boolean, fields: (string | null | undefined)[]) {
-  return (!filters.family || family===filters.family) &&
-    (!filters.kind || (real ? 'real' : 'emu')===filters.kind) &&
-    fields.join(' ').toLowerCase().includes(filters.search.trim().toLowerCase())
-}
-const runningFirst=(a:Entry['state'],b:Entry['state'])=>Number(b==='running')-Number(a==='running')
-const onlineCards=computed(()=>{
-  const order=[...readyOnline.value].reverse()
-  const rank=(m:OnlineModel)=>m.instanceId && order.includes(m.instanceId)?order.indexOf(m.instanceId):order.length
-  return onlineEntries.value.filter(m=>matches(onlineFilters.value,m.family,m.real,[m.id,m.name,m.family]))
-    .sort((a,b)=>runningFirst(a.state,b.state) || rank(a)-rank(b))
+const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
+const editor=ref<InstanceType<typeof ModelEditor>>()
+const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
+const windows=useEmulatorWindows(notify)
+const local=useLocalModels(windows,notify)
+const remote=useOnlineModels(windows,notify)
+const {models,recent,onlineEnabled,unavailable:catalogUnavailable,refresh,rescan}=local
+const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
+  stopPending,enterOnline,stopOnline,onlineAction,pollOnline}=remote
+const {pendingPackage,password,needsPassword,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
+  exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify)
+
+const filter=ref<LauncherTab>('all')
+const online=computed(()=>filter.value==='online')
+const localFilters=ref(emptyFilters())
+const currentFilters=computed(()=>online.value?onlineFilters.value:localFilters.value)
+const familyOptions=computed(()=>[...new Set(models.value.map(m=>m.hardware))].sort((a,b)=>a-b))
+const sumText=(n:number|null)=>n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
+const sumStatus=(status:string)=>status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
+const filters=computed(()=>{
+  const tabs:[LauncherTab,string,number|null][]=[
+    ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m=>recent.value.includes(m.id)).length],
+    ['all',t('Web.LocalModels'),models.value.length]
+  ]
+  if(onlineEnabled.value) tabs.push(['online',t('Web.OnlineModels'),null])
+  return tabs
 })
-let authorizationDeadline=0, onlineRead=0, onlineSession=0
-const sessionOnly=ref(false)
+const visible=computed(()=>filterLocalModels(models.value,localFilters.value,filter.value,recent.value,
+  local.ready.value,local.selected.value))
+watch(onlineEnabled,enabled=>{if(!enabled && online.value) filter.value='all'},{flush:'sync'})
+function selectTab(tab:LauncherTab) {
+  filter.value=tab
+  if(tab==='online') void onlineAction('refresh')
+  else void refresh()
+}
+
 const toast = ref<{key:string,id:number}>()
 let toastTimer=0, toastId=0
 function dismissToast() {
@@ -49,398 +60,46 @@ function notify(key:string) {
   clearTimeout(toastTimer)
   toastTimer=window.setTimeout(dismissToast,6500)
 }
-function clearOnline() {
-  ++onlineSession
-  ++onlineRead
-  for(const m of onlineEntries.value) if(m.instanceId) {
-    attempts.delete(m.instanceId)
-    windows.get(m.instanceId)?.close()
-    windows.delete(m.instanceId)
-  }
-  signedIn.value=false
-  onlineEntries.value=[]
-  readyOnline.value.clear()
-  authorizationDeadline=0
-}
-function applyOnline(entries:OnlineModel[]) {
-  onlineEntries.value=entries
-  if (!onlineFamilies.value.includes(onlineFilters.value.family)) onlineFilters.value.family=''
-  for (const id of readyOnline.value) if (!entries.some(m=>m.instanceId===id)) readyOnline.value.delete(id)
-}
-async function pollOnline() {
-  if (!signedIn.value) return
-  const read=++onlineRead
-  try {
-    const result=await onlineRequest('models')
-    if (read!==onlineRead) return
-    if (!result.models.length) {
-      const status=await onlineRequest('status')
-      if (read!==onlineRead) return
-      if (!status.signedIn) return clearOnline()
-    }
-    applyOnline(result.models)
-  } catch { /* Retry on the next poll without an operation toast. */ }
-}
-async function stopOnline(m:OnlineModel) {
-  const id=m.instanceId, key=actionKey('stop',m.id)
-  if (!id || onlinePending.value.has(key)) return
-  onlinePending.value.add(key)
-  attempts.delete(id)
-  try {
-    if (await stopInstance(id)) {
-      windows.get(id)?.close()
-      windows.delete(id)
-      readyOnline.value.delete(id)
-    }
-    await pollOnline()
-  } catch { notify('Web.OnlineStopFailed') }
-  finally { onlinePending.value.delete(key) }
-}
-function enterOnline(m:OnlineModel) {
-  const {instanceId:id,width,height,state}=m
-  if(!id || !width || !height) return notify('Web.OnlineRequestFailed')
-  openWindow({id,width,height,state},true)
-}
-async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',model?:OnlineModel,background=false) {
-  const key=actionKey(op,model?.id)
-  if (onlinePending.value.has(key)) return
-  onlinePending.value.add(key)
-  const session=onlineSession
-  const popup=op==='login'?window.open('about:blank','_blank'):null
-  try {
-    if(op==='login'){
-      const data=await onlineRequest('login')
-      if(session!==onlineSession){popup?.close();return}
-      authorizationDeadline=Date.now()+600000
-      if(popup && !popup.closed) popup.location.replace(data.verificationUrl)
-      else if(!popup) location.assign(data.verificationUrl)
-    } else if(op==='launch'&&model){
-      const data:OnlineModel=await onlineRequest('launch',model.id)
-      if(session!==onlineSession) return
-      ++onlineRead
-      onlineEntries.value=onlineEntries.value.map(m=>m.id===data.id?data:m)
-      enterOnline(data)
-    } else if(op==='logout'){
-      await onlineRequest('logout')
-      if(session===onlineSession) clearOnline()
-    } else {
-      const address=onlineAddress.value.trim()
-      if(op==='address'){
-        await onlineRequest('address',address)
-        if(session!==onlineSession)return
-        clearOnline()
-      }
-      // Refresh may overlap launching/stopping; a late list must not undo a
-      // newer mutation or bring back a signed-out session.
-      const currentSession=onlineSession, read=++onlineRead
-      const state=await onlineRequest('status')
-      if(currentSession!==onlineSession)return
-      const addressChanged=onlineAddress.value===savedOnlineAddress.value||op==='address'
-      savedOnlineAddress.value=state.address
-      if(addressChanged) onlineAddress.value=state.address
-      signedIn.value=Boolean(state.signedIn)
-      if (!signedIn.value) {
-        if(onlineEntries.value.length) clearOnline()
-      } else {
-        authorizationDeadline=0
-        sessionOnly.value=Boolean(state.sessionOnly)
-        const result=await onlineRequest('refresh')
-        if(currentSession===onlineSession && read===onlineRead) applyOnline(result.models)
-      }
-    }
-  } catch (err) {
-    popup?.close()
-    const expired=err instanceof ApiError && err.status===401
-    if (expired && session===onlineSession) clearOnline()
-    if (!background && (session===onlineSession || expired || op==='address'))
-      notify(expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
-  } finally {
-    onlinePending.value.delete(key)
-  }
-}
-const pendingPackage = ref<File>(), password = ref(''), needsPassword = ref(false)
-const managementStatus = ref(''), managementBusy = ref(false)
-function choosePackage(event: Event) {
-  const input = event.target as HTMLInputElement
-  pendingPackage.value = input.files?.[0]
-  input.value = ''
-  password.value = ''
-  needsPassword.value = false
-  managementStatus.value = ''
-}
-function cancelPackage() {
-  pendingPackage.value = undefined
-  password.value = ''
-  needsPassword.value = false
-}
-async function importPackage() {
-  const file = pendingPackage.value
-  if (!file || managementBusy.value) return
-  managementBusy.value = true
-  managementStatus.value = ''
-  try {
-    await importModel(file,needsPassword.value?password.value:'')
-    cancelPackage()
-    managementStatus.value=t('Web.ImportComplete')
-    await refresh()
-  } catch (err) {
-    const code=err instanceof ApiError?err.code:''
-    needsPassword.value=code==='password-required'||code==='password-invalid'
-    if (needsPassword.value) managementStatus.value=t(code==='password-required'?'Web.PasswordRequired':'Web.PackagePasswordInvalid')
-    else notify(code?'Web.ImportUnchanged':'Web.ImportFailed')
-  }
-  finally { password.value=''; managementBusy.value=false }
-}
-const exportDialog = ref<HTMLDialogElement>()
-const exportTarget = ref<Entry>()
-const exportPassword = ref('')
-const exporting = ref(false)
-function openExport(model: Entry) {
-  exportTarget.value = model
-  exportPassword.value = ''
-  managementStatus.value = ''
-  exportDialog.value?.showModal()
-}
-async function exportPackage() {
-  const m = exportTarget.value
-  if (!m || exporting.value) return
-  exporting.value = true
-  try {
-    const url=URL.createObjectURL(await exportModel(m.id,exportPassword.value))
-    const link=document.createElement('a')
-    link.href=url
-    link.download=m.folder+'.package'
-    link.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000)
-  } catch (err) {
-    notify(err instanceof ApiError && err.code==='nonportable-path'?'Web.ExportNonportablePath':'Web.ExportFailed')
-  }
-  finally {
-    exporting.value = false
-    exportDialog.value?.close()
-  }
-}
-async function rescan() {
-  try {
-    await refreshModels()
-    await refresh()
-  } catch { notify('Web.RescanFailed') }
-}
-const familyOptions = computed(() => [...new Set(models.value.map(m => m.hardware))].sort((a,b)=>a-b))
-const sumText = (n: number|null) => n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
-const sumStatus = (status:string) => status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
-const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
-const filters = computed(() => [
-  ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m => recent.value.includes(m.id)).length],
-  ['all',t('Web.LocalModels'),models.value.length],
-  ...(onlineEnabled.value ? [['online',t('Web.OnlineModels'),null]] : [])
-])
-const visible = computed(() => models.value.filter(m =>
-  (filter.value === 'all' || recent.value.includes(m.id)) &&
-  matches(localFilters.value,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version])
-).sort((a,b) => {
-  const byState=runningFirst(a.state,b.state)
-  if (byState) return byState
-  const recentRank=(id:string)=>{
-    const rank=recent.value.indexOf(id)
-    return rank<0?recent.value.length:rank
-  }
-  if (filter.value === 'recent') return recentRank(a.id)-recentRank(b.id)
-  const order = (m: Entry) => readyLocal.value.has(m.id) ? 0 :
-    m.id === selected.value ? 1 : m.name.startsWith('fx-') ? 2 : 3
-  return order(a)-order(b) || (order(a)===0?recentRank(a.id)-recentRank(b.id):0)
-    || a.name.localeCompare(b.name,'en',{numeric:true})
-}))
-// Keep this launcher mounted so editor navigation does not reset its filters,
-// scroll, focus or local instance windows.
-function editParam() {
-  const id=new URLSearchParams(location.search).get('edit')
-  return id && /^[0-9]{1,20}$/.test(id)?id:null
-}
-const editing=ref(editParam())
-const editor=ref<InstanceType<typeof ModelEditor>>()
-let editorScroll=0, editorTrigger:HTMLElement|undefined, skipLeaveConfirmation=false
-function editorUrl(id:string|null) {
-  const url=new URL(location.href)
-  if (id) url.searchParams.set('edit',id)
-  else url.searchParams.delete('edit')
-  return url
-}
-function showEditor(id:string,event:MouseEvent) {
-  editorScroll=window.scrollY
-  editorTrigger=event.currentTarget as HTMLElement
-  history.pushState({casioLocalEditor:true,editorScroll},'',editorUrl(id))
-  editing.value=id
-  void nextTick(()=>window.scrollTo(0,0))
-}
-function setEditor(id:string|null) {
-  editing.value=id
-  void nextTick(()=>{
-    if (id) window.scrollTo(0,0)
-    else {
-      window.scrollTo(0,editorScroll)
-      if (editorTrigger?.isConnected) editorTrigger.focus({preventScroll:true})
-    }
-  })
-}
-function editorNavigation() {
-  const next=editParam()
-  if (next===editing.value) return
-  if (!skipLeaveConfirmation && editing.value && editor.value?.isDirty()
-      && !window.confirm(t('Web.Editor.DiscardHint'))) {
-    history.pushState({casioLocalEditor:true,editorScroll},'',editorUrl(editing.value))
-    return
-  }
-  skipLeaveConfirmation=false
-  if (next) editorScroll=history.state?.editorScroll??window.scrollY
-  setEditor(next)
-}
-function closeEditor() {
-  if (history.state?.casioLocalEditor) {
-    skipLeaveConfirmation=true
-    history.back()
-  } else {
-    history.replaceState(history.state,'',editorUrl(null))
-    setEditor(null)
-  }
-}
-
-let refreshTimer: number, localRevision=0
-const windows = new Map<string,Window>()
-const attempts = new Map<string,{token:string,online:boolean,popup:Window,deadline:number}>()
-const localPending = ref(new Set<string>()), localStopping = ref(new Set<string>())
-const localStopRequests = ref(new Set<string>())
-const localState=(m:Entry)=>localStopping.value.has(m.id)||localStopRequests.value.has(m.id)?'closing':m.state
-const actionLabel=(state:Entry['state'])=>state==='running'||state==='closing'?'Web.EnterShort':'StartupUI.OnlineLaunch'
-async function refresh() {
-  const revision=++localRevision
-  try {
-    const result = await catalog()
-    if(revision!==localRevision) return
-    models.value = result.models
-    selected.value = result.selected
-    for (const id of localStopping.value) {
-      const state=result.models.find(m=>m.id===id)?.state
-      if (!state || state==='off') finishLocalStop(id)
-    }
-    for (const id of readyLocal.value) {
-      if (!result.models.some(m=>m.id===id&&(m.state==='running'||m.state==='closing'))) readyLocal.value.delete(id)
-    }
-    onlineEnabled.value = Boolean(result.onlineModels)
-    if(!onlineEnabled.value && filter.value==='online') filter.value='all'
-    catalogUnavailable.value = false
-  } catch { if(revision===localRevision) catalogUnavailable.value = true }
-}
-function selectTab(tab:string) {
-  filter.value=tab
-  if(tab==='online') void onlineAction('refresh')
-  else void refresh()
-}
-function pollLauncher() {
-  for (const [id,attempt] of attempts) {
-    if (attempt.popup.closed || Date.now()>=attempt.deadline) {
-      attempts.delete(id)
-      localPending.value.delete(id)
-      if (attempt.popup.closed) windows.delete(id)
-      else notify(attempt.online?'Web.OnlineRequestFailed':'Web.StartFailed')
-    }
-  }
-  if (!online.value) return void refresh()
-  if (localStopping.value.size) void refresh()
-  if (!authorizationDeadline) return void pollOnline()
-  if (Date.now()<authorizationDeadline) return void onlineAction('refresh',undefined,true)
-  authorizationDeadline=0
-  notify('StartupUI.OnlineAuthorizationExpired')
-}
-function confirmReady(id:string, isOnline:boolean) {
-  if(isOnline) { readyOnline.value.delete(id); readyOnline.value.add(id) }
-  else {
-    readyLocal.value.add(id)
-    recent.value=rememberRecent(id)
-  }
+function applyLaunchResult(result:LaunchResult) {
+  if(result.ready) {
+    if(result.online) remote.confirmReady(result.id)
+    else local.confirmReady(result.id)
+  } else notify(result.online?'Web.OnlineRequestFailed':'Web.StartFailed')
 }
 function instanceReady(event:MessageEvent) {
-  if(event.origin!==location.origin || event.data?.type!=='casio-launch-result') return
-  const {id,token,ready}=event.data
-  const attempt=attempts.get(id)
-  if(!attempt || attempt.token!==token || attempt.popup!==event.source || attempt.popup.closed) return
-  attempts.delete(id)
-  localPending.value.delete(id)
-  if(ready===true) confirmReady(id,attempt.online)
-  else notify(attempt.online?'Web.OnlineRequestFailed':'Web.StartFailed')
-  if(attempt.online) void pollOnline()
+  const result=windows.accept(event)
+  if(!result) return
+  applyLaunchResult(result)
+  if(result.online) void pollOnline()
   else void refresh()
 }
 function returnToLauncher() {
-  recent.value=readRecent()
+  local.restoreRecent()
   const result=consumeSamePageResult()
-  if (result?.ready) confirmReady(result.id,result.online)
-  else if(result) notify(result.online?'Web.OnlineRequestFailed':'Web.StartFailed')
-  if (online.value) void pollOnline()
+  if(result) applyLaunchResult(result)
+  if(online.value) void pollOnline()
   void refresh()
 }
-onMounted(() => {
+function pollLauncher() {
+  windows.poll()
+  if(!online.value) return void refresh()
+  if(local.hasStopping.value) void refresh()
+  remote.tick()
+}
+
+let refreshTimer:number
+onMounted(()=>{
   window.addEventListener('message',instanceReady)
-  window.addEventListener('popstate',editorNavigation)
   window.addEventListener('pageshow',returnToLauncher)
   returnToLauncher()
-  refreshTimer = window.setInterval(pollLauncher,2500)
+  refreshTimer=window.setInterval(pollLauncher,2500)
 })
-onUnmounted(() => {
+onUnmounted(()=>{
   window.removeEventListener('message',instanceReady)
-  window.removeEventListener('popstate',editorNavigation)
   window.removeEventListener('pageshow',returnToLauncher)
   clearInterval(refreshTimer)
   clearTimeout(toastTimer)
 })
-function open(m: Entry) {
-  if (localPending.value.has(m.id)||localState(m)==='closing') return
-  openWindow(m.activePresentation?{...m,...m.activePresentation}:m,false)
-}
-function popupSize(m:Pick<Entry,'width'|'height'>) {
-  const ratio=m.width/m.height
-  const height=Math.max(100,Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth/ratio)))
-  return 'popup,width='+Math.round(height*ratio)+',height='+height
-}
-function openWindow(m: Pick<Entry,'id'|'width'|'height'|'state'>, isOnline:boolean) {
-  const old = windows.get(m.id)
-  if(old && !old.closed && attempts.has(m.id)) { old.focus(); return }
-  if(old && !old.closed && m.state==='running' && (isOnline?readyOnline:readyLocal).value.has(m.id)) {
-    if(!isOnline) recent.value=rememberRecent(m.id)
-    old.focus()
-    return
-  }
-  const target:LaunchTarget={id:m.id,token:launchToken(),online:isOnline}
-  const url = '/emu/?'+new URLSearchParams({id:m.id,attempt:target.token})
-  const popup = window.open(url,'emu-'+m.id,popupSize(m))
-  if (popup) {
-    windows.set(m.id,popup)
-    attempts.set(m.id,{token:target.token,online:isOnline,popup,deadline:Date.now()+launchReadyTimeout+1000})
-    if(!isOnline) localPending.value.add(m.id)
-    popup.focus()
-  } else {
-    setSamePageLaunch(target)
-    location.assign(url)
-  }
-}
-function finishLocalStop(id:string) {
-  localStopping.value.delete(id)
-  windows.get(id)?.close()
-  windows.delete(id)
-  readyLocal.value.delete(id)
-}
-async function stop(m: Entry) {
-  if (localState(m)!=='running') return
-  localStopRequests.value.add(m.id)
-  attempts.delete(m.id)
-  localPending.value.delete(m.id)
-  try {
-    if (await stopInstance(m.id)) finishLocalStop(m.id)
-    else localStopping.value.add(m.id)
-    await refresh()
-  } catch { notify('Web.StopFailed') }
-  finally { localStopRequests.value.delete(m.id) }
-}
 </script>
 
 <template>
@@ -474,7 +133,7 @@ async function stop(m: Entry) {
           </label>
         </div>
       </div>
-      <nav><button v-for="[key,text,count] in filters" :key="String(key)" :class="{chosen:filter===key}" @click="selectTab(String(key))">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
+      <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
           <label class="package-picker">
@@ -506,11 +165,8 @@ async function stop(m: Entry) {
               <small>{{ m.family }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
               <b>{{ m.name }}</b>
             </div>
-            <div v-if="m.instanceId && !launchPending(m) && m.state!=='starting'" class="launch-group">
-              <button class="tool-action stop" :disabled="stopPending(m)||m.state==='closing'" @click="stopOnline(m)">{{ t('CallAnalysis.Stop') }}</button>
-              <button class="tool-action primary" :disabled="m.state!=='running'||stopPending(m)" @click="enterOnline(m)">{{ t(actionLabel(m.state)) }}</button>
-            </div>
-            <button v-else class="tool-action primary" :disabled="launchPending(m)||m.state!=='off'" @click="onlineAction('launch',m)">{{ t('StartupUI.OnlineLaunch') }}</button>
+            <ModelActions bare-launch :state="remote.cardState(m)" :stop-pending="stopPending(m)"
+              @launch="onlineAction('launch',m)" @stop="stopOnline(m)" @enter="enterOnline(m)"/>
           </article>
           <p v-if="signedIn && !onlineCards.length && !onlinePending.has('refresh')">{{ t('Web.Empty') }}</p>
         </div>
@@ -537,18 +193,16 @@ async function stop(m: Entry) {
             </span>
           </div>
           <div class="card-actions">
-          <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
-          <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
-          <div class="launch-group">
-            <button v-if="localState(m)==='running'||localState(m)==='closing'" class="tool-action stop" @click="stop(m)" :disabled="localState(m)==='closing'">{{ t('CallAnalysis.Stop') }}</button>
-            <button class="tool-action primary launch-action" @click="open(m)" :disabled="localPending.has(m.id)||m.state==='starting'||localState(m)==='closing'">{{ t(actionLabel(localState(m))) }}</button>
-          </div>
+            <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
+            <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
+            <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
+              @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>
           </div>
         </article>
       </section>
     </section>
     <dialog ref="exportDialog" class="export-dialog" aria-labelledby="export-title"
-      @cancel="exporting && $event.preventDefault()" @close="exportPassword=''; exportTarget=undefined">
+      @cancel="exporting && $event.preventDefault()" @close="clearExport">
       <form @submit.prevent="exportPackage">
         <h2 id="export-title">{{ t('Web.Export') }}</h2>
         <span class="package-name">{{ exportTarget?.folder }}.package</span>
@@ -698,7 +352,6 @@ async function stop(m: Entry) {
 }
 .launcher-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .launcher-search > label { width: min(100%,310px); width: clamp(180px,24vw,310px); min-width: 0; }
-.launch-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
 .info .warning { color: #9e4237; font-weight: 600; }
 @media (max-width: 520px) {

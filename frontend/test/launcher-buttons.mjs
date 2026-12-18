@@ -143,6 +143,11 @@ try {
     await button('Launch').click()
     await request
     assert.ok(await button('Launch').isDisabled())
+    // Only the card that is starting is disabled; the already-running
+    // online model's actions remain available throughout the request.
+    const activeCard=cards.filter({hasText:'Example'})
+    assert.ok(await activeCard.getByRole('button',{name:'Stop',exact:true}).isEnabled())
+    assert.ok(await activeCard.getByRole('button',{name:'Enter',exact:true}).isEnabled())
     assert.equal(await page.evaluate(()=>window.openCalls.length),1)
     finishLaunch()
     const popup=await popupEvent

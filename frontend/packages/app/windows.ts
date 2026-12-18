@@ -27,3 +27,9 @@ export function fitPanel(rect:Rect, width:number, height:number, folded:boolean)
   return { width:w, height:h, left:clamp(rect.left,0,width-w),
     top:clamp(rect.top,0,height-(folded ? 40 : h)) }
 }
+
+export function emulatorPopupFeatures(model:{width:number,height:number},screen:{availWidth:number,availHeight:number}) {
+  const ratio=model.width/model.height
+  const height=Math.max(100,Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth/ratio)))
+  return 'popup,width='+Math.round(height*ratio)+',height='+height
+}

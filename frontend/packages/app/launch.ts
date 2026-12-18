@@ -1,6 +1,6 @@
 // A launch is counted only after the target page receives a worker frame.
 export type LaunchTarget = {id:string, token:string, online:boolean}
-type LaunchResult = LaunchTarget & {ready:boolean}
+export type LaunchResult = LaunchTarget & {ready:boolean}
 export const launchReadyTimeout=20_000
 const fallbackKey='casioemu.same-page-launch'
 const resultKey='casioemu.same-page-launch-result'
