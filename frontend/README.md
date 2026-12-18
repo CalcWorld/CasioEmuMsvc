@@ -1,18 +1,32 @@
 # HTML 启动器与原生模拟器
 
-Windows 开发环境从仓库根目录运行下列命令。使用 Node.js 22.12 或更高版本。构建脚本将网页复制到 Release 目录下的 `frontend/dist`，运行脚本以该 Release 目录为工作目录。
+Windows 下使用 Visual Studio 2022 的 x64 Developer PowerShell，从仓库根目录运行下列命令。需要 CMake、Node.js 22.12 或更高版本和 npm。其他平台参见[原生构建矩阵](../docs/native-build-matrix.zh-CN.md)。
 
 ```powershell
-.\codex-report\build-windows.ps1 -Parallel 6
-.\codex-report\run-windows.ps1 -Server -Background
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+cmake -S . -B out/build/x64-Release -G "Visual Studio 17 2022" -A x64 -DBUILD_EXECUTABLE=ON
+cmake --build out/build/x64-Release --config Release --parallel
 ```
 
-只改网页时可用 `.\codex-report\build-windows.ps1 -FrontendOnly` 更新资源。其他平台参见[原生构建矩阵](../docs/native-build-matrix.zh-CN.md)，网页在仓库根目录执行 `npm --prefix frontend ci` 和 `npm --prefix frontend run build` 生成。
+将机型目录放在 `out/build/x64-Release/CasioEmuMsvc/Release/models/` 下。然后从仓库根目录启动服务。以下命令以 Release 目录为工作目录，直接读取仓库中的网页构建产物。
+
+```powershell
+$webroot = (Resolve-Path .\frontend\dist).Path
+Push-Location .\out\build\x64-Release\CasioEmuMsvc\Release
+try {
+    .\CasioEmuMsvc.exe headless=1 ws=8796 "webroot=$webroot"
+} finally {
+    Pop-Location
+}
+```
+
+只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
 
 打开 [本机启动器](http://127.0.0.1:8796/)。搜索名称、目录或系列，点击卡片打开独立计算器。浏览器决定是否用弹窗或标签页，阻止弹窗时会在当前页面打开。
 
 - 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建和本机直连，登出会结束所有在线实例。
-- 可加 `"model=$dir/models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
+- 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
 - 默认绑定本机 8796 端口。通过 `ws=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。
 - 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。验证在线授权请直接访问 8796。
 
