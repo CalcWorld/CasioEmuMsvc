@@ -9,7 +9,7 @@ using Bytes = std::vector<uint8_t>;
 
 namespace wire {
 inline constexpr unsigned version = 1;
-inline constexpr unsigned slots = 16, maxHz = 60, maxPending = 32;
+inline constexpr unsigned slots = 32, maxHz = 60, maxPending = 32;
 inline constexpr size_t commandBytes = 128, maxPacketBytes = 256*1024+commandBytes;
 inline constexpr size_t snapshotLabelBytes = 1024;
 inline constexpr char model[] = "model";
@@ -58,6 +58,12 @@ inline Json describe(const ModelInfo& model, int width, int height, int statusCo
 inline Json displayFrame(uint64_t seq, bool paused, const Bytes& pixels, const Bytes& icons,
 		const std::set<int>& held, uint64_t resetId, uint64_t revision) {
 	return {frame,seq,paused,Json::binary(pixels),Json::binary(icons),held,resetId,revision};
+}
+
+inline Json registerRows(const auto& registers) {
+	Json rows=Json::array();
+	for (const auto& r : registers) rows.push_back({r.name,r.value,r.mask});
+	return rows;
 }
 
 inline Json debugReply(const Json& cmd, const std::string& error, bool paused,

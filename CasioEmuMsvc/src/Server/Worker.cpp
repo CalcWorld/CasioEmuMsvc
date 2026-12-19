@@ -49,9 +49,8 @@ struct Worker {
 		else if (op == "write" && !core.debugger.write(cmd[3],cmd[4])) error = "invalid";
 		if (error.empty() && (op=="step" || op=="write")) core.tools.changed();
 		const auto state = op=="tool" ? CpuSnapshot{} : core.debugger.snapshot();
-		Json regs = Json::array();
-		for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});
-		auto response=wire::debugReply(cmd,error,core.paused(),state.architecture,std::move(regs),std::move(data));
+		auto response=wire::debugReply(cmd,error,core.paused(),state.architecture,
+			wire::registerRows(state.registers),std::move(data));
 		auto reply=Json::to_msgpack(response);
 		const uint64_t channel = cmd.back();
 		std::string packet(1,wire::directed);
@@ -177,7 +176,7 @@ struct Worker {
 					if (!send(wire::displayFrame(++seq,paused,pixels,icons,held,resetId,core.tools.version()))) break;
 				}
 			}
-			if (!subscriptions.publish(core,now,version!=core.tools.version(),
+			if (!subscriptions.publish(core,now,
 				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
 			casioemu::platform::SleepMs(1);
 		}

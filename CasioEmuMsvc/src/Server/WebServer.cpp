@@ -25,7 +25,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	auto result = std::from_chars(portText.data(), end, port);
 	if (result.ec != std::errc{} || result.ptr != end || port < 1 || port > 65535)
 		throw std::runtime_error("Invalid ws port");
-	const auto root = args.count("webroot") ? args.at("webroot") : "frontend/dist";
+	fs::path root="frontend/dist";
+	if (args.count("webroot")) {
+		root=args.at("webroot");
+		if (root.empty()) throw std::runtime_error("Invalid webroot");
+	} else if (!fs::exists(root)) root.clear();
 	auto models = args.count("models") ? fs::path(args.at("models")) : fs::path("models");
 	if (!args.count("models") && !fs::exists(models))
 		models = fs::absolute(executable).parent_path()/"models";

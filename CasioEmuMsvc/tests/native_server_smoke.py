@@ -302,10 +302,6 @@ def run(executable, webroot, use_classic_entry=True, browser=False):
         make_models(model_dir)
         if browser:
             make_browser_model(model_dir)
-        if webroot is None:
-            webroot = work / "web"
-            webroot.mkdir()
-            (webroot / "index.html").write_text("<!doctype html><title>Smoke</title>")
         with socket.socket() as pick:
             pick.bind(("127.0.0.1", 0))
             port = pick.getsockname()[1]
@@ -316,7 +312,9 @@ def run(executable, webroot, use_classic_entry=True, browser=False):
                "EMU_URL": f"http://127.0.0.1:{port}", "CASIOEMU_TEST_MODELS": str(model_dir)}
         for key in ("DISPLAY","WAYLAND_DISPLAY","SENTRY_DSN","XDG_RUNTIME_DIR"):
             env.pop(key, None)
-        cmd = [str(executable), f"ws={port}", f"models={model_dir}", f"webroot={webroot}"]
+        cmd = [str(executable), f"ws={port}", f"models={model_dir}"]
+        if webroot is not None:
+            cmd.append(f"webroot={webroot}")
         if use_classic_entry:
             cmd.append("headless=1")
         with (work / "server.log").open("w+") as log:
@@ -326,13 +324,18 @@ def run(executable, webroot, use_classic_entry=True, browser=False):
                     if server.poll() is not None:
                         raise RuntimeError(f"Server exited: {server.returncode}")
                     try:
-                        with urllib.request.urlopen(env["EMU_URL"], timeout=1) as response:
-                            assert response.read() == (webroot / "index.html").read_bytes()
+                        with urllib.request.urlopen(env["EMU_URL"] + "/api/local/models", timeout=1) as response:
+                            assert response.status == 200
                         break
                     except OSError:
                         time.sleep(0.05)
                 else:
-                    raise RuntimeError("Server failed to advertise HTTP static files")
+                    raise RuntimeError("Server failed to advertise HTTP API")
+                try:
+                    with urllib.request.urlopen(env["EMU_URL"], timeout=1) as response:
+                        assert webroot is not None and response.read() == (webroot / "index.html").read_bytes()
+                except urllib.error.HTTPError as error:
+                    assert webroot is None and error.code == 404
                 for test in ("native-boundary.mjs", "headless.mjs"):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
                 subprocess.run(["node", "--experimental-strip-types", "--test", "frontend/test/protocol.mjs"],

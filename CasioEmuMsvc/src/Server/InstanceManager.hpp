@@ -11,18 +11,22 @@ struct InstanceManager {
 		return entry ? entry->start(executable) : nullptr;
 	}
 
-	static bool ready(const std::shared_ptr<Instance>& instance) {
+	static bool ready(const std::shared_ptr<Instance>& instance, bool stopOnTimeout=false) {
 		std::unique_lock lock(instance->mutex);
-		instance->changed.wait_for(lock,12s,[&]{return instance->closing || instance->latest;});
+		// Only the launch owner may cancel a slow worker. Check and stop under
+		// the same lock so a just-ready instance cannot be stopped by mistake.
+		if (!instance->changed.wait_for(lock,12s,[&]{return instance->closing || instance->latest;}) && stopOnTimeout)
+			instance->stopLocked();
 		return !instance->closing && instance->latest;
 	}
 
 	void launchLocal(const std::string& id) {
 		auto entry=catalog.find(id);
 		if (!entry || entry->folder.empty()) throw ServiceError(Failure::missing,"not-found");
-		auto instance=entry->start(executable);
+		bool created=false;
+		auto instance=entry->start(executable,&created);
 		if (!instance) throw ServiceError(Failure::missing,"not-found");
-		if (!ready(instance)) throw ServiceError(Failure::unavailable,"launch-failed");
+		if (!ready(instance,created)) throw ServiceError(Failure::unavailable,"launch-failed");
 	}
 
 #ifdef CASIOEMU_SERVER_ONLINE

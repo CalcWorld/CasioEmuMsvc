@@ -173,7 +173,7 @@ public:
 	}
 	void finishBatch() {}
 	uint64_t version() const {return sequence;}
-	void changed(std::string_view why={}) { if(why=="step") executionTools.MarkSingleStep(); ++sequence; }
+	void changed() { ++sequence; }
 	void stopped() { executionTools.OnStop(); changed(); }
 	void pause(bool paused) {
 		if (paused) executionTools.Pause(); else executionTools.Run(DebugRun::Continue);

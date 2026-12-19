@@ -1,60 +1,73 @@
-import { pageUrl } from '../navigation'
-import { ref } from 'vue'
+import { pageParams, pageUrl } from '../navigation'
+import { shallowReactive } from 'vue'
 import type { Entry, Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
 import { emulatorPopupFeatures } from '../windows'
 
 type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation>
-type Attempt = {token:string,online:boolean,popup:Window,deadline:number}
+type Popup = {popup:Window,attempt?:{token:string,online:boolean,deadline:number}}
 type OpenOptions = {online:boolean,ready:boolean,onReadyFocus?:()=>void}
 
 export function useEmulatorWindows(notify:(key:string)=>void) {
-  const popups=new Map<string,Window>()
-  const attempts=new Map<string,Attempt>()
-  const localPending=ref(new Set<string>())
+  const popups=shallowReactive(new Map<string,Popup>())
 
+  // A WindowProxy survives navigation, including changes to the instance hash.
+  function owned(id:string) {
+    const record=popups.get(id)
+    if(!record) return
+    const {popup,attempt}=record
+    try {
+      if(!popup.closed) {
+        const url=popup.location
+        if(attempt && url.href==='about:blank') return record
+        if(url.origin===location.origin && /^\/emu\/?$/.test(url.pathname) && pageParams(url).get('id')===id)
+          return record
+      }
+    } catch { /* The popup navigated to another origin. */ }
+    popups.delete(id)
+  }
   function cancelAttempt(id:string) {
-    attempts.delete(id)
-    localPending.value.delete(id)
+    const record=popups.get(id)
+    if(record?.attempt) popups.set(id,{popup:record.popup})
   }
   function close(id:string) {
-    popups.get(id)?.close()
+    owned(id)?.popup.close()
     popups.delete(id)
   }
   function poll() {
-    for(const [id,attempt] of attempts) {
-      if(!attempt.popup.closed && Date.now()<attempt.deadline) continue
+    for(const id of popups.keys()) {
+      const attempt=owned(id)?.attempt
+      if(!attempt || Date.now()<attempt.deadline) continue
       cancelAttempt(id)
-      if(attempt.popup.closed) popups.delete(id)
-      else notify(attempt.online?'Web.OnlineRequestFailed':'Web.StartFailed')
+      notify(attempt.online?'Web.OnlineRequestFailed':'Web.StartFailed')
     }
   }
   function accept(event:MessageEvent):LaunchResult|undefined {
     if(event.origin!==location.origin || event.data?.type!=='casio-launch-result') return
     const {id,token,ready}=event.data
-    const attempt=attempts.get(id)
-    if(!attempt || attempt.token!==token || attempt.popup!==event.source || attempt.popup.closed) return
+    const record=owned(id)
+    const attempt=record?.attempt
+    if(!attempt || attempt.token!==token || record?.popup!==event.source) return
     cancelAttempt(id)
     return {id,token,online:attempt.online,ready:ready===true}
   }
   // Call directly from the local click; awaiting before opening can lose
   // browser user activation. An online launch calls this after its response.
   function open(m:Target,{online,ready,onReadyFocus}:OpenOptions) {
-    const old=popups.get(m.id)
-    if(old && !old.closed && attempts.has(m.id)) { old.focus(); return }
-    if(old && !old.closed && m.state==='running' && ready) {
-      onReadyFocus?.()
-      old.focus()
+    const old=owned(m.id)
+    if(old && (old.attempt || (m.state==='running' && ready))) {
+      if(!old.attempt) onReadyFocus?.()
+      old.popup.focus()
       return
     }
     const target:LaunchTarget={id:m.id,token:launchToken(),online}
     stagePreview(target,m)
     const url=pageUrl('/emu/',{id:m.id,attempt:target.token})
-    const popup=window.open(url,'emu-'+m.id,emulatorPopupFeatures(m,screen))
+    // Never target a former popup by name after it has navigated elsewhere.
+    const popup=old?.popup ?? window.open(url,'_blank',emulatorPopupFeatures(m,screen))
     if(popup) {
-      popups.set(m.id,popup)
-      attempts.set(m.id,{token:target.token,online,popup,deadline:Date.now()+launchReadyTimeout+1000})
-      if(!online) localPending.value.add(m.id)
+      if(old) popup.location.replace(url)
+      popups.set(m.id,{popup,attempt:{token:target.token,online,deadline:Date.now()+launchReadyTimeout+1000}})
       popup.focus()
     } else {
       setSamePageLaunch(target)
@@ -62,7 +75,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     }
   }
 
-  return {open,close,cancelAttempt,poll,accept,isOpening:(id:string)=>localPending.value.has(id)}
+  return {open,close,cancelAttempt,poll,accept,isOpening:(id:string)=>popups.get(id)?.attempt?.online===false}
 }
 
 export type EmulatorWindows = ReturnType<typeof useEmulatorWindows>

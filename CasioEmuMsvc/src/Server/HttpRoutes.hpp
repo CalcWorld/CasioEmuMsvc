@@ -197,7 +197,7 @@ class HttpRoutes {
 
 	void staticFile(const Request& req,Response& res) const {
 		res.status=404;
-		if(req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
+		if(webroot.empty() || req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
 		auto path=req.path.substr(1);
 		if(path.empty() || path=="emu" || path=="emu/" || path=="debugger" || path=="debugger/") path="index.html";
 		// Only serve real files below the public directory. Reject Windows
@@ -240,8 +240,10 @@ public:
 	{}
 
 	void mount(net::Service& service,const fs::path& root) {
-		webroot=fs::canonical(root);
-		if(!fs::is_directory(webroot)) throw std::runtime_error("Invalid webroot");
+		if (!root.empty()) {
+			webroot=fs::canonical(root);
+			if(!fs::is_directory(webroot)) throw std::runtime_error("Invalid webroot");
+		}
 		service.connect=[this](const Request& req,net::Wake wake)->net::Session {
 			auto entry=catalog.find(req.id);
 			if(entry && (!entry->folder.empty() || directOrigin(req)))

@@ -165,10 +165,6 @@ public:
 		return (uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
 	}
 	std::string_view Reason() const { const std::lock_guard lock(emu.access_mx); return reason; }
-	void MarkSingleStep() {
-		const std::lock_guard lock(emu.access_mx);
-		reason="step";
-	}
 	void OnStop() {
 		const std::lock_guard lock(emu.access_mx);
 		if (IsNx()) return;

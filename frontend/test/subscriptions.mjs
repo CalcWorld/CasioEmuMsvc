@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {setTimeout as delay} from 'node:timers/promises'
 import {decode,encode} from '@msgpack/msgpack'
 import {Client} from '../packages/sdk/index.ts'
+import {wire} from '../packages/sdk/protocol.ts'
 
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
 const models=(await (await fetch(base+'/api/local/models')).json()).models
@@ -26,6 +27,11 @@ try {
   a.connect(endpoint)
   b.connect(endpoint)
   await until(()=>frame&&peerFrame)
+  const delivered=new Set()
+  const release=Array.from({length:wire.slots},(_,id)=>a.subscribe('position',1,[],()=>delivered.add(id)))
+  assert.throws(()=>a.subscribe('position',1,[],()=>{}),RangeError)
+  await until(()=>delivered.size===wire.slots)
+  for(const off of release) off()
   a.pause(true)
   await until(()=>frame.paused&&peerFrame.paused)
   assert.throws(()=>a.subscribe('cpu',61,[],()=>{}))

@@ -76,12 +76,9 @@ public:
 		}
 		auto update=library::saveEditor(entry->folder,change);
 		auto info=library::inspectFirmware(entry->folder,update);
-		const auto& face=update.sprites.at("rsd_interface");
-		info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
-			{"source",wire::rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware},
-			{"face",wire::rect(face.dest)},{"board",!update.board_path.empty()},
-			{"panelRevision",panelRevision(entry->folder/update.interface_path)}});
 		auto image=entry->folder/update.interface_path;
+		info.update(Json{{"name",update.model_name},{"hardware",update.hardware_id},{"real",update.real_hardware}});
+		info.update(panelMetadata(update,panelRevision(image)));
 		std::set<int> keys;
 		for (const auto& button:update.buttons) keys.insert(button.kiko);
 		{

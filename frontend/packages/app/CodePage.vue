@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
-import {address,hex,usePage,useStream,type Jump,type Panel} from './debug'
+import {address,hex,usePage,type Jump,type Panel} from './debug'
 import type {CodePage} from '../sdk'
 import {t} from './i18n'
 import VirtualRows from './VirtualRows.vue'
-const p=defineProps<Panel & {jump?:Jump}>()
+const p=defineProps<Panel & {jump?:Jump,pc?:number}>()
 const emit=defineEmits<{pause:[],go:[string,number,string?,boolean?]}>()
 const page=shallowRef<CodePage>(), selected=ref(-1), list=ref<InstanceType<typeof VirtualRows>>()
 const input=ref(''), key=ref(''), hexMode=ref(false), search=ref(false), help=ref(false), finder=ref<HTMLInputElement>()
@@ -32,8 +32,7 @@ const hint=computed(()=>{
   return text+(mode?' · '+help('AddrTitle')+' '+help('Addr'+mode):'')
 })
 const first=ref(0),capacity=ref(20)
-const livePC=ref<number>()
-const pcNow=computed(()=>p.frame.paused?page.value?.pc:livePC.value??page.value?.pc)
+const pcNow=computed(()=>p.frame.paused?page.value?.pc:p.pc??page.value?.pc)
 const total=computed(()=>page.value?.total??0)
 const count=computed(()=>Math.min(512,Math.max(192,(capacity.value+3)*5)))
 let target:number|undefined,follow=true,epoch=0,scheduled=0
@@ -66,7 +65,6 @@ const {refresh,act,error}=usePage(p,async()=>{
     if(version===epoch)list.value?.reveal(result.index+Math.max(0,i-Math.floor(capacity.value/3)),true)
   }
 })
-useStream(p.client,'position',30,()=>p.visible?[]:undefined,data=>livePC.value=data.pc,error)
 watch([first,capacity],ensure)
 function ensure(){
   const pg=page.value

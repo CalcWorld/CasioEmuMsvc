@@ -10,7 +10,7 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   const onlineEnabled=ref(false), unavailable=ref(false)
   const stopping=ref(new Set<string>()), stopRequests=ref(new Set<string>())
   const hasStopping=computed(()=>stopping.value.size>0)
-  let revision=0
+  let reading:Promise<void>|undefined, queued=false
 
   const state=(m:Entry)=>stopping.value.has(m.id)||stopRequests.value.has(m.id)?'closing':m.state
   function finishStop(id:string) {
@@ -18,11 +18,9 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
     windows.close(id)
     ready.value.delete(id)
   }
-  async function refresh() {
-    const read=++revision
+  async function readCatalog() {
     try {
       const result=await catalog()
-      if(read!==revision) return
       models.value=result.models
       selected.value=result.selected
       for(const id of stopping.value) {
@@ -34,7 +32,26 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
       }
       onlineEnabled.value=Boolean(result.onlineModels)
       unavailable.value=false
-    } catch { if(read===revision) unavailable.value=true }
+    } catch { unavailable.value=true }
+  }
+  // Timer ticks can join the current request. Mutations need one fresh read
+  // afterwards, even if they finished while a previous response was in flight.
+  function refresh():Promise<void> {
+    if(reading) {
+      queued=true
+      return reading
+    }
+    reading=(async()=>{
+      do {
+        queued=false
+        await readCatalog()
+      } while(queued)
+      reading=undefined
+    })()
+    return reading
+  }
+  function poll() {
+    if(!reading) void refresh()
   }
   async function rescan() {
     try {
@@ -66,5 +83,5 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   function restoreRecent() { recent.value=readRecent() }
 
   return {models,recent,selected,ready,onlineEnabled,unavailable,hasStopping,
-    state,open,stop,refresh,rescan,confirmReady,restoreRecent}
+    state,open,stop,refresh,poll,rescan,confirmReady,restoreRecent}
 }

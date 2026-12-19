@@ -14,7 +14,7 @@
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
-| POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败返回 503 |
+| POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败或等待首帧超过 12 秒返回 503。超时时仅创建该实例的请求会发出正常停止命令，复用请求不会停止已有实例 |
 | POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包 |
 | GET `/api/online/status` | 返回 address、signedIn 和 sessionOnly |
 | POST `/api/online/address`、`/api/online/login`、`/api/online/logout` | 保存服务地址、获取授权链接、登出并停止全部在线实例。本地实例不受影响 |
@@ -98,9 +98,9 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 ["update",slot,generation,revision,error,data]
 ```
 
-- slot 为每条连接独立的 0–15 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。
+- slot 为每条连接独立的 0–31 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。快照列表和编译器独立检测变化，接收方不能按 revision 去重。
 - hz 为 1–60 的整数。订阅后立即返回完整快照，其后仅在数据变化时发送完整快照。error 成功时为空字符串。工具不支持或范围无效时返回 invalid 和 null，并移除该订阅。消息结构错误、slot 或频率越界会断开连接。
-- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码和蜂鸣器继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
+- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码、ROP 输入区和蜂鸣器继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
 - 慢连接按 slot 合并待发快照，调试命令的独立应答不参与合并。取消订阅不撤回已经在途的消息。断开时回收连接的订阅，SDK 重连成功后重订仍有效的范围。浏览器隐藏或切走调试页时取消对应订阅。
 
 | name | args | data | 网页默认 Hz |
@@ -113,7 +113,9 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 | locks | 无 | 同 locks 工具 | 30 |
 | buzzer | 无 | `[sampleRate, period, high, tempo, audible, remainingMs]` | 60 |
 | hardware | 无 | 硬件参数，调试版本变化时复核 | 5 |
-| snapshots | 无 | 仅树节点元数据，调试版本变化时复核 | 2 |
+| snapshots | 无 | 仅树节点元数据，保存、删除或导入后复核 | 2 |
+| rop | 无 | 同 rop 工具 | 10 |
+| ropCompiler | 无 | 同 ropCompiler 工具，编译、数据库变更或清空输出后复核 | 1 |
 | qr | 无 | 当前二维码和历史，按需轮询 REAL ROM | 15 |
 | variables | 无 | 同 variables 工具 | 30 |
 | bitmap | 起始地址、字节数 | 同 bitmap 工具 | 30 |

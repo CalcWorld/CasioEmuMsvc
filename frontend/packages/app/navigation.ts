@@ -1,6 +1,6 @@
 // UI parameters stay out of HTTP cache keys. Accept previous bookmarked URLs.
-export function pageParams() {
-  return new URLSearchParams(location.hash.startsWith('#?')?location.hash.slice(2):location.search)
+export function pageParams(url:Pick<Location,'hash'|'search'>=location) {
+  return new URLSearchParams(url.hash.startsWith('#?')?url.hash.slice(2):url.search)
 }
 export function pageUrl(path:string,params:URLSearchParams|Record<string,string>) {
   const query=new URLSearchParams(params).toString()

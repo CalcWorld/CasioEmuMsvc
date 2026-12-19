@@ -80,24 +80,27 @@ function returnToLauncher() {
   if(online.value) void pollOnline()
   void refresh()
 }
+function restoreLauncher(event:PageTransitionEvent) {
+  if(event.persisted) returnToLauncher()
+}
 function pollLauncher() {
   windows.poll()
   void remote.pollStops()
-  if(!online.value) return void refresh()
-  if(local.hasStopping.value) void refresh()
+  if(!online.value) return local.poll()
+  if(local.hasStopping.value) local.poll()
   remote.tick()
 }
 
 let refreshTimer:number
 onMounted(()=>{
   window.addEventListener('message',instanceReady)
-  window.addEventListener('pageshow',returnToLauncher)
+  window.addEventListener('pageshow',restoreLauncher)
   returnToLauncher()
   refreshTimer=window.setInterval(pollLauncher,2500)
 })
 onUnmounted(()=>{
   window.removeEventListener('message',instanceReady)
-  window.removeEventListener('pageshow',returnToLauncher)
+  window.removeEventListener('pageshow',restoreLauncher)
   clearInterval(refreshTimer)
   clearTimeout(toastTimer)
 })

@@ -4,7 +4,7 @@ import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} fro
 import type {Space,LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
 import {t} from './i18n'
-const p=defineProps<Panel & {space:Space,jump?:Jump,stack?:number}>()
+const p=defineProps<Panel & {space:Space,execution?:LiveData['position'],jump?:Jump,stack?:number}>()
 const emit=defineEmits<{go:[string,number,string?,boolean?]}>()
 const [name,,,bits,mapped]=p.space
 const cols=ref(innerWidth<520?8:16),ascii=ref(innerWidth>=520),grey=ref(true),upper=ref(true)
@@ -17,7 +17,6 @@ const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
 const start=computed(()=>base.value+first.value*cols.value)
 const canWrite=computed(()=>p.frame.paused||p.caps.liveMemory)
 const page=shallowRef<LiveData['memory'] & {at:number}>()
-const position=shallowRef<LiveData['position']>()
 const changed=useHighlights<number>(()=>p.frame.paused,1000)
 const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
 const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
@@ -45,8 +44,8 @@ const pointers=computed(()=>{
     if(r.sp!==undefined)marks.set(r.sp,'SP')
     if(r.cursor!==undefined)marks.set(r.cursor,'▏')
   }
-  if(position.value){
-    const r=position.value
+  if(p.execution){
+    const r=p.execution
     const shift=name==='Flash'&&!p.caps.advanced?0x80000:0
     if(r.lr!==undefined)marks.set(romOffset(r.lr)-shift,'LR')
     marks.set(romOffset(r.pc)-shift,'PC')
@@ -70,8 +69,6 @@ const windowSize=computed(()=>Math.min(4096,Math.max(512,(capacity.value+3)*cols
 const {act,error}=useActions()
 const windowRange=shallowRef<[string,number,number]>()
 let scheduled=0,focusAfterRead=-1
-useStream(p.client,'position',30,()=>p.visible&&(name==='Rom'||name==='Flash')?[]:undefined,
-  data=>position.value=data,error)
 useStream(p.client,'memory',30,()=>p.visible?windowRange.value:undefined,(r,[,at])=>{
   const diff=new Map<number,number>(),now=performance.now()
   r.data.forEach((v,i)=>{

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import type { Client, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
+import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
 import {useDock,position,stripHeight} from './docking'
 import { t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
@@ -100,6 +100,10 @@ function apply(result:CpuState,command=false){
     changed.value=marks
   }
 }
+const execution=shallowRef<LiveData['position']>()
+const showPosition=computed(()=>['code','Rom','Flash'].some(tab=>visible.value.has(tab)))
+useStream(props.client,'position',30,()=>showPosition.value?[]:undefined,
+  value=>execution.value=value,error)
 const watching=computed(()=>visible.value.has('watch'))
 useStream(props.client,'cpu',30,()=>watching.value?[]:undefined,
   state=>apply({...state,error:''}),error)
@@ -189,11 +193,11 @@ function finish(event:Event, [name,current,mask]:Register) {
         <BitmapPage v-if="tab==='bitmap'" v-bind="panel('bitmap')" :jump="jump"/>
         <CallsPage v-if="tab==='calls'" v-bind="panel('calls')" @go="go"/>
         <FilesPage v-if="tab==='files'" v-bind="panel('files')" @go="go"/>
-        <CodePage v-if="tab==='code'" v-bind="panel('code')" :jump="jump" @go="go" @pause="$emit('pause')"/>
+        <CodePage v-if="tab==='code'" v-bind="panel('code')" :pc="execution?.pc" :jump="jump" @go="go" @pause="$emit('pause')"/>
         <RopPage v-if="tab==='rop'" v-bind="panel('rop')"/>
         <PointsPage v-if="tab==='points'" v-bind="panel('points')" :jump="jump" @go="go"/>
         <RopCompilerPage v-if="tab==='ropCompiler'" v-bind="panel('ropCompiler')"/>
-        <MemoryPage v-if="spaceMap.has(tab)" v-bind="panel(tab)" :space="spaceMap.get(tab)!" :jump="jump" @go="go"/>
+        <MemoryPage v-if="spaceMap.has(tab)" v-bind="panel(tab)" :execution="tab==='Rom'||tab==='Flash'?execution:undefined" :space="spaceMap.get(tab)!" :jump="jump" @go="go"/>
         <SymbolPage v-if="tab==='labels'||tab==='locks'" v-bind="panel(tab)" :tab="tab" :jump="jump" @go="go"/>
       </template>
       <section v-if="tab==='watch'" role="tabpanel" id="panel-watch" aria-labelledby="tab-watch">

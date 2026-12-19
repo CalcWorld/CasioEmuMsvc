@@ -47,6 +47,9 @@ struct Instance : std::enable_shared_from_this<Instance> {
 	}
 	void stop() {
 		std::lock_guard lock(mutex);
+		stopLocked();
+	}
+	void stopLocked() {
 		if (!closing) forward({wire::stop});
 		closing = true;
 		notifyClients();

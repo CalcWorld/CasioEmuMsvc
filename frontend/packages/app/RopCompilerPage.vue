@@ -2,7 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
 import type {Panel} from './debug'
 import type {RopCompilerData} from '../sdk'
-import {usePage} from './debug'
+import {useActions,useStream} from './debug'
 import {format,t} from './i18n'
 
 const p=defineProps<Panel>()
@@ -20,12 +20,12 @@ const hexOptions=reactive({ascii:true,dataPreview:true,uppercase:true,columns:16
 const cursorLine=ref(1),cursorColumn=ref(1)
 const selectedCell=ref<number|null>(null)
 const sourceEditor=ref<HTMLTextAreaElement>(),highlightLayer=ref<HTMLPreElement>(),databaseFile=ref<HTMLInputElement>()
-const {act,error}=usePage(p,async()=>{
-  const value=await p.client.tool('ropCompiler')
+const {act,error}=useActions()
+useStream(p.client,'ropCompiler',1,()=>p.visible?[]:undefined,value=>{
   state.value=value
   if(!sourceDirty.value)source.value=value.source??defaultSource
   if(!baseDirty.value)baseText.value=value.base.toString(16).toUpperCase().padStart(5,'0')
-})
+},error)
 const output=computed(()=>state.value?.bytes?Array.from(state.value.bytes,b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' '):'')
 const rawOutput=computed(()=>state.value?.bytes?Array.from(state.value.bytes,(b,i)=>`result[${i.toString().padStart(4,'0')}] = 0x${b.toString(16).padStart(2,'0').toUpperCase()}`).join('\n'):'')
 const hexRows=computed(()=>{

@@ -14,6 +14,12 @@ namespace casioemu::server {
 using library::ServiceError;
 using library::Failure;
 
+inline Json panelMetadata(const ModelInfo& model, const std::string& revision) {
+	const auto& face=model.sprites.at("rsd_interface");
+	return {{"width",face.dest.w},{"height",face.dest.h},{"source",wire::rect(face.src)},
+		{"face",wire::rect(face.dest)},{"board",!model.board_path.empty()},{"panelRevision",revision}};
+}
+
 struct Entry {
 	fs::path folder, image;
 #ifdef CASIOEMU_SERVER_ONLINE
@@ -34,7 +40,7 @@ struct Entry {
 		return current;
 	}
 
-	std::shared_ptr<Instance> start(const char* executable) {
+	std::shared_ptr<Instance> start(const char* executable, bool* created=nullptr) {
 		std::lock_guard operation(operationMutex);
 		std::lock_guard lock(mutex);
 		if (current) {
@@ -61,6 +67,7 @@ struct Entry {
 			instance->writeCommands(std::move(initial));
 		}).detach();
 		std::thread([instance]{instance->receive();}).detach();
+		if (created) *created=true;
 		return current = instance;
 	}
 };
@@ -97,15 +104,13 @@ struct Catalog {
 			if (initial) throw std::runtime_error("Cannot load model: " + error);
 			return {};
 		}
-		auto& face = m.sprites.at("rsd_interface");
 		auto entry = std::make_shared<Entry>();
 		entry->folder = canonical;
 		entry->image = entry->folder/m.interface_path;
 		auto filename = folder.filename().u8string();
 		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
-			{"width",face.dest.w},{"height",face.dest.h},{"source",wire::rect(face.src)},
-			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware},
-			{"face",wire::rect(face.dest)},{"panelRevision",panelRevision(entry->image)}};
+			{"hardware",m.hardware_id},{"real",m.real_hardware}};
+		entry->info.update(panelMetadata(m,panelRevision(entry->image)));
 		if (deferFirmware)
 			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
 		else entry->info.update(library::inspectFirmware(folder,m));
@@ -251,14 +256,13 @@ struct Catalog {
 		auto entry=std::make_shared<Entry>();
 		const auto& face=m.sprites.at("rsd_interface").dest;
 		if (face.w<=0 || face.h<=0) throw std::runtime_error("Invalid online panel size");
-		entry->info={{"modelId",modelId},{"name",model.name},{"width",face.w},{"height",face.h},
+		entry->info={{"modelId",modelId},{"name",model.name},
 			{"family",model.model_type},{"real",model.real_hardware}};
 		entry->onlinePayload=std::string(1,'\0')+modelId+std::string(1,'\0');
 		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
 		auto panel=resources->Read(m.interface_path);
 		entry->renderedPanel.assign(panel.begin(),panel.end());
-		entry->info.update(Json{{"panelRevision",contentHash(entry->renderedPanel)},{"board",!m.board_path.empty()},
-			{"source",wire::rect(m.sprites.at("rsd_interface").src)},{"face",wire::rect(face)}});
+		entry->info.update(panelMetadata(m,contentHash(entry->renderedPanel)));
 		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
 		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
 		std::lock_guard lock(mutex);

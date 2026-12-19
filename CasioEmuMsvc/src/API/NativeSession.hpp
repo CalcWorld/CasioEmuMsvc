@@ -22,6 +22,8 @@ public:
 	DebugSession tools{emu};
 	DeviceTools devices{emu};
 	bool restored=false;
+	// These views only change through their own commands, independently of CPU activity.
+	uint64_t compilerRevision=0, snapshotRevision=0;
 	IScreenFrameProvider* screen;
 	IBuzzer* buzzer;
 	std::vector<uint8_t> pixels, status;
@@ -88,7 +90,10 @@ public:
 		if(op=="qr") return devices.qr();
 		if(op.starts_with("rop")) {
 			auto result=devices.rop(cmd);
-			if(op!="rop") tools.changed();
+			if(op=="ropCompilerCompile" || op=="ropCompilerDatabaseLoad" ||
+				op=="ropCompilerDatabaseLoadNamed" || op=="ropCompilerDatabaseUnload" ||
+				op=="ropCompilerClearOutput") ++compilerRevision;
+			else if(op!="rop" && op!="ropCompiler") tools.changed();
 			return result;
 		}
 		if(op=="snapshots") return devices.tree();
@@ -117,7 +122,7 @@ public:
 				preview.insert(preview.end(),status.begin(),status.end());
 			}
 			auto result=devices.snapshot(cmd,std::move(preview));
-			if(op=="snapshotSave" || op=="snapshotDelete" || op=="snapshotImport") tools.changed();
+			if(op=="snapshotSave" || op=="snapshotDelete" || op=="snapshotImport") ++snapshotRevision;
 			return result;
 		}
 		return tools.request(cmd);

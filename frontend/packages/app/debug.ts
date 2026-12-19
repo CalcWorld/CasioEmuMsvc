@@ -17,10 +17,16 @@ export function useStream<K extends keyof LiveData>(client:Client,name:K,hz:numb
   onBeforeUnmount(()=>document.removeEventListener('visibilitychange',update))
   watch(()=>visible.value?source():undefined,(args,_,cleanup)=>{
     if(!args)return
-    cleanup(client.subscribe(name,hz,args,data=>{
-      if(error.value==='Web.DebugFailed')error.value=''
-      receive(data,args)
-    },()=>error.value='Web.DebugFailed'))
+    const fail=()=>{error.value='Web.DebugFailed'}
+    try {
+      cleanup(client.subscribe(name,hz,args,data=>{
+        if(error.value==='Web.DebugFailed')error.value=''
+        receive(data,args)
+      },fail))
+    } catch(e) {
+      if(!(e instanceof RangeError)) throw e
+      fail()
+    }
   },{immediate:true})
 }
 

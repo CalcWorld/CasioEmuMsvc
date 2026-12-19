@@ -12,7 +12,7 @@ class Subscriptions {
 		uint32_t generation;
 		unsigned hz;
 		J query;
-		uint64_t tick = 0;
+		uint64_t tick = 0, revision = 0;
 		J last;
 	};
 	std::map<Key, Stream> streams;
@@ -27,11 +27,10 @@ class Subscriptions {
 		}
 		if (name == "cpu" && query.size()==5) {
 			const auto state = core.debugger.snapshot();
-			J regs = J::array();
-			for (const auto& r : state.registers) regs.push_back({r.name,r.value,r.mask});
-			return {{"architecture",state.architecture},{"paused",core.paused()},{"registers",std::move(regs)}};
+			return {{"architecture",state.architecture},{"paused",core.paused()},
+				{"registers",server::wire::registerRows(state.registers)}};
 		}
-		if(query.size()==5 && (name=="hardware" || name=="snapshots" || name=="qr" || name=="rop"))
+		if(query.size()==5 && (name=="hardware" || name=="snapshots" || name=="qr" || name=="rop" || name=="ropCompiler"))
 			return core.request(query);
 		if (name == "position" && query.size()==5) return core.tools.position();
 		// Never accept arbitrary commands (especially writes) as periodic reads.
@@ -71,18 +70,25 @@ public:
 	}
 
 	template<class Send>
-	bool publish(NativeSession& core, uint64_t now, bool changed, Send send) {
+	bool publish(NativeSession& core, uint64_t now, Send send) {
 		// Align sampling ticks across clients. A stall skips missed ticks.
 		std::map<J,J> samples;
+		const bool paused=core.paused();
 		for (auto it=streams.begin();it!=streams.end();) {
 			const auto [channel,id] = it->first;
 			auto& s = it->second;
 			const auto tick = now*s.hz/1000;
-			if (!s.last.is_null() && !changed && ((core.paused() && s.query[3]!="qr" && s.query[3]!="rop" && s.query[3]!="buzzer") || tick==s.tick || s.query[3]=="snapshots" || s.query[3]=="hardware" ||
-				(s.query[3]=="memory" && s.query[4]=="Rom"))) {
+			const auto& name=s.query[3];
+			const bool independent=name=="snapshots" || name=="ropCompiler";
+			const auto revision=name=="snapshots" ? core.snapshotRevision :
+				name=="ropCompiler" ? core.compilerRevision : core.tools.version();
+			const bool periodic=!independent && name!="hardware" && !(name=="memory" && s.query[4]=="Rom") &&
+				(!paused || name=="qr" || name=="rop" || name=="buzzer");
+			if (!s.last.is_null() && revision==s.revision && (!periodic || tick==s.tick)) {
 				++it;
 				continue;
 			}
+			s.revision=revision;
 			s.tick = tick;
 			auto [entry,fresh] = samples.try_emplace(s.query);
 			if (fresh) {

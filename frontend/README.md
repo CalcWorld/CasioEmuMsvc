@@ -27,7 +27,7 @@ try {
 
 - 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建和本机直连，登出会结束所有在线实例。
 - 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
-- 默认绑定本机 8796 端口。通过 `ws=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。
+- 默认绑定本机 8796 端口。通过 `ws=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。缺少默认目录时服务仍提供 HTTP API 和 WebSocket，静态资源请求返回 404。显式指定的 `webroot` 必须是有效目录。
 - 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。验证在线授权请直接访问 8796。
 
 ## 多语言
@@ -54,7 +54,9 @@ Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsv
 
 ## 实时刷新
 
-LCD 和状态栏按 60 Hz 采样。当前可见页的寄存器、PC、内存、断点和地址监视默认按 30 Hz 订阅，调用栈为 15 Hz，ePS 跟踪为 10 Hz。服务端只推送有变化的快照。暂停后写入和单步仍会更新。切换标签页、隐藏页面或断开连接会释放订阅。滚动时复用内存预读范围，ROM 和反汇编按需更新。
+启动器每 2.5 秒检查一次本地列表。上一次请求尚未返回时跳过本次轮询，启动、停止和保存等操作触发的刷新会合并到下一次请求。弹窗按当前页面的实例 ID 确认归属，手动切换实例后停止原实例不会关闭当前窗口。
+
+LCD 和状态栏按 60 Hz 采样。当前可见页的寄存器、PC、内存、断点和地址监视默认按 30 Hz 订阅，调用栈为 15 Hz，ePS 跟踪为 10 Hz。服务端只推送有变化的快照。暂停后写入和单步仍会更新。切换标签页、隐藏页面或断开连接会释放订阅。滚动时复用内存预读范围，ROM 和反汇编按需更新。每条连接提供 32 个订阅槽。代码页、ROM 和 Flash 共享一条 PC/LR 订阅。快照列表和编译器状态在首次订阅及各自数据变化时更新，普通单步不会触发重新读取。
 
 ## CPU 调试
 
@@ -105,6 +107,8 @@ python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsv
 浏览器测试为 `node frontend/test/debug-ui.mjs`，需要 Playwright 和 Chromium。默认连接本地 18796，可用 EMU_URL 指定测试服务，CHROMIUM 指定可执行文件，CAPTURE 指定截图目录。
 
 运行 `node frontend/test/virtual-ui.mjs` 可验证虚拟滚动、内存编辑和背景取色。使用同样的浏览器配置，需要空闲的 FY528R、CY239FR 和 ELW550TG。测试会修改 RAM、ROM 和 SP，请使用机型副本。
+
+使用 Playwright 运行 `node frontend/test/launcher-lifecycle.mjs`，覆盖慢请求、窗口导航和手动关闭。运行 `node frontend/test/debug-refresh.mjs` 检查编译器空闲通信、跨窗口同步和多面板布局，需空闲的 `fx-991CN X (VerF) [CY239FR]` 和 `fx-5800p`。通过 `EMU_URL` 指定服务地址。
 
 使用 Node 22.6+ 运行 `node --experimental-strip-types frontend/test/subscriptions.mjs` 测试订阅。默认连接本地 18796，需独立的 ti30xb-svg 副本。测试会临时改写内存和 ROM、执行循环、断线重连并复位。
 

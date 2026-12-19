@@ -1,6 +1,6 @@
 // Native v1. Keep transport details out of the Vue components.
 export const wire = {
-  version:1, slots:16, maxHz:60, maxPending:32,
+  version:1, slots:32, maxHz:60, maxPending:32,
   commandBytes:128, maxPacketBytes:256*1024+128, snapshotLabelBytes:1024,
   model:'model', frame:'frame', debug:'debug', update:'update', key:'key', pause:'pause', reset:'reset', release:'release', subscribe:'subscribe', unsubscribe:'unsubscribe'
 } as const
@@ -71,7 +71,7 @@ export type DebugTools = {
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
-export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'> & {
+export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'|'ropCompiler'> & {
   buzzer:Buzzer,
   cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
   memory:Omit<MemoryPage,'pc'|'lr'>
