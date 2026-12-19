@@ -710,10 +710,12 @@ if(ANDROID)
             ${FILE_PATH}
             ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales/)
     endforeach()
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
-        ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db || ${CMAKE_COMMAND} -E true)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
+            ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db)
+    endif()
 elseif(CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${TARGET_NAME}>/locales)
@@ -723,10 +725,12 @@ elseif(CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
             ${FILE_PATH}
             $<TARGET_FILE_DIR:${TARGET_NAME}>/locales/)
     endforeach()
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
-        $<TARGET_FILE_DIR:${TARGET_NAME}>/roms.db || ${CMAKE_COMMAND} -E true)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
+            $<TARGET_FILE_DIR:${TARGET_NAME}>/roms.db)
+    endif()
 endif()
 
 

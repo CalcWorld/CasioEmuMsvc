@@ -77,6 +77,10 @@ if(CASIOEMU_BUILD_DESKTOP)
     if(NOT ANDROID AND NOT IOS)
         set(BUILD_EXAMPLES OFF CACHE BOOL "Disable discord-rpc examples" FORCE)
         add_subdirectory(discord-rpc)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            # The executable's regular link cannot consume the dependency's ThinLTO archive.
+            set_property(TARGET discord-rpc PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE FALSE)
+        endif()
     endif()
 endif()
 
