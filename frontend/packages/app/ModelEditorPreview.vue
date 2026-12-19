@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Rect } from '../sdk'
 import type { EditorKey, EditorModel, EditorSprite } from '../sdk/modelEditor'
-import { editorPanel, kikoHex } from '../sdk/modelEditor'
+import { panelUrl } from '../sdk'
+import { kikoHex } from '../sdk/modelEditor'
 import { drawFace, geometry, position, prepareSprites, drawSprites, statusImage } from '../renderer'
 import { t } from './i18n'
 
@@ -27,7 +28,7 @@ const graphic=computed(()=>props.model.sprites.find(s=>s.name==='rsd_interface')
 const safeRect=(r:Rect|undefined):r is Rect=>!!r && r.every(Number.isFinite) && r[2]>0 && r[3]>0
 const validSize=(r:Rect|undefined):r is Rect=>safeRect(r) && r[2]<=8192 && r[3]<=8192 && r[2]*r[3]<=16*1024*1024
 const face=computed<Rect>(()=>validSize(graphic.value?.dest)?graphic.value.dest:[0,0,300,600])
-const url=computed(()=>editorPanel(props.id,props.model.revision))
+const url=computed(()=>panelUrl(props.id,props.model.panelRevision,false))
 const defs=computed(()=>geometry(props.model.defs))
 const keys=computed(()=>props.model.keys.map((key,i)=>({key,i,shape:geometry(key.shape)})).filter(({key})=>safeRect(key.rect)))
 const targetKey=computed<EditorKey|undefined>(()=>props.model.keys[props.selectedKey])

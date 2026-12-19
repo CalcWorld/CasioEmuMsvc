@@ -152,10 +152,10 @@ try {
     finishLaunch()
     const popup=await popupEvent
     await popup.waitForURL('**/emu/**')
-    assert.equal(new URL(popup.url()).searchParams.get('id'),'4')
+    assert.equal(new URLSearchParams(new URL(popup.url()).hash.slice(2)).get('id'),'4')
     const calls=await page.evaluate(()=>window.openCalls)
     assert.equal(calls.length,2)
-    assert.match(calls[1].url,/^\/emu\/\?/)
+    assert.match(calls[1].url,/^\/emu\/#\?/)
     assert.equal(calls[1].features,expected)
     await popup.close()
     await cards.filter({hasText:'Demo'}).getByText('Enter',{exact:true}).waitFor({timeout:1200})
@@ -173,6 +173,6 @@ try {
   await button('Online models').click()
   await button('Launch').click()
   await page.waitForURL('**/emu/**')
-  assert.equal(new URL(page.url()).searchParams.get('id'),'4')
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(2)).get('id'),'4')
   console.log('PASS blocked popup navigates in the launcher tab')
 } finally {await browser.close()}

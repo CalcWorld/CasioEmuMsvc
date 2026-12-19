@@ -16,8 +16,8 @@ using namespace std::chrono_literals;
 // One connection to an isolated native worker per model directory. Each browser
 // holds its own keys. Only first-down and last-up reach the emulated matrix.
 struct Instance : std::enable_shared_from_this<Instance> {
-	fs::path panel; // Launch-time reference; editing a model does not replace it.
-	Json presentation; // Immutable launch-time name and dimensions.
+	fs::path panel;
+	Json presentation; // Immutable launch-time layout and asset identity.
 	std::mutex mutex;
 	std::condition_variable changed;
 	WorkerPipe pipe;

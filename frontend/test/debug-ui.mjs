@@ -17,7 +17,7 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
   const tab=async id=>page.locator('#tab-'+id).click()
   try{
     assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
-    await page.goto(base+'/debugger/?id='+model.id)
+    await page.goto(base+'/debugger/#?id='+model.id)
     await page.locator('#tab-watch').waitFor()
     if(await page.locator('#tab-WRAM').count()){
       for(const [name,address,width] of [['Registers',63,1],['WRAM',0x4ff,1],['DRAM',0x1fff,2],['Rom',0x1ffff,2]]){
@@ -88,7 +88,7 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     const other=await page.context().newPage()
     other.setDefaultTimeout(5000)
     other.on('pageerror',e=>errors.push(e.message))
-    await other.goto(base+'/emu/?id='+model.id+'&debug=docked')
+    await other.goto(base+'/emu/#?id='+model.id+'&debug=docked')
     await other.locator('#tab-code').click()
     await other.locator('.op-line.current').waitFor()
     await other.locator('.op-line.current button').first().click()

@@ -88,7 +88,7 @@ async function stopTest() {
     const byName=card(first.name), otherCard=card(other.name)
     async function open(id) {
       const [popup]=await Promise.all([page.waitForEvent('popup'),button('Enter',byName).click()])
-      await popup.waitForURL(u=>u.searchParams.get('id')===id)
+      await popup.waitForURL(u=>new URLSearchParams(u.hash.slice(2)).get('id')===id)
       return popup
     }
     async function waiting() {
@@ -174,7 +174,7 @@ async function stopTest() {
     // Explicit logout owns its cleanup. An observation already on the wire
     // must not turn removal of the old catalogue into an early popup close.
     const [last]=await Promise.all([page.waitForEvent('popup'),button('Enter',otherCard).click()])
-    await last.waitForURL(u=>u.searchParams.get('id')==='20')
+    await last.waitForURL(u=>new URLSearchParams(u.hash.slice(2)).get('id')==='20')
     data.stop=async id=>{
       assert.equal(id,'20')
       data.active=[stateOf(other,'closing')]

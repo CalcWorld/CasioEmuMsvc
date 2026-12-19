@@ -10,10 +10,9 @@
 | --- | --- |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
-| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
+| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
-| GET `/api/local/editor/{id}/panel` | 从磁盘配置读取面板供编辑器预览 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
 | POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败返回 503 |
 | POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包 |
@@ -26,13 +25,19 @@
 | DELETE `/api/instances/{id}` | 停止实例。204 表示停止请求成功，202 表示仍在退出 |
 | GET `/api/instances/{id}/panel` | 返回面板资源。本地机型未启动时也可用机型 id 获取缩略图 |
 
-列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/?id={id}`、`/debugger/?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
+列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/#?id={id}`、`/debugger/#?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
 
 在线接口仅限本机回环地址直连。在线 POST、本地刷新和导入导出需要同源 Origin 以及 `X-CasioEmu-Local-Manager: 1`。停止在线实例也需要直连且同源。在线功能仅在支持该功能的构建中提供。
 
 ### 本地编辑与包管理
 
-读取编辑快照需要管理头 `X-CasioEmu-Local-Manager: 1`。PUT 还要求同源 Origin，JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 给出启动时的名称和尺寸，运行窗口用实例面板接口，启动器用机型面板接口。
+读取编辑快照需要管理头 `X-CasioEmu-Local-Manager: 1`。PUT 还要求同源 Origin，JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 提供启动时的 name、width、height、face、source、board 和 panelRevision。运行中的在线机型、实例列表也提供这组字段。编辑快照中的 revision 用于检查保存冲突，panelRevision 仅标识图片内容。
+
+### 浏览器缓存与导航
+
+- 本地列表、编辑器、模拟器和截图使用 `/api/local/models/{id}/panel?v={panelRevision}`。在线实例使用 `/api/instances/{id}/panel?v={panelRevision}`。panelRevision 为原始图片字节的 SHA-256 小写十六进制摘要。外部更换图片后需重新扫描。运行中的本地实例记录启动时的图片路径，不保存旧文件副本。
+- 匹配内容摘要的面板和 Vite 带哈希的构建资源使用 `private, max-age=31536000, immutable`。其他静态文件、HTML 和缺失或不匹配版本号的面板使用 `private, no-cache`。GET 和 HEAD 支持 ETag 与 If-None-Match，匹配时返回 304。动态接口使用 `no-store`。
+- 启动器将临时 attempt 放入 URL 片段，首帧成功或启动失败后清除。编辑器使用 `/#?edit={id}`。这些片段留在浏览器中，WebSocket 握手仍发送 id 查询参数。
 
 导入请求体为非空的原始包数据，最大 16 MiB。可用 `X-CasioEmu-Package-Name` 指定目录名，成功返回 201。导出返回二进制包。两者都可设置 `X-CasioEmu-Package-Password`，值为密码的 UTF-8 字节。导出省略密码则不加密。
 

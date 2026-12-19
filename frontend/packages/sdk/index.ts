@@ -2,15 +2,18 @@ import { apiFetch, routes, managerHeaders, wire, requestLimit, type IncomingPack
 export * from './protocol.ts'
 import { decode, encode } from '@msgpack/msgpack'
 
-import type { Entry, Model, Frame, CpuState, DebugCommand, DebugTools, LiveData, StreamArgs } from './protocol.ts'
+import type { Entry, Presentation, Model, Frame, CpuState, DebugCommand, DebugTools, LiveData, StreamArgs } from './protocol.ts'
 
 export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean}> {
   const res = await apiFetch(routes.catalog)
   return res.json()
 }
-export const panelUrl = (id:string) => routes.instance(id)+'/panel'
-export const modelPanelUrl = (m:Entry) => routes.catalog+'/'+encodeURIComponent(m.id)+'/panel?v='+encodeURIComponent(m.panelRevision)
-export async function instances(): Promise<{id:string,modelId:string,online:boolean,state:Entry['state']}[]> {
+export const panelUrl = (id:string,revision?:string,online=true) => {
+  const base=online?routes.instance(id):routes.catalog+'/'+encodeURIComponent(id)
+  return base+'/panel'+(revision?'?v='+encodeURIComponent(revision):'')
+}
+export const modelPanelUrl = (m:Entry) => panelUrl(m.id,m.panelRevision,false)
+export async function instances(): Promise<(Presentation & {id:string,modelId:string,online:boolean,state:Entry['state']})[]> {
   const res=await apiFetch(routes.instances)
   return (await res.json()).instances
 }

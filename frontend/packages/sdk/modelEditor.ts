@@ -10,7 +10,7 @@ export type EditorGeneral = {
   ink:[number,number,number]
 }
 export type EditorModel = {
-  revision:string, folder:string, board:boolean, boardSource:boolean, boardPath:string,
+  panelRevision:string, revision:string, folder:string, board:boolean, boardSource:boolean, boardPath:string,
   general:EditorGeneral, keys:EditorKey[], sprites:EditorSprite[], status:EditorStatus[],
   defs:string, hardwareOptions:[number,string][]
 }
@@ -18,8 +18,6 @@ export class ModelEditError extends Error {
   constructor(public code:string, public detail='', public field='') { super(code) }
 }
 const editorPath = routes.editor
-export const editorPanel = (id:string, revision:string) =>
-  editorPath(id)+'/panel?v='+encodeURIComponent(revision)
 
 async function responseModel(request:Promise<Response>): Promise<EditorModel> {
   try { return await (await request).json() }

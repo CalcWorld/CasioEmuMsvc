@@ -153,9 +153,6 @@ class HttpRoutes {
 			if (req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
 			reply(res,local.editor(req.parameter));
 		});
-		route("GET","/api/local/editor/([0-9]{1,20})/panel", [this](const Request& req,Response& res) {
-			localPanel(local.editorPanel(req.parameter),res);
-		});
 		route("PUT","/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			if (req.body.empty() || req.body.size()>4*1024*1024) {res.status=413;return;}
@@ -164,7 +161,7 @@ class HttpRoutes {
 			reply(res,local.save(req.parameter,change));
 		});
 		route("GET","/api/local/models/([0-9]+)/panel", [this](const Request& req,Response& res) {
-			localPanel(local.panel(req.parameter),res);
+			localPanel(local.panel(req.parameter,req.version),req,res);
 		});
 	}
 
@@ -189,12 +186,12 @@ class HttpRoutes {
 #ifdef CASIOEMU_SERVER_ONLINE
 			if (entry->folder.empty()) {
 				if (!directHost(req)) {res.status=403;return;}
-				panelHeaders(res);
-				res.set_content(entry->renderedPanel,entry->panelMime);
+				servePanel(req,res,entry->renderedPanel,entry->panelMime,entry->info.at("panelRevision").get<std::string>());
 				return;
 			}
 #endif
-			localPanel(entry->instancePanel(),res);
+			auto [active,_]=Catalog::active(entry);
+			localPanel(active?active->panel:local.panel(req.parameter,req.version),req,res);
 		});
 	}
 
@@ -223,9 +220,13 @@ class HttpRoutes {
 		const auto end=in->tellg();
 		if(end<0 || static_cast<uintmax_t>(end)>SIZE_MAX) return;
 		in->seekg(0);
+		static const std::regex hashedAsset(R"(^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$)");
+		const auto revision=fileHash(*in);
+		if (revision.empty()) return;
 		res.file=std::move(in);
 		res.fileSize=static_cast<size_t>(end);
 		res.status=200;
+		cacheResource(req,res,revision,std::regex_match(path,hashedAsset));
 		res.set_header("Content-Type",type==mime.end()?"application/octet-stream":type->second);
 	}
 
@@ -249,6 +250,7 @@ public:
 		};
 		service.http=[this](Request& req) {
 			Response res;
+			res.set_header("Cache-Control","no-store");
 			try {
 				if(req.path.size()>2048) {res.status=400;emptyError(req,res);return res;}
 				const auto method=req.method=="HEAD"?"GET":req.method;

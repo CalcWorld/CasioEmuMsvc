@@ -46,8 +46,12 @@ public:
 		return library::exportPackage(entry->folder,password);
 	}
 
-	fs::path panel(const std::string& id) {
+	fs::path panel(const std::string& id,const std::string& version) {
 		auto entry=local(id);
+		if (!version.empty()) {
+			auto [active,_]=Catalog::active(entry);
+			if (active && active->presentation.at("panelRevision")==version) return active->panel;
+		}
 		std::lock_guard lock(entry->mutex);
 		return entry->image;
 	}
@@ -56,15 +60,11 @@ public:
 		auto entry=local(id);
 		std::lock_guard operation(entry->operationMutex);
 		if (entry->retired) throw ServiceError(Failure::missing,"not-found");
-		return library::readEditor(entry->folder);
+		auto result=library::readEditor(entry->folder);
+		result["panelRevision"]=panelRevision(entry->folder/result.at("general").at("interfacePath").get<std::string>());
+		return result;
 	}
 
-	fs::path editorPanel(const std::string& id) {
-		auto entry=local(id);
-		std::lock_guard operation(entry->operationMutex);
-		if (entry->retired) throw ServiceError(Failure::missing,"not-found");
-		return library::editorPanel(entry->folder);
-	}
 
 	Json save(const std::string& id,const Json& change) {
 		auto entry=local(id);
@@ -79,7 +79,8 @@ public:
 		const auto& face=update.sprites.at("rsd_interface");
 		info.update(Json{{"name",update.model_name},{"width",face.dest.w},{"height",face.dest.h},
 			{"source",wire::rect(face.src)},{"hardware",update.hardware_id},{"real",update.real_hardware},
-			{"panelRevision",newPresentationRevision()}});
+			{"face",wire::rect(face.dest)},{"board",!update.board_path.empty()},
+			{"panelRevision",panelRevision(entry->folder/update.interface_path)}});
 		auto image=entry->folder/update.interface_path;
 		std::set<int> keys;
 		for (const auto& button:update.buttons) keys.insert(button.kiko);
@@ -93,7 +94,9 @@ public:
 			entry->keys=std::move(keys);
 			++entry->editorRevision;
 		}
-		return library::editorSnapshot(entry->folder,update);
+		auto result=library::editorSnapshot(entry->folder,update);
+		result["panelRevision"]=info.at("panelRevision");
+		return result;
 	}
 };
 }

@@ -111,7 +111,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     if(stopPending(m)) return
     const {instanceId:id,width,height,state}=m
     if(!id || !width || !height) return notify('Web.OnlineRequestFailed')
-    windows.open({id,width,height,state},{online:true,ready:readyOnline.value.has(id)})
+    windows.open({...m,id,width,height,state},{online:true,ready:readyOnline.value.has(id)})
   }
   async function onlineAction(op:'login'|'launch'|'logout'|'address'|'refresh',model?:OnlineModel,background=false) {
     const key=actionKey(op,model?.id)

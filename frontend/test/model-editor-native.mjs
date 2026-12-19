@@ -101,7 +101,7 @@ try {
   }
   const open=async()=>{
     const [popup]=await Promise.all([launcher.waitForEvent('popup'),launch.click()])
-    await popup.waitForURL(u=>u.pathname==='/emu/' && u.searchParams.get('id')===id)
+    await popup.waitForURL(u=>u.pathname==='/emu/' && new URLSearchParams(u.hash.slice(2)).get('id')===id)
     const trace=await until(()=>traces.get(popup)?.frame&&traces.get(popup)?.model&&traces.get(popup),'missing real model or first LCD frame')
     assert.equal(trace.frame[3].length,trace.model[6]*trace.model[7])
     assert.ok(trace.frame[1]>0)
@@ -164,7 +164,11 @@ try {
   }),[20,72,172,255])
   const saved=await catalogue(), savedConfig=await json(editorPath)
   assert.deepEqual([saved.name,saved.width,saved.height],['Saved browser fixture',240,120])
-  assert.deepEqual(saved.activePresentation,{name:'Browser fixture',width:200,height:100})
+  assert.equal(saved.activePresentation.name,'Browser fixture')
+  assert.deepEqual(saved.activePresentation.face,[0,0,200,100])
+  assert.notEqual(saved.activePresentation.panelRevision,saved.panelRevision)
+  assert.equal(saved.panelRevision,savedConfig.panelRevision)
+  assert.match(await (await context.request.get(base+savedPanel+'?v='+saved.activePresentation.panelRevision)).text(),/#283343/)
   assert.equal(savedConfig.general.interfacePath,'updated.svg')
   assert.match(await activePanel(),/#283343/)
   assert.match(await (await context.request.get(base+savedPanel)).text(),/#1448ac/)

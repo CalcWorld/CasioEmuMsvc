@@ -1,25 +1,32 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { routes, Client, instances, launchLocal, panelUrl, type Model, type Frame } from '../sdk'
+import { routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
-import { reportLaunch, launchReadyTimeout } from './launch'
+import { finishAttempt, pageParams, pageUrl } from './navigation'
+import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
 import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
 const props = defineProps<{ id: string, debug: boolean }>()
-const url = panelUrl(props.id)
 const client = new Client()
-const launchAttempt=props.debug?'':new URLSearchParams(location.search).get('attempt')??''
+const launchAttempt=props.debug?'':pageParams().get('attempt')??''
+const initial=takePreview(props.id,launchAttempt)
+const preview=shallowRef<Presentation|undefined>(initial?.presentation)
+const online=ref(initial?.online??false)
+const url=computed(()=>preview.value?.panelRevision
+  ?panelUrl(props.id,preview.value.panelRevision,online.value):panelUrl(props.id))
+let disposed=false
 let reportedLaunch=false, launchTimer=0
 function settleLaunch(ready:boolean) {
-  if(reportedLaunch||!launchAttempt) return
+  if(disposed||reportedLaunch||!launchAttempt) return
   reportedLaunch=true
   clearTimeout(launchTimer)
   reportLaunch(props.id,launchAttempt,ready)
+  finishAttempt(launchAttempt)
 }
 const model = shallowRef<Model>()
 const frame = shallowRef<Frame>()
@@ -28,7 +35,7 @@ const backgroundColor = ref<string>()
 let prepared: ReturnType<typeof prepareSprites> = []
 const lcd = ref<HTMLCanvasElement>(), sprites = ref<HTMLCanvasElement>()
 const error = ref(''), ready = ref(false)
-const panelOpen = ref(new URLSearchParams(location.search).get('debug')==='docked')
+const panelOpen = ref(pageParams().get('debug')==='docked')
 let debuggerWindow: Window | null = null
 const menu = ref<{left:string,top:string}>()
 const pressed = reactive(new Set<number>())
@@ -43,22 +50,28 @@ const areas = computed(() => model.value?.keys.map(([code,name,bounds,shape]) =>
   ({code,name,bounds,shape:geometry(shape)})))
 const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? statusImage(icon[2]) : ''))
 const defs = computed(() => geometry(model.value?.defs ?? ''))
-const ratio = computed(() => model.value ? model.value.face[2]/model.value.face[3] : 1)
+const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
+const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
+const panelFailed=ref(false)
+const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 function render() {
   if (!frame.value || !model.value || !lcd.value) return
   drawLcd(lcd.value,model.value,frame.value)
   if (sprites.value) drawSprites(sprites.value,model.value,frame.value,prepared)
 }
 function loadFace() {
-  const m = model.value
+  const m=layout.value
   if (!m || !panel.value?.naturalWidth) return
+  panelFailed.value=false
   backgroundColor.value = panelBackground(panel.value)
-  prepared = prepareSprites(panel.value,m)
   if (face.value) drawFace(face.value,panel.value,m.source,m.face)
-  render()
+  if (model.value) {
+    prepared=prepareSprites(panel.value,model.value)
+    render()
+  }
 }
 watchEffect(()=>{
-  const name = model.value?.name ?? 'CasioEmu'
+  const name = layout.value?.name ?? 'CasioEmu'
   document.title = props.debug ? name+' · '+t('Web.Debugger') : name
 })
 const buzzer=new BuzzerPlayer()
@@ -81,6 +94,7 @@ function unlockAudio(){
   })
 }
 client.onModel = m => {
+  m.panelUrl=url.value
   model.value = m
   listenBuzzer()
   lookup = shortcuts(m.keys)
@@ -116,9 +130,23 @@ async function connect() {
     if(!ready.value) { error.value='Web.StartFailed'; settleLaunch(false) }
   },launchReadyTimeout)
   try {
-    const current=(await instances()).find(m=>m.id===props.id)
-    if (!current || (!current.online && current.state==='starting')) await launchLocal(props.id)
-    client.connect(routes.socket(location.origin,props.id))
+    if(initial) {
+      if(!initial.online) await launchLocal(props.id)
+    } else {
+      const current=(await instances()).find(m=>m.id===props.id)
+      if(disposed) return
+      if(current) {
+        online.value=current.online
+        preview.value=current
+        if(!current.online && current.state==='starting') await launchLocal(props.id)
+      } else {
+        const metadata=catalog().then(({models})=>{
+          preview.value=models.find(m=>m.id===props.id)
+        }).catch(()=>{})
+        await Promise.all([launchLocal(props.id),metadata])
+      }
+    }
+    if(!disposed) client.connect(routes.socket(location.origin,props.id))
   } catch { error.value = 'Web.StartFailed'; settleLaunch(false) }
 }
 function press(e: PointerEvent, code: number) {
@@ -184,7 +212,7 @@ function separate() {
       {left:s.availLeft??0,top:s.availTop??0,width:s.availWidth,height:s.availHeight})
     const features = Object.entries(rect).map(([key,value])=>key+'='+Math.round(value)).join(',')
     // Each emulator window owns its popup, even for two views of one instance.
-    debuggerWindow = window.open('/debugger/?id='+props.id,'_blank','popup,'+features)
+    debuggerWindow = window.open(pageUrl('/debugger/',{id:props.id}),'_blank','popup,'+features)
   }
   panelOpen.value = !debuggerWindow
   debuggerWindow?.focus()
@@ -208,6 +236,7 @@ onMounted(() => {
   window.addEventListener('blur',blur)
 })
 onBeforeUnmount(() => {
+  disposed=true
   clearTimeout(launchTimer)
   window.removeEventListener('pagehide',closeDebugger)
   window.removeEventListener('pagehide',stopBuzzer)
@@ -230,13 +259,14 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="workspace" @pointerdown="menu=undefined" @contextmenu.prevent="contextMenu">
-    <div v-if="!model" class="message">{{ t(error || 'Web.Starting') }} <a href="/">{{ t('Web.Models') }}</a></div>
-    <template v-else>
-      <div v-if="error" class="message connection-message">{{ t(error) }}</div>
-      <section v-if="!debug" class="stage" :style="{backgroundColor}">
-        <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
-          <img ref="panel" :src="url" @load="loadFace" v-show="model.board" draggable="false" alt="">
-          <canvas v-if="!model.board" ref="face" :width="model.face[2]" :height="model.face[3]"/>
+    <div v-if="notice" class="message connection-message" role="status">
+      {{ t(notice) }} <a v-if="error && !model" href="/">{{ t('Web.Models') }}</a>
+    </div>
+    <section v-if="!debug && layout" class="stage" :style="{backgroundColor}">
+      <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
+        <img ref="panel" :src="url" @load="loadFace" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
+        <canvas v-if="!layout.board" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
+        <template v-if="model">
           <canvas ref="lcd" v-show="display[2] && display[3]" class="lcd" :style="position(display,model.face)"
             :width="model.board?model.width:display[2]" :height="model.board?model.height:display[3]"/>
           <canvas ref="sprites" :width="model.face[2]" :height="model.face[3]"/>
@@ -253,8 +283,10 @@ onBeforeUnmount(() => {
               <rect v-else :x="key.bounds[0]" :y="key.bounds[1]" :width="key.bounds[2]" :height="key.bounds[3]"/>
             </g>
           </svg>
-        </div>
-      </section>
+        </template>
+      </div>
+    </section>
+    <template v-if="model">
       <DebugPanel v-if="debug || panelOpen" :standalone="debug" @close="panelOpen=false">
         <CpuPanel v-if="frame" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
           @pause="pause" @reset="reset" @separate="separate"/>

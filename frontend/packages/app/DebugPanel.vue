@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { pageParams } from './navigation'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fitPanel } from './windows'
 import { t } from './i18n'
@@ -15,7 +16,7 @@ try {
     if(Number.isFinite(saved[key]))layout[key]=saved[key]
   if(typeof saved.floating==='boolean')layout.floating=saved.floating
 }catch{}
-const floating = ref(!props.standalone && new URLSearchParams(location.search).get('debug')!=='docked' && layout.floating)
+const floating = ref(!props.standalone && pageParams().get('debug')!=='docked' && layout.floating)
 const folded = ref(false)
 const rect = ref(fitPanel(layout,innerWidth,innerHeight,false))
 const side=ref(layout.side),below=ref(layout.below)

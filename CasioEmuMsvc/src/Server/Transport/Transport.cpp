@@ -22,6 +22,7 @@ Request capture(Http* res,uWS::HttpRequest* req) {
 	r.path=req->getUrl();
 	r.remote_addr=res->getRemoteAddressAsText();
 	for(auto [key,value]:*req) r.headers.emplace(key,value);
+	if(r.path.ends_with("/panel")) r.version=req->getQuery("v");
 	if(r.path=="/ws") r.id=req->getQuery("id");
 	if(r.path.starts_with("/online-approval/")) r.grant=req->getQuery("approval_grant");
 	return r;
@@ -33,6 +34,7 @@ std::string_view statusLine(int status) {
 	case 201:return "201 Created";
 	case 202:return "202 Accepted";
 	case 204:return "204 No Content";
+	case 304:return "304 Not Modified";
 	case 302:return "302 Found";
 	case 400:return "400 Bad Request";
 	case 401:return "401 Unauthorized";
@@ -129,7 +131,8 @@ void respond(const std::shared_ptr<Pending>& work,Response& reply,Jobs& jobs) {
 	auto* res=work->res;
 	res->writeStatus(statusLine(reply.status));
 	for(auto& [key,value]:reply.headers) res->writeHeader(key,value);
-	if(work->request.method=="HEAD") res->endWithoutBody(reply.file?reply.fileSize:reply.body.size());
+	if(reply.status==304) res->endWithoutBody();
+	else if(work->request.method=="HEAD") res->endWithoutBody(reply.file?reply.fileSize:reply.body.size());
 	else if(reply.file && reply.fileSize) {
 		auto transfer=std::make_shared<Transfer>();
 		transfer->jobs=&jobs;

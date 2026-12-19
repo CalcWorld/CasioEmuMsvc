@@ -1,5 +1,5 @@
 #pragma once
-#include "Transport/Transport.hpp"
+#include "ResourceCache.hpp"
 #include "tinyxml2/tinyxml2.h"
 #include <filesystem>
 #include <fstream>
@@ -61,12 +61,19 @@ struct PanelFile {
 };
 
 inline void panelHeaders(net::Response& res) {
-	res.set_header("Cache-Control","no-store");
 	res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
 	res.set_header("X-Content-Type-Options","nosniff");
 }
 
-inline void localPanel(const fs::path& path, net::Response& res) {
+inline void servePanel(const net::Request& req, net::Response& res,const std::string& data,
+                       const std::string& mime,const std::string& revision) {
+	if (data.empty()) {res.status=404;return;}
+	panelHeaders(res);
+	cacheResource(req,res,revision,req.version==revision);
+	if (res.status!=304) res.set_content(data,mime);
+}
+
+inline void localPanel(const fs::path& path, const net::Request& req, net::Response& res) {
 	// Only saved model references reach this function; never serve generic files.
 	res.status=404;
 	PanelFile panel(path);
@@ -84,5 +91,7 @@ inline void localPanel(const fs::path& path, net::Response& res) {
 	}
 	res.status=200;
 	panelHeaders(res);
+	const auto revision=res.file?fileHash(*res.file):contentHash(res.body);
+	cacheResource(req,res,revision,req.version==revision);
 }
 }

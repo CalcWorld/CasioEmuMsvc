@@ -99,13 +99,6 @@ Json readEditor(const fs::path& folder) {
 	return editorSnapshot(folder,readConfig(folder));
 }
 
-fs::path editorPanel(const fs::path& folder) {
-	ModelInfo model;
-	if (!LoadModelInfoFromFolder(folder,model,nullptr,nullptr,false))
-		throw ServiceError(Failure::missing,"not-found");
-	return folder/model.interface_path;
-}
-
 ModelInfo saveEditor(const fs::path& folder, const Json& change) try {
 	const auto before=readConfig(folder);
 	if (change.at("revision")!=local_editor::Revision(folder,before))

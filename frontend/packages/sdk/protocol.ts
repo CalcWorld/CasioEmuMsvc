@@ -7,21 +7,24 @@ export const wire = {
 
 export type Rect = [number, number, number, number]
 export type Button = [code: number, name: string, bounds: Rect, shape: string]
-export type Entry = {
+export type Presentation = {
+  name:string, width:number, height:number, source:Rect, face:Rect, board:boolean, panelRevision:string
+}
+export type Entry = Presentation & {
   instanceId: string|null,
-  panelRevision: string,
-  activePresentation: {name:string,width:number,height:number}|null,
+  activePresentation: Presentation|null,
   version?: string | null,
   checksum?: {status: string, actual: number|null, expected: number|null},
-  id: string, name: string, folder: string, width: number, height: number, source: Rect,
-  hardware: number, board: boolean, real: boolean, state: 'off'|'starting'|'closing'|'running'
+  id: string, folder: string,
+  hardware: number, real: boolean, state: 'off'|'starting'|'closing'|'running'
 }
-export type OnlineModel = {
+export type OnlineModel = Partial<Presentation> & {
   id:string, name:string, family:string, real:boolean, instanceId:string|null,
-  width?:number, height?:number, state:Entry['state']
+  state:Entry['state']
 }
 export type Buzzer = [sampleRate:number,period:number,high:number,tempo:number,audible:boolean,remainingMs:number]
 export type Model = {
+  panelUrl?:string
   buzzer?: boolean
   name: string, source: Rect, face: Rect, keys: Button[],
   width: number, height: number, pitch: Rect, pixel: Rect,

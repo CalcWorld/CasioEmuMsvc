@@ -1,5 +1,6 @@
 #pragma once
 #include "Instance.hpp"
+#include "ResourceCache.hpp"
 #include "CoreProcess.hpp"
 #include "Models/ModelLibrary.hpp"
 #include <random>
@@ -12,11 +13,6 @@
 namespace casioemu::server {
 using library::ServiceError;
 using library::Failure;
-
-inline std::string newPresentationRevision() {
-	static std::atomic<uint64_t> serial{static_cast<uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count())};
-	return std::to_string(serial.fetch_add(1,std::memory_order_relaxed));
-}
 
 struct Entry {
 	fs::path folder, image;
@@ -38,16 +34,6 @@ struct Entry {
 		return current;
 	}
 
-	// The active window keeps its launch-time layout until the worker exits.
-	fs::path instancePanel() {
-		std::lock_guard lock(mutex);
-		if (current) {
-			std::lock_guard stateLock(current->mutex);
-			if (!current->exited) return current->panel;
-		}
-		return image;
-	}
-
 	std::shared_ptr<Instance> start(const char* executable) {
 		std::lock_guard operation(operationMutex);
 		std::lock_guard lock(mutex);
@@ -59,8 +45,9 @@ struct Entry {
 		if (retired) return {};
 		auto instance = std::make_shared<Instance>();
 		instance->validKeys = keys;
-		instance->panel = image;
+		instance->panel=image;
 		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
+		for (auto field:{"source","face","board","panelRevision"}) instance->presentation[field]=info.at(field);
 		auto initial=folder.string();
 #ifdef CASIOEMU_SERVER_ONLINE
 		if(folder.empty()) initial=onlinePayload;
@@ -118,7 +105,7 @@ struct Catalog {
 		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
 			{"width",face.dest.w},{"height",face.dest.h},{"source",wire::rect(face.src)},
 			{"board",!m.board_path.empty()},{"hardware",m.hardware_id},{"real",m.real_hardware},
-			{"panelRevision",newPresentationRevision()}};
+			{"face",wire::rect(face.dest)},{"panelRevision",panelRevision(entry->image)}};
 		if (deferFirmware)
 			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
 		else entry->info.update(library::inspectFirmware(folder,m));
@@ -270,6 +257,8 @@ struct Catalog {
 		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
 		auto panel=resources->Read(m.interface_path);
 		entry->renderedPanel.assign(panel.begin(),panel.end());
+		entry->info.update(Json{{"panelRevision",contentHash(entry->renderedPanel)},{"board",!m.board_path.empty()},
+			{"source",wire::rect(m.sprites.at("rsd_interface").src)},{"face",wire::rect(face)}});
 		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
 		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
 		std::lock_guard lock(mutex);

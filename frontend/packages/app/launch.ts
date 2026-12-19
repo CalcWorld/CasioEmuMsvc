@@ -1,9 +1,31 @@
+import type { Presentation } from '../sdk'
 // A launch is counted only after the target page receives a worker frame.
 export type LaunchTarget = {id:string, token:string, online:boolean}
 export type LaunchResult = LaunchTarget & {ready:boolean}
 export const launchReadyTimeout=20_000
 const fallbackKey='casioemu.same-page-launch'
 const resultKey='casioemu.same-page-launch-result'
+// A new popup inherits its opener's sessionStorage. Reloads and direct links
+// have no matching attempt and read the layout from the service instead.
+const previewKey='casioemu.panel-preview'
+type Preview=LaunchTarget & {presentation:Presentation}
+export function stagePreview(target:LaunchTarget,p:Partial<Presentation>) {
+  if(!p.panelRevision || !p.face || !p.source) return
+  const {panelRevision,face,source,board,name,width,height}=p
+  try {
+    sessionStorage.setItem(previewKey,JSON.stringify({...target,presentation:{panelRevision,face,source,board,name,width,height}}))
+  } catch { /* Storage may be disabled. */ }
+}
+export function takePreview(id:string,token:string):Preview|undefined {
+  if(!token) return
+  try {
+    const data=JSON.parse(sessionStorage.getItem(previewKey)??'null')
+    if(data?.id===id && data.token===token) {
+      sessionStorage.removeItem(previewKey)
+      return data
+    }
+  } catch { /* Fall back to live metadata. */ }
+}
 const recentKey='recentModels'
 export function launchToken() {
   return Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,'0')).join('')

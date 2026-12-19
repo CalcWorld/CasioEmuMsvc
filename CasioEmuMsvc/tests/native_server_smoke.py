@@ -201,11 +201,12 @@ def model_asset_path_smoke(base, parent):
     panel = shared / "face.svg"
     artwork = b'<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100"/></svg>'
     panel.write_bytes(artwork)
-    _, old = request(route + "/panel")
-    assert request(route + "/panel?" + urllib.parse.urlencode({"path": str(panel)})) == (200, old)
+    panel_url = "/api/local/models/" + entry["id"] + "/panel"
+    _, old = request(panel_url)
+    assert request(panel_url + "?" + urllib.parse.urlencode({"path": str(panel)})) == (200, old)
     for name in (panel, "../../shared/face.svg"):
         change_path(name)
-        assert request(route + "/panel") == (200, artwork)
+        assert request(panel_url) == (200, artwork)
         code, error = request(export, "POST", b"")
         assert code == 422 and json.loads(error)["error"] == "nonportable-path"
 
@@ -214,7 +215,7 @@ def model_asset_path_smoke(base, parent):
     # Saving a path does not decode the image. The HTTP endpoint must still
     # decline to return unrelated data even when it has a .png extension.
     change_path(disguised)
-    assert request(route + "/panel")[0] == 404
+    assert request(panel_url)[0] == 404
     assert request("/api/instances/" + entry["id"] + "/panel")[0] == 404
     _, value = request(route)
     draft = json.loads(value)
@@ -227,7 +228,7 @@ def model_asset_path_smoke(base, parent):
     native_panel = shared / "native.ppm"
     native_panel.write_bytes(b"P3\n1 1\n255\n255 0 0\n")
     change_path(native_panel)
-    assert request(route + "/panel")[0] == 404
+    assert request(panel_url)[0] == 404
 
     # A legal portable asset above the former web-only export limit, but
     # comfortably below the existing web upload budget.
