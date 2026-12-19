@@ -1,29 +1,36 @@
 import { computed, ref } from 'vue'
-import { ApiError, onlineRequest, stopInstance, type OnlineModel } from '../../sdk'
+import { ApiError, instances, onlineRequest, stopInstance, type OnlineModel } from '../../sdk'
 import { emptyFilters, filterOnlineModels } from './modelFilters'
 import type { EmulatorWindows } from './useEmulatorWindows'
 
 export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>void) {
   const signedIn=ref(false), sessionOnly=ref(false)
   const onlinePending=ref(new Set<string>())
+  const stopRequests=ref(new Set<string>()), stopping=ref(new Set<string>())
   const onlineAddress=ref(''), savedOnlineAddress=ref('')
   const onlineEntries=ref<OnlineModel[]>([]), readyOnline=ref(new Set<string>())
   const onlineFilters=ref(emptyFilters())
   const onlineFamilies=computed(()=>[...new Set(onlineEntries.value.map(m=>m.family))].sort())
   const onlineCards=computed(()=>filterOnlineModels(onlineEntries.value,onlineFilters.value,readyOnline.value))
   const actionKey=(op:string,id?:string)=>id?op+':'+id:op
-  const stopPending=(m:OnlineModel)=>onlinePending.value.has(actionKey('stop',m.id))
+  const resettingSession=()=>onlinePending.value.has('logout')||onlinePending.value.has('address')
+  const stopPending=({instanceId:id}:OnlineModel)=>!!id&&(stopRequests.value.has(id)||stopping.value.has(id))
   const cardState=(m:OnlineModel)=>onlinePending.value.has(actionKey('launch',m.id)) ||
     (!m.instanceId && m.state!=='off') ? 'starting' : m.state
   let authorizationDeadline=0, onlineRead=0, onlineSession=0
+  let activePoll:number|undefined, observingStops:number|undefined
 
   function clearOnline() {
     ++onlineSession
     ++onlineRead
-    for(const m of onlineEntries.value) if(m.instanceId) {
-      windows.cancelAttempt(m.instanceId)
-      windows.close(m.instanceId)
+    const ids=new Set([...stopping.value,...stopRequests.value])
+    for(const m of onlineEntries.value) if(m.instanceId) ids.add(m.instanceId)
+    for(const id of ids) {
+      windows.cancelAttempt(id)
+      windows.close(id)
     }
+    stopping.value.clear()
+    stopRequests.value.clear()
     signedIn.value=false
     onlineEntries.value=[]
     readyOnline.value.clear()
@@ -35,8 +42,11 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     for (const id of readyOnline.value) if (!entries.some(m=>m.instanceId===id)) readyOnline.value.delete(id)
   }
   async function pollOnline() {
-    if (!signedIn.value) return
+    // Cached reads must neither overlap a current cache read nor supersede a
+    // provider refresh (including its status check or address change).
+    if(!signedIn.value || onlinePending.value.has('refresh') || resettingSession() || activePoll===onlineRead) return
     const read=++onlineRead
+    activePoll=read
     try {
       const result=await onlineRequest('models')
       if (read!==onlineRead) return
@@ -47,22 +57,58 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
       }
       applyOnline(result.models)
     } catch { /* Retry on the next poll without an operation toast. */ }
+    finally { if(activePoll===read) activePoll=undefined }
+  }
+
+  function finishStop(id:string) {
+    stopping.value.delete(id)
+    windows.close(id)
+    readyOnline.value.delete(id)
+    // Do not leave an exited instance actionable while the catalogue refresh
+    // is busy. Never replace a new instance of the same provider model.
+    const row=onlineEntries.value.findIndex(m=>m.instanceId===id)
+    if(row>=0) onlineEntries.value[row]={...onlineEntries.value[row],instanceId:null,state:'off'}
+  }
+  async function pollStops() {
+    const session=onlineSession
+    if(!stopping.value.size || observingStops===session || resettingSession()) return
+    observingStops=session
+    const watched=[...stopping.value]
+    try {
+      // /api/instances retains a closing worker until its native exit.
+      // This read stays independent of provider refreshes and launcher tabs.
+      const active=new Set((await instances()).filter(m=>m.online).map(m=>m.id))
+      // An explicit session reset closes its own windows after completion.
+      if(session!==onlineSession || resettingSession()) return
+      const exited=watched.filter(id=>stopping.value.has(id) && !active.has(id))
+      if(!exited.length) return
+      ++onlineRead
+      for(const id of exited) finishStop(id)
+      void pollOnline()
+    } catch { /* Unavailable is not proof of exit. Try again next tick. */ }
+    finally { if(observingStops===session) observingStops=undefined }
   }
   async function stopOnline(m:OnlineModel) {
-    const id=m.instanceId, key=actionKey('stop',m.id)
-    if (!id || onlinePending.value.has(key)) return
-    onlinePending.value.add(key)
+    const id=m.instanceId
+    if(!id || m.state==='closing' || stopPending(m)) return
+    const session=onlineSession
+    stopRequests.value.add(id)
     windows.cancelAttempt(id)
     try {
-      if (await stopInstance(id)) {
-        windows.close(id)
-        readyOnline.value.delete(id)
+      const exited=await stopInstance(id)
+      if(session!==onlineSession) return
+      ++onlineRead
+      if(exited) finishStop(id)
+      else {
+        stopping.value.add(id)
+        void pollStops()
       }
       await pollOnline()
-    } catch { notify('Web.OnlineStopFailed') }
-    finally { onlinePending.value.delete(key) }
+    } catch { if(session===onlineSession) notify('Web.OnlineStopFailed') }
+    finally { if(session===onlineSession) stopRequests.value.delete(id) }
   }
   function enterOnline(m:OnlineModel) {
+    if(stopPending(m)) return
     const {instanceId:id,width,height,state}=m
     if(!id || !width || !height) return notify('Web.OnlineRequestFailed')
     windows.open({id,width,height,state},{online:true,ready:readyOnline.value.has(id)})
@@ -106,7 +152,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
         if(addressChanged) onlineAddress.value=state.address
         signedIn.value=Boolean(state.signedIn)
         if (!signedIn.value) {
-          if(onlineEntries.value.length) clearOnline()
+          if(onlineEntries.value.length || stopping.value.size || stopRequests.value.size) clearOnline()
         } else {
           authorizationDeadline=0
           sessionOnly.value=Boolean(state.sessionOnly)
@@ -137,5 +183,5 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
   }
 
   return {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
-    stopPending,cardState,enterOnline,stopOnline,onlineAction,pollOnline,confirmReady,tick}
+    stopPending,cardState,enterOnline,stopOnline,onlineAction,pollOnline,pollStops,confirmReady,tick}
 }

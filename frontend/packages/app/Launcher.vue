@@ -82,6 +82,7 @@ function returnToLauncher() {
 }
 function pollLauncher() {
   windows.poll()
+  void remote.pollStops()
   if(!online.value) return void refresh()
   if(local.hasStopping.value) void refresh()
   remote.tick()

@@ -48,7 +48,7 @@ try {
     const path='**/api/instances/'+id
     await page.route(path,async route=>{
       await gate
-      await route.fulfill({status:202})
+      await route.fulfill({status:id==='1'?202:204})
     },{times:1})
     const request=page.waitForRequest(path)
     const response=page.waitForResponse(path)
@@ -59,7 +59,7 @@ try {
       assert.ok(await button('Enter').isDisabled())
       assert.ok(await button('Stop').isDisabled())
     } finally { finish() }
-    assert.equal((await response).status(),202)
+    assert.equal((await response).status(),id==='1'?202:204)
     if(refreshed){
       // Even if the first refreshed catalog still shows the model running,
       // keep both original controls disabled until the catalog shows exit.
