@@ -4,6 +4,7 @@
 #include "PanelResource.hpp"
 #include "Ext/3rd_licenses.h"
 #include "git_info.h"
+#include <regex>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "OnlineModels.hpp"
 #include "StartupUi/UpdateChecker.h"
@@ -11,8 +12,18 @@
 
 namespace casioemu::server {
 class HttpRoutes {
-	using Request=httplib::Request;
-	using Response=httplib::Response;
+	using Request=net::Request;
+	using Response=net::Response;
+	struct Route {
+		std::string method;
+		std::regex path;
+		std::function<void(const Request&,Response&)> handle;
+	};
+	std::vector<Route> routes;
+	fs::path webroot;
+	void route(std::string method,const char* pattern,std::function<void(const Request&,Response&)> handle) {
+		routes.push_back({std::move(method),std::regex(pattern),std::move(handle)});
+	}
 	Catalog& catalog;
 	LocalModels& local;
 	InstanceManager& instances;
@@ -25,8 +36,8 @@ class HttpRoutes {
 	bool directHost(const Request& req) const {
 		const auto host=req.get_header_value("Host");
 		return req.remote_addr=="127.0.0.1" && (host==localHost || host==localhostAlias) &&
-			!req.has_header("Forwarded") && !req.has_header("X-Forwarded-Host") &&
-			!req.has_header("X-Forwarded-For") && !req.has_header("X-Forwarded-Proto");
+			!req.headers.contains("forwarded") && !req.headers.contains("x-forwarded-host") &&
+			!req.headers.contains("x-forwarded-for") && !req.headers.contains("x-forwarded-proto");
 	}
 	bool directOrigin(const Request& req) const {
 		return directHost(req) && req.get_header_value("Origin")=="http://"+req.get_header_value("Host");
@@ -81,28 +92,28 @@ class HttpRoutes {
 	}
 
 #ifdef CASIOEMU_SERVER_ONLINE
-	void onlineRoutes(httplib::Server& server) {
-		server.Get("/api/online/status", [this](const Request& req,Response& res) {
+	void onlineRoutes() {
+		route("GET","/api/online/status", [this](const Request& req,Response& res) {
 			if (!directHost(req)) {res.status=403;return;}
 			reply(res,online.status());
 		});
-		server.Get("/api/online/models", [this](const Request& req,Response& res) {
+		route("GET","/api/online/models", [this](const Request& req,Response& res) {
 			if (!directHost(req)) {res.status=403;return;}
 			reply(res,online.list());
 		});
-		server.Post("/api/online/([a-z]+)", [this](const Request& req,Response& res) {
+		route("POST","/api/online/([a-z]+)", [this](const Request& req,Response& res) {
 			if (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
-			auto result=online.command(req.matches[1].str(),req.body);
+			auto result=online.command(req.parameter,req.body);
 			if (result.is_null()) res.status=204;
 			else reply(res,result);
 		});
-		server.Get("/online-approval/([0-9]+)", [this](const Request& req,Response& res) {
+		route("GET","/online-approval/([0-9]+)", [this](const Request& req,Response& res) {
 			if (!directHost(req) || req.get_header_value("Host")!=localHost) {res.status=403;return;}
-			online.approve(req.matches[1].str(),req.get_param_value("approval_grant"));
+			online.approve(req.parameter,req.grant);
 			res.set_header("Cache-Control","no-store");
 			res.set_redirect("/");
 		});
-		server.Get("/api/startup/update", [this](const Request&, Response& res) {
+		route("GET","/api/startup/update", [this](const Request&, Response& res) {
 			updateChecker.Start();
 			if(!updateChecker.Ready()) {res.set_header("Cache-Control","no-store");res.status=202;return;}
 			const auto result=updateChecker.TakeResult(false);
@@ -112,68 +123,68 @@ class HttpRoutes {
 	}
 #endif
 
-	void modelRoutes(httplib::Server& server) {
-		server.Get("/api/local/models", [this](const Request& req,Response& res) {
+	void modelRoutes() {
+		route("GET","/api/local/models", [this](const Request& req,Response& res) {
 			auto listing=catalog.list();
 #ifdef CASIOEMU_SERVER_ONLINE
 			listing["onlineModels"]=directHost(req);
 #endif
 			reply(res,listing);
 		});
-		server.Post("/api/local/refresh", [this](const Request& req,Response& res) {
+		route("POST","/api/local/refresh", [this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			local.scan();
 			res.status=204;
 		});
-		server.Post("/api/local/import", [this](const Request& req,Response& res) {
+		route("POST","/api/local/import", [this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			if (req.body.empty() || req.body.size()>16*1024*1024) {res.status=413;return;}
 			local.importModel(req.body,req.get_header_value("X-CasioEmu-Package-Name"),
 				req.get_header_value("X-CasioEmu-Package-Password"));
 			res.status=201;
 		});
-		server.Post("/api/local/export/([0-9]+)", [this](const Request& req,Response& res) {
+		route("POST","/api/local/export/([0-9]+)", [this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			res.set_header("Cache-Control","no-store");
-			res.set_content(local.exportModel(req.matches[1].str(),req.get_header_value("X-CasioEmu-Package-Password")),
+			res.set_content(local.exportModel(req.parameter,req.get_header_value("X-CasioEmu-Package-Password")),
 				"application/octet-stream");
 		});
-		server.Get("/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {
+		route("GET","/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {
 			if (req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
-			reply(res,local.editor(req.matches[1].str()));
+			reply(res,local.editor(req.parameter));
 		});
-		server.Get("/api/local/editor/([0-9]{1,20})/panel", [this](const Request& req,Response& res) {
-			localPanel(local.editorPanel(req.matches[1].str()),res);
+		route("GET","/api/local/editor/([0-9]{1,20})/panel", [this](const Request& req,Response& res) {
+			localPanel(local.editorPanel(req.parameter),res);
 		});
-		server.Put("/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {
+		route("PUT","/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			if (req.body.empty() || req.body.size()>4*1024*1024) {res.status=413;return;}
 			auto change=Json::parse(req.body,nullptr,false);
 			if (change.is_discarded()) {res.status=400;return;}
-			reply(res,local.save(req.matches[1].str(),change));
+			reply(res,local.save(req.parameter,change));
 		});
-		server.Get("/api/local/models/([0-9]+)/panel", [this](const Request& req,Response& res) {
-			localPanel(local.panel(req.matches[1].str()),res);
+		route("GET","/api/local/models/([0-9]+)/panel", [this](const Request& req,Response& res) {
+			localPanel(local.panel(req.parameter),res);
 		});
 	}
 
-	void instanceRoutes(httplib::Server& server) {
-		server.Get("/api/instances", [this](const Request& req,Response& res) {
+	void instanceRoutes() {
+		route("GET","/api/instances", [this](const Request& req,Response& res) {
 			reply(res,catalog.instances(directHost(req)));
 		});
-		server.Post("/api/local/launch", [this](const Request& req, Response& res) {
+		route("POST","/api/local/launch", [this](const Request& req, Response& res) {
 			if (req.body.empty() || req.body.size()>20 || req.body.find_first_not_of("0123456789")!=std::string::npos) {res.status=400;return;}
 			instances.launchLocal(req.body);
 			res.status=204;
 		});
-		server.Delete("/api/instances/([0-9]+)", [this](const Request& req, Response& res) {
-			auto entry = catalog.find(req.matches[1].str());
+		route("DELETE","/api/instances/([0-9]+)", [this](const Request& req, Response& res) {
+			auto entry = catalog.find(req.parameter);
 			if (!entry) { res.status = 404; return; }
 			if (entry->folder.empty() && !directOrigin(req)) {res.status=403;return;}
 			res.status=instances.stop(entry)?204:202;
 		});
-		server.Get("/api/instances/([0-9]+)/panel", [this](const Request& req, Response& res) {
-			auto entry = catalog.find(req.matches[1].str());
+		route("GET","/api/instances/([0-9]+)/panel", [this](const Request& req, Response& res) {
+			auto entry = catalog.find(req.parameter);
 			if (!entry) { res.status = 404; return; }
 #ifdef CASIOEMU_SERVER_ONLINE
 			if (entry->folder.empty()) {
@@ -185,20 +196,37 @@ class HttpRoutes {
 #endif
 			localPanel(entry->instancePanel(),res);
 		});
-		server.WebSocket("/worker/([0-9]+)/([0-9]+)", [this](const Request& req, Socket& ws) {
-			if (auto entry = catalog.find(req.matches[1].str()))
-				if (auto instance = entry->get()) {
-#ifdef CASIOEMU_SERVER_ONLINE
-					if (entry->folder.empty()) { instance->attach(ws,req.matches[2].str(),entry->onlinePayload); return; }
-#endif
-					instance->attach(ws, req.matches[2].str(), entry->folder.string());
-				}
-		});
-		server.WebSocket("/ws", [this](const Request& req, Socket& ws) {
-			if (auto entry = catalog.find(req.get_param_value("id")))
-				if (!entry->folder.empty() || directOrigin(req))
-					if (auto instance = entry->get()) instance->client(ws);
-		});
+	}
+
+	void staticFile(const Request& req,Response& res) const {
+		res.status=404;
+		if(req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
+		auto path=req.path.substr(1);
+		if(path.empty() || path=="emu" || path=="emu/" || path=="debugger" || path=="debugger/") path="index.html";
+		// Only serve real files below the public directory. Reject Windows
+		// drive names, UNC paths, alternate streams and path traversal.
+		if(path.find_first_of("\\:%")!=std::string::npos || path.starts_with('/') ||
+			path.find("..")!=std::string::npos || path.find('\0')!=std::string::npos) return;
+		std::error_code error;
+		auto file=fs::canonical(webroot/path,error);
+		if(error || !fs::is_regular_file(file,error)) return;
+		const auto relative=file.lexically_relative(webroot);
+		if(relative.empty() || *relative.begin()=="..") return;
+		static const std::map<std::string,std::string> mime={
+			{".html","text/html; charset=utf-8"},{".js","text/javascript"},{".mjs","text/javascript"},
+			{".css","text/css"},{".json","application/json"},{".png","image/png"},{".svg","image/svg+xml"},
+			{".ico","image/x-icon"},{".jpg","image/jpeg"},{".webp","image/webp"},{".wasm","application/wasm"},
+			{".woff","font/woff"},{".woff2","font/woff2"},{".ttf","font/ttf"},{".txt","text/plain"}
+		};
+		auto type=mime.find(file.extension().string());
+		auto in=std::make_shared<std::ifstream>(file,std::ios::binary|std::ios::ate);
+		const auto end=in->tellg();
+		if(end<0 || static_cast<uintmax_t>(end)>SIZE_MAX) return;
+		in->seekg(0);
+		res.file=std::move(in);
+		res.fileSize=static_cast<size_t>(end);
+		res.status=200;
+		res.set_header("Content-Type",type==mime.end()?"application/octet-stream":type->second);
 	}
 
 public:
@@ -210,15 +238,40 @@ public:
 #endif
 	{}
 
-	void mount(httplib::Server& server) {
-		server.set_error_handler(emptyError);
-		server.set_exception_handler(exception);
-		modelRoutes(server);
-		instanceRoutes(server);
+	void mount(net::Service& service,const fs::path& root) {
+		webroot=fs::canonical(root);
+		if(!fs::is_directory(webroot)) throw std::runtime_error("Invalid webroot");
+		service.connect=[this](const Request& req,net::Wake wake)->net::Session {
+			auto entry=catalog.find(req.id);
+			if(entry && (!entry->folder.empty() || directOrigin(req)))
+				if(auto instance=entry->get()) return instance->client(std::move(wake));
+			return {};
+		};
+		service.http=[this](Request& req) {
+			Response res;
+			try {
+				if(req.path.size()>2048) {res.status=400;emptyError(req,res);return res;}
+				const auto method=req.method=="HEAD"?"GET":req.method;
+				std::smatch match;
+				for(const auto& route:routes) {
+					if(method!=route.method || !std::regex_match(req.path,match,route.path)) continue;
+					if(match.size()>1) req.parameter=match[1].str();
+					route.handle(req,res);
+					if(res.status>=400) emptyError(req,res);
+					return res;
+				}
+				res.status=404;
+				if(method=="GET" && !req.path.starts_with("/api/")) staticFile(req,res);
+				if(res.status>=400) emptyError(req,res);
+			} catch(...) {exception(req,res,std::current_exception());}
+			return res;
+		};
+		modelRoutes();
+		instanceRoutes();
 #ifdef CASIOEMU_SERVER_ONLINE
-		onlineRoutes(server);
+		onlineRoutes();
 #endif
-		server.Get("/api/startup", [](const Request&,Response& res) {
+		route("GET","/api/startup", [](const Request&,Response& res) {
 			reply(res,{{"notice",startup_copyright_warn},{"licenses",licenses_str},
 				{"tag",GIT_LATEST_TAG},{"commit",GIT_COMMIT_HASH}});
 		});

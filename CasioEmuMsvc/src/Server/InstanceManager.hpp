@@ -5,11 +5,10 @@ namespace casioemu::server {
 struct InstanceManager {
 	Catalog& catalog;
 	const char* executable;
-	std::string portText;
 
 	std::shared_ptr<Instance> start(const std::string& id) {
 		auto entry=catalog.find(id);
-		return entry ? entry->start(executable,portText+"/worker/"+id+"/") : nullptr;
+		return entry ? entry->start(executable) : nullptr;
 	}
 
 	static bool ready(const std::shared_ptr<Instance>& instance) {
@@ -21,7 +20,7 @@ struct InstanceManager {
 	void launchLocal(const std::string& id) {
 		auto entry=catalog.find(id);
 		if (!entry || entry->folder.empty()) throw ServiceError(Failure::missing,"not-found");
-		auto instance=entry->start(executable,portText+"/worker/"+id+"/");
+		auto instance=entry->start(executable);
 		if (!instance) throw ServiceError(Failure::missing,"not-found");
 		if (!ready(instance)) throw ServiceError(Failure::unavailable,"launch-failed");
 	}

@@ -15,6 +15,9 @@ void stopServer(int) { stopping.store(true); }
 int RunWebServer(const std::map<std::string, std::string>& args, const char* executable) try {
 	using namespace casioemu::server;
 	using namespace std::chrono_literals;
+#ifndef _WIN32
+	std::signal(SIGPIPE,SIG_IGN);
+#endif
 	if (args.count("worker")) return runWorker(args.at("worker"));
 	const auto portText = args.count("ws") ? args.at("ws") : "8796";
 	int port = 0;
@@ -31,31 +34,23 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	if (fs::is_directory(models)) local.scan(true);
 	if (args.count("model")) catalog.add(args.at("model"),true,true);
 
-	InstanceManager instances{catalog,executable,portText};
+	InstanceManager instances{catalog,executable};
 	HttpRoutes routes(local,instances,port);
-	httplib::Server server;
-	server.new_task_queue = [] { return new httplib::ThreadPool(8, 128); };
-	if (!server.set_mount_point("/", root)) throw std::runtime_error("Cannot mount " + root);
-	server.Get("/(emu|debugger)/?", [&](const httplib::Request&, httplib::Response& res) {
-		res.set_file_content((fs::path(root)/"index.html").string());
-	});
-	routes.mount(server);
-	server.set_tcp_nodelay(true);
-	if (!server.bind_to_port("127.0.0.1", port)) throw std::runtime_error("Cannot bind local port");
-	std::signal(SIGINT, stopServer);
-	std::signal(SIGTERM, stopServer);
-	std::thread network([&] {
-		server.listen_after_bind();
-		stopping = true;
-	});
+	casioemu::net::Service service;
+	service.port=port;
+	service.maxPayload=wire::maxPacketBytes;
+	routes.mount(service,root);
+	std::signal(SIGINT,stopServer);
+	std::signal(SIGTERM,stopServer);
 	std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
-	printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n", port, catalog.list()["models"].size());
-	fflush(stdout);
-	if (!catalog.selected.empty()) instances.start(catalog.selected);
-	while (!stopping) casioemu::platform::SleepMs(100);
+	service.onListen=[&] {
+		printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n",
+			port,catalog.list()["models"].size());
+		fflush(stdout);
+		if(!catalog.selected.empty()) instances.start(catalog.selected);
+	};
+	service.run(stopping);
 	catalog.stopAll();
-	server.stop();
-	network.join();
 	return 0;
 } catch (const std::exception& error) {
 	fprintf(stderr, "Headless startup failed: %s\n", error.what());

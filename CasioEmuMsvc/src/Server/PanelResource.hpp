@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../McpPlugin/httplib.h"
+#include "Transport/Transport.hpp"
 #include "tinyxml2/tinyxml2.h"
 #include <filesystem>
 #include <fstream>
@@ -60,29 +60,22 @@ struct PanelFile {
 	}
 };
 
-inline void panelHeaders(httplib::Response& res) {
+inline void panelHeaders(net::Response& res) {
 	res.set_header("Cache-Control","no-store");
 	res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
 	res.set_header("X-Content-Type-Options","nosniff");
 }
 
-inline void localPanel(const fs::path& path, httplib::Response& res) {
+inline void localPanel(const fs::path& path, net::Response& res) {
 	// Only saved model references reach this function; never serve generic files.
 	res.status=404;
 	PanelFile panel(path);
 	if (!panel.size) return;
 	if (const char* mime=panel.rasterMime()) {
-		res.set_content_provider(panel.size,mime,[file=panel.file](size_t offset,size_t length,httplib::DataSink& sink) {
-			file->clear();
-			file->seekg(offset);
-			std::array<char,64*1024> block{};
-			while (length) {
-				const auto count=std::min(block.size(),length);
-				if (!file->read(block.data(),count) || !sink.write(block.data(),count)) return false;
-				length-=count;
-			}
-			return true;
-		});
+		panel.file->seekg(0);
+		res.file=std::move(panel.file);
+		res.fileSize=panel.size;
+		res.set_header("Content-Type",mime);
 	}
 	else {
 		auto svg=panel.svg();

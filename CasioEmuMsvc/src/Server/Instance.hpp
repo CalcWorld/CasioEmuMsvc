@@ -1,30 +1,38 @@
 #pragma once
 #include "Protocol.hpp"
-#include "../../../McpPlugin/httplib.h"
+#include "WorkerPipe.hpp"
+#include <thread>
+#include <functional>
+#include "Transport/Transport.hpp"
+#include <chrono>
 #include <filesystem>
 #include <deque>
 #include <condition_variable>
 
 namespace casioemu::server {
 namespace fs = std::filesystem;
-using Socket = httplib::ws::WebSocket;
 using namespace std::chrono_literals;
 
 // One connection to an isolated native worker per model directory. Each browser
 // holds its own keys. Only first-down and last-up reach the emulated matrix.
-struct Instance {
+struct Instance : std::enable_shared_from_this<Instance> {
 	fs::path panel; // Launch-time reference; editing a model does not replace it.
 	Json presentation; // Immutable launch-time name and dimensions.
 	std::mutex mutex;
 	std::condition_variable changed;
-	Socket* worker = nullptr; // valid only under mutex during attach()
-	std::string ticket;
+	WorkerPipe pipe;
+	std::deque<std::string> commands;
 	std::string hello;
 	std::shared_ptr<const std::string> latest;
 	struct Replies {
 		std::deque<std::string> packets;
 		std::map<uint8_t,std::string> updates; // Only the latest unsent snapshot per slot.
 		size_t outstanding = 0;
+		std::set<int> held;
+		uint64_t seen=0;
+		bool described=false;
+		net::Packet sent;
+		net::Wake wake;
 	};
 	uint64_t nextChannel = 0;
 	std::map<uint64_t,Replies> channels;
@@ -34,26 +42,35 @@ struct Instance {
 	bool closing = false, exited = false;
 	std::function<void()> cancelProcess;
 
+	void notifyClients() {
+		for(auto& [_,client]:channels) client.wake();
+	}
 	void stop() {
 		std::lock_guard lock(mutex);
-		if (worker && !closing) {
-			auto bytes = Json::to_msgpack({wire::stop});
-			worker->send(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-		}
+		if (!closing) forward({wire::stop});
 		closing = true;
+		notifyClients();
 		changed.notify_all();
 	}
 
-	void attach(Socket& ws, const std::string& token, const std::string& path) {
-		{
-			std::lock_guard lock(mutex);
-			if (closing || ticket != token || worker) return;
-			ticket.clear();
-			if (!ws.send(path.data(), path.size())) return;
-			worker = &ws;
+	// Pipe I/O never blocks the browser event loop or holds the state lock.
+	void writeCommands(std::string initial) {
+		bool ok=pipe.send(initial.data(),initial.size());
+		std::string().swap(initial);
+		while(ok) {
+			std::unique_lock lock(mutex);
+			changed.wait(lock,[&]{return closing || !commands.empty();});
+			if(commands.empty()) break;
+			auto data=std::move(commands.front());
+			commands.pop_front();
+			lock.unlock();
+			ok=pipe.send(data.data(),data.size());
 		}
+		pipe.output.close();
+	}
+	void receive() {
 		std::string raw;
-		while (ws.read(raw) == httplib::ws::Binary) {
+		while (pipe.read(raw)) {
 			std::lock_guard lock(mutex);
 			if (hello.empty()) hello = std::move(raw);
 			else if (raw.size()>1+sizeof(uint64_t) && (raw.front()==wire::directed || raw.front()==wire::stream)) {
@@ -65,20 +82,34 @@ struct Instance {
 					const auto id=static_cast<uint8_t>(raw[1+sizeof(channel)]);
 					it->second.updates[id]=raw.substr(2+sizeof(channel));
 				} else it->second.packets.emplace_back(raw.substr(1+sizeof(channel)));
+				it->second.wake();
+				continue;
 			}
-			else latest = std::make_shared<const std::string>(std::move(raw));
-			changed.notify_all();
+			else {
+				const bool first=!latest;
+				latest = std::make_shared<const std::string>(std::move(raw));
+				if(first) changed.notify_all();
+			}
+			notifyClients();
 		}
 		std::lock_guard lock(mutex);
-		worker = nullptr;
+		pipe.input.close();
 		closing = true;
+		notifyClients();
 		changed.notify_all();
 	}
 
 	void forward(const Json& msg) {
-		if (!worker || closing) return;
+		if (closing) return;
+		if(commands.size()>=1024) {
+			closing=true;
+			notifyClients();
+			changed.notify_all();
+			return;
+		}
 		auto bytes = Json::to_msgpack(msg);
-		worker->send(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+		commands.emplace_back(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+		changed.notify_all();
 	}
 
 	void key(std::set<int>& held, int code, bool down) {
@@ -89,95 +120,88 @@ struct Instance {
 		forward({wire::key,code,down});
 	}
 
-	void client(Socket& ws) {
-		{
-			std::unique_lock lock(mutex);
-			changed.wait_for(lock, 12s, [&] { return closing || !hello.empty(); });
-			if (closing || hello.empty()) return;
-		}
-		if (!ws.send(hello.data(), hello.size())) return;
-		std::set<int> held;
-		uint64_t seen = 0;
-		bool done = false;
-		std::unique_lock registration(mutex);
-		const auto channel = ++nextChannel;
-		auto& replies = channels[channel];
-		registration.unlock();
-		std::thread writer([&] {
-			std::shared_ptr<const std::string> sent;
-			for (;;) {
-				std::unique_lock lock(mutex);
-				changed.wait(lock, [&] { return done || closing || latest != sent || !replies.packets.empty() || !replies.updates.empty(); });
-				if (done) return;
-				if (closing) {
-					lock.unlock();
-					ws.close();
-					return;
-				}
-				// Never hold the instance lock during browser I/O. Drain one
-				// bounded batch so replies, display and streams all make progress.
-				std::deque<std::string> packets;
-				packets.swap(replies.packets);
-				replies.outstanding-=packets.size();
-				const bool display=sent!=latest;
-				sent=latest;
-				std::map<uint8_t,std::string> updates;
-				updates.swap(replies.updates);
-				lock.unlock();
-				for (const auto& reply:packets)
-					if (!ws.send(reply.data(),reply.size())) return;
-				if (display && !ws.send(sent->data(),sent->size())) return;
-				for (const auto& [id,update]:updates)
-					if (!ws.send(update.data(),update.size())) return;
-			}
-		});
-		std::string raw;
-		while (ws.read(raw) == httplib::ws::Binary) {
-			if (raw.size() > wire::maxPacketBytes) break;
-			const auto msg = Json::from_msgpack(raw, true, false);
-			if (!wire::validSize(msg,raw.size())) break;
-			std::lock_guard lock(mutex);
-			if (closing) break;
-			if (seen != generation) {
-				held.clear();
-				seen = generation;
-			}
-			if (msg[0] == wire::key && msg.size() == 3 && msg[1].is_number_unsigned() &&
-				msg[1] <= 255 && msg[2].is_boolean()) key(held, msg[1], msg[2]);
-			else if (msg[0] == wire::release && msg.size() == 1)
-				while (!held.empty()) key(held, *held.begin(), false);
-			else if (wire::isSubscription(msg)) {
-				replies.updates.erase(msg[1].get<uint8_t>());
-				auto command=msg;
-				command.push_back(channel);
-				forward(command);
-			}
-			else if (wire::isDebugRequest(msg)) {
-				if (replies.outstanding >= wire::maxPending) break;
-				++replies.outstanding;
-				auto command = msg;
-				command.push_back(channel);
-				forward(command);
-			}
-			else if (msg[0] == wire::pause && msg.size() == 2 && msg[1].is_boolean()) forward(msg);
-			else if (msg[0] == wire::reset && msg.size() == 1) {
-				owners.clear();
-				++generation;
-				forward(msg);
-			}
-			else break;
-		}
-		{
-			std::lock_guard lock(mutex);
-			if (seen == generation)
-				while (!held.empty()) key(held, *held.begin(), false);
-			forward({wire::detach,channel});
-			done = true;
-		}
-		changed.notify_all();
-		writer.join();
+	bool message(uint64_t channel,std::string_view raw) {
+		if (raw.size() > wire::maxPacketBytes) return false;
+		const auto msg = Json::from_msgpack(raw.begin(),raw.end(),true,false);
+		if (!wire::validSize(msg,raw.size())) return false;
 		std::lock_guard lock(mutex);
+		if (closing) return false;
+		auto& replies=channels.at(channel);
+		auto& held=replies.held;
+		auto& seen=replies.seen;
+		if (seen != generation) {
+			held.clear();
+			seen = generation;
+		}
+		if (msg[0] == wire::key && msg.size() == 3 && msg[1].is_number_unsigned() &&
+			msg[1] <= 255 && msg[2].is_boolean()) key(held, msg[1], msg[2]);
+		else if (msg[0] == wire::release && msg.size() == 1)
+			while (!held.empty()) key(held, *held.begin(), false);
+		else if (wire::isSubscription(msg)) {
+			replies.updates.erase(msg[1].get<uint8_t>());
+			auto command=msg;
+			command.push_back(channel);
+			forward(command);
+		}
+		else if (wire::isDebugRequest(msg)) {
+			if (replies.outstanding >= wire::maxPending) return false;
+			++replies.outstanding;
+			auto command = msg;
+			command.push_back(channel);
+			forward(command);
+		}
+		else if (msg[0] == wire::pause && msg.size() == 2 && msg[1].is_boolean()) forward(msg);
+		else if (msg[0] == wire::reset && msg.size() == 1) {
+			owners.clear();
+			++generation;
+			forward(msg);
+		}
+
+		else return false;
+		return true;
+	}
+
+	net::Packet next(uint64_t channel) {
+		std::lock_guard lock(mutex);
+		auto& r=channels.at(channel);
+		if(closing) return std::make_shared<const std::string>();
+		if(!r.described) {
+			if(hello.empty()) return {};
+			r.described=true;
+			return std::make_shared<const std::string>(hello);
+		}
+		if(!r.packets.empty()) {
+			auto data=std::make_shared<const std::string>(std::move(r.packets.front()));
+			r.packets.pop_front();
+			--r.outstanding;
+			return data;
+		}
+		if(r.sent!=latest) return r.sent=latest;
+		if(r.updates.empty()) return {};
+		auto item=r.updates.extract(r.updates.begin());
+		return std::make_shared<const std::string>(std::move(item.mapped()));
+	}
+
+	void detach(uint64_t channel) {
+		std::lock_guard lock(mutex);
+		auto& r=channels.at(channel);
+		if(r.seen==generation)
+			while(!r.held.empty()) key(r.held,*r.held.begin(),false);
+		forward({wire::detach,channel});
 		channels.erase(channel);
+	}
+
+	net::Session client(net::Wake wake) {
+		std::lock_guard lock(mutex);
+		if(closing) return {};
+		auto self=shared_from_this();
+		const auto id=++nextChannel;
+		channels[id].wake=std::move(wake);
+		return {
+			[self,id](std::string_view raw){return self->message(id,raw);},
+			[self,id]{return self->next(id);},
+			[self,id]{self->detach(id);}
+		};
 	}
 };
 }

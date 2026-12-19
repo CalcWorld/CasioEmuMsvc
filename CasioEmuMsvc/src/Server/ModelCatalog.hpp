@@ -48,7 +48,7 @@ struct Entry {
 		return image;
 	}
 
-	std::shared_ptr<Instance> start(const char* executable, const std::string& endpoint) {
+	std::shared_ptr<Instance> start(const char* executable) {
 		std::lock_guard operation(operationMutex);
 		std::lock_guard lock(mutex);
 		if (current) {
@@ -61,13 +61,19 @@ struct Entry {
 		instance->validKeys = keys;
 		instance->panel = image;
 		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
-		std::random_device random;
-		for (int i = 0; i < 4; ++i) instance->ticket += std::to_string(random());
-		if (!LaunchCore(executable, endpoint + instance->ticket, [instance] {
+		auto initial=folder.string();
+#ifdef CASIOEMU_SERVER_ONLINE
+		if(folder.empty()) initial=onlinePayload;
+#endif
+		if (!LaunchCore(executable, instance->pipe, [instance] {
 			std::lock_guard lock(instance->mutex);
 			instance->closing = instance->exited = true;
 			instance->changed.notify_all();
 		}, folder.empty()? &instance->cancelProcess : nullptr)) return {};
+		std::thread([instance,initial=std::move(initial)]() mutable {
+			instance->writeCommands(std::move(initial));
+		}).detach();
+		std::thread([instance]{instance->receive();}).detach();
 		return current = instance;
 	}
 };

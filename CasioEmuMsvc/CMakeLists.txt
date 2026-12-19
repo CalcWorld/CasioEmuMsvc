@@ -431,6 +431,48 @@ if(NOT CASIOEMU_WEB)
 endif()
 
 # Apply include dirs to target (scoped) to reduce global includes and compiler parsing
+if(CASIOEMU_WITH_NATIVE_SERVER)
+    # Keep third-party build options local to the transport.
+    function(add_casio_transport)
+        set(uws "${THIRD_PARTY_DIR}/uWebSockets")
+        set(us "${uws}/uSockets/src")
+        if(NOT EXISTS "${uws}/src/App.h" OR NOT EXISTS "${us}/libusockets.h"
+           OR NOT EXISTS "${THIRD_PARTY_DIR}/zlib/CMakeLists.txt"
+           OR (WIN32 AND NOT EXISTS "${THIRD_PARTY_DIR}/libuv/CMakeLists.txt"))
+            message(FATAL_ERROR "Missing transport dependencies. Run git submodule update --init --recursive from the repository root.")
+        endif()
+
+        # zlib caches this flag globally even when its binary directory changes.
+        if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/third_party/zlib/zconf.h.cmakein")
+            unset(ZLIB_CONF_WRITTEN CACHE)
+        endif()
+        set(ZLIB_BUILD_TESTING OFF)
+        set(ZLIB_BUILD_SHARED OFF)
+        set(ZLIB_INSTALL OFF)
+        add_subdirectory(third_party/zlib EXCLUDE_FROM_ALL)
+
+        add_library(CasioTransport STATIC "${SOURCE_DIR}/Server/Transport/Transport.cpp"
+            "${us}/bsd.c" "${us}/context.c" "${us}/loop.c" "${us}/socket.c" "${us}/udp.c")
+        target_include_directories(CasioTransport PRIVATE "${us}" "${uws}/src")
+        target_compile_features(CasioTransport PRIVATE cxx_std_20 c_std_11)
+        target_compile_definitions(CasioTransport PRIVATE LIBUS_NO_SSL NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_link_libraries(CasioTransport PRIVATE zlibstatic)
+        if(WIN32)
+            set(LIBUV_BUILD_SHARED OFF)
+            set(LIBUV_BUILD_TESTS OFF)
+            set(LIBUV_BUILD_BENCH OFF)
+            add_subdirectory(third_party/libuv EXCLUDE_FROM_ALL)
+            target_sources(CasioTransport PRIVATE "${us}/eventing/libuv.c")
+            target_link_libraries(CasioTransport PRIVATE uv_a ws2_32)
+        else()
+            target_sources(CasioTransport PRIVATE "${us}/eventing/epoll_kqueue.c")
+            find_package(Threads REQUIRED)
+            target_link_libraries(CasioTransport PRIVATE Threads::Threads)
+        endif()
+    endfunction()
+    add_casio_transport()
+    target_link_libraries(${TARGET_NAME} PRIVATE CasioTransport)
+endif()
 target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
 target_include_directories(${TARGET_NAME} BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
 

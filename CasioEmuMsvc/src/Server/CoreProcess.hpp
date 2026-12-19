@@ -1,5 +1,6 @@
 #pragma once
-#include <string>
+#include "WorkerPipe.hpp"
+#include <vector>
 #include <thread>
 #include <functional>
 #include <memory>
@@ -16,20 +17,35 @@ extern char** environ;
 #endif
 
 namespace casioemu {
-// Spawn the same binary, never a shell. Only the generated loopback endpoint
-// goes on the command line. The parent sends the selected path after attach.
-inline bool LaunchCore(const char* executable, std::string endpoint, std::function<void()> exited, std::function<void()>* cancel = nullptr) {
+// Only the two child pipe ends are inherited. Never put the model or credentials on argv.
+inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function<void()> exited, std::function<void()>* cancel = nullptr) {
 #ifdef _WIN32
 	std::wstring exe(32768, L'\0');
 	auto length = GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
 	if (!length || length == exe.size()) return false;
 	exe.resize(length);
-	std::wstring cmd = L"\"" + exe + L"\" headless=1 worker=" + std::wstring(endpoint.begin(), endpoint.end());
-	STARTUPINFOW si{};
-	si.cb = sizeof(si);
+	WorkerPipe child;
+	if(!CreatePipe(&child.input.value,&parent.output.value,nullptr,65536) ||
+		!CreatePipe(&parent.input.value,&child.output.value,nullptr,65536)) return false;
+	HANDLE handles[]={child.input.value,child.output.value};
+	for(auto handle:handles)
+		if(!SetHandleInformation(handle,HANDLE_FLAG_INHERIT,HANDLE_FLAG_INHERIT)) return false;
+	std::wstring cmd = L"\"" + exe + L"\" headless=1 worker=" +
+		std::to_wstring(reinterpret_cast<uintptr_t>(handles[0])) + L"," +
+		std::to_wstring(reinterpret_cast<uintptr_t>(handles[1]));
+	STARTUPINFOEXW si{};
+	si.StartupInfo.cb=sizeof(si);
+	SIZE_T size=0;
+	InitializeProcThreadAttributeList(nullptr,1,0,&size);
+	std::vector<unsigned char> storage(size);
+	si.lpAttributeList=reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+	if(!InitializeProcThreadAttributeList(si.lpAttributeList,1,0,&size)) return false;
 	PROCESS_INFORMATION pi{};
-	if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-		nullptr, nullptr, &si, &pi)) return false;
+	bool created=UpdateProcThreadAttribute(si.lpAttributeList,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+		handles,sizeof(handles),nullptr,nullptr) && CreateProcessW(exe.c_str(),cmd.data(),nullptr,nullptr,TRUE,
+		CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT,nullptr,nullptr,&si.StartupInfo,&pi);
+	DeleteProcThreadAttributeList(si.lpAttributeList);
+	if(!created) return false;
 	CloseHandle(pi.hThread);
 	auto process=std::make_shared<std::pair<std::mutex,HANDLE>>();
 	process->second=pi.hProcess;
@@ -47,10 +63,34 @@ inline bool LaunchCore(const char* executable, std::string endpoint, std::functi
 		exited();
 	}).detach();
 #else
-	std::string exe(executable), mode("headless=1"), address("worker=" + endpoint);
+	std::string exe(executable), mode("headless=1"), address("worker=ipc");
 	char* argv[] = {exe.data(), mode.data(), address.data(), nullptr};
 	pid_t pid;
-	if (posix_spawnp(&pid, executable, nullptr, nullptr, argv, environ) != 0) return false;
+	// Reserve 3 and 4 only in the child. Duplicate above both target FDs
+	// first so an existing descriptor cannot be clobbered by dup2.
+	auto makePipe=[](PipeEnd& in,PipeEnd& out) {
+		int fd[2];
+#ifdef __linux__
+		if(pipe2(fd,O_CLOEXEC)) return false;
+#else
+		if(pipe(fd)) return false;
+#endif
+		in.value=fcntl(fd[0],F_DUPFD_CLOEXEC,5);
+		out.value=fcntl(fd[1],F_DUPFD_CLOEXEC,5);
+		::close(fd[0]); ::close(fd[1]);
+		return in.value>=0 && out.value>=0;
+	};
+	static std::mutex spawnMutex;
+	std::lock_guard spawnLock(spawnMutex);
+	WorkerPipe child;
+	if(!makePipe(child.input,parent.output)||!makePipe(parent.input,child.output)) return false;
+	posix_spawn_file_actions_t actions;
+	if(posix_spawn_file_actions_init(&actions)) return false;
+	bool failed=posix_spawn_file_actions_adddup2(&actions,child.input.value,3) ||
+		posix_spawn_file_actions_adddup2(&actions,child.output.value,4) ||
+		posix_spawnp(&pid,executable,&actions,nullptr,argv,environ);
+	posix_spawn_file_actions_destroy(&actions);
+	if(failed) return false;
 	if (!cancel) {
 		std::thread([pid, exited] {
 			while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {}
@@ -80,4 +120,3 @@ inline bool LaunchCore(const char* executable, std::string endpoint, std::functi
 	return true;
 }
 }
-

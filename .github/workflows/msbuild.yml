@@ -25,6 +25,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@v4.1.7
+      with:
+        submodules: recursive
 
     - name: Configure and build x64
       working-directory: ${{env.GITHUB_WORKSPACE}}

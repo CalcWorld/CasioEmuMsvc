@@ -1,7 +1,11 @@
 #define NOMINMAX
 #include "Worker.hpp"
 #include "Platform/Clock.hpp"
-#include "../../../McpPlugin/httplib.h"
+#include "WorkerPipe.hpp"
+#include <atomic>
+#include <thread>
+#include <deque>
+#include <mutex>
 #include "Subscriptions.hpp"
 #include "ModelConfig.h"
 #ifdef CASIOEMU_SERVER_ONLINE
@@ -11,10 +15,12 @@
 namespace casioemu::server {
 struct Worker {
 	std::atomic<bool> stopping{false};
-	httplib::ws::WebSocketClient link;
+	WorkerPipe link;
 	std::mutex mutex;
 	std::deque<Json> queue;
-	explicit Worker(const std::string& endpoint) : link("ws://127.0.0.1:" + endpoint) {}
+	explicit Worker(const std::string& endpoint) {
+		if(!link.inherit(endpoint)) throw std::runtime_error("Invalid worker pipes");
+	}
 
 	bool send(const Json& value) {
 		auto bytes = Json::to_msgpack(value);
@@ -56,7 +62,7 @@ struct Worker {
 
 	void receive() {
 		std::string raw;
-		while (link.read(raw) == httplib::ws::Binary) {
+		while (link.read(raw,wire::maxPacketBytes+16)) {
 			auto cmd = Json::from_msgpack(raw, true, false);
 			if (!cmd.is_array() || cmd.empty() || cmd[0] == wire::stop) break;
 			std::lock_guard lock(mutex);
@@ -67,9 +73,8 @@ struct Worker {
 	}
 
 	int run() {
-		link.set_tcp_nodelay(true);
 		std::string path, error;
-		if (!link.connect() || link.read(path) != httplib::ws::Binary) return 1;
+		if (!link.read(path)) return 1;
 		ModelInfo model{};
 		std::shared_ptr<ModelResourceStore> resources;
 #ifdef CASIOEMU_SERVER_ONLINE
@@ -176,7 +181,7 @@ struct Worker {
 				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
 			casioemu::platform::SleepMs(1);
 		}
-		link.close();
+		link.output.close();
 		input.join();
 		return 0;
 	}

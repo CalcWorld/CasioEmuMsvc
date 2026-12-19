@@ -13,3 +13,12 @@
 [submodule "sentry-native"]
 	path = sentry-native
 	url = https://github.com/getsentry/sentry-native.git
+[submodule "CasioEmuMsvc/third_party/uWebSockets"]
+	path = CasioEmuMsvc/third_party/uWebSockets
+	url = https://github.com/uNetworking/uWebSockets.git
+[submodule "CasioEmuMsvc/third_party/zlib"]
+	path = CasioEmuMsvc/third_party/zlib
+	url = https://github.com/madler/zlib.git
+[submodule "CasioEmuMsvc/third_party/libuv"]
+	path = CasioEmuMsvc/third_party/libuv
+	url = https://github.com/libuv/libuv.git

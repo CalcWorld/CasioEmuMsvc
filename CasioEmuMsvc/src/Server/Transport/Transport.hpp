@@ -1,0 +1,53 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+#include <string_view>
+
+namespace casioemu::net {
+// These values own all their storage; uWS request views expire on callback return.
+struct Request {
+	std::string method,path,remote_addr,body,id,grant;
+	std::map<std::string,std::string> headers;
+	std::string parameter;
+	std::string get_header_value(std::string key) const {
+		for(auto& c:key) if(c>='A' && c<='Z') c+='a'-'A';
+		auto it=headers.find(key);
+		return it==headers.end()?std::string{}:it->second;
+	}
+};
+struct Response {
+	int status=200;
+	std::shared_ptr<std::ifstream> file;
+	size_t fileSize=0;
+	std::map<std::string,std::string> headers;
+	std::string body;
+	void set_header(std::string key,std::string value) { headers[std::move(key)]=std::move(value); }
+	void set_content(std::string data,std::string mime) {
+		body=std::move(data);
+		set_header("Content-Type",std::move(mime));
+	}
+	void set_redirect(std::string location) { status=302; set_header("Location",std::move(location)); }
+};
+
+using Packet=std::shared_ptr<const std::string>;
+using Wake=std::function<void()>;
+// All callbacks except wake run on the loop. A null packet means "nothing
+// pending", an empty packet closes the connection.
+struct Session {
+	std::function<bool(std::string_view)> message;
+	std::function<Packet()> next;
+	std::function<void()> disconnect;
+};
+struct Service {
+	std::function<Response(Request&)> http;
+	std::function<Session(const Request&,Wake)> connect;
+	std::function<void()> onListen;
+	unsigned port=8796, maxPayload=0;
+	void run(const std::atomic<bool>& stopping);
+};
+}

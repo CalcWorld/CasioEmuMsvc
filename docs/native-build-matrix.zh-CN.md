@@ -20,7 +20,22 @@ cmake --build build-server --config Release -j
 
 服务的监听地址、WebSocket 协议和网页打包方式不变。测试请用机型目录副本；避免多个进程同时写同一存档目录。旧 SNAP v1 保持兼容，桌面 BMP 与网页 LCD 预览仍可互读。
 
+## 网络依赖
+
+服务构建使用 CMake 3.18 或更高版本。µWebSockets、zlib 和 Windows 使用的 libuv 由 Git 子模块锁定版本，µSockets 由 µWebSockets 的子模块锁定。
+
+已有仓库若尚未初始化这组依赖，在仓库根目录执行以下命令。非 Windows 平台可略去 libuv。已递归初始化全部子模块的仓库无需重复执行。
+
+```sh
+git submodule update --init CasioEmuMsvc/third_party/uWebSockets CasioEmuMsvc/third_party/zlib CasioEmuMsvc/third_party/libuv
+git -C CasioEmuMsvc/third_party/uWebSockets submodule update --init uSockets
+```
+
+[主项目的 CMake 配置](../CasioEmuMsvc/CMakeLists.txt) 直接编译这些源码，配置时不再下载这组依赖。
+
 ## 回归
+
+- 启动服务，安装网页依赖后执行 `node frontend/test/ws-compression.mjs "fx-991CN X_emu"`。指定一个空闲的机型目录。脚本核对协商、RSV1、解压、双向消息和无扩展回退，最后停止测试实例。
 
 - 在没有 SDL、SDL_image、ImGui 源码、开发头文件和库的 Linux 环境，准备好核心依赖后，从空目录构建纯服务。检查编译依赖、链接 map、原生核心和服务端未剥离符号以及 ELF 动态依赖。
 - 安装前端依赖后，运行 `python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsvc --server-only --webroot frontend/dist`。它用临时目录中生成的 CWII、SVG、5800P 配置和全零测试 ROM 验证 HTTP/WS、键状态、快照、蜂鸣器和自动存盘，不访问用户机型。
