@@ -240,7 +240,32 @@ async function refreshTest() {
   } finally { await context.close() }
 }
 
+async function refreshDuringStopTest() {
+  const {context,data,button,card}=await fixture([first,other])
+  try {
+    const added=rows('new','New model')
+    const refresh=gate()
+    data.holdRefresh=refresh
+    data.fresh=[first,other,added]
+    data.stop=async()=>204
+    await button('Refresh').click()
+    await refresh.seen
+    await button('Stop',card(first.name)).click()
+    await button('Launch',card(first.name)).waitFor()
+    // The delayed response includes the old worker, but the native cache
+    // already reflects its exit and contains the newly discovered model.
+    data.cached=[rows(first.id,first.name),other,added]
+    const reads=data.cacheReads
+    refresh.release()
+    await card(added.name).waitFor({timeout:1500})
+    assert.equal(data.cacheReads,reads+1)
+    assert.ok(await button('Launch',card(first.name)).isEnabled())
+    assert.ok(await button('Enter',card(other.name)).isEnabled())
+    console.log('PASS manual refresh during stop shows new models without reviving the exited instance')
+  } finally { await context.close() }
+}
+
 try {
-  const tests={stop:stopTest,refresh:refreshTest}
+  const tests={stop:stopTest,refresh:refreshTest,refreshDuringStop:refreshDuringStopTest}
   for(const name of process.argv.slice(2).length?process.argv.slice(2):Object.keys(tests)) await tests[name]()
 } finally { await browser.close() }

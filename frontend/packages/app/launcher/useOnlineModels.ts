@@ -118,6 +118,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     if (onlinePending.value.has(key)) return
     onlinePending.value.add(key)
     const session=onlineSession
+    let rereadCatalog=false
     const popup=op==='login'?window.open('about:blank','_blank'):null
     try {
       if(op==='login'){
@@ -157,7 +158,11 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
           authorizationDeadline=0
           sessionOnly.value=Boolean(state.sessionOnly)
           const result=await onlineRequest('refresh')
-          if(currentSession===onlineSession && read===onlineRead) applyOnline(result.models)
+          if(currentSession!==onlineSession) return
+          if(read===onlineRead) applyOnline(result.models)
+          // The provider refresh populated the native cache. If an instance
+          // changed meanwhile, read that catalogue with current instance IDs.
+          else rereadCatalog=true
         }
       }
     } catch (err) {
@@ -168,6 +173,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
         notify(expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
     } finally {
       onlinePending.value.delete(key)
+      if(rereadCatalog) await pollOnline()
     }
   }
 
