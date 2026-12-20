@@ -20,6 +20,22 @@ export async function instances(): Promise<(Presentation & {id:string,modelId:st
 export async function launchLocal(id:string) {
   await apiFetch(routes.launch,{method:'POST',body:id})
 }
+export async function restartInstance(id:string) {
+  await apiFetch(routes.instance(id)+'/restart',{method:'POST',headers:managerHeaders})
+}
+export async function restartService() {
+  const response=await apiFetch(routes.service+'/restart',{method:'POST',headers:managerHeaders})
+  const {generation}=await response.json()
+  const deadline=Date.now()+30000
+  while(Date.now()<deadline){
+    await new Promise(resolve=>setTimeout(resolve,350))
+    try {
+      const status=await apiFetch(routes.service,{cache:'no-store',signal:AbortSignal.timeout(2000)})
+      if((await status.json()).generation!==generation)return
+    } catch { /* The listener is being replaced. */ }
+  }
+  throw Error('Service restart timed out')
+}
 export async function stopInstance(id:string) {
   const res=await apiFetch(routes.instance(id),{method:'DELETE'})
   return res.status===204

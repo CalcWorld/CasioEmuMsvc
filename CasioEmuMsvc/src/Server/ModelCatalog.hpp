@@ -61,10 +61,34 @@ struct Entry {
 		return current;
 	}
 
-	std::shared_ptr<Instance> start(const char* executable, InstanceSlots& slots, bool* created=nullptr) {
+	std::shared_ptr<Instance> start(const char* executable, InstanceSlots& slots, bool* created=nullptr,
+			const std::shared_ptr<Instance>& restart={}) {
 		std::lock_guard operation(operationMutex);
-		std::lock_guard lock(mutex);
-		if (current) {
+		std::unique_lock lock(mutex);
+		// Keep the old ID visible to reconnecting clients and the online catalog
+		// until the replacement is published. Never wait with the entry locked.
+		struct RestartGuard {
+			std::shared_ptr<Instance> worker;
+			~RestartGuard() {
+				if (!worker) return;
+				std::lock_guard state(worker->mutex);
+				worker->restarting=false;
+			}
+		} guard;
+		if (restart) {
+			if (retired || restart!=current) return {};
+			lock.unlock();
+			{
+				std::unique_lock state(restart->mutex);
+				if (restart->closing || restart->exited) return {};
+				guard.worker=restart;
+				restart->restarting=true;
+				restart->stopLocked();
+				if (!restart->changed.wait_for(state,10s,[&]{return restart->exited;}))
+					throw ServiceError(Failure::unavailable,"stop-timeout");
+			}
+			lock.lock();
+		} else if (current) {
 			std::lock_guard stateLock(current->mutex);
 			if (!current->exited) return current;
 			if (folder.empty()) return {};
@@ -180,6 +204,7 @@ struct Catalog {
 	static std::pair<std::shared_ptr<Instance>,const char*> active(const std::shared_ptr<Entry>& entry) {
 		if (auto instance=entry->get()) {
 			std::lock_guard lock(instance->mutex);
+			if (instance->restarting) return {instance,"starting"};
 			if (!instance->exited) {
 				auto state=instance->closing?"closing":instance->latest?"running":"starting";
 				return {std::move(instance),state};
@@ -253,7 +278,10 @@ struct Catalog {
 			downloading.clear();
 			for (auto it=entries.begin();it!=entries.end();) {
 				if (!it->second->folder.empty()) {++it;continue;}
-				if (auto instance=it->second->get()) stopping.push_back(instance);
+				auto entry=it->second;
+				std::lock_guard entryLock(entry->mutex);
+				it->second->retired=true;
+				if (auto instance=it->second->current) stopping.push_back(instance);
 				it=entries.erase(it);
 			}
 		}
@@ -317,8 +345,18 @@ struct Catalog {
 		}
 	}
 	void stopAll() {
-		std::lock_guard lock(mutex);
-		for(auto& [id,entry]:entries) if(auto i=entry->get()) i->stop();
+		std::vector<std::shared_ptr<Instance>> workers;
+		{
+			std::lock_guard lock(mutex);
+			for (auto& [id,entry]:entries) if (auto i=entry->get()) workers.push_back(i);
+		}
+		for (auto& worker:workers) worker->stop();
+		const auto deadline=std::chrono::steady_clock::now()+10s;
+		for (auto& worker:workers) {
+			std::unique_lock state(worker->mutex);
+			if (!worker->changed.wait_until(state,deadline,[&]{return worker->exited;}) && worker->cancelProcess)
+				worker->cancelProcess();
+		}
 	}
 
 	Json list() {

@@ -223,7 +223,7 @@ onUnmounted(()=>{
       </section>
       </template>
     </section>
-    <dialog ref="exportDialog" class="export-dialog" aria-labelledby="export-title"
+    <dialog ref="exportDialog" class="export-dialog launcher-dialog" aria-labelledby="export-title"
       @cancel="exporting && $event.preventDefault()" @close="clearExport">
       <form @submit.prevent="exportPackage">
         <h2 id="export-title">{{ t('Web.Export') }}</h2>
@@ -288,7 +288,7 @@ onUnmounted(()=>{
   border: 1px solid #dde5e2;
   border-radius: 6px;
 }
-.launcher-filters, .launcher-operations, .package-form, .card-actions {
+.launcher-filters, .launcher-operations, .package-form {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -330,16 +330,6 @@ onUnmounted(()=>{
 .package-form input { flex: 0 1 190px; }
 .package-name { color: #516a66; min-width: 0; overflow-wrap: anywhere; }
 .package-status { flex: 1 1 100%; color: #516a66; margin: 0; overflow-wrap: anywhere; }
-.export-dialog {
-  width: min(390px,92vw);
-  border: 1px solid #d5dfdc;
-  border-radius: 10px;
-  padding: 22px;
-  color: inherit;
-  box-shadow: 0 16px 60px #12332f22;
-}
-.export-dialog::backdrop { background: #0d27254d; }
-.export-dialog h2 { font-size: 19px; margin: 0 0 6px; }
 .export-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: #30534e; }
 .export-dialog input { display: block; padding: 9px 10px; border: 1px solid #c5d6d2; border-radius: 4px; margin-top: 6px; }
 .export-dialog input:focus { outline: 2px solid #12796b; }
@@ -367,12 +357,6 @@ onUnmounted(()=>{
 }
 .cards > article { display: flex; flex-direction: column; }
 .cards .choose { flex: 1; }
-.card-actions {
-  justify-content: flex-end;
-  padding: 8px 12px;
-  border-top: 1px solid #edf1ef;
-  background: #fbfcfb;
-}
 .heading { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:minmax(44px,auto) auto; column-gap:18px; }
 .heading h1 { display:grid; }
 .heading h1 span { grid-area:1/1; }

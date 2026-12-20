@@ -39,7 +39,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 	std::map<int, int> owners;
 	uint64_t generation = 0;
 	std::set<int> validKeys;
-	bool closing = false, exited = false;
+	bool closing = false, exited = false, restarting = false;
 	std::function<void()> cancelProcess;
 
 	void notifyClients() {

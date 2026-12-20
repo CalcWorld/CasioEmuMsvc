@@ -29,6 +29,7 @@ function settleLaunch(ready:boolean,limited=false) {
   finishAttempt(launchAttempt)
 }
 const model = shallowRef<Model>()
+const connection=ref(0)
 const frame = shallowRef<Frame>()
 const panel = ref<HTMLImageElement>(), face = ref<HTMLCanvasElement>()
 const backgroundColor = ref<string>()
@@ -94,6 +95,7 @@ function unlockAudio(){
   })
 }
 client.onModel = m => {
+  connection.value++
   m.panelUrl=url.value
   model.value = m
   listenBuzzer()
@@ -292,7 +294,7 @@ onBeforeUnmount(() => {
     </section>
     <template v-if="model">
       <DebugPanel v-if="debug || panelOpen" :standalone="debug" @close="panelOpen=false">
-        <CpuPanel v-if="frame" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
+        <CpuPanel v-if="frame" :key="connection" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
           @pause="pause" @reset="reset" @separate="separate"/>
       </DebugPanel>
       <div v-if="menu" class="menu" :style="menu" @pointerdown.stop @click="menu=undefined">

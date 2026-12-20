@@ -5,6 +5,7 @@
 #include "Platform/Clock.hpp"
 #include <charconv>
 #include <csignal>
+#include <future>
 
 namespace {
 std::atomic<bool> stopping{false};
@@ -44,29 +45,39 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	auto models = args.count("models") ? fs::path(args.at("models")) : fs::path("models");
 	if (!args.count("models") && !fs::exists(models))
 		models = fs::absolute(executable).parent_path()/"models";
-	Catalog catalog;
-	LocalModels local(catalog,models);
-	if (fs::is_directory(models)) local.scan(true);
-	if (args.count("model")) catalog.add(args.at("model"),true,true);
-
-	InstanceManager instances{catalog,executable,{limit}};
-	HttpRoutes routes(local,instances,port);
-	casioemu::net::Service service;
-	service.host=host;
-	service.port=port;
-	service.maxPayload=wire::maxPacketBytes;
-	routes.mount(service,root);
 	std::signal(SIGINT,stopServer);
 	std::signal(SIGTERM,stopServer);
-	std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
-	service.onListen=[&] {
-		if(!catalog.selected.empty() && !instances.start(catalog.selected))
-			throw std::runtime_error("Cannot launch selected model");
-		printf("CasioEmu %s/ (%zu models)\n",address.c_str(),catalog.list()["models"].size());
-		fflush(stdout);
+	// Each generation owns a fresh thread-local uWS loop, routes and plugin modules.
+	auto serve=[&](unsigned generation) {
+		Catalog catalog;
+		LocalModels local(catalog,models);
+		if (fs::is_directory(models)) local.scan(true);
+		if (args.count("model")) catalog.add(args.at("model"),true,true);
+
+		InstanceManager instances{catalog,executable,{limit}};
+		HttpRoutes routes(local,instances,port,generation);
+		casioemu::net::Service service;
+		service.host=host;
+		service.port=port;
+		service.maxPayload=wire::maxPacketBytes;
+		routes.mount(service,root);
+		std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
+		service.onListen=[&] {
+			if(!generation && !catalog.selected.empty() && !instances.start(catalog.selected))
+				throw std::runtime_error("Cannot launch selected model");
+			printf("CasioEmu %s/ (%zu models)\n",address.c_str(),catalog.list()["models"].size());
+			fflush(stdout);
+		};
+		bool restart=service.run(stopping);
+		catalog.stopAll();
+		return restart;
 	};
-	service.run(stopping);
-	catalog.stopAll();
+	for (unsigned generation=0; !stopping; ++generation) {
+		std::packaged_task<bool(unsigned)> task(serve);
+		auto restart=task.get_future();
+		std::thread(std::move(task),generation).join();
+		if (!restart.get()) break;
+	}
 	return 0;
 } catch (const std::exception& error) {
 	fprintf(stderr, "Headless startup failed: %s\n", error.what());

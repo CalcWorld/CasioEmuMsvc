@@ -45,10 +45,12 @@ cmake --install build-plugins --config Release --prefix /path/to/server
 
 ## MCP
 
-在启动页启用 MCP 并保存，重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。仅允许回环直连。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
+在启动页启用 MCP，然后确认重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。仅允许回环直连。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
 
 先用 list_instances 获取字符串 instanceId，再调用 get_status、list_registers、read_register、get_capabilities、read_memory、disassemble、list_breakpoints、get_backtrace、list_variables。空间名和绝对地址范围以 get_capabilities 为准。list_models 返回本地目录中的机型。
 
 取消只读并重启后增加 launch、stop、pause、resume、reset、step_into、step_over、step_out、write_register、write_memory（单个单元）、add_execution_breakpoint、remove_execution_breakpoint。操作能力取决于机型和暂停状态。工具及参数以 tools/list 为准。
+
+服务重启在原进程中完成，保留启动参数，重新创建监听器、机型列表和插件宿主。确认重启实例时，工作进程退出并重新加载插件，在线机型复用已加载的机型包。两种重启都不会保留临时调试状态。
 
 可在测试服务上运行 `node frontend/test/server-plugins.mjs "目录一" "目录二"`。需设置 EMU_URL、安装 Playwright 并提供两个未运行的不同机型。测试按当前 MCP 配置检查关闭、只读或可写模式，结束时停止测试启动的实例。

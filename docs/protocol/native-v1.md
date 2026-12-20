@@ -8,6 +8,9 @@
 
 | HTTP 请求 | 作用 |
 | --- | --- |
+| GET `/api/service` | 当前服务在本进程内的 generation 序号 |
+| POST `/api/service/restart` | 同源管理请求，202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
+| POST `/api/instances/{id}/restart` | 同源管理请求，在线实例另需回环直连。使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
 | GET `/api/plugins` | 扫描本机安装清单和保存的设置，服务级还含 running、pending、failure（加载失败时） |
 | PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 布尔值对象。成功返回 204 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |

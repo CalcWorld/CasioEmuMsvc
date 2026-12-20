@@ -113,7 +113,7 @@ export function requestLimit(op:string) {
 }
 
 export const routes = {
-  plugins:'/api/plugins',
+  plugins:'/api/plugins',service:'/api/service',
   catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
   importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),
   editor:(id:string)=>'/api/local/editor/'+encodeURIComponent(id),

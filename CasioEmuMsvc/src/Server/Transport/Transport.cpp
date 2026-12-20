@@ -189,7 +189,8 @@ void failure(Http* res,int status,std::string_view body) {
 }
 }
 
-void Service::run(const std::atomic<bool>& stopping) {
+bool Service::run(const std::atomic<bool>& stopping) {
+	bool restart=false;
 	auto* loop=Loop::get();
 	uWS::App app;
 	Jobs jobs;
@@ -218,18 +219,20 @@ void Service::run(const std::atomic<bool>& stopping) {
 	behavior.drain=[](Socket* ws){ (*ws->getUserData())->schedule(); };
 	behavior.close=[](Socket* ws,int,std::string_view){ (*ws->getUserData())->close(); };
 	app.ws<Connection>("/ws",std::move(behavior));
-	app.any("/*",[this,loop,&jobs](Http* res,uWS::HttpRequest* req) {
+	app.any("/*",[this,loop,&jobs,&restart](Http* res,uWS::HttpRequest* req) {
 		auto work=std::make_shared<Pending>(Pending{res,capture(res,req)});
 		res->onAborted([work]{work->res=nullptr;});
 		const size_t limit=work->request.path=="/api/local/import"?16*1024*1024:4*1024*1024;
-		auto submit=[this,loop,&jobs,work] {
-			if(!jobs.post([this,loop,work,&jobs] {
+		auto submit=[this,loop,&jobs,work,&restart] {
+			if(!jobs.post([this,loop,work,&jobs,&restart] {
 				Response reply;
 				try {reply=http(work->request);}
 				catch(...) {reply.status=500;reply.set_content(R"({"error":"internal"})","application/json");}
-				loop->defer([work,&jobs,reply=std::move(reply)]() mutable {
+				loop->defer([work,&jobs,reply=std::move(reply),&restart]() mutable {
 					if(auto* target=work->res) {
 						target->cork([&]{respond(work,reply,jobs);});
+						// Only request shutdown after acknowledging the management request.
+						if (reply.restart) restart=true;
 					}
 				});
 			})) failure(work->res,503,R"({"error":"busy"})");
@@ -250,16 +253,17 @@ void Service::run(const std::atomic<bool>& stopping) {
 	app.listen(host,port,LIBUS_LISTEN_EXCLUSIVE_PORT,[&](auto* socket){bound=socket!=nullptr;});
 	if(!bound) throw std::runtime_error("Cannot listen on "+host+":"+std::to_string(port));
 	onListen();
-	struct Shutdown {const std::atomic<bool>& stop;uWS::App& app;} state{stopping,app};
+	struct Shutdown {const std::atomic<bool>& stop;uWS::App& app;bool& restart;} state{stopping,app,restart};
 	auto* timer=us_create_timer((us_loop_t*)loop,0,sizeof(Shutdown*));
 	*static_cast<Shutdown**>(us_timer_ext(timer))=&state;
 	us_timer_set(timer,[](us_timer_t* t) {
 		auto& state=**static_cast<Shutdown**>(us_timer_ext(t));
-		if(state.stop) {
+		if(state.stop || state.restart) {
 			us_timer_close(t);
 			state.app.close();
 		}
 	},100,100);
 	app.run();
+	return restart;
 }
 }

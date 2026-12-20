@@ -30,6 +30,7 @@ class HttpRoutes {
 	InstanceManager& instances;
 	const std::string localHost, localhostAlias;
 	Plugins plugins;
+	const unsigned generation;
 
 	void pluginRoutes() {
 		route("GET","/api/plugins",[this](const Request&,Response& res) {reply(res,plugins.list());});
@@ -190,6 +191,26 @@ class HttpRoutes {
 	}
 
 	void instanceRoutes() {
+		route("GET","/api/service",[this](const Request&,Response& res) {
+			reply(res,{{"generation",generation}});
+		});
+		route("POST","/api/service/restart",[this](const Request& req,Response& res) {
+			if (!localRequest(req)) {res.status=403;return;}
+			reply(res,{{"generation",generation}});
+			res.status=202;
+			res.restart=true;
+		});
+		route("POST","/api/instances/([0-9]+)/restart",[this](const Request& req,Response& res) {
+			if (!localRequest(req)) {res.status=403;return;}
+			auto entry=catalog.find(req.parameter);
+			if (!entry) {res.status=404;return;}
+			if (entry->folder.empty() && !directOrigin(req)) {res.status=403;return;}
+			auto current=entry->get();
+			if (!current) {res.status=409;return;}
+			auto next=entry->start(instances.executable,instances.slots,nullptr,current);
+			if (!next) {res.status=409;return;}
+			res.status=InstanceManager::ready(next,true)?204:503;
+		});
 		route("GET","/api/instances", [this](const Request& req,Response& res) {
 			reply(res,catalog.instances(directHost(req)));
 		});
@@ -255,10 +276,10 @@ class HttpRoutes {
 	}
 
 public:
-	HttpRoutes(LocalModels& models,InstanceManager& manager,int port)
+	HttpRoutes(LocalModels& models,InstanceManager& manager,int port,unsigned generation)
 		: catalog(manager.catalog), local(models), instances(manager),
 		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
-		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);})
+		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);}),generation(generation)
 #ifdef CASIOEMU_SERVER_ONLINE
 		  ,online(manager,localHost)
 #endif

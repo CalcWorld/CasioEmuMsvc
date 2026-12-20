@@ -22,6 +22,7 @@ struct Request {
 };
 struct Response {
 	int status=200;
+	bool restart=false;
 	std::shared_ptr<std::ifstream> file;
 	size_t fileSize=0;
 	std::map<std::string,std::string> headers;
@@ -49,6 +50,6 @@ struct Service {
 	std::function<void()> onListen;
 	std::string host="127.0.0.1";
 	unsigned port=8796, maxPayload=0;
-	void run(const std::atomic<bool>& stopping);
+	bool run(const std::atomic<bool>& stopping);
 };
 }

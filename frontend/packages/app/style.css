@@ -64,6 +64,23 @@ article.running { border-color:#69a799 }
 }
 :is(.launcher,.model-editor) .tool-action:focus-visible { outline: 2px solid #12796b; outline-offset: 2px; }
 .launcher button:disabled { cursor: default; }
+.launcher-dialog {
+  width: min(390px,92vw);
+  border: 1px solid #d5dfdc;
+  border-radius: 10px;
+  padding: 22px;
+  color: inherit;
+  box-shadow: 0 16px 60px #12332f22;
+}
+.launcher-dialog::backdrop { background: #0d27254d; }
+.launcher-dialog h2 { font-size: 19px; margin: 0 0 6px; }
+.card-actions {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0;
+  justify-content: flex-end;
+  padding: 8px 12px;
+  border-top: 1px solid #edf1ef;
+  background: #fbfcfb;
+}
 .launcher article .tool-action { min-height: 34px; padding: 5px 9px; font-size: 13px; }
 @media (max-width: 520px) {
   :is(.launcher,.model-editor) .tool-action { min-height: 42px; }

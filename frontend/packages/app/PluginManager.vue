@@ -1,74 +1,145 @@
 <script setup lang="ts">
-import { onMounted,ref } from 'vue'
-import { configurePlugin,listPlugins,type ServerPlugin } from '../sdk'
+import { computed,onMounted,ref } from 'vue'
+import { configurePlugin,instances,listPlugins,restartInstance,restartService,type ServerPlugin } from '../sdk'
 import { pluginText,t } from './i18n'
 
+const emit=defineEmits<{notify:[key:string,success:boolean]}>()
 const items=ref<ServerPlugin[]>([])
 const busy=ref(false),failed=ref(false)
-const emit=defineEmits<{notify:[key:string,success:boolean]}>()
-const baseline=new Map<string,string>()
-const config=(item:ServerPlugin)=>JSON.stringify([item.enabled,item.settings])
-async function refresh(item?:ServerPlugin) {
+const settings=ref<HTMLDialogElement>(),confirm=ref<HTMLDialogElement>()
+const selected=ref<ServerPlugin>()
+const draft=ref<Record<string,boolean>>({})
+const changed=computed(()=>Object.keys(draft.value).some(key=>draft.value[key]!==selected.value?.settings[key]))
+const targets=ref<Awaited<ReturnType<typeof instances>>>([])
+const name=(item:ServerPlugin)=>pluginText(item,'name',item.id)
+
+async function refresh(){
   busy.value=true
   try {
-    if(item)await configurePlugin(item)
-    const list=await listPlugins()
-    if(item){
-      const updated=list.find(p=>p.id===item.id)
-      if(!updated || updated.error)throw Error()
-      baseline.set(item.id,config(updated))
-      items.value=items.value.map(old=>old.id===item.id?updated:old)
-      emit('notify',updated.scope==='instance'?'Web.PluginInstanceSaved':
-        updated.pending?'Web.PluginServiceSaved':'Web.Editor.Saved',true)
-    } else {
-      baseline.clear()
-      for(const plugin of list)baseline.set(plugin.id,config(plugin))
-      items.value=list
-    }
+    items.value=await listPlugins()
     failed.value=false
   } catch {failed.value=true}
   finally {busy.value=false}
 }
-onMounted(()=>refresh())
+onMounted(refresh)
+
+function edit(item:ServerPlugin){
+  selected.value=item
+  draft.value={...item.settings}
+  settings.value?.showModal()
+}
+function ask(item:ServerPlugin,running:typeof targets.value=[]){
+  selected.value=item
+  targets.value=running
+  confirm.value?.showModal()
+}
+async function save(item:ServerPlugin){
+  const wasEnabled=items.value.find(p=>p.id===item.id)?.enabled
+  busy.value=true
+  try {
+    await configurePlugin(item)
+    settings.value?.close()
+    items.value=await listPlugins()
+    const updated=items.value.find(p=>p.id===item.id)
+    if(!updated||updated.error)throw Error()
+    if(updated.scope==='service' && updated.pending)return ask(updated)
+    if(updated.scope==='instance' && (wasEnabled||updated.enabled)){
+      const running=(await instances()).filter(i=>i.state==='running')
+      if(running.length)return ask(updated,running)
+    }
+    emit('notify','Web.Editor.Saved',true)
+  } catch {
+    settings.value?.close()
+    emit('notify','Web.Invalid',false)
+  } finally {busy.value=false}
+}
+async function restart(){
+  busy.value=true
+  try {
+    if(selected.value?.scope==='service'){
+      await restartService()
+      items.value=await listPlugins()
+      const item=items.value.find(p=>p.id===selected.value?.id)
+      if(!item||item.failure||item.error||item.pending)throw Error()
+    } else {
+      const results=await Promise.allSettled(targets.value.map(i=>restartInstance(i.id)))
+      if(results.some(r=>r.status==='rejected'))throw Error()
+    }
+    emit('notify','Web.RestartDone',true)
+  } catch {emit('notify','Web.RestartFailed',false)}
+  finally {
+    busy.value=false
+    confirm.value?.close()
+  }
+}
 </script>
 
 <template>
   <div class="plugin-manager">
-    <button class="tool-action" :disabled="busy" @click="refresh()">{{ t('Button.Refresh') }}</button>
+    <button class="tool-action" :disabled="busy" @click="refresh">{{ t('Button.Refresh') }}</button>
     <span v-if="failed" role="alert">{{ t('Web.Invalid') }}</span>
     <p v-else-if="!busy&&!items.length">{{ t('Web.NoPlugins') }}</p>
-    <form v-for="item in items" :key="item.id" @submit.prevent="refresh(item)">
-      <div>
-        <b :title="item.id">{{pluginText(item,'name',item.id)}}</b> <small>{{item.version}} {{item.author}}</small>
-        <p v-if="item.description">{{pluginText(item,item.description)}}</p>
-        <small v-if="!item.error">
-          {{item.scope==='instance'?t('Web.InstancePlugin'):t('Web.ServicePlugin')}}
-          <template v-if="item.running"> · {{t('StatusBar.Running')}}</template>
-          <span v-if="item.pending" class="pending" role="img" :aria-label="t('Web.PluginRestart')" :title="t('Web.PluginRestart')">↻</span>
-        </small>
-        <p v-if="item.error||item.failure" role="alert">{{item.error||item.failure}}</p>
-      </div>
-      <fieldset v-if="!item.error" :disabled="busy">
-        <label v-for="(_,key) in item.settings" :key="key"><input type="checkbox" v-model="item.settings[key]">{{pluginText(item,'settings.'+key,key)}}</label>
-        <label><input type="checkbox" v-model="item.enabled">{{t('Web.PluginEnabled')}}</label>
-        <button class="tool-action primary" :disabled="config(item)===baseline.get(item.id)">{{t('Button.Save')}}</button>
-      </fieldset>
-    </form>
+    <div class="plugin-grid">
+      <article v-for="item in items" :key="item.id" :data-plugin="item.id">
+        <div class="summary">
+          <b :title="item.id">{{name(item)}}</b>
+          <button v-if="item.pending" class="pending" :disabled="busy" :aria-label="t('Web.PluginRestart')"
+            :title="t('Web.PluginRestart')" @click="ask(item)">↻</button>
+          <small v-if="!item.error">v{{item.version}} · {{item.author}} · {{t(item.scope==='instance'?'Web.InstancePlugin':'Web.ServicePlugin')}}</small>
+          <p v-if="item.description">{{pluginText(item,item.description)}}</p>
+          <p v-if="item.error||item.failure" role="alert">{{item.error||item.failure}}</p>
+        </div>
+        <div v-if="!item.error" class="card-actions">
+          <button v-if="Object.keys(item.settings).length" class="tool-action" :disabled="busy"
+            @click="edit(item)">{{t('Web.PluginSettings')}}</button>
+          <button class="tool-action toggle" :class="item.enabled?'stop':'primary'" :disabled="busy"
+            @click="save({...item,enabled:!item.enabled})">{{t(item.enabled?'Web.PluginDisable':'Web.PluginEnable')}}</button>
+        </div>
+      </article>
+    </div>
+    <dialog ref="settings" class="launcher-dialog" aria-labelledby="plugin-settings-title" @cancel="busy&&$event.preventDefault()">
+      <form v-if="selected" @submit.prevent="save({...selected,settings:draft})">
+        <h2 id="plugin-settings-title">{{name(selected)}} · {{t('Web.PluginSettings')}}</h2>
+        <label v-for="(_,key) in draft" :key="key">
+          <input type="checkbox" v-model="draft[key]" :disabled="busy">{{pluginText(selected,'settings.'+key,key)}}
+        </label>
+        <footer>
+          <button type="button" class="tool-action" :disabled="busy" @click="settings?.close()">{{t('Button.Negative')}}</button>
+          <button class="tool-action primary" :disabled="busy||!changed">{{t('Button.Save')}}</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog ref="confirm" class="launcher-dialog" aria-labelledby="plugin-restart-title" @cancel="busy&&$event.preventDefault()">
+      <template v-if="selected">
+        <h2 id="plugin-restart-title">{{name(selected)}}</h2>
+        <p>{{t(selected.scope==='service'?'Web.RestartServicePrompt':'Web.RestartInstancesPrompt')}}</p>
+        <ul v-if="targets.length"><li v-for="i in targets" :key="i.id">{{i.name}}</li></ul>
+        <footer>
+          <button class="tool-action" autofocus :disabled="busy" @click="confirm?.close()">{{t('Web.Later')}}</button>
+          <button class="tool-action primary" :disabled="busy" :aria-busy="busy" @click="restart">
+            <span v-if="busy" class="spinner" aria-hidden="true"></span>{{t('Web.RestartNow')}}
+          </button>
+        </footer>
+      </template>
+    </dialog>
   </div>
 </template>
 
 <style scoped>
-.plugin-manager {display:grid;gap:12px;justify-items:start}
-form,fieldset {display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-form {width:100%;background:white;border:1px solid #d8e4e1;border-radius:8px;padding:16px;justify-content:space-between}
-fieldset {border:0;min-width:0;padding:0;margin:0}
-b {margin-right:8px}
-p {margin:6px 0;overflow-wrap:anywhere}
-small {color:#526b66}
-.pending {margin-left:6px;color:#926000;font-size:16px;line-height:1;vertical-align:middle}
-button:disabled {cursor:default}
-label {width:auto;gap:6px;cursor:pointer;padding:6px 0;border:0;color:inherit}
+.plugin-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;margin-top:16px}
+article {display:flex;flex-direction:column;border-radius:8px}
+.summary {padding:16px;flex:1;overflow-wrap:anywhere}
+b {font-size:17px}
+small {display:block;margin-top:4px;color:#637773}
+.summary p {margin:12px 0 0}
+.toggle {margin-left:auto}
+.pending {margin-left:6px;color:#926000;font-size:18px;line-height:1}
+label {width:100%;gap:8px;cursor:pointer;padding:8px 0;border:0;color:inherit}
 input {width:16px;height:16px;accent-color:#126e60}
 input:focus-visible {outline:2px solid #126e60;outline-offset:2px}
+footer {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
+.spinner {width:1em;height:1em;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin {to {transform:rotate(360deg)}}
+ul {max-height:30vh;overflow:auto;padding-left:20px}
 [role=alert] {color:#9c351a}
 </style>
