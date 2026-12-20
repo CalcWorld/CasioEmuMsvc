@@ -7,7 +7,7 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   const models=ref<Entry[]>([])
   const recent=ref(readRecent()), selected=ref('')
   const ready=ref(new Set<string>())
-  const onlineEnabled=ref(false), modelTransferEnabled=ref(false), unavailable=ref(false)
+  const onlineEnabled=ref(false), modelTransferEnabled=ref(false), loaded=ref(false), unavailable=ref(false)
   const stopping=ref(new Set<string>()), stopRequests=ref(new Set<string>())
   const hasStopping=computed(()=>stopping.value.size>0)
   let reading:Promise<void>|undefined, queued=false
@@ -32,6 +32,7 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
       }
       onlineEnabled.value=Boolean(result.onlineModels)
       modelTransferEnabled.value=result.modelTransfer!==false
+      loaded.value=true
       unavailable.value=false
     } catch { unavailable.value=true }
   }
@@ -83,6 +84,6 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   }
   function restoreRecent() { recent.value=readRecent() }
 
-  return {models,recent,selected,ready,onlineEnabled,modelTransferEnabled,unavailable,hasStopping,
+  return {models,recent,selected,ready,onlineEnabled,modelTransferEnabled,loaded,unavailable,hasStopping,
     state,open,stop,refresh,poll,rescan,confirmReady,restoreRecent}
 }

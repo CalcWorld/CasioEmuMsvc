@@ -21,7 +21,7 @@ const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isD
 const windows=useEmulatorWindows(notify)
 const local=useLocalModels(windows,notify)
 const remote=useOnlineModels(windows,notify)
-const {models,recent,onlineEnabled,modelTransferEnabled,unavailable:catalogUnavailable,refresh,rescan}=local
+const {models,recent,onlineEnabled,modelTransferEnabled,loaded:catalogLoaded,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
   stopPending,enterOnline,stopOnline,onlineAction,pollOnline}=remote
 const {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
@@ -192,7 +192,7 @@ onUnmounted(()=>{
         </div>
       </section>
       <p v-if="filter!=='online' && catalogUnavailable" role="status">{{ t('Web.Retry') }}</p>
-      <p v-else-if="filter!=='online' && !visible.length">{{ t(models.length ? 'Web.Empty' : 'Web.NoModels') }}</p>
+      <p v-else-if="filter!=='online' && catalogLoaded && !visible.length">{{ t(models.length ? 'Web.Empty' : 'Web.NoModels') }}</p>
       <section v-if="filter!=='online'" class="cards">
         <article v-for="m in visible" :key="m.id" :class="{running:m.state!=='off'}">
           <div class="choose" :title="m.folder">
