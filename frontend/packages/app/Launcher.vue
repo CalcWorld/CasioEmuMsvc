@@ -22,7 +22,7 @@ const remote=useOnlineModels(windows,notify)
 const {models,recent,onlineEnabled,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
   stopPending,enterOnline,stopOnline,onlineAction,pollOnline}=remote
-const {pendingPackage,password,needsPassword,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
+const {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
   exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify)
 
 const filter=ref<LauncherTab>('all')
@@ -49,14 +49,14 @@ function selectTab(tab:LauncherTab) {
   else void refresh()
 }
 
-const toast = ref<{key:string,id:number}>()
+const toast = ref<{key:string,id:number,success:boolean}>()
 let toastTimer=0, toastId=0
 function dismissToast() {
   clearTimeout(toastTimer)
   toast.value=undefined
 }
-function notify(key:string) {
-  toast.value={key,id:++toastId}
+function notify(key:string,success=false) {
+  toast.value={key,id:++toastId,success}
   clearTimeout(toastTimer)
   toastTimer=window.setTimeout(dismissToast,6500)
 }
@@ -142,13 +142,13 @@ onUnmounted(()=>{
         <div class="launcher-operations">
           <label class="package-picker">
             <span>{{ t('Web.Import') }}</span>
-            <input type="file" accept=".package" @change="choosePackage"/>
+            <input type="file" accept=".package" :disabled="managementBusy" @change="choosePackage"/>
           </label>
           <button class="tool-action" @click="rescan">{{ t('Web.RescanModels') }}</button>
         </div>
-        <form v-if="pendingPackage" class="package-form" @submit.prevent="importPackage">
+        <form v-if="pendingPackage" class="package-form" @submit.prevent="importPackage(pendingPackage)">
           <span class="package-name">{{ pendingPackage.name }}</span>
-          <input v-if="needsPassword" v-model="password" type="password" autocomplete="off" :aria-label="t('Web.PackagePassword')" required/>
+          <input v-model="password" type="password" autocomplete="off" :aria-label="t('Web.PackagePassword')" :disabled="managementBusy" required/>
           <button class="tool-action primary" :disabled="managementBusy">{{ t('Web.Import') }}</button>
           <button class="tool-action" type="button" :disabled="managementBusy" @click="cancelPackage">{{ t('Button.Negative') }}</button>
         </form>
@@ -224,8 +224,8 @@ onUnmounted(()=>{
     <StartupNotices :inactive="!!editing"/>
   </main>
   <Teleport to="body">
-    <aside v-if="toast" class="operation-toast" :key="toast.id">
-      <span role="alert">{{ t(toast.key) }}</span>
+    <aside v-if="toast" class="operation-toast" :class="{success:toast.success}" :key="toast.id">
+      <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}</span>
       <button type="button" class="tool-action" :aria-label="t('CallAnalysis.Close')" @click="dismissToast">×</button>
     </aside>
   </Teleport>
@@ -253,6 +253,7 @@ onUnmounted(()=>{
   box-shadow: 0 5px 23px #233c3730;
   overflow-wrap: anywhere;
 }
+.operation-toast.success { color: #10594d; background: #edf8f4; border-color: #9dbfb4; }
 .operation-toast button { min-width: 36px; padding: 3px; flex: none; font-size: 20px; line-height: 1; }
 .launcher header select, .launcher-search > label { border-radius: 4px; }
 .launcher nav small { border-radius: 3px; }

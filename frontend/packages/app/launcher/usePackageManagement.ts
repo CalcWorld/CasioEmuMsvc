@@ -3,37 +3,40 @@ import { ApiError, importModel, exportModel, type Entry } from '../../sdk'
 import { t } from '../i18n'
 
 // The import bar and export dialog stay in their original layout positions.
-export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:string)=>void) {
-  const pendingPackage = ref<File>(), password = ref(''), needsPassword = ref(false)
+export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:string,success?:boolean)=>void) {
+  const pendingPackage = ref<File>(), password = ref('')
   const managementStatus = ref(''), managementBusy = ref(false)
   function choosePackage(event: Event) {
     const input = event.target as HTMLInputElement
-    pendingPackage.value = input.files?.[0]
+    const file = input.files?.[0]
     input.value = ''
-    password.value = ''
-    needsPassword.value = false
-    managementStatus.value = ''
+    if (!file || managementBusy.value) return
+    cancelPackage()
+    void importPackage(file)
   }
   function cancelPackage() {
     pendingPackage.value = undefined
     password.value = ''
-    needsPassword.value = false
+    managementStatus.value = ''
   }
-  async function importPackage() {
-    const file = pendingPackage.value
-    if (!file || managementBusy.value) return
+  async function importPackage(file: File) {
+    if (managementBusy.value) return
     managementBusy.value = true
     managementStatus.value = ''
     try {
-      await importModel(file,needsPassword.value?password.value:'')
+      await importModel(file,password.value)
       cancelPackage()
-      managementStatus.value=t('Web.ImportComplete')
+      notify('Web.ImportComplete',true)
       await refresh()
     } catch (err) {
       const code=err instanceof ApiError?err.code:''
-      needsPassword.value=code==='password-required'||code==='password-invalid'
-      if (needsPassword.value) managementStatus.value=t(code==='password-required'?'Web.PasswordRequired':'Web.PackagePasswordInvalid')
-      else notify(code?'Web.ImportUnchanged':'Web.ImportFailed')
+      if (code==='password-required'||code==='password-invalid') {
+        pendingPackage.value=file
+        managementStatus.value=t(code==='password-required'?'Web.PasswordRequired':'Web.PackagePasswordInvalid')
+      } else {
+        cancelPackage()
+        notify(code?'Web.ImportUnchanged':'Web.ImportFailed')
+      }
     }
     finally { password.value=''; managementBusy.value=false }
   }
@@ -71,6 +74,6 @@ export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:strin
     exportTarget.value=undefined
   }
 
-  return {pendingPackage,password,needsPassword,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
+  return {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
     exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}
 }
