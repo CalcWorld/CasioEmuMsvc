@@ -76,7 +76,9 @@ async function restart(){
 
 <template>
   <div class="plugin-manager">
-    <button class="tool-action" :disabled="busy" @click="refresh">{{ t('Button.Refresh') }}</button>
+    <div class="launcher-tools">
+      <button class="tool-action" :disabled="busy" @click="refresh">{{ t('Button.Refresh') }}</button>
+    </div>
     <span v-if="failed" role="alert">{{ t('Web.Invalid') }}</span>
     <p v-else-if="!busy&&!items.length">{{ t('Web.NoPlugins') }}</p>
     <div class="plugin-grid">
@@ -126,7 +128,8 @@ async function restart(){
 </template>
 
 <style scoped>
-.plugin-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px;margin-top:16px}
+.plugin-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
+@media (max-width:520px) { .launcher-tools button {flex:1} }
 article {display:flex;flex-direction:column;border-radius:8px}
 .summary {padding:16px;flex:1;overflow-wrap:anywhere}
 b {font-size:17px}

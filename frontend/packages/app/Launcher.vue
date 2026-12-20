@@ -277,17 +277,6 @@ onUnmounted(()=>{
 .launcher nav small { border-radius: 3px; }
 .cards > article { border-radius: 6px; }
 .photo, .photo span, .photo img { border-radius: 0; }
-.launcher-tools {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  padding: 12px;
-  margin: 0 0 18px;
-  background: #fff;
-  border: 1px solid #dde5e2;
-  border-radius: 6px;
-}
 .launcher-filters, .launcher-operations, .package-form {
   display: flex;
   align-items: center;
@@ -371,7 +360,6 @@ onUnmounted(()=>{
   .launcher-search { grid-row:3; justify-self:start; margin-bottom:16px; }
 }
 @media (max-width: 520px) {
-  .launcher-tools { gap: 8px; }
   .launcher-search, .launcher-filters, .launcher-operations { width: 100%; }
   .launcher-filters { flex-wrap: nowrap; }
   .launcher-filters select { flex: 1 1 0; width: 0; min-width: 0; }
