@@ -2,7 +2,7 @@
 import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
 import {useDock,position,stripHeight} from './docking'
-import { t } from './i18n'
+import { pluginText,t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
 import { useStream,useHighlights,type Jump } from './debug'
 import PluginPage from './PluginPage.vue'
@@ -46,7 +46,11 @@ const tabs=computed(()=>{
 const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',
   variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
   watch:'Web.Watch',code:'Web.Code',rop:'Web.Rop',ropCompiler:'Web.RopCompiler',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
-const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):plugins.value[tab]?.title??tab
+function label(tab:string){
+  const plugin=plugins.value[tab]
+  if(plugin)return pluginText(plugin,plugin.title)
+  return tabLabels[tab]?t(tabLabels[tab]):tab
+}
 const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
   dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
 const sides=['left','right','top','bottom'] as const

@@ -39,8 +39,9 @@ assert.notEqual(...ids)
 const started=[]
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 const errors=[]
+const context=await browser.newContext({locale:'en-US',viewport:{width:1360,height:760}})
 async function pageAt(path){
-  const page=await browser.newPage({locale:'en-US',viewport:{width:1360,height:760}})
+  const page=await context.newPage()
   page.setDefaultTimeout(6000)
   page.on('pageerror',error=>errors.push(error.message))
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
@@ -69,6 +70,22 @@ try {
       await page.locator('.dock-picker select').first().selectOption('right')
       await page.waitForFunction(()=>document.querySelectorAll('.dock-picker').length===2)
       await panel.waitFor()
+      const language=manager.locator('header select')
+      const languages=await language.locator('option').evaluateAll(options=>options.map(o=>o.value))
+      for(const id of languages){
+        const dict=example.locales[id]
+        assert.ok(dict?.name && dict.description && dict.register && dict.samples && dict['settings.hex'],id)
+        await language.selectOption(id)
+        await page.getByRole('tab',{name:dict.name,exact:true}).waitFor()
+        await manager.locator('.plugin-manager').getByText(dict.name,{exact:true}).waitFor()
+        await manager.getByText(dict.description,{exact:true}).waitFor()
+        await manager.getByLabel(dict['settings.hex']).waitFor()
+        await panel.getByLabel(dict.register).waitFor()
+        await panel.getByText(dict.samples,{exact:true}).waitFor()
+        assert.equal(await page.locator('.dock-picker').count(),2)
+        assert.ok(await panel.getByText('#1',{exact:true}).isVisible())
+      }
+      await language.selectOption('en_US')
     }
     await page.close()
   }

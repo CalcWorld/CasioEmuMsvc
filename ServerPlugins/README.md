@@ -16,11 +16,30 @@ cmake --install build-plugins --config Release --prefix /path/to/server
 
 启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。加载失败请查看服务输出，服务级错误也会显示在管理页。
 
+## 插件本地化
+
+在插件自己的 `plugin.json` 中添加可选的 `locales`。每种语言对应一份字符串字典，键只在当前插件内有效。完整示例见 [ExamplePlugin](ExamplePlugin/plugin.json)。
+
+```json
+{
+  "description": "description",
+  "settings": {"hex": true},
+  "locales": {
+    "zh_CN": {"name": "示例插件", "description": "查看寄存器", "settings.hex": "十六进制"},
+    "en_US": {"name": "Example Plugin", "description": "Inspect registers", "settings.hex": "Hexadecimal"}
+  }
+}
+```
+
+管理页用 `name` 显示插件名，使用 `settings.<键名>` 显示设置名。未翻译时分别显示插件 ID 和原始键名。清单的 description、标签的 title、按钮及其他控件的 label 可引用插件词条。客户端先查当前语言，再查 en_US，随后尝试宿主语言资源，最后显示原文。例如 ExamplePlugin 的刷新和复位按钮直接复用 `Button.Refresh` 和 `Web.Reset`。text 的动态值、寄存器名、操作标识和停靠布局 ID 保持原样。
+
+管理页刷新时读取最新清单。调试器通过实例的 `plugins` 响应获得启动时的字典，切换语言无需重启或重新采样。修改已有翻译只需更新安装目录中的清单，并重新启动需要更新的实例。
+
 ## 接口
 
 只需 [Plugin.h](sdk/Plugin.h) 的 C ABI。导出 `casio_plugin_v1`，宿主串行调用同一模块，参数和结果均为 UTF-8 JSON。插件保有结果内存直到下次调用。调用期间可以同步调用宿主 request，返回对象包含 result 或 error。不要保留宿主指针、跨 ABI 抛出异常或在实例回调中等待外部 I/O。[Plugin.hpp](sdk/Plugin.hpp) 是可选的 C++ 包装，使用仓库的 json.hpp。
 
-- `init` 收到设置对象，返回可选的 `{"tab":{"title":"ExamplePlugin"}}`。正常卸载时调用 `shutdown`。
+- `init` 收到设置对象，返回可选的 `{"tab":{"title":"name"}}`。正常卸载时调用 `shutdown`。
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。调试器显示标签时发 `action`，内容为 `{"action":"open","values":{}}`。插件返回控件数组。text 使用 text 字段，select 使用 key、options、value、action，button 使用 label、action。用户交互后发送对应 action 和当前 values，使用返回的新数组替换视图。客户端只渲染声明，不执行插件脚本。
 - 服务插件可声明单段 endpoint，接受本机直连的 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 

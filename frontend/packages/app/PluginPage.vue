@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, watch } from 'vue'
 import type { Client, PluginControl, PluginTab } from '../sdk'
-import { t } from './i18n'
+import { pluginText,t } from './i18n'
 
 const props=defineProps<{client:Client,plugin:PluginTab,visible:boolean}>()
 const controls=shallowRef<PluginControl[]>([])
@@ -25,9 +25,11 @@ watch(()=>props.visible,visible=>{if(visible)void invoke('open')},{immediate:tru
   <section role="tabpanel" :id="'panel-plugin-'+plugin.id" :aria-labelledby="'tab-plugin-'+plugin.id">
     <div class="plugin-controls">
       <template v-for="(item,index) in controls" :key="index">
-        <output v-if="item.type==='text'">{{ item.text }}</output>
-        <button v-else-if="item.type==='button'" :disabled="pending" @click="invoke(item.action)">{{ t(item.label) }}</button>
-        <select v-else-if="item.type==='select'" :value="item.value" :disabled="pending" :aria-label="item.key"
+        <output v-if="item.type==='text'">
+          <span v-if="item.label">{{ pluginText(plugin,item.label) }} </span><span>{{ item.text }}</span>
+        </output>
+        <button v-else-if="item.type==='button'" :disabled="pending" @click="invoke(item.action)">{{ pluginText(plugin,item.label) }}</button>
+        <select v-else-if="item.type==='select'" :value="item.value" :disabled="pending" :aria-label="item.label?pluginText(plugin,item.label):item.key"
           @change="values[item.key]=($event.target as HTMLSelectElement).value;invoke(item.action)">
           <option v-for="option in item.options" :key="option">{{ option }}</option>
         </select>

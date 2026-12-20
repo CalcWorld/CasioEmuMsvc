@@ -207,7 +207,7 @@ stop() // 离开内存页时调用
 |snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
-|plugins|无|当前实例实际加载的标签数组，每项含 id、title|
+|plugins|无|当前实例实际加载的标签数组，每项含 id、title 和可选的 locales 语言字典（语言 ID → 词条 → 文本）|
 |plugin|插件 id、JSON 字符串|发送 action 和 values，返回[控件列表](../../ServerPlugins/README.md)。不调用插件生命周期函数|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|

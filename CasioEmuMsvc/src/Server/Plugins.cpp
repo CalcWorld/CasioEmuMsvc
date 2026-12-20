@@ -59,6 +59,7 @@ struct Plugins::Module {
             tab = result.at("tab");
             if (!tab.at("title").is_string()) throw std::runtime_error("Invalid tab");
             tab["id"] = info.at("id");
+            if (info.contains("locales")) tab["locales"] = info.at("locales");
         }
     }
 
@@ -104,6 +105,15 @@ J Plugins::scan() const {
                 !item.at("description").is_string() ||
                 !validConfig({{"enabled",item.at("enabled")},{"settings",item.at("settings")}},item.at("settings")))
                 throw std::runtime_error("Invalid manifest");
+            if (item.contains("locales")) {
+                const auto& locales = item.at("locales");
+                if (!locales.is_object()) throw std::runtime_error("Invalid locales");
+                for (const auto& dict : locales) {
+                    if (!dict.is_object()) throw std::runtime_error("Invalid locale dictionary");
+                    for (const auto& value : dict)
+                        if (!value.is_string()) throw std::runtime_error("Invalid translation");
+                }
+            }
             if (item.contains("endpoint") && (item.at("scope")!="service" ||
                 !std::regex_match(item.at("endpoint").get<std::string>(),identifier)))
                 throw std::runtime_error("Invalid endpoint");

@@ -1,3 +1,4 @@
+import type { PluginTranslations } from '../sdk'
 import { ref, watchEffect } from 'vue'
 import { matchLocale, parseLocale } from './locale'
 
@@ -16,6 +17,13 @@ function preference() {
 export const locale = ref(preference())
 export function t(key:string) {
   return messages[locale.value][key] ?? messages.en_US[key] ?? key
+}
+export function pluginText({locales}:PluginTranslations,key:string,fallback=key) {
+  for(const id of [locale.value,'en_US']){
+    const value=locales?.[id]?.[key]
+    if(typeof value==='string')return value
+  }
+  return fallback===key?t(key):fallback
 }
 watchEffect(()=>{ document.documentElement.lang = locale.value.replace('_','-') })
 export function format(key:string,...args:(string|number)[]){

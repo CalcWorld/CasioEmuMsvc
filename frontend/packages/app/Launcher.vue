@@ -126,7 +126,10 @@ onUnmounted(()=>{
     </header>
     <section class="library">
       <div class="heading">
-        <h1>{{ filter==='plugins'?t('Web.Plugins'):t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
+        <h1>
+          <span :class="{hidden:filter==='plugins'}">{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</span>
+          <span :class="{hidden:filter!=='plugins'}">{{ t('Web.Plugins') }}</span>
+        </h1>
         <div v-if="filter!=='plugins' && (!online || signedIn)" class="launcher-search">
           <div class="launcher-filters">
             <select v-model="currentFilters.family" :aria-label="t('Web.HardwareFamily')">
@@ -147,9 +150,9 @@ onUnmounted(()=>{
             <input v-model="currentFilters.search" type="search" :placeholder="t(online?'StartupUI.SearchBoxHeader':'Web.Search')" :aria-label="t(online?'StartupUI.SearchBoxHeader':'Web.Search')">
           </label>
         </div>
+        <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       </div>
-      <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
-      <PluginManager v-if="filter==='plugins'"/>
+      <PluginManager v-if="filter==='plugins'" @notify="notify"/>
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
@@ -370,10 +373,19 @@ onUnmounted(()=>{
   border-top: 1px solid #edf1ef;
   background: #fbfcfb;
 }
-.launcher-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.heading { display:grid; grid-template-columns:auto minmax(0,1fr); grid-template-rows:minmax(44px,auto) auto; column-gap:18px; }
+.heading h1 { display:grid; }
+.heading h1 span { grid-area:1/1; }
+.heading .hidden { visibility:hidden; }
+.heading nav { grid-area:2/1/3/-1; }
+.launcher-search { justify-self:end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .launcher-search > label { width: min(100%,310px); width: clamp(180px,24vw,310px); min-width: 0; }
 
 .info .warning { color: #9e4237; font-weight: 600; }
+@media (max-width: 1100px) {
+  .heading { grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto auto; }
+  .launcher-search { grid-row:3; justify-self:start; margin-bottom:16px; }
+}
 @media (max-width: 520px) {
   .launcher-tools { gap: 8px; }
   .launcher-search, .launcher-filters, .launcher-operations { width: 100%; }

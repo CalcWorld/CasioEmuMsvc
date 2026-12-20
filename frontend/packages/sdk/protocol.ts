@@ -54,12 +54,13 @@ export type RopData = {base:number,size:number,input:Uint8Array,custom:[string,R
 export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,message:string}
 export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
-export type PluginTab = {id:string,title:string}
+export type PluginTranslations = {locales?:Record<string,Record<string,string>>}
+export type PluginTab = PluginTranslations & {id:string,title:string}
 export type PluginControl =
-  | {type:'text',text:string}
+  | {type:'text',label?:string,text:string}
   | {type:'button',label:string,action:string}
-  | {type:'select',key:string,options:string[],value:string,action:string}
-export type ServerPlugin = {
+  | {type:'select',label?:string,key:string,options:string[],value:string,action:string}
+export type ServerPlugin = PluginTranslations & {
   id:string,version:string,author:string,description:string,scope:'service'|'instance',
   enabled:boolean,settings:Record<string,boolean>,running?:boolean,pending?:boolean,error?:string,failure?:string
 }

@@ -7,7 +7,7 @@ Json invoke(Host host, std::string_view method, const Json& args) {
     static bool hex = true;
     if (method=="init") {
         hex = args.at("hex");
-        return {{"tab",{{"title","ExamplePlugin"}}}};
+        return {{"tab",{{"title","name"}}}};
     }
     if (method=="shutdown") return nullptr;
     if (method!="action") throw std::invalid_argument("method");
@@ -34,9 +34,9 @@ Json invoke(Host host, std::string_view method, const Json& args) {
     }
     return Json::array({
         {{"type","text"},{"text",cpu.at("architecture")}},
-        {{"type","select"},{"key","register"},{"options",names},{"value",selected},{"action","open"}},
+        {{"type","select"},{"key","register"},{"label","register"},{"options",names},{"value",selected},{"action","open"}},
         {{"type","text"},{"text",selected+" = "+value.str()}},
-        {{"type","text"},{"text","#"+std::to_string(samples)}},
+        {{"type","text"},{"label","samples"},{"text","#"+std::to_string(samples)}},
         {{"type","button"},{"label","Button.Refresh"},{"action","sample"}},
         {{"type","button"},{"label","Web.Reset"},{"action","reset"}}
     });

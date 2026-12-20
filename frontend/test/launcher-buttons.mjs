@@ -87,12 +87,30 @@ try {
       return [s.color,s.backgroundColor,s.borderColor,s.padding,s.fontSize,s.minHeight]
     })
   }
+  const plugin={id:'ExamplePlugin',scope:'instance',enabled:true,settings:{hex:true}}
+  await page.route('**/api/plugins',route=>route.fulfill({json:[plugin]}))
+  await page.route('**/api/plugins/ExamplePlugin',route=>{
+    Object.assign(plugin,route.request().postDataJSON())
+    return route.fulfill({status:204})
+  })
   for(const width of [1366,375]){
     await page.setViewportSize({width,height:900})
     await page.goto(base)
     await button('Enter').waitFor()
     assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
+    const navTop=()=>page.locator('nav').evaluate(node=>node.offsetTop)
+    const top=await navTop()
+    await button('Plugins').click()
+    const form=page.locator('.plugin-manager form')
+    await form.waitFor()
+    assert.equal(await navTop(),top)
+    assert.ok(await form.getByRole('button').isDisabled())
+    await form.getByLabel('Enabled').click()
+    await form.getByRole('button').click()
+    await page.locator('.operation-toast.success').waitFor()
+    assert.match(await page.locator('.operation-toast').innerText(),/Saved.*next instance start/)
+    assert.doesNotMatch(await form.innerText(),/Saved|next instance start/)
     await page.reload()
     await button('Enter').waitFor()
     assert.equal(await page.locator('.cards article b').first().innerText(),'Example')

@@ -4,13 +4,13 @@ body { margin:0; color:#1c302f; background:#f5f7f6; font:14px system-ui,"Microso
 button,input,a { color:inherit; font:inherit }
 button,a { cursor:pointer; background:none; border:0; padding:0; text-decoration:none }
 button:disabled { opacity:.6;cursor:wait }
-header,strong,.heading,label,nav,.choose,.photo { display:flex; align-items:center }
+header,strong,label,nav,.choose,.photo { display:flex; align-items:center }
 header { background:white; border-bottom:1px solid #dce4e1; padding:16px max(5%,calc(50% - 620px)); gap:18px }
 header strong { gap:10px; font-size:21px; letter-spacing:-.6px }
 header select { margin-left:auto; min-width:0; max-width:48%; font:inherit; color:inherit; padding:7px 10px; border:1px solid #d5dfdc; border-radius:9px; background:white; cursor:pointer }
 header select:focus-visible { outline:2px solid #12796b }
 .library { width:min(90%,1240px); margin:38px auto }
-.heading { justify-content:space-between; gap:18px; flex-wrap:wrap }
+.heading { align-items:center }
 h1 { font-size:28px; letter-spacing:-1px; margin:0 }
 label { color:#6b7a78; padding:10px 14px; border:1px solid #d5dfdc; border-radius:10px; gap:10px; background:#fff; width:min(100%,310px) }
 label:focus-within { border-color:#12796b }

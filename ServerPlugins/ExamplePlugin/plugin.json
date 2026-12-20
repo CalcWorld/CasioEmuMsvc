@@ -1,6 +1,77 @@
 {
-  "id": "ExamplePlugin", "abi": 1, "version": "1.0.0", "author": "CasioEmu",
-  "scope": "instance", "enabled": true,
-  "description": "Web.ExampleDescription",
-  "settings": {"hex": true}
+  "id": "ExamplePlugin",
+  "abi": 1,
+  "version": "1.0.0",
+  "author": "CasioEmu",
+  "scope": "instance",
+  "enabled": true,
+  "description": "description",
+  "settings": {
+    "hex": true
+  },
+  "locales": {
+    "zh_CN": {
+      "name": "示例插件",
+      "description": "查看 CPU 寄存器，每个实例独立统计采样次数。",
+      "settings.hex": "十六进制",
+      "register": "寄存器",
+      "samples": "采样次数"
+    },
+    "en_US": {
+      "name": "Example Plugin",
+      "description": "Inspect CPU registers and count samples per instance.",
+      "settings.hex": "Hexadecimal",
+      "register": "Register",
+      "samples": "Samples"
+    },
+    "de_DE": {
+      "name": "Beispiel-Plugin",
+      "description": "CPU-Register anzeigen und Messungen je Instanz zählen.",
+      "settings.hex": "Hexadezimal",
+      "register": "Register",
+      "samples": "Messungen"
+    },
+    "es_ES": {
+      "name": "Complemento de ejemplo",
+      "description": "Consulta los registros de la CPU y cuenta las muestras por instancia.",
+      "settings.hex": "Hexadecimal",
+      "register": "Registro",
+      "samples": "Muestras"
+    },
+    "fr_FR": {
+      "name": "Extension d’exemple",
+      "description": "Afficher les registres du processeur et compter les relevés par instance.",
+      "settings.hex": "Hexadécimal",
+      "register": "Registre",
+      "samples": "Relevés"
+    },
+    "ja_JP": {
+      "name": "サンプルプラグイン",
+      "description": "CPU レジスタを表示し、インスタンスごとにサンプル数を記録します。",
+      "settings.hex": "16 進数",
+      "register": "レジスタ",
+      "samples": "サンプル数"
+    },
+    "ko_KR": {
+      "name": "예제 플러그인",
+      "description": "CPU 레지스터를 확인하고 인스턴스별 샘플 수를 집계합니다.",
+      "settings.hex": "16진수",
+      "register": "레지스터",
+      "samples": "샘플 수"
+    },
+    "ru_RU": {
+      "name": "Пример плагина",
+      "description": "Просмотр регистров процессора и подсчёт замеров для каждого экземпляра.",
+      "settings.hex": "Шестнадцатеричный формат",
+      "register": "Регистр",
+      "samples": "Число замеров"
+    },
+    "vi_VN": {
+      "name": "Tiện ích mẫu",
+      "description": "Xem thanh ghi CPU và đếm số mẫu cho từng phiên.",
+      "settings.hex": "Hệ thập lục phân",
+      "register": "Thanh ghi",
+      "samples": "Số mẫu"
+    }
+  }
 }
