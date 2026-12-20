@@ -1,6 +1,6 @@
 #pragma once
 #include "ModelConfig.h"
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include <filesystem>
 #include <functional>
 #include <stdexcept>

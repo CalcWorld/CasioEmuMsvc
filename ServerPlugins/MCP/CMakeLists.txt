@@ -1,0 +1,5 @@
+server_plugin(MCP)
+set(miniz_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../CasioEmuMsvc/third_party/miniz")
+target_sources(MCP PRIVATE "${miniz_dir}/miniz.c" "${miniz_dir}/miniz_tdef.c" "${miniz_dir}/miniz_tinfl.c")
+target_include_directories(MCP PRIVATE "${miniz_dir}")
+target_compile_definitions(MCP PRIVATE MINIZ_NO_ZLIB_COMPATIBLE_NAMES)

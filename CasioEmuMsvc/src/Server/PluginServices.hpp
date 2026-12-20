@@ -1,6 +1,6 @@
 #pragma once
 #include "Instance.hpp"
-#include "../../../ServerPlugins/sdk/Plugin.h"
+#include "../../../Plugins/sdk/Plugin.h"
 
 namespace casioemu::server::pluginServices {
 inline Json snapshot(Instance& instance,const Json& args,const CE_Stream& io) {

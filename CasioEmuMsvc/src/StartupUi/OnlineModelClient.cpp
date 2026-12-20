@@ -1,7 +1,7 @@
 #include "OnlineModelClient.h"
 #include <OnlineBuildConfig.h>
 
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include "Config.hpp"
 #include "monocypher-ed25519.h"
 

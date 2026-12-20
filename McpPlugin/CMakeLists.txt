@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10...3.22)
+cmake_minimum_required(VERSION 3.20)
 
 project(CasioEmuMsvcMcpPlugin LANGUAGES CXX)
 
@@ -24,27 +24,16 @@ target_compile_options(CasioEmuMsvcMcpPlugin PRIVATE /utf-8 /bigobj)
 
 target_include_directories(CasioEmuMsvcMcpPlugin PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/CasioEmuMsvc/src
-    ${CMAKE_SOURCE_DIR}/CasioEmuMsvc/src/Gui/imgui
-    ${CMAKE_SOURCE_DIR}/CasioEmuMsvc/src/Plugin
+    ${CMAKE_CURRENT_SOURCE_DIR}/../CasioEmuMsvc/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/../CasioEmuMsvc/src/Gui/imgui
+    ${CMAKE_CURRENT_SOURCE_DIR}/../CasioEmuMsvc/src/Plugin
 )
 
 target_link_libraries(CasioEmuMsvcMcpPlugin PRIVATE ws2_32)
 
-add_dependencies(CasioEmuMsvcMcpPlugin CasioEmuMsvc)
-
-add_custom_command(TARGET CasioEmuMsvcMcpPlugin POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:CasioEmuMsvcMcpPlugin>"
-        "$<TARGET_FILE_DIR:CasioEmuMsvc>"
-    COMMENT "Copying MCP plugin next to CasioEmuMsvc"
-)
-
+install(TARGETS CasioEmuMsvcMcpPlugin RUNTIME DESTINATION . COMPONENT DesktopMCP)
 if(MSVC)
-    add_custom_command(TARGET CasioEmuMsvcMcpPlugin POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_PDB_FILE:CasioEmuMsvcMcpPlugin>"
-            "$<TARGET_FILE_DIR:CasioEmuMsvc>"
-        COMMENT "Copying MCP plugin PDB next to CasioEmuMsvc"
-    )
+    target_compile_options(CasioEmuMsvcMcpPlugin PRIVATE "$<$<CONFIG:Release>:/Zi>")
+    target_link_options(CasioEmuMsvcMcpPlugin PRIVATE "$<$<CONFIG:Release>:/DEBUG;/OPT:REF;/OPT:ICF>")
+    install(FILES "$<TARGET_PDB_FILE:CasioEmuMsvcMcpPlugin>" DESTINATION . COMPONENT DesktopMCP OPTIONAL)
 endif()

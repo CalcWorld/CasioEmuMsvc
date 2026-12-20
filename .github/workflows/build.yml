@@ -63,6 +63,13 @@ jobs:
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: cmake --build build --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
+    - name: Build and install windows plugins
+      if: matrix.platform == 'windows'
+      run: |
+        cmake -S Plugins -B build-plugins -A ${{ matrix.platform_arch == 'x86' && 'Win32' || 'x64' }}
+        cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
+
     - name: Check Sentry token
       if: matrix.platform == 'windows' && github.event_name != 'pull_request'
       shell: pwsh
@@ -150,6 +157,13 @@ jobs:
       if: matrix.platform == 'linux'
       run: DEBIAN_FRONTEND=noninteractive ./build-linux.sh -y
 
+    - name: Build and install linux plugins
+      if: matrix.platform == 'linux'
+      run: |
+        cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }}
+        cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc
+
     - name: Upload Linux Build Artifact
       if: matrix.platform == 'linux'
       uses: actions/upload-artifact@v7
@@ -159,6 +173,7 @@ jobs:
           build/CasioEmuMsvc/CasioEmuMsvc
           build/CasioEmuMsvc/crashpad_handler
           build/CasioEmuMsvc/locales/
+          build/CasioEmuMsvc/plugins/
           build/CasioEmuMsvc/roms.db
         if-no-files-found: error
 
@@ -171,6 +186,13 @@ jobs:
       if: matrix.platform == 'macos'
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: cmake --build build --config ${{ env.BUILD_CONFIGURATION }} --parallel
+
+    - name: Build and install macos plugins
+      if: matrix.platform == 'macos'
+      run: |
+        cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
+        cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc/CasioEmuMsvc.app/Contents/MacOS
 
     - name: Code Sign App Bundle
       if: matrix.platform == 'macos'

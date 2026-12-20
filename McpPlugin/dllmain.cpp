@@ -5,7 +5,7 @@
 #pragma comment(lib, "ws2_32.lib")
 
 #include "PluginApi.h"
-#include "json.hpp"
+#include "../CasioEmuMsvc/third_party/nlohmann/json.hpp"
 
 #define CPPHTTPLIB_THREAD_POOL_COUNT 8
 #include "httplib.h"

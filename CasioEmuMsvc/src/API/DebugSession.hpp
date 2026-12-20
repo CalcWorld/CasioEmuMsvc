@@ -13,7 +13,7 @@
 #include "Core/DebugEvents.hpp"
 #include "Ext/LabelFile.h"
 #include "Models.h"
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include <array>
 #include <deque>
 #include <stdexcept>

@@ -1,5 +1,5 @@
 #pragma once
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include "ModelInfo.h"
 #include <set>
 

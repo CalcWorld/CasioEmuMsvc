@@ -13,12 +13,14 @@ plugin DLL must be next to `CasioEmuMsvc.exe`.
 ## Build
 
 ```powershell
-cmake -S . -B out\build\x64-Release -G "Visual Studio 17 2022" -A x64 -DBUILD_EXECUTABLE=ON
-cmake --build out\build\x64-Release --config Release
+cmake -S McpPlugin -B build-desktop-mcp -A x64
+cmake --build build-desktop-mcp --config Release
+cmake --install build-desktop-mcp --config Release --prefix out\build\x64-Release\CasioEmuMsvc\Release
 ```
 
-`BUILD_MCP_PLUGIN` defaults to `ON` for the Windows executable build. The build
-copies `CasioEmuMsvc.Plugin.McpPlugin.dll` next to the executable.
+Use the same architecture as the desktop executable. The install prefix must
+point to its directory. The [combined plugin build](../Plugins/README.md)
+also includes this DLL on Windows.
 
 ## Client configuration
 

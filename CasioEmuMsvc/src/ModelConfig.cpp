@@ -2,7 +2,7 @@
 
 #include "Chipset/Eps6800Display.h"
 #include "SvgBoardModelLoader.h"
-#include "../../McpPlugin/json.hpp"
+#include "../third_party/nlohmann/json.hpp"
 
 #include "Ext/Logger.hpp"
 #include <algorithm>

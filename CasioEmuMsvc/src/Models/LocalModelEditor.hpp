@@ -2,7 +2,7 @@
 
 #include "KeyboardLayout.hpp"
 #include "ModelConfig.h"
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include <algorithm>
 #include <climits>
 #include <limits>

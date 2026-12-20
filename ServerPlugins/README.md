@@ -1,15 +1,15 @@
 # 原生服务插件 v1
 
-使用 HTTP/WS 服务的原生构建会生成两个独立动态库，放在可执行文件旁的 `plugins/<id>/`。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
+[插件构建](../Plugins/README.md)生成 ExamplePlugin 和 MCP 两个独立动态库，安装在可执行文件旁的 `plugins/<id>/`。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
 
 ## 安装和设置
 
 也可以在仓库中单独构建本目录，安装前缀指向可执行文件所在目录。MCP 使用仓库的 miniz 编码 PNG 和 APNG。
 
 ```sh
-cmake -S ServerPlugins -B build-plugins
-cmake --build build-plugins --config Release
-cmake --install build-plugins --config Release --prefix /path/to/server
+cmake -S ServerPlugins -B build-server-plugins -DCMAKE_BUILD_TYPE=Release
+cmake --build build-server-plugins --config Release
+cmake --install build-server-plugins --config Release --prefix /path/to/server
 ```
 
 每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和布尔设置。描述与按钮可使用本地化键或纯文本。
@@ -37,7 +37,7 @@ cmake --install build-plugins --config Release --prefix /path/to/server
 
 ## 接口
 
-只需 [Plugin.h](sdk/Plugin.h) 的 C ABI。导出 `casio_plugin_v1`，宿主串行调用同一模块，参数和结果均为 UTF-8 JSON。插件保有结果内存直到下次调用。调用期间可以同步调用宿主 request，返回对象包含 result 或 error。不要保留宿主指针、跨 ABI 抛出异常或在实例回调中等待外部 I/O。[Plugin.hpp](sdk/Plugin.hpp) 是可选的 C++ 包装，使用仓库的 json.hpp。
+只需 [Plugin.h](../Plugins/sdk/Plugin.h) 的 C ABI。导出 `casio_plugin_v1`，宿主串行调用同一模块，参数和结果均为 UTF-8 JSON。插件保有结果内存直到下次调用。调用期间可以同步调用宿主 request，返回对象包含 result 或 error。不要保留宿主指针、跨 ABI 抛出异常或在实例回调中等待外部 I/O。[Plugin.hpp](../Plugins/sdk/Plugin.hpp) 是可选的 C++ 包装，使用仓库的 json.hpp。
 
 - `init` 收到设置对象，返回可选的 `{"tab":{"title":"name"}}`。正常卸载时调用 `shutdown`。
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。调试器显示标签时发 `action`，内容为 `{"action":"open","values":{}}`。插件返回控件数组。text 使用 text 字段，select 使用 key、options、value、action，button 使用 label、action。用户交互后发送对应 action 和当前 values，使用返回的新数组替换视图。客户端只渲染声明，不执行插件脚本。
@@ -45,7 +45,7 @@ cmake --install build-plugins --config Release --prefix /path/to/server
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
 
-大块数据使用 [CE_Stream](sdk/Plugin.h)。C 插件先用普通 request 查询 `stream.v1`，仅当 result 为 true 时才能读取 CE_Host 末尾的 stream 指针。C++ 包装的 `host.request(method, args, &io)` 已包含检查。回调在本次调用内同步执行，缓冲区仅在回调期间有效，成功返回 1，失败返回 0，禁止跨 ABI 抛异常。
+大块数据使用 [CE_Stream](../Plugins/sdk/Plugin.h)。C 插件先用普通 request 查询 `stream.v1`，仅当 result 为 true 时才能读取 CE_Host 末尾的 stream 指针。C++ 包装的 `host.request(method, args, &io)` 已包含检查。回调在本次调用内同步执行，缓冲区仅在回调期间有效，成功返回 1，失败返回 0，禁止跨 ABI 抛异常。
 
 - `display` 截图或停止录制时，每帧调用一次 write，内容为按行排列的 width × height 个 LCD 透明度字节，tag 为帧持续毫秒数（截图为 0）。width、height 和状态信息随 JSON 结果返回。开始录制用普通请求传 op=record、start=true。
 - `snapshot` 通过实例工作进程原有的快照协议分块传输。import=true 时指定 size，宿主调用 read 依次读取指定长度。import=false 时指定 id 和 subtree，宿主调用 write，tag 为字节偏移。返回值包含总字节数 size。

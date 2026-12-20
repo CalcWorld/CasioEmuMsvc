@@ -31,12 +31,24 @@ jobs:
       run: |
         cmake -S . -B build-x64 -A x64 -DBUILD_EXECUTABLE=ON
         cmake --build build-x64 --config ${{env.BUILD_CONFIGURATION}} --parallel
+
+    - name: Build and install x64 plugins
+      run: |
+        cmake -S Plugins -B build-plugins-x64 -A x64
+        cmake --build build-plugins-x64 --config ${{ env.BUILD_CONFIGURATION }} --parallel
+        cmake --install build-plugins-x64 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x64/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
       
     - name: Configure and build x86
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: |
         cmake -S . -B build-x86 -A Win32 -DBUILD_EXECUTABLE=ON
         cmake --build build-x86 --config ${{env.BUILD_CONFIGURATION}} --parallel
+
+    - name: Build and install x86 plugins
+      run: |
+        cmake -S Plugins -B build-plugins-x86 -A Win32
+        cmake --build build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --parallel
+        cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x86/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
 
     - name: Compress x64 Output
       run: Compress-Archive -Path .\build-x64\CasioEmuMsvc\Release\ -DestinationPath Release-x64.zip

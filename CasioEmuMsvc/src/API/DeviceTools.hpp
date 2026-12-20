@@ -7,7 +7,7 @@
 #include "DebugHardware.hpp"
 #include "../Rop/Compiler.h"
 #include "../Rop/DatabaseParser.h"
-#include "../../../McpPlugin/json.hpp"
+#include "../../third_party/nlohmann/json.hpp"
 #include <sstream>
 #include <map>
 #include <cctype>

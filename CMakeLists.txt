@@ -13,7 +13,6 @@ endif()
 option(BUILD_EXECUTABLE "Build an executable rather than the mobile SDL entry library" ${_executable_default})
 option(CASIOEMU_BUILD_DESKTOP "Include the SDL/ImGui device UI" ON)
 option(CASIOEMU_BUILD_SERVER "Include the native HTTP/WebSocket simulator service" ${_server_default})
-option(BUILD_MCP_PLUGIN "Build the MCP debugger plugin" ON)
 set(CASIOEMU_WITH_NATIVE_SERVER ${CASIOEMU_BUILD_SERVER})
 if(ANDROID OR IOS OR EMSCRIPTEN OR CMAKE_SYSTEM_NAME STREQUAL "Emscripten" OR CASIOEMU_WEB OR CASIOEMU_CORE_WEB)
     set(CASIOEMU_WITH_NATIVE_SERVER OFF)
@@ -86,10 +85,3 @@ endif()
 
 # Your game and its CMakeLists.txt are in a subfolder named "src"
 add_subdirectory(CasioEmuMsvc)
-if(CASIOEMU_WITH_NATIVE_SERVER)
-    add_subdirectory(ServerPlugins)
-endif()
-
-if(WIN32 AND BUILD_EXECUTABLE AND BUILD_MCP_PLUGIN AND CASIOEMU_BUILD_DESKTOP)
-    add_subdirectory(McpPlugin)
-endif()

@@ -1,6 +1,6 @@
 #pragma once
-#include "../../../McpPlugin/json.hpp"
-#include "../../../ServerPlugins/sdk/Plugin.h"
+#include "../../third_party/nlohmann/json.hpp"
+#include "../../../Plugins/sdk/Plugin.h"
 #include <filesystem>
 #include <functional>
 #include <map>
