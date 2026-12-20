@@ -230,7 +230,8 @@ public:
 	void detach(uint64_t channel) { transfers.erase(channel); }
 	J hardware() const {
 		const auto state=ReadDebugHardware(emu);
-		J d={{"cps",state.cycles_per_second},{"reference",state.reference_speed}};
+		J d={{"cps",state.cycles_per_second},{"reference",state.reference_speed},
+		     {"battery_voltage",emu.BatteryVoltage},{"solar_voltage",emu.SolarPanelVoltage}};
 		if(state.nx_controls){
 			d["threshold"]=state.display.threshold;
 			d["brightness"]=state.display.brightness;
@@ -239,7 +240,33 @@ public:
 		}
 		return d;
 	}
+	J displaySettings(const J& fields) {
+		auto state=ReadDebugHardware(emu);
+		auto& d=state.display;
+		if (!fields.empty()) {
+			check(fields.is_object() && state.nx_controls);
+			d.threshold=fields.value("flashing_threshold",d.threshold);
+			d.brightness=fields.value("flashing_brightness",d.brightness);
+			d.buffer=fields.value("buffer_select",d.buffer);
+			d.fading=fields.value("fading_enabled",d.fading);
+			d.blending=fields.value("fading_coefficient",d.blending);
+			d.residual=fields.value("residual_enabled",d.residual);
+			d.residual_alpha=fields.value("residual_alpha_scale",d.residual_alpha);
+			d.audio=fields.value("audio_enabled",d.audio);
+			check(std::isfinite(d.blending) && std::isfinite(d.residual_alpha));
+			SetDebugDisplay(emu,d);
+			state=ReadDebugHardware(emu);
+		}
+		return {{"flashing_threshold",d.threshold},{"flashing_brightness",d.brightness},{"buffer_select",d.buffer},
+			{"fading_enabled",d.fading},{"fading_coefficient",d.blending},{"residual_enabled",d.residual},
+			{"residual_alpha_scale",d.residual_alpha},{"audio_enabled",d.audio}};
+	}
 	void configure(const std::string& name,uint32_t value) {
+		if(name=="hz"){
+			check(value && value<=268435456);
+			SetDebugClockHz(emu,value);
+			return;
+		}
 		if(name=="cps"){
 			const auto hz=DebugClockFromExponent(value);
 			check(hz.has_value());
@@ -264,7 +291,7 @@ public:
 		J history=J::array();
 		auto bin=[](const std::string& text){return J::binary(std::vector<uint8_t>(text.begin(),text.end()));};
 		for(const auto& h:s.History) history.push_back({h.Id,h.Version,bin(h.Data)});
-		return {{"active",s.Active},{"complete",s.Complete},{"version",s.Version},{"data",bin(s.Data)},
+		return {{"active",s.Active},{"complete",s.Complete},{"revision",s.Revision},{"version",s.Version},{"data",bin(s.Data)},
 			{"current",s.RealCurrentPage},{"pages",s.RealTotalPages},{"partial",bin(s.RealCurrentPageData)},
 			{"lengths",s.RealPageLengths},{"history",std::move(history)}};
 	}

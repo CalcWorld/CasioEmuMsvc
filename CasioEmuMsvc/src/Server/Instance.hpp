@@ -38,7 +38,24 @@ struct Instance : std::enable_shared_from_this<Instance> {
 	std::map<uint64_t,Replies> channels;
 	std::map<int, int> owners;
 	uint64_t generation = 0;
-	std::set<int> validKeys;
+	std::set<int> validKeys,pluginKeys;
+	bool tiKeyboard=false;
+	struct LcdFrame {
+		std::chrono::steady_clock::time_point time;
+		net::Packet packet;
+	};
+	std::vector<LcdFrame> recording;
+	size_t recordedBytes=0;
+	bool recordingFull=false;
+	void recordFrame() {
+		if(recordingFull) return;
+		if (recordedBytes+latest->size()>32*1024*1024 || recording.size()>=3600) {
+			recordingFull=true;
+			return;
+		}
+		recording.push_back({std::chrono::steady_clock::now(),latest});
+		recordedBytes+=latest->size();
+	}
 	bool closing = false, exited = false, restarting = false;
 	std::function<void()> cancelProcess;
 
@@ -91,6 +108,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 			else {
 				const bool first=!latest;
 				latest = std::make_shared<const std::string>(std::move(raw));
+				if (!recording.empty()) recordFrame();
 				if(first) changed.notify_all();
 			}
 			notifyClients();
@@ -155,7 +173,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		}
 		else if (msg[0] == wire::pause && msg.size() == 2 && msg[1].is_boolean()) forward(msg);
 		else if (msg[0] == wire::reset && msg.size() == 1) {
-			owners.clear();
+			pluginKeys.clear(); owners.clear();
 			++generation;
 			forward(msg);
 		}
@@ -196,16 +214,16 @@ struct Instance : std::enable_shared_from_this<Instance> {
 
 	// A short-lived directed channel for service plugins. Wait for the worker
 	// reply without subscribing to display frames or occupying the event loop.
-	Json transact(const Json& command) {
+	Json transact(const Json& command,uint64_t transfer=0) {
 		std::condition_variable ready;
 		std::unique_lock lock(mutex);
 		if (closing) throw std::runtime_error("Instance closing");
-		const auto id=++nextChannel;
+		const auto id=transfer?transfer:++nextChannel;
 		auto& channel=channels[id];
 		channel.wake=[&]{ready.notify_one();};
 		try {
 			if (command[0]==wire::pause || command[0]==wire::reset) {
-				if (command[0]==wire::reset) { owners.clear(); ++generation; }
+				if (command[0]==wire::reset) { pluginKeys.clear(); owners.clear(); ++generation; }
 				forward(command);
 				forward({wire::debug,1,"read",id});
 			} else {
@@ -215,9 +233,9 @@ struct Instance : std::enable_shared_from_this<Instance> {
 			}
 			if (!ready.wait_for(lock,5s,[&]{return closing || !channel.packets.empty();}) || channel.packets.empty())
 				throw std::runtime_error("No instance reply");
-			auto reply=Json::from_msgpack(channel.packets.front());
+			auto packet=std::move(channel.packets.front());
 			channels.erase(id);
-			return reply;
+			return Json::from_msgpack(packet);
 		} catch (...) {
 			channels.erase(id);
 			throw;

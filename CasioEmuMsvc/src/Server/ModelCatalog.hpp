@@ -48,6 +48,7 @@ struct Entry {
 #endif
 	Json info;
 	std::set<int> keys;
+	bool tiKeyboard=false;
 	unsigned editorRevision=0;
 	// Disk and launch operations serialize only within this model. Never wait
 	// for this mutex while holding Catalog::mutex or the short state mutex.
@@ -97,6 +98,7 @@ struct Entry {
 		auto instance = std::make_shared<Instance>();
 		slots.check(instance);
 		instance->validKeys = keys;
+		instance->tiKeyboard = tiKeyboard;
 		instance->panel=image;
 		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
 		for (auto field:{"source","face","board","panelRevision"}) instance->presentation[field]=info.at(field);
@@ -156,6 +158,7 @@ struct Catalog {
 		auto filename = folder.filename().u8string();
 		entry->info = {{"id",id},{"name",m.model_name},{"folder",std::string(filename.begin(),filename.end())},
 			{"hardware",m.hardware_id},{"real",m.real_hardware}};
+		entry->tiKeyboard=m.hardware_id==HW_TI_MATH_PRINT;
 		entry->info.update(panelMetadata(m,panelRevision(entry->image)));
 		if (deferFirmware)
 			entry->info.update(Json{{"version",nullptr},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
@@ -169,6 +172,7 @@ struct Catalog {
 			previous->info=std::move(entry->info);
 			previous->image=std::move(entry->image);
 			previous->keys=std::move(entry->keys);
+			previous->tiKeyboard=entry->tiKeyboard;
 			++previous->editorRevision;
 		} else {
 			if (deferFirmware) waitingForFirmware.emplace_back(entry,std::move(m));
@@ -312,6 +316,7 @@ struct Catalog {
 		entry->onlinePayload.append(reinterpret_cast<const char*>(archive.data()),archive.size());
 		auto panel=resources->Read(m.interface_path);
 		entry->renderedPanel.assign(panel.begin(),panel.end());
+		entry->tiKeyboard=m.hardware_id==HW_TI_MATH_PRINT;
 		entry->info.update(panelMetadata(m,contentHash(entry->renderedPanel)));
 		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
 		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);

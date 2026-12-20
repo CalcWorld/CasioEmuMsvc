@@ -286,6 +286,48 @@ public:
 			}
 			return {{"rows",rows},{"index",index},{"total",lines.size()},{"breaks",execution()},{"pc",pc()},{"reason",executionTools.Reason()}};
 		}
+		if (op=="clearPoints") {
+			if (q.at(4)=="exec") executionTools.ClearExecution();
+			else if (q.at(4)=="memory") {
+				for (const auto& b:executionTools.MemoryPoints()) executionTools.RemoveMemory(b.address,b.write);
+			} else if (q.at(4)=="locks") executionTools.ClearWatches();
+			else require(false);
+			changed();
+			return true;
+		}
+		if (op=="readCode" || op=="writeBlock") {
+			// Logical code bytes are little endian, independent of the ePS editor view.
+			const bool reading=op=="readCode";
+			const auto name=q.at(4).get<std::string>();
+			const bool logical=name=="Code";
+			auto it=std::find_if(spaces.begin(),spaces.end(),[&](auto& s){return (logical?"Rom":name)==s.name;});
+			require(it!=spaces.end());
+			auto at=num(5);
+			if (reading) at&=~1u;
+			const auto size=reading?num(6,32768)*2:q.at(6).size();
+			require(at>=it->base && uint64_t(at)+size<=it->base+it->size);
+			if (reading) {
+				J words=J::array();
+				for (size_t i=0;i<size;i+=2) {
+					const auto a=uint32_t(at+i);
+					words.push_back(chip.t4x?chip.t4x->CodeWord(uint16_t(a/2)):
+						chip.epscpu?chip.epscpu->ReadCodeWord(a/2):chip.mmu.ReadCode(a));
+				}
+				return words;
+			}
+			const auto& data=q.at(6);
+			require(data.is_array() && size && size<=65536);
+			for (const auto& byte:data) require(byte.is_number_unsigned() && byte<(1u<<it->bits));
+			if (!it->mapped) code.invalidate();
+			changed();
+			for (const auto& byte:data) {
+				if (logical && chip.epscpu)
+					require(EditEpsCodeByte(chip,at,byte,false,DebugCodeByteOrder::LowByteFirst));
+				else cell(*it,at,byte.get<int>());
+				++at;
+			}
+			return size;
+		}
 		if (op=="memory" || op=="poke") {
 			auto it=std::find_if(spaces.begin(),spaces.end(),[&](auto& s){return q.at(4)==s.name;});
 			require(it!=spaces.end());
@@ -366,12 +408,12 @@ public:
 			uint32_t a=num(4,chip.t4x?65535:0xffffff);
 			if (nx()) require(executionTools.ValidExecutionAddress(a));
 			if (flag(5)) executionTools.RemoveExecution(a);
-			else require(executionTools.Configure(ExecutionBreakpoint{a,flag(6),num(7)}));
+			else require(executionTools.Configure(ExecutionBreakpoint{a,flag(6),num(7,UINT32_MAX)}));
 		} else if (op=="break") {
 			auto a=num(4,0xfffff); bool w=flag(5);
 			if (flag(6)) executionTools.RemoveMemory(a,w);
 			else require(executionTools.Configure(MemoryBreakpoint{a,w,flag(7),flag(8),flag(9),
-				uint8_t(num(10,255)),uint8_t(num(11,255)),num(12)}));
+				uint8_t(num(10,255)),uint8_t(num(11,255)),num(12,UINT32_MAX)}));
 		} else if (op=="compare") {
 			require(!chip.t4x);
 			require(executionTools.CompareStack(uint8_t(num(4,6)),num(5,nx()?65535:31)));

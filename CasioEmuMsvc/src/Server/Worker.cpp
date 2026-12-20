@@ -94,7 +94,7 @@ struct Worker {
 #endif
 		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
 		NativeSession core(model, path, std::move(resources));
-		Plugins plugins(executable,"instance",[&](const std::string& method,const Json&) -> Json {
+		Plugins plugins(executable,"instance",[&](const std::string& method,const Json&,const CE_Stream*) -> Json {
 			if (method!="cpu") throw std::invalid_argument("Unknown operation");
 			auto state=core.debugger.snapshot();
 			return {{"architecture",state.architecture},{"paused",core.paused()},

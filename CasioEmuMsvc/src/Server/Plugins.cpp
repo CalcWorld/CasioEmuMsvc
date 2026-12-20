@@ -1,5 +1,4 @@
 #include "Plugins.hpp"
-#include "../../../ServerPlugins/sdk/Plugin.h"
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -27,9 +26,14 @@ struct Plugins::Module {
     explicit Module(Request& request) : request(request) {}
 
     static const char* callback(void* context, const char* method, const char* args) {
+        if (std::string_view(method)=="stream.v1") return R"({"result":true})";
+        return stream(context,method,args,nullptr);
+    }
+
+    static const char* stream(void* context, const char* method, const char* args, const CE_Stream* io) {
         auto& self = *static_cast<Module*>(context);
         try {
-            self.buffer = J{{"result",self.request(method,J::parse(args))}}.dump();
+            self.buffer = J{{"result",self.request(method,J::parse(args),io)}}.dump();
         } catch (const std::exception& e) {
             self.buffer = J{{"error",e.what()}}.dump(-1,' ',false,J::error_handler_t::replace);
         }
@@ -38,7 +42,7 @@ struct Plugins::Module {
 
     J call(const char* method, const J& input) {
         std::lock_guard guard(lock);
-        CE_Host host{1,this,callback};
+        CE_Host host{1,this,callback,stream};
         auto result = entry(&host,method,input.dump().c_str());
         if (!result) throw std::runtime_error("Plugin call failed");
         return J::parse(result);

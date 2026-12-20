@@ -186,8 +186,12 @@ stop() // 离开内存页时调用
 |clear|无|清除全部内存命中记录，保留断点配置|
 |locks|无|[地址,当前值,是否锁定] 列表|
 |lock|数据地址,动作,值|add 添加监视且保留已有锁，track 添加监视或解锁，freeze 锁定，write 更改跟踪或锁定的值，delete 移除。无须值时传 0，操作后返回列表|
-|hardware|无|cps 为每秒周期数，reference 为 true 时显示相对 1 MHz 的倍率。nX 另有 threshold、brightness、buffer、pd|
-|configure|参数名,整数值|返回更新后的 hardware。cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|
+|clearPoints|exec、memory 或 locks|清空执行断点、访存断点或监视与锁定项|
+|readCode|Code,字节地址,字数|向下对齐至偶数地址，返回 16 位指令字数组|
+|writeBlock|空间名,绝对地址,值数组|返回写入单元数。Code 表示按低字节优先写逻辑代码。失败可能部分写入|
+|displaySettings|对象|空对象读取，nX 可提交部分显示及声音字段，参见 [MCP 工具定义](../../ServerPlugins/MCP/Tools.hpp)|
+|hardware|无|cps 为每秒周期数，reference 为 true 时显示相对 1 MHz 的倍率。battery_voltage 和 solar_voltage 为电池及太阳能电压（V）。nX 另有 threshold、brightness、buffer、pd|
+|configure|参数名,整数值|返回更新后的 hardware。hz 直接输入 1–268435456 Hz，cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|
 |reload|无|重新读入本机型 ROM，复位并使反汇编缓存失效。成功后保留原暂停状态并递增 resetId|
 |qr|无|active、complete、version、data、current、pages、partial、lengths、history。current 为当前页码，pages 为总页数，partial 是当前页内容，lengths 为各页字节数。历史项为 [ID,版本,内容]，内容和 data、partial 均为二进制|
 |rop|无|仅 nX 且有输入区的机型可用。返回 base、size、input 和 custom。input 是输入区前 1024 字节，custom 是 [名称,[[绝对地址,二进制数据],...]] 列表|

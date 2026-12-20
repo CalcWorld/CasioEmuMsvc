@@ -1,5 +1,6 @@
 #pragma once
 #include "../../../McpPlugin/json.hpp"
+#include "../../../ServerPlugins/sdk/Plugin.h"
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -10,7 +11,7 @@
 namespace casioemu::server {
 class Plugins {
     using J = nlohmann::json;
-    using Request = std::function<J(const std::string&, const J&)>;
+    using Request = std::function<J(const std::string&, const J&, const CE_Stream*)>;
     struct Module;
     std::filesystem::path root;
     Request request;

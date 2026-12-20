@@ -87,6 +87,11 @@ public:
 	nlohmann::json request(const nlohmann::json& cmd) {
 		const auto op=cmd.at(3).get<std::string>();
 		if(op=="hardware") return devices.hardware();
+		if(op=="displaySettings") {
+			auto result=devices.displaySettings(cmd.at(4));
+			if(!cmd.at(4).empty()) tools.changed();
+			return result;
+		}
 		if(op=="qr") return devices.qr();
 		if(op.starts_with("rop")) {
 			auto result=devices.rop(cmd);

@@ -99,6 +99,16 @@ try {
     assert.equal((await post('notifications/initialized',{},null)).status,202)
     const {tools}=await rpc('tools/list')
     const writable=tools.some(t=>t.name==='pause')
+    const names=new Set(tools.map(t=>t.name))
+    assert.equal(names.size,tools.length)
+    for(const name of ['read_code','list_keys','list_snapshots','request_screenshot','list_memory_breakpoints'])
+      assert.ok(names.has(name),name)
+    for(const name of ['write_code','save_snapshot','press_key','set_recording','set_address_lock'])
+      assert.equal(names.has(name),writable,name)
+    if(!writable)assert.ok(tools.every(t=>t.annotations.readOnlyHint))
+    const ambiguous=await rpc('tools/call',{name:'get_status',arguments:{}})
+    assert.ok(ambiguous.isError)
+    assert.match(ambiguous.content[0].text,/instanceId/)
     if(!writable)assert.equal((await (await post('tools/call',{name:'pause',arguments:{instanceId:ids[0]}})).json()).error.code,-32602)
     assert.ok((await rpc('tools/call',{name:'get_status',arguments:{instanceId:'invalid'}})).isError)
     const {instances}=await call('list_instances')
@@ -107,10 +117,31 @@ try {
       const args={instanceId}
       const state=await call('get_status',args)
       assert.ok(state.registers.length)
-      const space=(await call('get_capabilities',args)).spaces[0]
+      assert.equal(state.instanceId,instanceId)
+      const image=await rpc('tools/call',{name:'request_screenshot',arguments:args})
+      assert.equal(image.content[0].mimeType,'image/png')
+      assert.ok(image.content[0].data.startsWith('iVBORw0KGgo'))
+      assert.equal(typeof image.structuredContent.statusAlpha,'object')
+      const keys=await call('list_keys',args)
+      assert.ok(keys.length)
+      const {spaces}=await call('get_capabilities',args)
+      const space=spaces[0]
+      if(spaces.some(([name])=>name==='Rom')){
+        const words=await call('read_code',{...args,address:0,count:2})
+        assert.equal(words.length,2)
+        assert.ok(words.every(v=>Number.isInteger(v) && v>=0 && v<=65535))
+      }
       assert.equal((await call('read_memory',{...args,space:space[0],address:space[1],length:2})).length,2)
       if(writable){
         assert.equal((await call('pause',args)).paused,true)
+        const {code}=keys[0]
+        assert.deepEqual((await call('keyboard_code',{...args,code,pressed:true})).held,[code])
+        assert.deepEqual((await call('get_status',args)).held,[code])
+        assert.deepEqual((await call('keyboard_release_all',args)).held,[])
+        const invalid=await rpc('tools/call',{name:'write_memory',arguments:{
+          ...args,space:space[0],address:space[1],value:1,bytes:[2]}})
+        assert.ok(invalid.isError)
+        assert.match(invalid.content[0].text,/either value or bytes/)
         const [name,value]=(await call('list_registers',args))[0]
         assert.equal((await call('read_register',{...args,name})).value,value)
         assert.equal((await call('resume',args)).paused,false)

@@ -4,7 +4,7 @@
 
 ## 安装和设置
 
-也可以单独构建本目录，安装前缀指向可执行文件所在目录。
+也可以在仓库中单独构建本目录，安装前缀指向可执行文件所在目录。MCP 使用仓库的 miniz 编码 PNG 和 APNG。
 
 ```sh
 cmake -S ServerPlugins -B build-plugins
@@ -43,13 +43,27 @@ cmake --install build-plugins --config Release --prefix /path/to/server
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。调试器显示标签时发 `action`，内容为 `{"action":"open","values":{}}`。插件返回控件数组。text 使用 text 字段，select 使用 key、options、value、action，button 使用 label、action。用户交互后发送对应 action 和当前 values，使用返回的新数组替换视图。客户端只渲染声明，不执行插件脚本。
 - 服务插件可声明单段 endpoint，接受本机直连的 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 
+服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
+
+大块数据使用 [CE_Stream](sdk/Plugin.h)。C 插件先用普通 request 查询 `stream.v1`，仅当 result 为 true 时才能读取 CE_Host 末尾的 stream 指针。C++ 包装的 `host.request(method, args, &io)` 已包含检查。回调在本次调用内同步执行，缓冲区仅在回调期间有效，成功返回 1，失败返回 0，禁止跨 ABI 抛异常。
+
+- `display` 截图或停止录制时，每帧调用一次 write，内容为按行排列的 width × height 个 LCD 透明度字节，tag 为帧持续毫秒数（截图为 0）。width、height 和状态信息随 JSON 结果返回。开始录制用普通请求传 op=record、start=true。
+- `snapshot` 通过实例工作进程原有的快照协议分块传输。import=true 时指定 size，宿主调用 read 依次读取指定长度。import=false 时指定 id 和 subtree，宿主调用 write，tag 为字节偏移。返回值包含总字节数 size。
+
 ## MCP
 
 在启动页启用 MCP，然后确认重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。仅允许回环直连。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
 
-先用 list_instances 获取字符串 instanceId，再调用 get_status、list_registers、read_register、get_capabilities、read_memory、disassemble、list_breakpoints、get_backtrace、list_variables。空间名和绝对地址范围以 get_capabilities 为准。list_models 返回本地目录中的机型。
+插件默认关闭，首次启用默认只读。取消只读并重启服务后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 
-取消只读并重启后增加 launch、stop、pause、resume、reset、step_into、step_over、step_out、write_register、write_memory（单个单元）、add_execution_breakpoint、remove_execution_breakpoint。操作能力取决于机型和暂停状态。工具及参数以 tools/list 为准。
+1. 调用 `list_instances`。仅一个实例时可省略 instanceId，多个时必须传列表中的字符串 id。没有实例时可用 `list_models` 选取本地机型并用 `launch` 传入 modelId，或在启动页手动启动。
+2. 通过 `get_status` 和 `get_capabilities` 确认暂停状态、架构和地址空间。内存读写使用空间名和绝对地址。`write_memory` 提交 value 或 bytes 二选一，批量写入失败可能已有部分单元生效。`read_code` 和 `write_code` 用字节地址，前者返回 16 位指令字，后者按低字节在前写入。反汇编按机型 unit 寻址。
+3. 通过 `list_keys` 查找键码，`press_key` 点按，`keyboard_code` 或 `keyboard_key` 按住及释放。`keyboard_release_all` 仅释放服务插件持有的按键。
+4. 调试工具覆盖寄存器、反汇编、执行和访存断点、命中记录、调用栈、调用记录、地址锁、标签、变量、快照、硬件、显示配置及二维码。可用操作受机型和 CPU 状态限制。
+
+`request_screenshot` 返回 MCP 图片内容（LCD 像素 PNG），另附 statusAlpha 指示符透明度。图像不含面板及独立段码，纯段码机型可能看不到读数。`set_recording` 以 start=true 开始，false 结束并写入服务工作目录的 `mcp/`（多帧 APNG，单帧 PNG）。每实例最多缓存 3600 个变化帧或 32 MiB，达到上限后需结束录制取回文件，检查 truncated。
+
+`export_snapshots` 和 `import_snapshots` 也使用服务端 `mcp/`。path 只传文件名，例如 `before-test.snapshot`，使用英文字母、数字、点、下划线或连字符，不以点开头，最长 120 字符。导出不覆盖已有文件，导入上限 128 MiB。
 
 服务重启在原进程中完成，保留启动参数，重新创建监听器、机型列表和插件宿主。确认重启实例时，工作进程退出并重新加载插件，在线机型复用已加载的机型包。两种重启都不会保留临时调试状态。
 

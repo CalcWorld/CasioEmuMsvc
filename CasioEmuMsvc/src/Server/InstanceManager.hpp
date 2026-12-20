@@ -1,5 +1,6 @@
 #pragma once
 #include "ModelCatalog.hpp"
+#include "PluginServices.hpp"
 
 namespace casioemu::server {
 struct InstanceManager {
@@ -45,7 +46,7 @@ struct InstanceManager {
 	}
 #endif
 
-	Json pluginRequest(const std::string& method,const Json& args) {
+	Json pluginRequest(const std::string& method,const Json& args,const CE_Stream* io) {
 		if (method=="instances") return catalog.instances(true);
 		if (method=="models") {
 			Json result=Json::array();
@@ -62,6 +63,9 @@ struct InstanceManager {
 		auto instance=entry?entry->get():nullptr;
 		if (!instance) throw std::invalid_argument("Unknown instance");
 		if (method=="stop") return stop(entry);
+		if (method=="keyboard") return pluginServices::keyboard(*instance,args);
+		if (method=="display") return pluginServices::display(*instance,args,io);
+		if (method=="snapshot" && io) return pluginServices::snapshot(*instance,args,*io);
 		if (method!="debug") throw std::invalid_argument("Unknown operation");
 		auto cmd=args.at("command");
 		if (!cmd.is_array() || cmd.empty() ||

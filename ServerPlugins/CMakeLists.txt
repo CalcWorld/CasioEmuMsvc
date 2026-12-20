@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(CasioServerPlugins LANGUAGES CXX)
+project(CasioServerPlugins LANGUAGES C CXX)
 
 function(server_plugin id)
     add_library(${id} MODULE ${id}/plugin.cpp)
@@ -24,3 +24,7 @@ endfunction()
 
 server_plugin(ExamplePlugin)
 server_plugin(MCP)
+set(miniz_dir "${CMAKE_CURRENT_SOURCE_DIR}/../CasioEmuMsvc/third_party/miniz")
+target_sources(MCP PRIVATE "${miniz_dir}/miniz.c" "${miniz_dir}/miniz_tdef.c" "${miniz_dir}/miniz_tinfl.c")
+target_include_directories(MCP PRIVATE "${miniz_dir}")
+target_compile_definitions(MCP PRIVATE MINIZ_NO_ZLIB_COMPATIBLE_NAMES)

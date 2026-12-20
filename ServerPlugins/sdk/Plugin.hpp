@@ -8,8 +8,10 @@ namespace plugin {
 using Json = nlohmann::json;
 struct Host {
     const CE_Host* host;
-    Json request(const char* method, const Json& args = Json::object()) const {
-        auto result = Json::parse(host->request(host->context, method, args.dump().c_str()));
+    Json request(const char* method, const Json& args = Json::object(), const CE_Stream* io = nullptr) const {
+        if (io && request("stream.v1")!=true) throw std::runtime_error("Host does not support binary streams");
+        auto result = Json::parse(io ? host->stream(host->context,method,args.dump().c_str(),io)
+                                     : host->request(host->context,method,args.dump().c_str()));
         if (result.contains("error")) throw std::runtime_error(result.at("error").get<std::string>());
         return result.at("result");
     }

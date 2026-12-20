@@ -281,7 +281,7 @@ public:
 	HttpRoutes(LocalModels& models,InstanceManager& manager,int port,unsigned generation,bool modelTransfer)
 		: catalog(manager.catalog), local(models), instances(manager),
 		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
-		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);}),generation(generation),modelTransfer(modelTransfer)
+		  plugins(manager.executable,"service",[this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),generation(generation),modelTransfer(modelTransfer)
 #ifdef CASIOEMU_SERVER_ONLINE
 		  ,online(manager,localHost)
 #endif
