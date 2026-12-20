@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { modelPanelUrl } from '../sdk'
+import { modelPanelUrl, type Entry } from '../sdk'
+import { position } from '../renderer'
 import { languages, locale, setLocale, t } from './i18n'
 import { consumeSamePageResult, type LaunchResult } from './launch'
 import StartupNotices from './StartupNotices.vue'
@@ -32,6 +33,14 @@ const currentFilters=computed(()=>online.value?onlineFilters.value:localFilters.
 const familyOptions=computed(()=>[...new Set(models.value.map(m=>m.hardware))].sort((a,b)=>a-b))
 const sumText=(n:number|null)=>n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus=(status:string)=>status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
+function cropThumbnail(event:Event,model:Entry) {
+  if(model.board || !model.source) return
+  const [x,y,w,h]=model.source
+  if(w<=0 || h<=0) return
+  const img=event.currentTarget as HTMLImageElement
+  // The panel atlas may contain status sprites outside rsd_interface.
+  Object.assign(img.style,position([-x,-y,img.naturalWidth,img.naturalHeight],model.source))
+}
 const filters=computed(()=>{
   const tabs:[LauncherTab,string,number|null][]=[
     ['recent',t('StartupUI.RecentlyUsed'),models.value.filter(m=>recent.value.includes(m.id)).length],
@@ -182,7 +191,8 @@ onUnmounted(()=>{
           <div class="choose" :title="m.folder">
             <span class="photo">
               <span :style="{aspectRatio:m.width+'/'+m.height}">
-                <img loading="lazy" :src="modelPanelUrl(m)" alt="" :class="{board:m.board}">
+                <img :key="m.board?'board':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
+                  @load="cropThumbnail($event,m)">
               </span>
             </span>
             <span class="info">

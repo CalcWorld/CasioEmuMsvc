@@ -55,6 +55,15 @@ try {
       const card=launcher.locator('.cards article').filter({has:launcher.locator('img[src="'+asset+'"]')})
       await card.scrollIntoViewIfNeeded()
       await card.locator('img').evaluate(img=>img.decode())
+      const aligned=await card.locator('img').evaluate((img,{board,source})=>{
+        const box=img.parentElement.getBoundingClientRect(),image=img.getBoundingClientRect()
+        const [x,y,w,h]=board?[0,0,img.naturalWidth,img.naturalHeight]:source
+        const sx=image.width/img.naturalWidth,sy=image.height/img.naturalHeight
+        return Math.abs(image.left+x*sx-box.left)<0.1 && Math.abs(image.top+y*sy-box.top)<0.1 &&
+          Math.abs(w*sx-box.width)<0.1 && Math.abs(h*sy-box.height)<0.1 &&
+          getComputedStyle(img.parentElement).overflow==='hidden'
+      },m)
+      assert.ok(aligned,folder+' thumbnail must show only the configured panel')
       const [popup]=await Promise.all([launcher.waitForEvent('popup'),card.locator('.launch-action').click()])
       await popup.waitForFunction(()=>window.resumeLaunch && document.querySelector('.machine img')?.naturalWidth && document.querySelector('.stage').style.backgroundColor)
       assert.equal(new URL(popup.url()).search,'')
