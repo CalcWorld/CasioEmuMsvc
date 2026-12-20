@@ -448,6 +448,7 @@ Web.Stopping=Stopping
 Web.Starting=Starting
 Web.Offline=Connection lost. Reconnecting…
 Web.Stopped=Instance stopped
+Web.InstanceLimit=Instance limit reached. Stop an instance first.
 Web.StartFailed=Could not start the model. Check the ROM and configuration.
 Web.Models=Model list
 Web.Key=Key

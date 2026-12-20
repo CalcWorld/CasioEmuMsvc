@@ -20,10 +20,12 @@
 | POST `/api/online/address`、`/api/online/login`、`/api/online/logout` | 保存服务地址、获取授权链接、登出并停止全部在线实例。本地实例不受影响 |
 | GET `/api/online/models` | 只读缓存，返回 models，每项含 id、name、family、real、state、instanceId。已加载的实例还提供 width、height |
 | POST `/api/online/refresh` | 从提供方更新目录并返回与 GET 相同结构的列表 |
-| POST `/api/online/launch` | 请求体为在线机型 id 原文。首帧就绪后返回对应的完整机型记录。已有实例直接复用，正在关闭或超过四个在线实例上限返回 409 |
+| POST `/api/online/launch` | 请求体为在线机型 id 原文。首帧就绪后返回对应的完整机型记录。已有实例直接复用，正在关闭或达到服务全局实例上限返回 409 |
 | GET `/api/instances` | 返回 instances 数组，每项含 id（实例 ID）、modelId、online、name 和 state |
 | DELETE `/api/instances/{id}` | 停止实例。204 表示停止请求成功，202 表示仍在退出 |
 | GET `/api/instances/{id}/panel` | 返回面板资源。本地机型未启动时也可用机型 id 获取缩略图 |
+
+本地和在线启动共用 `max_instances` 上限（默认 0，不限）。达到上限时新启动返回 HTTP 409 和 `{"error":"instance-limit"}`，仍可进入已有实例。
 
 列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/#?id={id}`、`/debugger/#?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
 
@@ -50,7 +52,7 @@
 | 400 | invalid、invalid-package、invalid-address |
 | 401 / 403 | sign-in-required、expired / forbidden |
 | 404 | not-found |
-| 409 | stale、starting、instance-busy、online-limit |
+| 409 | stale、starting、instance-busy、instance-limit |
 | 413 | payload-too-large，也用于空的导入或保存请求体 |
 | 422 | password-required、password-invalid、nonportable-path、rom-format |
 | 500 / 502 / 503 | internal、settings-write-failed / provider-failed / launch-failed |

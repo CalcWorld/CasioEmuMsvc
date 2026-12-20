@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix='cd1-debug-sdk-') as tmp:
              NO_PROXY='127.0.0.1,localhost',no_proxy='127.0.0.1,localhost',EMU_URL=url)
     for k in ('SENTRY_DSN','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR'):env.pop(k,None)
     with (d/'server.log').open('w+') as log:
-        command=[str(exe),f'ws={port}',f'models={model}',f'webroot={args.webroot.resolve()}']
+        command=[str(exe),f'port={port}',f'models={model}',f'webroot={args.webroot.resolve()}']
         if args.combined:command.append("headless=1")
         srv=subprocess.Popen(command,
                              env=env,cwd=d,stdout=log,stderr=subprocess.STDOUT)

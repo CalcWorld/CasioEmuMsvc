@@ -20,6 +20,27 @@ inline Json panelMetadata(const ModelInfo& model, const std::string& revision) {
 		{"face",wire::rect(face.dest)},{"board",!model.board_path.empty()},{"panelRevision",revision}};
 }
 
+// Tracks live workers, including those removed from the catalog during logout.
+// Reuse is decided under the entry lock before reserving a new slot.
+struct InstanceSlots {
+	unsigned limit;
+	std::mutex mutex;
+	std::vector<std::weak_ptr<Instance>> workers;
+
+	void check(const std::shared_ptr<Instance>& reserve={}) {
+		if (!limit) return;
+		std::lock_guard lock(mutex);
+		std::erase_if(workers,[](const auto& ref) {
+			auto worker=ref.lock();
+			if (!worker) return true;
+			std::lock_guard state(worker->mutex);
+			return worker->exited;
+		});
+		if (workers.size()>=limit) throw ServiceError(Failure::conflict,"instance-limit");
+		if (reserve) workers.push_back(reserve);
+	}
+};
+
 struct Entry {
 	fs::path folder, image;
 #ifdef CASIOEMU_SERVER_ONLINE
@@ -40,7 +61,7 @@ struct Entry {
 		return current;
 	}
 
-	std::shared_ptr<Instance> start(const char* executable, bool* created=nullptr) {
+	std::shared_ptr<Instance> start(const char* executable, InstanceSlots& slots, bool* created=nullptr) {
 		std::lock_guard operation(operationMutex);
 		std::lock_guard lock(mutex);
 		if (current) {
@@ -50,6 +71,7 @@ struct Entry {
 		}
 		if (retired) return {};
 		auto instance = std::make_shared<Instance>();
+		slots.check(instance);
 		instance->validKeys = keys;
 		instance->panel=image;
 		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};

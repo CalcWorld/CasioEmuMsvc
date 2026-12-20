@@ -15,7 +15,7 @@ cmake --build out/build/x64-Release --config Release --parallel
 $webroot = (Resolve-Path .\frontend\dist).Path
 Push-Location .\out\build\x64-Release\CasioEmuMsvc\Release
 try {
-    .\CasioEmuMsvc.exe headless=1 ws=8796 "webroot=$webroot"
+    .\CasioEmuMsvc.exe headless=1 port=8796 "webroot=$webroot"
 } finally {
     Pop-Location
 }
@@ -23,11 +23,13 @@ try {
 
 只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
 
+例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6 background=1` 在所有 IPv4 接口后台监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认前台运行，仅监听 127.0.0.1。服务不提供访问密码，绑定非回环地址前请确认访问范围。在线机型接口仍仅限本机直连。
+
 打开 [本机启动器](http://127.0.0.1:8796/)。搜索名称、目录或系列，点击卡片打开独立计算器。浏览器决定是否用弹窗或标签页，阻止弹窗时会在当前页面打开。
 
 - 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建和本机直连，登出会结束所有在线实例。
 - 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
-- 默认绑定本机 8796 端口。通过 `ws=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。缺少默认目录时服务仍提供 HTTP API 和 WebSocket，静态资源请求返回 404。显式指定的 `webroot` 必须是有效目录。
+- 默认绑定本机 8796 端口。通过 `host=<地址>`、`port=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。缺少默认目录时服务仍提供 HTTP API 和 WebSocket，静态资源请求返回 404。显式指定的 `webroot` 必须是有效目录。
 - 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。验证在线授权请直接访问 8796。
 
 ## 多语言

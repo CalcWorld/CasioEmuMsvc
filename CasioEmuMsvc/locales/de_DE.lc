@@ -448,6 +448,7 @@ Web.Stopping=Stoppt
 Web.Starting=Startet
 Web.Offline=Verbindung getrennt. Neuer Versuch…
 Web.Stopped=Instanz gestoppt
+Web.InstanceLimit=Instanzlimit erreicht. Beenden Sie zuerst eine Instanz.
 Web.StartFailed=Start fehlgeschlagen. Bitte ROM und Konfiguration prüfen.
 Web.Models=Modellliste
 Web.Key=Taste

@@ -49,7 +49,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     const attempt=record?.attempt
     if(!attempt || attempt.token!==token || record?.popup!==event.source) return
     cancelAttempt(id)
-    return {id,token,online:attempt.online,ready:ready===true}
+    return {id,token,online:attempt.online,ready:ready===true,limited:event.data.limited===true}
   }
   // Call directly from the local click; awaiting before opening can lose
   // browser user activation. An online launch calls this after its response.

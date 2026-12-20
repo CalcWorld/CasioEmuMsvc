@@ -1,6 +1,6 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-浏览器通过同一个回环端口访问启动器、模拟器和调试器。模拟由本机 C++ 工作进程执行。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。
+浏览器通过同一个服务端口访问启动器、模拟器和调试器。模拟由本机 C++ 工作进程执行。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。
 
 ## 一个原生程序，多种启动方式
 
@@ -9,12 +9,16 @@
 | 启动示例 | 行为 |
 | --- | --- |
 | `CasioEmuMsvc.exe` | 保持现有选机和 ImGui 桌面流程 |
-| `CasioEmuMsvc.exe headless=1 ws=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
+| `CasioEmuMsvc.exe headless=1 port=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
 | `CasioEmuMsvc.exe headless=1` | 在 8796 端口启动服务，等待客户端选机 |
 
 服务默认从工作目录的 `frontend/dist` 提供网页。只部署原生服务时可省略该目录，自定义客户端可直接使用 HTTP API 和 WebSocket。显式设置 `webroot` 时会检查目录是否有效。
 
 沿用 `key=value` 和位置参数指定机型的习惯。无窗口模式在选机窗口和 ImGui 初始化之前分流。原生服务和工作进程使用标准库单调时钟，不初始化 SDL 视频、音频或定时器子系统。
+
+`background=1` 在后台启动服务，保留当前工作目录，监听成功后启动命令返回服务 PID。Windows 创建无窗口进程，Linux 创建独立会话。使用 systemd 等进程管理器时保留默认前台模式。
+
+`max_instances=N` 限制单个服务进程管理的 Worker 总数，本地、在线和预启动机型共用名额。默认值 0 表示不限。复用实例不占新名额，启动中和关闭中的实例占用名额直到进程退出。
 
 服务进程扫描机型并管理连接。由于原生显示、RAM 等模块仍有共享全局状态，每个运行中的机型通过同一可执行文件启动独立进程，通过一对匿名管道连接服务。前端只使用一个端口。实例按机型目录复用，停止时先通知子进程退出，等待释放文件。各实例的内存、输入状态和暂停状态相互隔离，代价是额外的进程和本机消息转发。
 
@@ -51,7 +55,7 @@
 
 ## 工作进程与网络
 
-- 服务进程只在 127.0.0.1 上监听一个端口。µWebSockets 负责 HTTP 和浏览器 WebSocket，MCP 插件仍使用自己的 cpp-httplib。工作进程无需访问监听端口。
+- 服务进程默认监听 `127.0.0.1:8796`，使用 `host` 和 `port` 设置地址与端口。µWebSockets 负责 HTTP 和浏览器 WebSocket，MCP 插件仍使用自己的 cpp-httplib。工作进程无需访问监听端口。
 - 每个工作进程继承命令管道的读端和数据管道的写端。每条记录以四字节小端长度开头。首条命令携带本地目录或在线机型包，之后沿用 MessagePack 和内部回复通道标识。管道不压缩。工作进程在收到停止命令或读到 EOF 后退出。
 - 管道读写分别在独立线程中运行，浏览器连接只由 uWS 事件循环操作。HTTP 请求交给后台线程处理，响应通过事件循环发回。连接提前关闭时丢弃未发出的响应。
 - 对外连接的压缩和阈值见[协议说明](protocol/native-v1.md#websocket-数据)。网页和 SDK 仍处理普通的 MessagePack 消息。

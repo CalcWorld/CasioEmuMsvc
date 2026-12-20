@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
+import { ApiError, routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { popupRect } from './windows'
@@ -21,11 +21,11 @@ const url=computed(()=>preview.value?.panelRevision
   ?panelUrl(props.id,preview.value.panelRevision,online.value):panelUrl(props.id))
 let disposed=false
 let reportedLaunch=false, launchTimer=0
-function settleLaunch(ready:boolean) {
+function settleLaunch(ready:boolean,limited=false) {
   if(disposed||reportedLaunch||!launchAttempt) return
   reportedLaunch=true
   clearTimeout(launchTimer)
-  reportLaunch(props.id,launchAttempt,ready)
+  reportLaunch(props.id,launchAttempt,ready,limited)
   finishAttempt(launchAttempt)
 }
 const model = shallowRef<Model>()
@@ -147,7 +147,11 @@ async function connect() {
       }
     }
     if(!disposed) client.connect(routes.socket(location.origin,props.id))
-  } catch { error.value = 'Web.StartFailed'; settleLaunch(false) }
+  } catch (err) {
+    const limited=err instanceof ApiError && err.code==='instance-limit'
+    error.value=limited?'Web.InstanceLimit':'Web.StartFailed'
+    settleLaunch(false,limited)
+  }
 }
 function press(e: PointerEvent, code: number) {
   menu.value = undefined

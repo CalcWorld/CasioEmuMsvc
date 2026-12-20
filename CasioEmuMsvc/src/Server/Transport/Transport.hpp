@@ -47,6 +47,7 @@ struct Service {
 	std::function<Response(Request&)> http;
 	std::function<Session(const Request&,Wake)> connect;
 	std::function<void()> onListen;
+	std::string host="127.0.0.1";
 	unsigned port=8796, maxPayload=0;
 	void run(const std::atomic<bool>& stopping);
 };

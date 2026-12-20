@@ -2,6 +2,7 @@
 #include "Arguments.hpp"
 #include "HttpRoutes.hpp"
 #include "Worker.hpp"
+#include "Background.hpp"
 #include "Platform/Clock.hpp"
 #include <charconv>
 #include <csignal>
@@ -19,12 +20,30 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	std::signal(SIGPIPE,SIG_IGN);
 #endif
 	if (args.count("worker")) return runWorker(args.at("worker"));
-	const auto portText = args.count("ws") ? args.at("ws") : "8796";
-	int port = 0;
-	auto end = portText.data() + portText.size();
-	auto result = std::from_chars(portText.data(), end, port);
-	if (result.ec != std::errc{} || result.ptr != end || port < 1 || port > 65535)
-		throw std::runtime_error("Invalid ws port");
+	auto number=[&](const char* key,unsigned fallback,unsigned min,unsigned max) {
+		if (!args.contains(key)) return fallback;
+		const auto& text=args.at(key);
+		const auto end=text.data()+text.size();
+		unsigned value=0;
+		const auto parsed=std::from_chars(text.data(),end,value);
+		if (parsed.ec!=std::errc{} || parsed.ptr!=end || value<min || value>max)
+			throw std::runtime_error(std::string("Invalid ")+key);
+		return value;
+	};
+	if (args.contains("ws")) throw std::runtime_error("Use port= instead of ws=");
+	const auto port=number("port",8796,1,65535);
+	const auto limit=number("max_instances",0,0,UINT32_MAX);
+	const auto host=args.contains("host") ? args.at("host") : "127.0.0.1";
+	if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:")!=std::string::npos)
+		throw std::runtime_error("Invalid host");
+	const auto address="http://"+(host.find(':')==std::string::npos ? host : "["+host+"]")+":"+std::to_string(port);
+	Background background;
+	if (number("background",0,0,1)) {
+		if (auto pid=background.detach()) {
+			printf("CasioEmu %s/ (PID %u)\n",address.c_str(),pid);
+			return 0;
+		}
+	}
 	fs::path root="frontend/dist";
 	if (args.count("webroot")) {
 		root=args.at("webroot");
@@ -38,9 +57,10 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	if (fs::is_directory(models)) local.scan(true);
 	if (args.count("model")) catalog.add(args.at("model"),true,true);
 
-	InstanceManager instances{catalog,executable};
+	InstanceManager instances{catalog,executable,{limit}};
 	HttpRoutes routes(local,instances,port);
 	casioemu::net::Service service;
+	service.host=host;
 	service.port=port;
 	service.maxPayload=wire::maxPacketBytes;
 	routes.mount(service,root);
@@ -48,10 +68,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	std::signal(SIGTERM,stopServer);
 	std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
 	service.onListen=[&] {
-		printf("CasioEmu http://127.0.0.1:%d/ (%zu models)\n",
-			port,catalog.list()["models"].size());
+		if(!catalog.selected.empty() && !instances.start(catalog.selected))
+			throw std::runtime_error("Cannot launch selected model");
+		printf("CasioEmu %s/ (%zu models)\n",address.c_str(),catalog.list()["models"].size());
 		fflush(stdout);
-		if(!catalog.selected.empty()) instances.start(catalog.selected);
+		background.ready();
 	};
 	service.run(stopping);
 	catalog.stopAll();

@@ -449,6 +449,7 @@ Web.Stopping=停止中
 Web.Starting=起動中
 Web.Offline=接続が切れました。再接続中…
 Web.Stopped=インスタンスは停止しました
+Web.InstanceLimit=インスタンス数の上限に達しました。先にインスタンスを1つ停止してください。
 Web.StartFailed=起動できません。ROM と設定を確認してください。
 Web.Models=機種一覧
 Web.Key=キー

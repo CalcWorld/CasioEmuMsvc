@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='casioemu-p0-snap-') as tmp:
          'CASIOEMU_TEST_SNAPSHOT_BASELINE':str(int(args.baseline))}
     for key in ('DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','SENTRY_DSN','LD_PRELOAD'):
         env.pop(key,None)
-    cmd=[str(exe),'headless=1',f'ws={port}',f'models={models}',f'webroot={repo/"frontend"/"dist"}']
+    cmd=[str(exe),'headless=1',f'port={port}',f'models={models}',f'webroot={repo/"frontend"/"dist"}']
     with (root/'server.log').open('w+') as log:
         server=subprocess.Popen(cmd,env=dict(env,LD_PRELOAD=str(shim)),cwd=root,stdout=log,stderr=subprocess.STDOUT)
         try:

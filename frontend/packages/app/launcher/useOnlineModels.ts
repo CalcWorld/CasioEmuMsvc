@@ -170,7 +170,8 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
       const expired=err instanceof ApiError && err.status===401
       if (expired && session===onlineSession) clearOnline()
       if (!background && (session===onlineSession || expired || op==='address'))
-        notify(expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
+        notify(err instanceof ApiError && err.code==='instance-limit'?'Web.InstanceLimit':
+          expired?'StartupUI.OnlineLoginExpired':'Web.OnlineRequestFailed')
     } finally {
       onlinePending.value.delete(key)
       if(rereadCatalog) await pollOnline()

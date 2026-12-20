@@ -448,6 +448,7 @@ Web.Stopping=正在停止
 Web.Starting=启动中
 Web.Offline=连接中断，正在重试…
 Web.Stopped=实例已停止
+Web.InstanceLimit=已达到模拟器实例上限，请先停止一个实例。
 Web.StartFailed=机型启动失败，请检查 ROM 和配置。
 Web.Models=机型列表
 Web.Key=按键

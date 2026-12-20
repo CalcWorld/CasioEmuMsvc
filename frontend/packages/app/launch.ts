@@ -1,7 +1,7 @@
 import type { Presentation } from '../sdk'
 // A launch is counted only after the target page receives a worker frame.
 export type LaunchTarget = {id:string, token:string, online:boolean}
-export type LaunchResult = LaunchTarget & {ready:boolean}
+export type LaunchResult = LaunchTarget & {ready:boolean,limited?:boolean}
 export const launchReadyTimeout=20_000
 const fallbackKey='casioemu.same-page-launch'
 const resultKey='casioemu.same-page-launch-result'
@@ -52,7 +52,7 @@ export function consumeSamePageResult():LaunchResult|undefined {
     if(value) return JSON.parse(value)
   } catch { /* Ignore inaccessible or invalid storage. */ }
 }
-export function reportLaunch(id:string,token:string,ready:boolean) {
+export function reportLaunch(id:string,token:string,ready:boolean,limited=false) {
   if (!token) return
   // When a launcher deliberately navigated this page, its per-tab marker
   // takes priority over any unrelated opener (e.g. another application tab).
@@ -61,9 +61,9 @@ export function reportLaunch(id:string,token:string,ready:boolean) {
     if(target?.id===id&&target.token===token){
       sessionStorage.removeItem(fallbackKey)
       if(ready&&!target.online) rememberRecent(id)
-      sessionStorage.setItem(resultKey,JSON.stringify({...target,ready}))
+      sessionStorage.setItem(resultKey,JSON.stringify({...target,ready,limited}))
       return
     }
   } catch { /* Use an opener when available. */ }
-  window.opener?.postMessage({type:'casio-launch-result',id,token,ready},location.origin)
+  window.opener?.postMessage({type:'casio-launch-result',id,token,ready,limited},location.origin)
 }

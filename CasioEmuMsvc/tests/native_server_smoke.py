@@ -312,7 +312,7 @@ def run(executable, webroot, use_classic_entry=True, browser=False):
                "EMU_URL": f"http://127.0.0.1:{port}", "CASIOEMU_TEST_MODELS": str(model_dir)}
         for key in ("DISPLAY","WAYLAND_DISPLAY","SENTRY_DSN","XDG_RUNTIME_DIR"):
             env.pop(key, None)
-        cmd = [str(executable), f"ws={port}", f"models={model_dir}"]
+        cmd = [str(executable), f"port={port}", f"models={model_dir}"]
         if webroot is not None:
             cmd.append(f"webroot={webroot}")
         if use_classic_entry:

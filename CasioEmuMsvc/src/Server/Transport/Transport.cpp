@@ -246,8 +246,8 @@ void Service::run(const std::atomic<bool>& stopping) {
 		} else submit();
 	});
 	bool bound=false;
-	app.listen("127.0.0.1",port,LIBUS_LISTEN_EXCLUSIVE_PORT,[&](auto* socket){bound=socket!=nullptr;});
-	if(!bound) throw std::runtime_error("Cannot bind local port");
+	app.listen(host,port,LIBUS_LISTEN_EXCLUSIVE_PORT,[&](auto* socket){bound=socket!=nullptr;});
+	if(!bound) throw std::runtime_error("Cannot listen on "+host+":"+std::to_string(port));
 	onListen();
 	struct Shutdown {const std::atomic<bool>& stop;uWS::App& app;} state{stopping,app};
 	auto* timer=us_create_timer((us_loop_t*)loop,0,sizeof(Shutdown*));

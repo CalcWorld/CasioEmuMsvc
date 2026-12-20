@@ -106,16 +106,14 @@ class OnlineModels {
 
 	Json launch(const std::string& modelId) {
 		if (modelId.size()>80 || modelId.empty() || modelId.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")!=std::string::npos) throw ServiceError(Failure::invalid,"invalid-model-id");
-		size_t count=0;
 		for (const auto& item:catalog.onlineList()) {
 			if (item.at("state")=="off") continue;
 			if (item.at("id")==modelId) {
 				if (item.at("state")=="running") return item;
 				throw ServiceError(Failure::conflict,"instance-busy");
 			}
-			++count;
 		}
-		if(count>=4) throw ServiceError(Failure::conflict,"online-limit");
+		instances.slots.check(); // Avoid downloading when full. Worker creation checks again.
 		auto findModel=[&] {
 			return std::find_if(catalog.onlineModels.begin(),catalog.onlineModels.end(),
 				[&](const auto& m){return m.id==modelId;});

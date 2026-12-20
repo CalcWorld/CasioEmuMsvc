@@ -450,6 +450,7 @@ Web.Stopping=Đang dừng
 Web.Starting=Đang khởi động
 Web.Offline=Mất kết nối. Đang kết nối lại…
 Web.Stopped=Phiên đã dừng
+Web.InstanceLimit=Đã đạt giới hạn phiên bản chạy. Hãy dừng một phiên trước.
 Web.StartFailed=Không thể khởi động. Hãy kiểm tra ROM và cấu hình.
 Web.Models=Danh sách mẫu máy
 Web.Key=Phím

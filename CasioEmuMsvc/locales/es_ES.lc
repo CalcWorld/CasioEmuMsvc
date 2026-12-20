@@ -448,6 +448,7 @@ Web.Stopping=Deteniendo
 Web.Starting=Iniciando
 Web.Offline=Conexión perdida. Reconectando…
 Web.Stopped=Instancia detenida
+Web.InstanceLimit=Se alcanzó el límite de instancias. Detén una primero.
 Web.StartFailed=No se pudo iniciar el modelo. Revise la ROM y la configuración.
 Web.Models=Lista de modelos
 Web.Key=Tecla

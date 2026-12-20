@@ -64,7 +64,7 @@ function applyLaunchResult(result:LaunchResult) {
   if(result.ready) {
     if(result.online) remote.confirmReady(result.id)
     else local.confirmReady(result.id)
-  } else notify(result.online?'Web.OnlineRequestFailed':'Web.StartFailed')
+  } else notify(result.limited?'Web.InstanceLimit':result.online?'Web.OnlineRequestFailed':'Web.StartFailed')
 }
 function instanceReady(event:MessageEvent) {
   const result=windows.accept(event)
