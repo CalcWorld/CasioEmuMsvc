@@ -2,7 +2,6 @@
 #include "Arguments.hpp"
 #include "HttpRoutes.hpp"
 #include "Worker.hpp"
-#include "Background.hpp"
 #include "Platform/Clock.hpp"
 #include <charconv>
 #include <csignal>
@@ -37,13 +36,6 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:")!=std::string::npos)
 		throw std::runtime_error("Invalid host");
 	const auto address="http://"+(host.find(':')==std::string::npos ? host : "["+host+"]")+":"+std::to_string(port);
-	Background background;
-	if (number("background",0,0,1)) {
-		if (auto pid=background.detach()) {
-			printf("CasioEmu %s/ (PID %u)\n",address.c_str(),pid);
-			return 0;
-		}
-	}
 	fs::path root="frontend/dist";
 	if (args.count("webroot")) {
 		root=args.at("webroot");
@@ -72,7 +64,6 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 			throw std::runtime_error("Cannot launch selected model");
 		printf("CasioEmu %s/ (%zu models)\n",address.c_str(),catalog.list()["models"].size());
 		fflush(stdout);
-		background.ready();
 	};
 	service.run(stopping);
 	catalog.stopAll();

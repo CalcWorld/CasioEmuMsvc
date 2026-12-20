@@ -23,7 +23,7 @@ try {
 
 只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
 
-例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6 background=1` 在所有 IPv4 接口后台监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认前台运行，仅监听 127.0.0.1。服务不提供访问密码，绑定非回环地址前请确认访问范围。在线机型接口仍仅限本机直连。
+例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6` 在所有 IPv4 接口监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认仅监听 127.0.0.1。服务不提供访问密码，绑定非回环地址前请确认访问范围。在线机型接口仍仅限本机直连。
 
 打开 [本机启动器](http://127.0.0.1:8796/)。搜索名称、目录或系列，点击卡片打开独立计算器。浏览器决定是否用弹窗或标签页，阻止弹窗时会在当前页面打开。
 
