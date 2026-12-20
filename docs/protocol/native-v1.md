@@ -15,12 +15,12 @@
 | PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 布尔值对象。成功返回 204 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
-| GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
+| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
 | POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败或等待首帧超过 12 秒返回 503。超时时仅创建该实例的请求会发出正常停止命令，复用请求不会停止已有实例 |
-| POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包 |
+| POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包。以 `model_transfer=0` 启动服务后，modelTransfer 为 false，两个接口返回 403 forbidden |
 | GET `/api/online/status` | 返回 address、signedIn 和 sessionOnly |
 | POST `/api/online/address`、`/api/online/login`、`/api/online/logout` | 保存服务地址、获取授权链接、登出并停止全部在线实例。本地实例不受影响 |
 | GET `/api/online/models` | 只读缓存，返回 models，每项含 id、name、family、real、state、instanceId。已加载的实例还提供 width、height |

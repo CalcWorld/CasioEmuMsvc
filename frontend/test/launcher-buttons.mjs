@@ -14,13 +14,13 @@ try {
       return open(url,name,features)
     }
   })
-  let signedIn=false, launchGate, localState='running'
+  let signedIn=false, launchGate, localState='running', modelTransfer
   const model={name:'Example',width:750,height:1270,state:'running'}
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
   await page.route('**/api/local/models',route=>route.fulfill({json:{
     models:[{...model,id:'1',state:localState,checksum:{status:'unchecked',actual:null},folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},
       {...model,id:'9',checksum:{status:'unsupported',actual:null},name:'fx-1',state:'off',folder:'other',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'}],
-    onlineModels:true
+    onlineModels:true, modelTransfer
   }}))
   await page.route('**/api/local/models/*/panel?*',route=>route.fulfill({status:204}))
   await page.route('**/api/online/status',route=>route.fulfill({json:{signedIn,address:'http://127.0.0.1:8788'}}))
@@ -98,6 +98,7 @@ try {
     await page.setViewportSize({width,height:900})
     await page.goto(base)
     await button('Enter').waitFor()
+    await page.locator('input[accept=".package"]').waitFor({state:'attached'})
     assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
     const navTop=()=>page.locator('nav').evaluate(node=>node.offsetTop)
@@ -192,6 +193,21 @@ try {
     assert.equal(await cards.count(),0)
     console.log('PASS launcher button order and hover',width)
   }
+  modelTransfer=false
+  await page.goto(base)
+  await button('Enter').waitFor()
+  assert.equal(await page.locator('input[accept=".package"], .package-form, .export-dialog').count(),0)
+  assert.equal(await button('Export').count(),0)
+  assert.ok(await button('Rescan models').isEnabled())
+  assert.equal(await button('Edit').count(),2)
+  assert.ok(await button('Launch').isEnabled())
+  assert.ok(await button('Online models').isEnabled())
+  console.log('PASS disabled model transfer hides only local package controls')
+
+  modelTransfer=true
+  await page.goto(base)
+  await page.locator('input[accept=".package"]').waitFor({state:'attached'})
+  assert.equal(await button('Export').count(),2)
   signedIn=true
   await page.addInitScript(()=>{window.open=()=>null})
   await page.goto(base)

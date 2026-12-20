@@ -4,7 +4,7 @@ import { decode, encode } from '@msgpack/msgpack'
 
 import type { Entry, Presentation, Model, Frame, CpuState, DebugCommand, DebugTools, LiveData, StreamArgs } from './protocol.ts'
 
-export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean}> {
+export async function catalog(): Promise<{models: Entry[], selected: string, onlineModels?: boolean, modelTransfer?: boolean}> {
   const res = await apiFetch(routes.catalog)
   return res.json()
 }

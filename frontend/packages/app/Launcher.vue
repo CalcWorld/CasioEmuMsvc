@@ -21,7 +21,7 @@ const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isD
 const windows=useEmulatorWindows(notify)
 const local=useLocalModels(windows,notify)
 const remote=useOnlineModels(windows,notify)
-const {models,recent,onlineEnabled,unavailable:catalogUnavailable,refresh,rescan}=local
+const {models,recent,onlineEnabled,modelTransferEnabled,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
   stopPending,enterOnline,stopOnline,onlineAction,pollOnline}=remote
 const {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
@@ -156,19 +156,19 @@ onUnmounted(()=>{
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
-          <label class="package-picker">
+          <label v-if="modelTransferEnabled" class="package-picker">
             <span>{{ t('Web.Import') }}</span>
             <input type="file" accept=".package" :disabled="managementBusy" @change="choosePackage"/>
           </label>
           <button class="tool-action" @click="rescan">{{ t('Web.RescanModels') }}</button>
         </div>
-        <form v-if="pendingPackage" class="package-form" @submit.prevent="importPackage(pendingPackage)">
+        <form v-if="modelTransferEnabled && pendingPackage" class="package-form" @submit.prevent="importPackage(pendingPackage)">
           <span class="package-name">{{ pendingPackage.name }}</span>
           <input v-model="password" type="password" autocomplete="off" :aria-label="t('Web.PackagePassword')" :disabled="managementBusy" required/>
           <button class="tool-action primary" :disabled="managementBusy">{{ t('Web.Import') }}</button>
           <button class="tool-action" type="button" :disabled="managementBusy" @click="cancelPackage">{{ t('Button.Negative') }}</button>
         </form>
-        <p v-if="managementStatus" class="package-status" role="status">{{ managementStatus }}</p>
+        <p v-if="modelTransferEnabled && managementStatus" class="package-status" role="status">{{ managementStatus }}</p>
       </section>
       <section v-if="onlineEnabled && filter==='online'" class="online-tools">
         <form class="launcher-tools online-address" @submit.prevent="onlineAction('address')">
@@ -214,7 +214,7 @@ onUnmounted(()=>{
             </span>
           </div>
           <div class="card-actions">
-            <button class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
+            <button v-if="modelTransferEnabled" class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
             <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
             <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
               @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>
@@ -223,7 +223,7 @@ onUnmounted(()=>{
       </section>
       </template>
     </section>
-    <dialog ref="exportDialog" class="export-dialog launcher-dialog" aria-labelledby="export-title"
+    <dialog v-if="modelTransferEnabled" ref="exportDialog" class="export-dialog launcher-dialog" aria-labelledby="export-title"
       @cancel="exporting && $event.preventDefault()" @close="clearExport">
       <form @submit.prevent="exportPackage">
         <h2 id="export-title">{{ t('Web.Export') }}</h2>

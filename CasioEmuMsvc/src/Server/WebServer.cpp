@@ -33,6 +33,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	if (args.contains("ws")) throw std::runtime_error("Use port= instead of ws=");
 	const auto port=number("port",8796,1,65535);
 	const auto limit=number("max_instances",0,0,UINT32_MAX);
+	const bool modelTransfer=number("model_transfer",1,0,1)!=0;
 	const auto host=args.contains("host") ? args.at("host") : "127.0.0.1";
 	if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:")!=std::string::npos)
 		throw std::runtime_error("Invalid host");
@@ -55,7 +56,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		if (args.count("model")) catalog.add(args.at("model"),true,true);
 
 		InstanceManager instances{catalog,executable,{limit}};
-		HttpRoutes routes(local,instances,port,generation);
+		HttpRoutes routes(local,instances,port,generation,modelTransfer);
 		casioemu::net::Service service;
 		service.host=host;
 		service.port=port;

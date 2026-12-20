@@ -4,6 +4,7 @@ Usage: python3 CasioEmuMsvc/tests/native_server_smoke.py /path/to/CasioEmuMsvc
 Requires Node.js with WebSocket support and the installed frontend dependencies.
 """
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -295,6 +296,119 @@ def editor_hardware_smoke(base, parent):
     print("PASS editor hardware preflight: no invalid writes, 5800P and 247x93 EPS6009 launch after save")
 
 
+def model_transfer_smoke(executable, use_classic_entry=True):
+    with tempfile.TemporaryDirectory(prefix="casioemu-model-transfer-") as work:
+        work = Path(work)
+        models = work / "models"
+        make_models(models)
+        env = {**os.environ, "HOME": str(work), "XDG_CONFIG_HOME": str(work),
+               "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+        entry = ["headless=1"] if use_classic_entry else []
+
+        @contextmanager
+        def service(*args):
+            with socket.socket() as pick:
+                pick.bind(("127.0.0.1", 0))
+                port = pick.getsockname()[1]
+            base = f"http://127.0.0.1:{port}"
+            headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1"}
+            def request(path, method="GET", body=None, **extra):
+                req = urllib.request.Request(base + path, data=body, method=method,
+                                             headers={**headers, **extra})
+                try:
+                    with urllib.request.urlopen(req, timeout=3) as res:
+                        return res.status, res.read()
+                except urllib.error.HTTPError as error:
+                    return error.code, error.read()
+
+            command = [str(executable), *entry, f"port={port}", f"models={models}", *args]
+            with (work / "service.log").open("w+") as log:
+                process = subprocess.Popen(command, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
+                try:
+                    for _ in range(100):
+                        assert process.poll() is None, "Service exited during startup"
+                        try:
+                            if request("/api/local/models")[0] == 200:
+                                break
+                        except OSError:
+                            pass
+                        time.sleep(0.05)
+                    else:
+                        raise AssertionError("Service did not start")
+                    yield request
+                finally:
+                    if process.poll() is None:
+                        process.terminate()
+                    try:
+                        process.wait(8)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+                    if process.returncode != 0:
+                        log.seek(0)
+                        raise AssertionError(log.read())
+
+        def model(request, enabled):
+            code, body = request("/api/local/models")
+            assert code == 200
+            info = json.loads(body)
+            assert info["modelTransfer"] is enabled, info["modelTransfer"]
+            return next(m["id"] for m in info["models"] if m["folder"] == "fixture-cwii")
+
+        def snapshot():
+            return {p.relative_to(models): p.read_bytes() if p.is_file() else None
+                    for p in models.rglob("*")}
+
+        def import_package(request, package, name):
+            return request("/api/local/import", "POST", package,
+                           **{"X-CasioEmu-Package-Name": name, "Content-Type": "application/octet-stream"})
+
+        for setting, name in (([], "transfer-default"), (["model_transfer=1"], "transfer-explicit")):
+            with service(*setting) as request:
+                model_id = model(request, True)
+                code, package = request("/api/local/export/" + model_id, "POST", b"")
+                assert code == 200 and package
+                assert import_package(request, package, name)[0] == 201
+                assert (models / name / "zero.bin").read_bytes() == (models / "fixture-cwii" / "zero.bin").read_bytes()
+
+        with service("model_transfer=0") as request:
+            model_id = model(request, False)
+            before = snapshot()
+            for code, body in (request("/api/local/export/" + model_id, "POST", b""),
+                               import_package(request, package, "transfer-blocked")):
+                assert code == 403 and json.loads(body) == {"error": "forbidden"}, (code, body)
+            assert snapshot() == before, "Disabled transfer changed model files"
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            assert request("/api/local/models/" + model_id + "/panel")[0] == 200
+            code, body = request("/api/local/editor/" + model_id)
+            assert code == 200 and json.loads(body)["general"]["name"] == "fixture-cwii"
+            assert request("/api/local/launch", "POST", model_id.encode())[0] == 204
+            assert request("/api/instances/" + model_id, "DELETE")[0] == 204
+
+            code, body = request("/api/service/restart", "POST", b"")
+            assert code == 202
+            generation = json.loads(body)["generation"]
+            for _ in range(100):
+                try:
+                    code, body = request("/api/service")
+                    if code == 200 and json.loads(body)["generation"] != generation:
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.05)
+            else:
+                raise AssertionError("Service did not restart")
+            assert model(request, False) == model_id
+            assert request("/api/local/export/" + model_id, "POST", b"")[0] == 403
+            assert import_package(request, package, "transfer-blocked")[0] == 403
+            assert not (models / "transfer-blocked").exists()
+
+        invalid = subprocess.run([str(executable), *entry, "model_transfer=2"], cwd=work, env=env,
+                                 capture_output=True, text=True, timeout=8)
+        assert invalid.returncode != 0 and "Invalid model_transfer" in invalid.stderr, invalid
+    print("PASS model transfer: default and explicit round-trip; disabled forbidden with no writes; rescan, panel, editor, launch and restart")
+
+
 def run(executable, webroot, use_classic_entry=True, browser=False):
     with tempfile.TemporaryDirectory(prefix="casioemu-smoke-") as work:
         work = Path(work)
@@ -385,4 +499,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.browser and (args.webroot is None or not (args.webroot / "index.html").is_file()):
         parser.error("--browser requires --webroot with the built Vue frontend")
+    model_transfer_smoke(args.executable.resolve(), not args.server_only)
     run(args.executable.resolve(), args.webroot and args.webroot.resolve(), not args.server_only, args.browser)

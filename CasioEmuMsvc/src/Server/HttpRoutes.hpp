@@ -31,6 +31,7 @@ class HttpRoutes {
 	const std::string localHost, localhostAlias;
 	Plugins plugins;
 	const unsigned generation;
+	const bool modelTransfer;
 
 	void pluginRoutes() {
 		route("GET","/api/plugins",[this](const Request&,Response& res) {reply(res,plugins.list());});
@@ -151,6 +152,7 @@ class HttpRoutes {
 	void modelRoutes() {
 		route("GET","/api/local/models", [this](const Request& req,Response& res) {
 			auto listing=catalog.list();
+			listing["modelTransfer"]=modelTransfer;
 #ifdef CASIOEMU_SERVER_ONLINE
 			listing["onlineModels"]=directHost(req);
 #endif
@@ -162,14 +164,14 @@ class HttpRoutes {
 			res.status=204;
 		});
 		route("POST","/api/local/import", [this](const Request& req,Response& res) {
-			if (!localRequest(req)) {res.status=403;return;}
+			if (!modelTransfer || !localRequest(req)) {res.status=403;return;}
 			if (req.body.empty() || req.body.size()>16*1024*1024) {res.status=413;return;}
 			local.importModel(req.body,req.get_header_value("X-CasioEmu-Package-Name"),
 				req.get_header_value("X-CasioEmu-Package-Password"));
 			res.status=201;
 		});
 		route("POST","/api/local/export/([0-9]+)", [this](const Request& req,Response& res) {
-			if (!localRequest(req)) {res.status=403;return;}
+			if (!modelTransfer || !localRequest(req)) {res.status=403;return;}
 			res.set_header("Cache-Control","no-store");
 			res.set_content(local.exportModel(req.parameter,req.get_header_value("X-CasioEmu-Package-Password")),
 				"application/octet-stream");
@@ -276,10 +278,10 @@ class HttpRoutes {
 	}
 
 public:
-	HttpRoutes(LocalModels& models,InstanceManager& manager,int port,unsigned generation)
+	HttpRoutes(LocalModels& models,InstanceManager& manager,int port,unsigned generation,bool modelTransfer)
 		: catalog(manager.catalog), local(models), instances(manager),
 		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
-		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);}),generation(generation)
+		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);}),generation(generation),modelTransfer(modelTransfer)
 #ifdef CASIOEMU_SERVER_ONLINE
 		  ,online(manager,localHost)
 #endif
