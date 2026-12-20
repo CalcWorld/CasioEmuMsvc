@@ -5,6 +5,8 @@ import {useDock,position,stripHeight} from './docking'
 import { t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
 import { useStream,useHighlights,type Jump } from './debug'
+import PluginPage from './PluginPage.vue'
+import type {PluginTab} from '../sdk'
 import HardwarePage from './HardwarePage.vue'
 import SnapshotPage from './SnapshotPage.vue'
 import QrPage from './QrPage.vue'
@@ -31,6 +33,7 @@ const caps=shallowRef<Capabilities>()
 const symbols=shallowRef<SymbolRow[]>([])
 const jump=ref<Jump>()
 // Follow CreateDebuggerGuiWindows and GetEditors, then append the web-only tab.
+const plugins=shallowRef<Record<string,PluginTab>>({})
 const tabs=computed(()=>{
   const c=caps.value
   const order=['files','variables','hardware','labels','watch','calls','code','rop','points','locks','ropCompiler','snapshots','qr','bitmap'] as const
@@ -38,12 +41,12 @@ const tabs=computed(()=>{
   const spaces=c?.spaces.map(s=>s[0])??[]
   // ePS places Flash after Rom. The nX aggregate address space comes last.
   if(spaces.includes('Regs') && spaces.includes('Flash'))spaces.splice(1,0,...spaces.splice(spaces.indexOf('Flash'),1))
-  return [...pages,...spaces.filter(name=>name!=='All'),...spaces.filter(name=>name==='All'),'instance']
+  return [...pages,...spaces.filter(name=>name!=='All'),...spaces.filter(name=>name==='All'),'instance',...Object.keys(plugins.value)]
 })
 const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',
   variables:'Web.Variables',bitmap:'Web.Bitmap',calls:'Web.Calls',files:'Web.Files',
   watch:'Web.Watch',code:'Web.Code',rop:'Web.Rop',ropCompiler:'Web.RopCompiler',points:'Web.Points',labels:'Web.Labels',locks:'Web.Locks',instance:'Web.Instance'}
-const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):tab
+const label=(tab:string)=>tabLabels[tab]?t(tabLabels[tab]):plugins.value[tab]?.title??tab
 const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
   dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
 const sides=['left','right','top','bottom'] as const
@@ -69,7 +72,9 @@ function navigateTabs(event:KeyboardEvent,list:string[],tab:string) {
 }
 async function init(){
   try {
-    caps.value=await props.client.tool('caps')
+    const [capabilities,extra]=await Promise.all([props.client.tool('caps'),props.client.tool('plugins')])
+    plugins.value=Object.fromEntries(extra.map(item=>['plugin-'+item.id,item]))
+    caps.value=capabilities
     await nextTick()
     document.getElementById('tab-'+active.value)?.scrollIntoView({block:'nearest',inline:'nearest'})
     if (caps.value.labels) symbols.value=await props.client.tool('labels')
@@ -186,6 +191,7 @@ function finish(event:Event, [name,current,mask]:Register) {
     <div v-for="tab in opened" :key="tab" v-show="visible.has(tab)" class="dock-slot"
       :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
       <template v-if="caps">
+        <PluginPage v-if="plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="visible.has(tab)"/>
         <HardwarePage v-if="tab==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
         <SnapshotPage v-if="tab==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
         <QrPage v-if="tab==='qr'" v-bind="panel('qr')"/>

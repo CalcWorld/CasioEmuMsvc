@@ -194,6 +194,36 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		channels.erase(channel);
 	}
 
+	// A short-lived directed channel for service plugins. Wait for the worker
+	// reply without subscribing to display frames or occupying the event loop.
+	Json transact(const Json& command) {
+		std::condition_variable ready;
+		std::unique_lock lock(mutex);
+		if (closing) throw std::runtime_error("Instance closing");
+		const auto id=++nextChannel;
+		auto& channel=channels[id];
+		channel.wake=[&]{ready.notify_one();};
+		try {
+			if (command[0]==wire::pause || command[0]==wire::reset) {
+				if (command[0]==wire::reset) { owners.clear(); ++generation; }
+				forward(command);
+				forward({wire::debug,1,"read",id});
+			} else {
+				auto request=command;
+				request.push_back(id);
+				forward(request);
+			}
+			if (!ready.wait_for(lock,5s,[&]{return closing || !channel.packets.empty();}) || channel.packets.empty())
+				throw std::runtime_error("No instance reply");
+			auto reply=Json::from_msgpack(channel.packets.front());
+			channels.erase(id);
+			return reply;
+		} catch (...) {
+			channels.erase(id);
+			throw;
+		}
+	}
+
 	net::Session client(net::Wake wake) {
 		std::lock_guard lock(mutex);
 		if(closing) return {};

@@ -4,6 +4,7 @@ import { modelPanelUrl, type Entry } from '../sdk'
 import { position } from '../renderer'
 import { languages, locale, setLocale, t } from './i18n'
 import { consumeSamePageResult, type LaunchResult } from './launch'
+import PluginManager from './PluginManager.vue'
 import StartupNotices from './StartupNotices.vue'
 import ModelActions from './launcher/ModelActions.vue'
 import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
@@ -47,6 +48,7 @@ const filters=computed(()=>{
     ['all',t('Web.LocalModels'),models.value.length]
   ]
   if(onlineEnabled.value) tabs.push(['online',t('Web.OnlineModels'),null])
+  tabs.push(['plugins',t('Web.Plugins'),null])
   return tabs
 })
 const visible=computed(()=>filterLocalModels(models.value,localFilters.value,filter.value,recent.value,
@@ -55,7 +57,7 @@ watch(onlineEnabled,enabled=>{if(!enabled && online.value) filter.value='all'},{
 function selectTab(tab:LauncherTab) {
   filter.value=tab
   if(tab==='online') void onlineAction('refresh')
-  else void refresh()
+  else if(tab!=='plugins') void refresh()
 }
 
 const toast = ref<{key:string,id:number,success:boolean}>()
@@ -124,8 +126,8 @@ onUnmounted(()=>{
     </header>
     <section class="library">
       <div class="heading">
-        <h1>{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
-        <div v-if="!online || signedIn" class="launcher-search">
+        <h1>{{ filter==='plugins'?t('Web.Plugins'):t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</h1>
+        <div v-if="filter!=='plugins' && (!online || signedIn)" class="launcher-search">
           <div class="launcher-filters">
             <select v-model="currentFilters.family" :aria-label="t('Web.HardwareFamily')">
               <option value="">{{ t('Web.AllFamilies') }}</option>
@@ -147,6 +149,8 @@ onUnmounted(()=>{
         </div>
       </div>
       <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
+      <PluginManager v-if="filter==='plugins'"/>
+      <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
           <label class="package-picker">
@@ -214,6 +218,7 @@ onUnmounted(()=>{
           </div>
         </article>
       </section>
+      </template>
     </section>
     <dialog ref="exportDialog" class="export-dialog" aria-labelledby="export-title"
       @cancel="exporting && $event.preventDefault()" @close="clearExport">

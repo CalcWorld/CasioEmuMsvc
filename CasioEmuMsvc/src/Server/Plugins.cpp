@@ -1,0 +1,210 @@
+#include "Plugins.hpp"
+#include "../../../ServerPlugins/sdk/Plugin.h"
+#include <fstream>
+#include <iostream>
+#include <regex>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace casioemu::server {
+namespace fs = std::filesystem;
+using J = nlohmann::json;
+
+struct Plugins::Module {
+    Request& request;
+    std::mutex lock;
+    J manifest, tab;
+    CE_Entry entry = nullptr;
+    std::string buffer;
+#ifdef _WIN32
+    HMODULE library = nullptr;
+#else
+    void* library = nullptr;
+#endif
+    explicit Module(Request& request) : request(request) {}
+
+    static const char* callback(void* context, const char* method, const char* args) {
+        auto& self = *static_cast<Module*>(context);
+        try {
+            self.buffer = J{{"result",self.request(method,J::parse(args))}}.dump();
+        } catch (const std::exception& e) {
+            self.buffer = J{{"error",e.what()}}.dump(-1,' ',false,J::error_handler_t::replace);
+        }
+        return self.buffer.c_str();
+    }
+
+    J call(const char* method, const J& input) {
+        std::lock_guard guard(lock);
+        CE_Host host{1,this,callback};
+        auto result = entry(&host,method,input.dump().c_str());
+        if (!result) throw std::runtime_error("Plugin call failed");
+        return J::parse(result);
+    }
+
+    void load(const fs::path& file, const J& info) {
+        manifest = info;
+#ifdef _WIN32
+        library = LoadLibraryExW(file.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        if (library) entry = reinterpret_cast<CE_Entry>(GetProcAddress(library,"casio_plugin_v1"));
+#else
+        library = dlopen(file.c_str(),RTLD_NOW | RTLD_LOCAL);
+        if (library) entry = reinterpret_cast<CE_Entry>(dlsym(library,"casio_plugin_v1"));
+#endif
+        if (!entry) throw std::runtime_error("Cannot load plugin or resolve casio_plugin_v1");
+        auto result = call("init",info.at("settings"));
+        if (result.contains("tab")) {
+            tab = result.at("tab");
+            if (!tab.at("title").is_string()) throw std::runtime_error("Invalid tab");
+            tab["id"] = info.at("id");
+        }
+    }
+
+    ~Module() {
+        if (entry) try { call("shutdown",nullptr); } catch (...) {}
+#ifdef _WIN32
+        if (library) FreeLibrary(library);
+#else
+        if (library) dlclose(library);
+#endif
+    }
+};
+
+static fs::path configFile(const std::string& id) {
+    return fs::path("config")/"plugins"/(id+".json");
+}
+
+static bool validConfig(const J& config, const J& defaults) {
+    if (!config.is_object() || config.size()!=2 || !config.contains("enabled") ||
+        !config.at("enabled").is_boolean() || !config.contains("settings")) return false;
+    const auto& settings = config.at("settings");
+    if (!settings.is_object() || settings.size()!=defaults.size()) return false;
+    for (const auto& [key,value] : settings.items())
+        if (!defaults.contains(key) || !value.is_boolean()) return false;
+    return true;
+}
+
+J Plugins::scan() const {
+    J items = J::object();
+    static const std::regex identifier("[a-zA-Z][a-zA-Z0-9_-]{0,39}");
+    std::error_code ec;
+    for (fs::directory_iterator it(root,ec),end; !ec && it!=end; it.increment(ec)) {
+        const auto& dir = it->path();
+        auto name = dir.filename().u8string();
+        std::string id(name.begin(),name.end());
+        if (!std::regex_match(id,identifier)) continue;
+        try {
+            if (!fs::is_directory(dir)) continue;
+            auto item = J::parse(std::ifstream(dir/"plugin.json"));
+            if (item.at("id")!=id || item.at("abi")!=1 ||
+                (item.at("scope")!="service" && item.at("scope")!="instance") ||
+                !item.at("version").is_string() || !item.at("author").is_string() ||
+                !item.at("description").is_string() ||
+                !validConfig({{"enabled",item.at("enabled")},{"settings",item.at("settings")}},item.at("settings")))
+                throw std::runtime_error("Invalid manifest");
+            if (item.contains("endpoint") && (item.at("scope")!="service" ||
+                !std::regex_match(item.at("endpoint").get<std::string>(),identifier)))
+                throw std::runtime_error("Invalid endpoint");
+            auto path = configFile(id);
+            if (fs::exists(path)) {
+                auto config = J::parse(std::ifstream(path));
+                if (!validConfig(config,item.at("settings"))) throw std::runtime_error("Invalid settings");
+                item.update(config);
+            }
+            items[id] = std::move(item);
+        } catch (const std::exception& e) {
+            items[id] = {{"id",id},{"error",e.what()}};
+        }
+    }
+    return items;
+}
+
+Plugins::Plugins(const char* executable, const char* scope, Request callback)
+    : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)) {
+    auto items = scan();
+    for (auto& [id,item] : items.items()) {
+        if (item.contains("error") || item.at("scope")!=scope || !item.at("enabled").get<bool>()) continue;
+        try {
+#ifdef _WIN32
+            auto file = root/id/(id+".dll");
+#else
+            auto file = root/id/(id+".so");
+#endif
+            if (item.contains("endpoint"))
+                for (auto& [_,module] : loaded)
+                    if (module->manifest.value("endpoint","")==item.at("endpoint").get<std::string>())
+                        throw std::runtime_error("Duplicate endpoint");
+            auto module = std::make_unique<Module>(request);
+            module->load(file,item);
+            loaded.emplace(id,std::move(module));
+        } catch (const std::exception& e) {
+            failures[id] = e.what();
+            std::cerr << id << ": " << e.what() << '\n';
+        }
+    }
+}
+Plugins::~Plugins() = default;
+
+J Plugins::list() {
+    std::lock_guard guard(configLock);
+    auto items = scan();
+    J result = J::array();
+    for (auto& [id,item] : items.items()) {
+        if (!item.contains("error") && item.at("scope")=="service") {
+            const auto it = loaded.find(id);
+            bool running = it!=loaded.end();
+            bool pending = running ? it->second->manifest!=item : item.at("enabled").get<bool>();
+            item["running"] = running;
+            item["pending"] = pending;
+            if (failures.contains(id)) item["failure"] = failures.at(id);
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+bool Plugins::save(const std::string& id, const J& config) {
+    std::lock_guard guard(configLock);
+    auto items = scan();
+    if (!items.contains(id) || items[id].contains("error") || !validConfig(config,items[id]["settings"])) return false;
+    auto path = configFile(id);
+    fs::create_directories(path.parent_path());
+    auto temp = path;
+    temp += ".tmp";
+    std::ofstream out(temp);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << config.dump();
+    out.close();
+    fs::rename(temp,path);
+    return true;
+}
+
+J Plugins::tabs() const {
+    J result = J::array();
+    for (auto& [_,module] : loaded)
+        if (!module->tab.is_null()) result.push_back(module->tab);
+    return result;
+}
+
+J Plugins::action(const std::string& id, const J& input) {
+    auto& module = loaded.at(id);
+    if (module->tab.is_null() || !input.at("action").is_string()) throw std::runtime_error("Invalid action");
+    return module->call("action",input);
+}
+
+std::vector<std::string> Plugins::endpoints() const {
+    std::vector<std::string> paths;
+    for (auto& [_,module] : loaded)
+        if (module->manifest.contains("endpoint")) paths.push_back(module->manifest.at("endpoint"));
+    return paths;
+}
+
+J Plugins::post(const std::string& endpoint, const std::string& body) {
+    for (auto& [_,module] : loaded)
+        if (module->manifest.value("endpoint","")==endpoint)
+            return module->call("post",body);
+    return {{"status",404}};
+}
+}

@@ -357,6 +357,7 @@ endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES
         "${SOURCE_DIR}/Server/WebServer.cpp"
+        "${SOURCE_DIR}/Server/Plugins.cpp"
         "${SOURCE_DIR}/Server/Worker.cpp"
         "${SOURCE_DIR}/Models/ModelLibrary.cpp")
 endif()
@@ -471,7 +472,7 @@ if(CASIOEMU_WITH_NATIVE_SERVER)
         endif()
     endfunction()
     add_casio_transport()
-    target_link_libraries(${TARGET_NAME} PRIVATE CasioTransport)
+    target_link_libraries(${TARGET_NAME} PRIVATE CasioTransport ${CMAKE_DL_LIBS})
 endif()
 target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
 target_include_directories(${TARGET_NAME} BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")

@@ -45,6 +45,34 @@ struct InstanceManager {
 	}
 #endif
 
+	Json pluginRequest(const std::string& method,const Json& args) {
+		if (method=="instances") return catalog.instances(true);
+		if (method=="models") {
+			Json result=Json::array();
+			auto listing=catalog.list();
+			for (const auto& item:listing.at("models"))
+				result.push_back({{"id",item.at("id")},{"name",item.at("name")},{"state",item.at("state")}});
+			return result;
+		}
+		if (method=="launch") {
+			launchLocal(args.at("modelId"));
+			return catalog.instances(true);
+		}
+		auto entry=catalog.find(args.at("instanceId"));
+		auto instance=entry?entry->get():nullptr;
+		if (!instance) throw std::invalid_argument("Unknown instance");
+		if (method=="stop") return stop(entry);
+		if (method!="debug") throw std::invalid_argument("Unknown operation");
+		auto cmd=args.at("command");
+		if (!cmd.is_array() || cmd.empty() ||
+			!(wire::isDebugRequest(cmd) || (cmd[0]==wire::pause && cmd.size()==2 && cmd[1].is_boolean()) ||
+			(cmd[0]==wire::reset && cmd.size()==1))) throw std::invalid_argument("Invalid command");
+		auto response=instance->transact(cmd);
+		if (response.at(2)!="") throw std::runtime_error(response.at(2).get<std::string>());
+		if (response.size()==7) return response.at(6);
+		return {{"paused",response.at(3)},{"architecture",response.at(4)},{"registers",response.at(5)}};
+	}
+
 	bool stop(const std::shared_ptr<Entry>& entry) {
 		if (auto instance = entry->get()) {
 			instance->stop();

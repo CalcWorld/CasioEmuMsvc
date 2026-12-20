@@ -81,7 +81,8 @@ inline bool validSize(const Json& msg,size_t bytes) {
 	if (!msg.is_array() || msg.empty() || bytes>maxPacketBytes) return false;
 	if (bytes<=commandBytes) return true;
 	return msg.size()>=5 && msg[0]==debug && msg[2]=="tool" &&
-		((msg[3]=="snapshotChunk" && msg.size()==6 && msg[5].is_binary()) ||
+		((msg[3]=="plugin" && msg.size()==6 && msg[4].is_string() && msg[5].is_string()) ||
+		 (msg[3]=="snapshotChunk" && msg.size()==6 && msg[5].is_binary()) ||
 		 (msg[3]=="snapshotSave" && msg.size()==6 && msg[5].is_string() && bytes<=snapshotLabelBytes) ||
 		 (msg[3]=="ropInject" && msg.size()==6 && msg[5].is_binary()) ||
 		 (msg[3]=="ropLoad" && msg.size()==5 && msg[4].is_binary()) ||

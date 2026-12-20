@@ -8,6 +8,8 @@
 
 | HTTP 请求 | 作用 |
 | --- | --- |
+| GET `/api/plugins` | 扫描本机安装清单和保存的设置，服务级还含 running、pending、failure（加载失败时） |
+| PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 布尔值对象。成功返回 204 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
 | GET `/api/local/models` | 本地 models、预启动机型 selected 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
@@ -88,7 +90,7 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 | `["pause",true]` / `["pause",false]` | 暂停或继续，以帧内的 paused 确认状态 |
 | `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
 
-普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。snapshotChunk、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。plugin、snapshotChunk、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
 
 ## 调试数据订阅
 
@@ -205,6 +207,8 @@ stop() // 离开内存页时调用
 |snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
+|plugins|无|当前实例实际加载的标签数组，每项含 id、title|
+|plugin|插件 id、JSON 字符串|发送 action 和 values，返回[控件列表](../../ServerPlugins/README.md)。不调用插件生命周期函数|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
 |variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|

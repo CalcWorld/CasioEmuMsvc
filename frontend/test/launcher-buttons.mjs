@@ -91,7 +91,7 @@ try {
     await page.setViewportSize({width,height:900})
     await page.goto(base)
     await button('Enter').waitFor()
-    assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models'])
+    assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
     await page.reload()
     await button('Enter').waitFor()

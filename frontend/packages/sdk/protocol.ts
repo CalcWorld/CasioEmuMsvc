@@ -54,7 +54,17 @@ export type RopData = {base:number,size:number,input:Uint8Array,custom:[string,R
 export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,message:string}
 export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
+export type PluginTab = {id:string,title:string}
+export type PluginControl =
+  | {type:'text',text:string}
+  | {type:'button',label:string,action:string}
+  | {type:'select',key:string,options:string[],value:string,action:string}
+export type ServerPlugin = {
+  id:string,version:string,author:string,description:string,scope:'service'|'instance',
+  enabled:boolean,settings:Record<string,boolean>,running?:boolean,pending?:boolean,error?:string,failure?:string
+}
 export type DebugTools = {
+  plugins:PluginTab[],plugin:PluginControl[],
   hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropCustomLoad:true,ropCustomApply:true,
   ropCompiler:RopCompilerData,ropCompilerCompile:RopCompilerData,ropCompilerDatabaseLoad:RopCompilerData,ropCompilerDatabaseLoadNamed:RopCompilerData,ropCompilerDatabaseUnload:RopCompilerData,ropCompilerClearOutput:RopCompilerData,ropCompilerInject:true,
   snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
@@ -93,7 +103,7 @@ export type IncomingPacket =
      registers:CpuState['registers'], data?:unknown]
   | [typeof wire.update, id:number, generation:number, revision:number, error:string, value:unknown]
 
-const largeTools = new Set(['snapshotChunk','ropInject','ropCustomLoad','ropCompilerCompile',
+const largeTools = new Set(['plugin','snapshotChunk','ropInject','ropCustomLoad','ropCompilerCompile',
   'ropCompilerDatabaseLoad','ropCompilerDatabaseLoadNamed'])
 export function requestLimit(op:string) {
   if (op==='snapshotSave') return wire.snapshotLabelBytes
@@ -102,6 +112,7 @@ export function requestLimit(op:string) {
 }
 
 export const routes = {
+  plugins:'/api/plugins',
   catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
   importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),
   editor:(id:string)=>'/api/local/editor/'+encodeURIComponent(id),
@@ -112,6 +123,16 @@ export const routes = {
 } as const
 
 export const managerHeaders = {'X-CasioEmu-Local-Manager':'1'} as const
+
+export async function listPlugins():Promise<ServerPlugin[]> {
+  return (await apiFetch(routes.plugins)).json()
+}
+
+export async function configurePlugin({id,enabled,settings}:ServerPlugin) {
+  await apiFetch(routes.plugins+'/'+encodeURIComponent(id),{
+    method:'PUT',headers:{...managerHeaders,'Content-Type':'application/json'},body:JSON.stringify({enabled,settings})
+  })
+}
 
 export class ApiError extends Error {
   status:number

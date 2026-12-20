@@ -18,7 +18,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 #ifndef _WIN32
 	std::signal(SIGPIPE,SIG_IGN);
 #endif
-	if (args.count("worker")) return runWorker(args.at("worker"));
+	if (args.count("worker")) return runWorker(args.at("worker"),executable);
 	auto number=[&](const char* key,unsigned fallback,unsigned min,unsigned max) {
 		if (!args.contains(key)) return fallback;
 		const auto& text=args.at(key);

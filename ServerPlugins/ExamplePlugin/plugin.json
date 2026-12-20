@@ -1,0 +1,6 @@
+{
+  "id": "ExamplePlugin", "abi": 1, "version": "1.0.0", "author": "CasioEmu",
+  "scope": "instance", "enabled": true,
+  "description": "Web.ExampleDescription",
+  "settings": {"hex": true}
+}

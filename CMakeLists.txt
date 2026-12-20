@@ -86,6 +86,9 @@ endif()
 
 # Your game and its CMakeLists.txt are in a subfolder named "src"
 add_subdirectory(CasioEmuMsvc)
+if(CASIOEMU_WITH_NATIVE_SERVER)
+    add_subdirectory(ServerPlugins)
+endif()
 
 if(WIN32 AND BUILD_EXECUTABLE AND BUILD_MCP_PLUGIN AND CASIOEMU_BUILD_DESKTOP)
     add_subdirectory(McpPlugin)

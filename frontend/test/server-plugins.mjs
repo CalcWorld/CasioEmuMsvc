@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+const {chromium}=createRequire(import.meta.url)('playwright')
+const url=process.env.EMU_URL
+assert.ok(url,'Set EMU_URL to a local test server')
+const get=async path=>(await fetch(url+path)).json()
+const plugins=await get('/api/plugins')
+const example=plugins.find(p=>p.id==='ExamplePlugin')
+const mcp=plugins.find(p=>p.id==='MCP')
+assert.ok(example?.enabled && mcp && !mcp.failure)
+assert.equal((await fetch(url+'/api/plugins/MCP',{method:'PUT',body:'{}'})).status,403)
+assert.equal((await fetch(url+'/api/plugins/MCP',{method:'PUT',
+  headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:'{"enabled":true,"settings":{"readOnly":"no"}}'})).status,400)
+const post=async(method,params={},id=1)=>fetch(url+'/mcp',{method:'POST',
+  headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},
+  body:JSON.stringify({jsonrpc:'2.0',id:id??undefined,method,params})})
+async function rpc(method,params){
+  const response=await post(method,params)
+  assert.equal(response.status,200)
+  const msg=await response.json()
+  assert.equal(msg.id,1)
+  assert.ok(!msg.error,JSON.stringify(msg))
+  return msg.result
+}
+async function call(name,args={}){
+  const result=await rpc('tools/call',{name,arguments:args})
+  assert.equal(result.isError,false,result.content[0].text)
+  return JSON.parse(result.content[0].text)
+}
+const models=(await get('/api/local/models')).models
+const folders=process.argv.slice(2)
+assert.equal(folders.length,2,'Provide two different, stopped model folders')
+const ids=folders.map(folder=>{
+  const entry=models.find(m=>m.folder===folder)
+  assert.equal(entry?.state,'off')
+  return entry.id
+})
+assert.notEqual(...ids)
+const started=[]
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+const errors=[]
+async function pageAt(path){
+  const page=await browser.newPage({locale:'en-US',viewport:{width:1360,height:760}})
+  page.setDefaultTimeout(6000)
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.route('**/api/startup',route=>route.fulfill({status:204}))
+  await page.goto(url+path)
+  return page
+}
+try {
+  const manager=await pageAt('/')
+  await manager.locator('nav').getByText('Plugins',{exact:true}).click()
+  await manager.locator('.plugin-manager b').getByText('MCP').waitFor()
+  assert.equal(await manager.locator('.cards').count(),0)
+  for(const id of ids){
+    assert.equal((await fetch(url+'/api/local/launch',{method:'POST',body:id})).status,204)
+    started.push(id)
+  }
+  for(const [index,id] of [ids[0],ids[1],ids[0]].entries()){
+    const page=await pageAt('/debugger/#?id='+id)
+    const tab=page.locator('#tab-plugin-ExamplePlugin')
+    await tab.click()
+    const panel=page.locator('#panel-plugin-ExamplePlugin')
+    await panel.getByText(index===2?'#1':'#0',{exact:true}).waitFor()
+    if(index===0){
+      await panel.getByText('Refresh',{exact:true}).click()
+      await panel.getByText('#1',{exact:true}).waitFor()
+      await panel.locator('select').selectOption({index:1})
+      await page.locator('.dock-picker select').first().selectOption('right')
+      await page.waitForFunction(()=>document.querySelectorAll('.dock-picker').length===2)
+      await panel.waitFor()
+    }
+    await page.close()
+  }
+  assert.deepEqual(errors,[])
+  if(mcp.running){
+    assert.equal((await fetch(url+'/mcp')).status,405)
+    assert.equal((await fetch(url+'/mcp',{method:'POST',headers:{Origin:'https://invalid.example'}})).status,403)
+    assert.ok((await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'test',version:'1'},capabilities:{}})).capabilities.tools)
+    assert.equal((await post('notifications/initialized',{},null)).status,202)
+    const {tools}=await rpc('tools/list')
+    const writable=tools.some(t=>t.name==='pause')
+    if(!writable)assert.equal((await (await post('tools/call',{name:'pause',arguments:{instanceId:ids[0]}})).json()).error.code,-32602)
+    assert.ok((await rpc('tools/call',{name:'get_status',arguments:{instanceId:'invalid'}})).isError)
+    const {instances}=await call('list_instances')
+    for(const instanceId of ids){
+      assert.ok(instances.some(i=>i.id===instanceId))
+      const args={instanceId}
+      const state=await call('get_status',args)
+      assert.ok(state.registers.length)
+      const space=(await call('get_capabilities',args)).spaces[0]
+      assert.equal((await call('read_memory',{...args,space:space[0],address:space[1],length:2})).length,2)
+      if(writable){
+        assert.equal((await call('pause',args)).paused,true)
+        const [name,value]=(await call('list_registers',args))[0]
+        assert.equal((await call('read_register',{...args,name})).value,value)
+        assert.equal((await call('resume',args)).paused,false)
+      }
+    }
+    console.log('MCP tools:',tools.length,writable?'writable':'read only')
+  } else assert.equal((await post('initialize')).status,404)
+  console.log('PASS plugin manager, SDUI, docking, instance isolation and MCP state')
+} finally {
+  await browser.close()
+  for(const id of started)await fetch(url+'/api/instances/'+id,{method:'DELETE'})
+}

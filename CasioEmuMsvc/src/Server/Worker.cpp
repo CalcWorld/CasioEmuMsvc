@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Worker.hpp"
+#include "Plugins.hpp"
 #include "Platform/Clock.hpp"
 #include "WorkerPipe.hpp"
 #include <atomic>
@@ -36,12 +37,17 @@ struct Worker {
 		return link.send(packet.data(),packet.size());
 	}
 
-	bool debug(NativeSession& core, const Json& cmd) {
+	bool debug(NativeSession& core, Plugins& plugins, const Json& cmd) {
 		const auto& op = cmd[2];
 		std::string error;
 		Json data;
 		if (op=="tool") {
-			try { data=core.request(cmd); }
+			try {
+				if (cmd[3]=="plugins") data=plugins.tabs();
+				else if (cmd[3]=="plugin" && cmd.size()==7)
+					data=plugins.action(cmd[4],Json::parse(cmd[5].get_ref<const std::string&>()));
+				else data=core.request(cmd);
+			}
 			catch (const std::exception&) { error="invalid"; }
 		}
 		else if (op != "read" && !core.paused()) error = "running";
@@ -71,7 +77,7 @@ struct Worker {
 		stopping = true;
 	}
 
-	int run() {
+	int run(const char* executable) {
 		std::string path, error;
 		if (!link.read(path)) return 1;
 		ModelInfo model{};
@@ -88,6 +94,12 @@ struct Worker {
 #endif
 		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
 		NativeSession core(model, path, std::move(resources));
+		Plugins plugins(executable,"instance",[&](const std::string& method,const Json&) -> Json {
+			if (method!="cpu") throw std::invalid_argument("Unknown operation");
+			auto state=core.debugger.snapshot();
+			return {{"architecture",state.architecture},{"paused",core.paused()},
+				{"registers",wire::registerRows(state.registers)}};
+		});
 		if (!send(wire::describe(model,core.width,core.height,core.screen->GetStatusAlphaCount(),
 			[&](int i) { return core.screen->StatusSpriteName(i); },core.buzzer!=nullptr))) return 1;
 		auto descriptor = FindHardwareDescriptor(model.hardware_id);
@@ -127,7 +139,7 @@ struct Worker {
 					continue;
 				}
 				if (c[0] == wire::debug) {
-					if (!debug(core,c)) stopping = true;
+					if (!debug(core,plugins,c)) stopping = true;
 					if(core.restored){
 						core.restored=false;
 						held.clear();
@@ -186,7 +198,7 @@ struct Worker {
 	}
 };
 
-int runWorker(const std::string& endpoint) {
-	return Worker(endpoint).run();
+int runWorker(const std::string& endpoint, const char* executable) {
+	return Worker(endpoint).run(executable);
 }
 }

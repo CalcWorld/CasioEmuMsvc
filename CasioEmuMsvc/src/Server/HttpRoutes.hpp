@@ -1,5 +1,6 @@
 #pragma once
 #include "LocalModels.hpp"
+#include "Plugins.hpp"
 #include "InstanceManager.hpp"
 #include "PanelResource.hpp"
 #include "Ext/3rd_licenses.h"
@@ -28,6 +29,29 @@ class HttpRoutes {
 	LocalModels& local;
 	InstanceManager& instances;
 	const std::string localHost, localhostAlias;
+	Plugins plugins;
+
+	void pluginRoutes() {
+		route("GET","/api/plugins",[this](const Request&,Response& res) {reply(res,plugins.list());});
+		route("PUT","/api/plugins/([A-Za-z0-9_-]+)",[this](const Request& req,Response& res) {
+			if (!localRequest(req)) {res.status=403;return;}
+			res.status=req.body.size()<=16384 && plugins.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;
+		});
+		for (const auto& endpoint:plugins.endpoints()) {
+			const auto path="/"+endpoint;
+			route("GET",path.c_str(),[](const Request&,Response& res) {
+				res.status=405;
+				res.set_header("Allow","POST");
+			});
+			route("POST",path.c_str(),[this,endpoint](const Request& req,Response& res) {
+				if (!directHost(req) || (req.headers.contains("origin") && !directOrigin(req))) {res.status=403;return;}
+				if (req.body.size()>65536) {res.status=413;return;}
+				auto result=plugins.post(endpoint,req.body);
+				res.status=result.at("status");
+				if (result.contains("body")) reply(res,result.at("body"));
+			});
+		}
+	}
 #ifdef CASIOEMU_SERVER_ONLINE
 	OnlineModels online;
 	UpdateChecker updateChecker;
@@ -233,7 +257,8 @@ class HttpRoutes {
 public:
 	HttpRoutes(LocalModels& models,InstanceManager& manager,int port)
 		: catalog(manager.catalog), local(models), instances(manager),
-		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port))
+		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
+		  plugins(manager.executable,"service",[this](const auto& method,const auto& args){return instances.pluginRequest(method,args);})
 #ifdef CASIOEMU_SERVER_ONLINE
 		  ,online(manager,localHost)
 #endif
@@ -270,6 +295,7 @@ public:
 			} catch(...) {exception(req,res,std::current_exception());}
 			return res;
 		};
+		pluginRoutes();
 		modelRoutes();
 		instanceRoutes();
 #ifdef CASIOEMU_SERVER_ONLINE

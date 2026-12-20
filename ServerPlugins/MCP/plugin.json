@@ -1,0 +1,6 @@
+{
+  "id": "MCP", "abi": 1, "version": "1.0.0", "author": "CasioEmu",
+  "scope": "service", "enabled": false, "endpoint": "mcp",
+  "description": "Model Context Protocol · POST /mcp",
+  "settings": {"readOnly": true}
+}

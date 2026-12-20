@@ -1,6 +1,6 @@
 import type { Entry, OnlineModel } from '../../sdk'
 
-export type LauncherTab = 'all'|'recent'|'online'
+export type LauncherTab = 'all'|'recent'|'online'|'plugins'
 export type ModelFilters = {family:string,kind:string,search:string}
 export const emptyFilters=():ModelFilters=>({family:'',kind:'',search:''})
 export const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}

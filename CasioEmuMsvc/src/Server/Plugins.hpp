@@ -1,0 +1,31 @@
+#pragma once
+#include "../../../McpPlugin/json.hpp"
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <vector>
+
+namespace casioemu::server {
+class Plugins {
+    using J = nlohmann::json;
+    using Request = std::function<J(const std::string&, const J&)>;
+    struct Module;
+    std::filesystem::path root;
+    Request request;
+    std::map<std::string, std::unique_ptr<Module>> loaded;
+    std::map<std::string, std::string> failures;
+    std::mutex configLock;
+    J scan() const;
+public:
+    Plugins(const char* executable, const char* scope, Request request);
+    ~Plugins();
+    J list();
+    bool save(const std::string& id, const J& config);
+    J tabs() const;
+    J action(const std::string& id, const J& input);
+    std::vector<std::string> endpoints() const;
+    J post(const std::string& endpoint, const std::string& body);
+};
+}
