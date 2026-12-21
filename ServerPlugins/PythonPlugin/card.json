@@ -1,0 +1,68 @@
+{
+  "templates": {
+    "button": {
+      "type": "text", "font_size": 14, "font_weight": "medium",
+      "text_alignment_horizontal": "center",
+      "paddings": { "top": 9, "bottom": 9 },
+      "border": { "corner_radius": 3 }
+    }
+  },
+  "card": {
+    "log_id": "python",
+    "variables": [
+      { "name": "source", "type": "string", "value": "import emulator\nprint(hex(emulator.read_register('PC')))" },
+      { "name": "output", "type": "string", "value": "" },
+      { "name": "command", "type": "string", "value": "" },
+      { "name": "running", "type": "boolean", "value": false },
+      { "name": "sourceLabel", "type": "string", "value": "Script" },
+      { "name": "outputLabel", "type": "string", "value": "Output" },
+      { "name": "run", "type": "string", "value": "Run" },
+      { "name": "stop", "type": "string", "value": "Stop" },
+      { "name": "clear", "type": "string", "value": "Clear" }
+    ],
+    "states": [{
+      "state_id": 0,
+      "div": {
+        "type": "container", "orientation": "vertical",
+        "paddings": { "top": 10, "bottom": 10 },
+        "items": [
+          {
+            "type": "custom", "custom_type": "emu.code-editor",
+            "height": { "type": "fixed", "value": 220 },
+            "custom_props": {
+              "data-variable": "source", "data-label": "sourceLabel", "data-language": "python", "data-submit": "run"
+            }
+          },
+          {
+            "type": "container", "orientation": "horizontal",
+            "margins": { "top": 10, "bottom": 10 },
+            "items": [
+              {
+                "type": "button", "text": "@{running ? stop : run}", "text_color": "#FFFFFF",
+                "background": [{ "type": "solid", "color": "@{running ? '#A73624' : '#176D61'}" }],
+                "action": { "log_id": "run", "url": "emu://action/@{running ? 'stop' : 'run'}", "payload": { "source": "@{source}" } }
+              },
+              {
+                "type": "button", "text": "@{clear}", "text_color": "#204D46",
+                "margins": { "left": 10 },
+                "background": [{ "type": "solid", "color": "#E6F1EE" }],
+                "action": { "log_id": "clear", "url": "emu://action/clear" }
+              }
+            ]
+          },
+          {
+            "type": "custom", "custom_type": "emu.console",
+            "height": { "type": "fixed", "value": 200 },
+            "custom_props": { "data-variable": "output", "data-label": "outputLabel", "data-mode": "snapshot" }
+          },
+          {
+            "type": "custom", "custom_type": "emu.command",
+            "height": { "type": "fixed", "value": 40 },
+            "margins": { "top": 8 },
+            "custom_props": { "data-variable": "command", "data-submit": "command", "data-busy": "running" }
+          }
+        ]
+      }
+    }]
+  }
+}

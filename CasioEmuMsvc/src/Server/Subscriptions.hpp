@@ -2,6 +2,7 @@
 #include "API/NativeSession.hpp"
 #include <map>
 #include "Protocol.hpp"
+#include "Plugins.hpp"
 
 namespace casioemu {
 // Owned and serviced only by the worker thread, between CPU batches.
@@ -17,8 +18,10 @@ class Subscriptions {
 	};
 	std::map<Key, Stream> streams;
 
-	static J sample(NativeSession& core, const J& query, uint64_t now) {
+	static J sample(NativeSession& core, server::Plugins& plugins, const J& query, uint64_t now) {
 		const auto& name = query.at(3);
+		if (name=="plugin" && query.size()==8 && query[4].is_string() && query[5].is_string())
+			return plugins.sample(query[4],query[5],now,query[6]);
 		if (name == "buzzer" && query.size()==5 && core.buzzer) {
 			const auto pulse = core.buzzer->tone(now);
 			// Compare absolute deadlines, so one-shots do not produce a stream of countdown packets.
@@ -70,7 +73,7 @@ public:
 	}
 
 	template<class Send>
-	bool publish(NativeSession& core, uint64_t now, Send send) {
+	bool publish(NativeSession& core, server::Plugins& plugins, uint64_t now, Send send) {
 		// Align sampling ticks across clients. A stall skips missed ticks.
 		std::map<J,J> samples;
 		const bool paused=core.paused();
@@ -80,10 +83,10 @@ public:
 			const auto tick = now*s.hz/1000;
 			const auto& name=s.query[3];
 			const bool independent=name=="snapshots" || name=="ropCompiler";
-			const auto revision=name=="snapshots" ? core.snapshotRevision :
+			const auto revision=name=="plugin" ? 0 : name=="snapshots" ? core.snapshotRevision :
 				name=="ropCompiler" ? core.compilerRevision : core.tools.version();
 			const bool periodic=!independent && name!="hardware" && !(name=="memory" && s.query[4]=="Rom") &&
-				(!paused || name=="qr" || name=="rop" || name=="buzzer");
+				(!paused || name=="plugin" || name=="qr" || name=="rop" || name=="buzzer");
 			if (!s.last.is_null() && revision==s.revision && (!periodic || tick==s.tick)) {
 				++it;
 				continue;
@@ -92,7 +95,7 @@ public:
 			s.tick = tick;
 			auto [entry,fresh] = samples.try_emplace(s.query);
 			if (fresh) {
-				try { entry->second=sample(core,s.query,now); }
+				try { entry->second=sample(core,plugins,s.query,now); }
 				catch (const std::exception&) { entry->second=nullptr; }
 			}
 			const auto& data=entry->second;

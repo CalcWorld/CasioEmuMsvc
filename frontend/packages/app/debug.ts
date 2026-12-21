@@ -7,14 +7,19 @@ export function address(text:string,max=0xffffff) {
   if (!/^(0x)?[0-9a-f]+$/i.test(text.trim()) || parseInt(text,16)>max) throw Error('invalid')
   return parseInt(text,16)
 }
-// Scope each subscription to the visible panel and release its slot on change.
-export function useStream<K extends keyof LiveData>(client:Client,name:K,hz:number,
-  source:()=>StreamArgs<K>|undefined,receive:(value:LiveData[K],args:StreamArgs<K>)=>void,
-  error:{value:string}){
+export function useDocumentVisible(){
   const visible=ref(!document.hidden)
   const update=()=>visible.value=!document.hidden
   document.addEventListener('visibilitychange',update)
   onBeforeUnmount(()=>document.removeEventListener('visibilitychange',update))
+  return visible
+}
+
+// Scope each subscription to the visible panel and release its slot on change.
+export function useStream<K extends keyof LiveData>(client:Client,name:K,hz:number,
+  source:()=>StreamArgs<K>|undefined,receive:(value:LiveData[K],args:StreamArgs<K>)=>void,
+  error:{value:string}){
+  const visible=useDocumentVisible()
   watch(()=>visible.value?source():undefined,(args,_,cleanup)=>{
     if(!args)return
     const fail=()=>{error.value='Web.DebugFailed'}

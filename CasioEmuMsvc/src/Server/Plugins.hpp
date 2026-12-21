@@ -24,8 +24,10 @@ public:
     ~Plugins();
     J list();
     bool save(const std::string& id, const J& config);
-    J tabs() const;
-    J action(const std::string& id, const J& input);
+    void tick();
+    J tabs(bool direct) const;
+    J sample(const std::string& id, const std::string& key, uint64_t now, bool direct);
+    J action(const std::string& id, const J& input, bool direct);
     std::vector<std::string> endpoints() const;
     J post(const std::string& endpoint, const std::string& body);
 };

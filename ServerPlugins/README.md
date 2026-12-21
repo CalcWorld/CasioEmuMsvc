@@ -1,6 +1,6 @@
 # 原生服务插件 v1
 
-[插件构建](../Plugins/README.md)生成 ExamplePlugin 和 MCP 两个独立动态库，安装在可执行文件旁的 `plugins/<id>/`。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
+[插件构建](../Plugins/README.md)生成 ExamplePlugin、MCP、PythonPlugin 三个独立动态库，安装在可执行文件旁的 `plugins/<id>/`。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
 
 ## 安装和设置
 
@@ -31,7 +31,7 @@ cmake --install build-server-plugins --config Release --prefix /path/to/server
 }
 ```
 
-管理页用 `name` 显示插件名，使用 `settings.<键名>` 显示设置名。未翻译时分别显示插件 ID 和原始键名。清单的 description、标签的 title、按钮及其他控件的 label 可引用插件词条。客户端先查当前语言，再查 en_US，随后尝试宿主语言资源，最后显示原文。例如 ExamplePlugin 的刷新和复位按钮直接复用 `Button.Refresh` 和 `Web.Reset`。text 的动态值、寄存器名、操作标识和停靠布局 ID 保持原样。
+管理页用 `name` 显示插件名，使用 `settings.<键名>` 显示设置名。未翻译时分别显示插件 ID 和原始键名。清单的 description、标签的 title、卡片的 strings 映射可引用插件词条。客户端先查当前语言，再查 en_US，随后尝试宿主语言资源，最后显示原文。例如 ExamplePlugin 的刷新和复位按钮直接复用 `Button.Refresh` 和 `Web.Reset`。动态读数、寄存器名、操作标识和停靠布局 ID 保持原样。
 
 管理页刷新时读取最新清单。调试器通过实例的 `plugins` 响应获得启动时的字典，切换语言无需重启或重新采样。修改已有翻译只需更新安装目录中的清单，并重新启动需要更新的实例。
 
@@ -39,8 +39,8 @@ cmake --install build-server-plugins --config Release --prefix /path/to/server
 
 只需 [Plugin.h](../Plugins/sdk/Plugin.h) 的 C ABI。导出 `casio_plugin_v1`，宿主串行调用同一模块，参数和结果均为 UTF-8 JSON。插件保有结果内存直到下次调用。调用期间可以同步调用宿主 request，返回对象包含 result 或 error。不要保留宿主指针、跨 ABI 抛出异常或在实例回调中等待外部 I/O。[Plugin.hpp](../Plugins/sdk/Plugin.hpp) 是可选的 C++ 包装，使用仓库的 json.hpp。
 
-- `init` 收到设置对象，返回可选的 `{"tab":{"title":"name"}}`。正常卸载时调用 `shutdown`。
-- 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。调试器显示标签时发 `action`，内容为 `{"action":"open","values":{}}`。插件返回控件数组。text 使用 text 字段，select 使用 key、options、value、action，button 使用 label、action。用户交互后发送对应 action 和当前 values，使用返回的新数组替换视图。客户端只渲染声明，不执行插件脚本。
+- `init` 收到设置对象，返回可选的 `{"tab":{"renderer":"divkit","title":"name"}}`。正常卸载时调用 `shutdown`。
+- 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。可用 `host.request("card")` 读取插件安装目录下的 card.json，或自行生成文档。详见下文。
 - 服务插件可声明单段 endpoint，接受本机直连的 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
@@ -49,6 +49,85 @@ cmake --install build-server-plugins --config Release --prefix /path/to/server
 
 - `display` 截图或停止录制时，每帧调用一次 write，内容为按行排列的 width × height 个 LCD 透明度字节，tag 为帧持续毫秒数（截图为 0）。width、height 和状态信息随 JSON 结果返回。开始录制用普通请求传 op=record、start=true。
 - `snapshot` 通过实例工作进程原有的快照协议分块传输。import=true 时指定 size，宿主调用 read 依次读取指定长度。import=false 时指定 id 和 subtree，宿主调用 write，tag 为字节偏移。返回值包含总字节数 size。
+
+## Python 控制台
+
+[PythonPlugin](PythonPlugin) 默认关闭，使用仓库子模块提供的 libuv，编译无需 Python 开发包。运行时需在服务进程的 PATH 中提供 Python 3（Windows 为 python.exe，其他平台为 python3）。在插件管理页启用，再启动机型或重启已有实例。只允许通过 127.0.0.1 或 localhost 同源直连。脚本以服务账户的权限执行，没有沙箱，只运行可信代码。
+
+每个实例在首次执行时启动一个解释器。Ctrl+Enter 或 Cmd+Enter 运行编辑器脚本。下方命令行按 Enter 执行，↑/↓ 调取历史。两者共享变量。清空只清除输出，停止会结束解释器并释放脚本按键，下次执行重新初始化。切换标签或关闭调试器不会终止脚本。输出保留最近约 24–32 KiB。
+
+```python
+import emulator as e
+e.pause()
+try:
+    print(hex(e.read_register("PC")))
+    print(e.get_battery_voltage(), e.get_solar_voltage())
+finally:
+    e.resume()
+```
+
+另有 is_paused()、read_memory(address)、write_memory(address, value)、raise_interrupt(index)、key_press(ki, ko)、key_release(ki, ko)、key_press_code(code)、key_release_code(code)、key_release_all()。内存按调试器映射读写，硬件功能取决于机型。控制调用需在脚本主线程进行。不支持旧版逐指令、调用、返回、内存和中断等同步回调。
+
+实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
+
+```sh
+node frontend/test/python-plugin.mjs "fx-991CN X_emu"
+```
+
+测试使用 EMU_URL 指向本机服务，要求 ExamplePlugin 已启用。它会暂时启用 PythonPlugin，并在结束时恢复启用状态。
+
+## DivKit 调试器标签页
+
+参考 [卡片](ExamplePlugin/card.json)、[原生回调](ExamplePlugin/plugin.cpp) 和 [DivKit 文档](https://divkit.tech/docs/en/)。`server_plugin` 会将源码目录中的 card.json 与插件一起安装。新增文件后重新配置 CMake。ExamplePlugin 在 init 时读取卡片，修改部署目录中的卡片后重启实例即可生效。标准 JSON 可以在 DivKit Playground 预览；预览使用变量默认值，模拟器动作由宿主处理。
+
+1. 插件在 init 声明 renderer 和 title。客户端取到标签信息后，首次打开才加载 DivKit 并发送 `{"action":"open","values":{}}`。插件返回 document（含 card 和可选 templates 的标准 DivKit JSON）、可选 variables（初始值）和 strings（变量名到翻译键）。变量须预先在 `card.variables` 中声明类型和默认值。示例插件在下发前按 CPU 架构替换模板中的寄存器选项。
+2. 用 DivKit 的 action.url 指定 `emu://action/动作名`，动作名使用英文字母、数字、下划线、点或连字符，保留 open 用于初始化。payload 显式传递需要的参数。例如以下动作让插件读取当前选中的寄存器。
+
+   ```json
+   {
+     "log_id": "sample",
+     "url": "emu://action/sample",
+     "payload": { "reg": "@{reg}" }
+   }
+   ```
+
+3. 选择 SP 时，插件收到 `{"action":"sample","values":{"reg":"SP"}}`。返回 `{"variables":{"reading":"0xEDDE","samples":"#1"}}` 即可。客户端按顺序提交动作，每个视图使用独立的 DivKit 变量控制器写入数据，代码和输出中的 `@{...}` 保持原文。保持类型一致。无需重复发送布局。未绑定的本地输入由卡片自身管理。
+4. 切换语言时只更新 strings 对应的字符串变量。卡片可声明布尔变量 `emu_visible`（默认 false），宿主在标签显示和隐藏时更新它。ExamplePlugin 用 variable_triggers 在显示或切换寄存器时读取最新值，inspect 不增加采样计数。
+
+客户端不执行随卡片下发的 JS。专用控件由各渲染端注册。卡片随调试器视图销毁，实例保留插件状态。
+
+### 编辑器和实时控制台
+
+[ExamplePlugin](ExamplePlugin/card.json) 的寄存器监视器展示了两种自定义控件。编辑器接受 1–8 个寄存器名，可用空格或换行分隔，行内 `#` 后的内容视为注释。点击监视或按 Ctrl+Enter（macOS 为 Cmd+Enter）开始或重新应用列表。输出行首为采样时钟的毫秒值。监视独立于手动采样计数。
+
+```json
+[
+  {
+    "type": "custom", "custom_type": "emu.code-editor",
+    "height": { "type": "fixed", "value": 160 },
+    "custom_props": {
+      "data-variable": "source", "data-label": "editorLabel",
+      "data-submit": "run", "data-language": "python"
+    }
+  },
+  {
+    "type": "custom", "custom_type": "emu.console",
+    "height": { "type": "fixed", "value": 160 },
+    "custom_props": { "data-variable": "output", "data-label": "outputLabel" }
+  }
+]
+```
+
+- 上述组件可放入容器 items。source、output 和标签均为预先声明的字符串变量。data-label 指向无障碍名称变量，可在 strings 中绑定本地化键。
+- `emu.command` 使用 data-submit 发送单行命令，支持 data-busy 绑定布尔变量和上下键历史。`emu.console` 设置 data-mode 为 snapshot 可用完整文本替换输出，默认追加。
+- 编辑器双向绑定 data-variable。输入只更新本地变量，快捷键按 data-submit 指定的动作提交 `{"source":"当前内容"}`。省略 data-submit 可关闭快捷键。Web 端按需加载 CodeMirror，python 只切换语法高亮，脚本运行仍由插件实现。
+- 控制台收到不同的字符串值时追加纯文本，换行符由插件提供。空字符串清屏。最多保留 1000 个文本块或 262144 个 UTF-16 码元。向上滚动时暂停自动跟随，滚回底部恢复。
+
+### 实时数据订阅
+
+实例插件在 init 的 tab 中声明 `"stream":true`。open 或普通操作可返回 `"stream":{"hz":4,"key":"PC SP"}` 启动或替换当前视图的一条订阅。省略 stream 保留当前订阅，返回 `"stream":null` 停止。隐藏标签或浏览器页面会释放订阅，恢复可见后重新订阅。不同视图可使用各自的 key。
+
+宿主在 CPU 批次间调用独立的 `sample` 方法，传入 `{"key":"PC SP","now":1250}`。插件直接返回变量对象，例如 `{"output":"1250 ms  PC=0x9368  SP=0xEDDE\n"}`。校验 key，保持回调只读且快速，避免阻塞 CPU。订阅包含完整编码最多 128 字节，大文本应通过普通 action 提交。相同查询共享采样，重复快照不发送，慢连接仅保留最新快照。需要逐字无损输出的插件应另行保留日志并提供按游标读取的动作。
 
 ## MCP
 

@@ -1,0 +1,1 @@
+static char script[] = R"python(@SCRIPT@)python";

@@ -1,7 +1,7 @@
 {
   "id": "ExamplePlugin",
   "abi": 1,
-  "version": "1.0.0",
+  "version": "2.1.0",
   "author": "CasioEmu",
   "scope": "instance",
   "enabled": true,
@@ -15,63 +15,90 @@
       "description": "查看 CPU 寄存器，每个实例独立统计采样次数。",
       "settings.hex": "十六进制",
       "register": "寄存器",
-      "samples": "采样次数"
+      "samples": "采样次数",
+      "list": "寄存器列表",
+      "watch": "监视",
+      "invalid": "请输入 1 至 8 个有效的寄存器名"
     },
     "en_US": {
       "name": "Example Plugin",
       "description": "Inspect CPU registers and count samples per instance.",
       "settings.hex": "Hexadecimal",
       "register": "Register",
-      "samples": "Samples"
+      "samples": "Samples",
+      "list": "Register list",
+      "watch": "Watch",
+      "invalid": "Enter 1 to 8 valid register names"
     },
     "de_DE": {
       "name": "Beispiel-Plugin",
       "description": "CPU-Register anzeigen und Messungen je Instanz zählen.",
       "settings.hex": "Hexadezimal",
       "register": "Register",
-      "samples": "Messungen"
+      "samples": "Messungen",
+      "list": "Registerliste",
+      "watch": "Überwachen",
+      "invalid": "1 bis 8 gültige Registernamen eingeben"
     },
     "es_ES": {
       "name": "Complemento de ejemplo",
       "description": "Consulta los registros de la CPU y cuenta las muestras por instancia.",
       "settings.hex": "Hexadecimal",
       "register": "Registro",
-      "samples": "Muestras"
+      "samples": "Muestras",
+      "list": "Lista de registros",
+      "watch": "Supervisar",
+      "invalid": "Introduce de 1 a 8 nombres de registro válidos"
     },
     "fr_FR": {
       "name": "Extension d’exemple",
       "description": "Afficher les registres du processeur et compter les relevés par instance.",
       "settings.hex": "Hexadécimal",
       "register": "Registre",
-      "samples": "Relevés"
+      "samples": "Relevés",
+      "list": "Liste des registres",
+      "watch": "Surveiller",
+      "invalid": "Saisissez 1 à 8 noms de registres valides"
     },
     "ja_JP": {
       "name": "サンプルプラグイン",
       "description": "CPU レジスタを表示し、インスタンスごとにサンプル数を記録します。",
       "settings.hex": "16 進数",
       "register": "レジスタ",
-      "samples": "サンプル数"
+      "samples": "サンプル数",
+      "list": "レジスタ一覧",
+      "watch": "監視",
+      "invalid": "有効なレジスタ名を 1～8 個入力してください"
     },
     "ko_KR": {
       "name": "예제 플러그인",
       "description": "CPU 레지스터를 확인하고 인스턴스별 샘플 수를 집계합니다.",
       "settings.hex": "16진수",
       "register": "레지스터",
-      "samples": "샘플 수"
+      "samples": "샘플 수",
+      "list": "레지스터 목록",
+      "watch": "모니터링",
+      "invalid": "유효한 레지스터 이름을 1~8개 입력하세요"
     },
     "ru_RU": {
       "name": "Пример плагина",
       "description": "Просмотр регистров процессора и подсчёт замеров для каждого экземпляра.",
       "settings.hex": "Шестнадцатеричный формат",
       "register": "Регистр",
-      "samples": "Число замеров"
+      "samples": "Число замеров",
+      "list": "Список регистров",
+      "watch": "Следить",
+      "invalid": "Введите от 1 до 8 допустимых имён регистров"
     },
     "vi_VN": {
       "name": "Tiện ích mẫu",
       "description": "Xem thanh ghi CPU và đếm số mẫu cho từng phiên.",
       "settings.hex": "Hệ thập lục phân",
       "register": "Thanh ghi",
-      "samples": "Số mẫu"
+      "samples": "Số mẫu",
+      "list": "Danh sách thanh ghi",
+      "watch": "Theo dõi",
+      "invalid": "Nhập từ 1 đến 8 tên thanh ghi hợp lệ"
     }
   }
 }

@@ -16,6 +16,8 @@ struct Plugins::Module {
     Request& request;
     std::mutex lock;
     J manifest, tab;
+    bool localOnly=false, ticking=false;
+    fs::path directory;
     CE_Entry entry = nullptr;
     std::string buffer;
 #ifdef _WIN32
@@ -33,7 +35,10 @@ struct Plugins::Module {
     static const char* stream(void* context, const char* method, const char* args, const CE_Stream* io) {
         auto& self = *static_cast<Module*>(context);
         try {
-            self.buffer = J{{"result",self.request(method,J::parse(args),io)}}.dump();
+            auto result = std::string_view(method)=="card"
+                ? J::parse(std::ifstream(self.directory/"card.json"))
+                : self.request(method,J::parse(args),io);
+            self.buffer = J{{"result",std::move(result)}}.dump();
         } catch (const std::exception& e) {
             self.buffer = J{{"error",e.what()}}.dump(-1,' ',false,J::error_handler_t::replace);
         }
@@ -50,6 +55,7 @@ struct Plugins::Module {
 
     void load(const fs::path& file, const J& info) {
         manifest = info;
+        directory = file.parent_path();
 #ifdef _WIN32
         library = LoadLibraryExW(file.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         if (library) entry = reinterpret_cast<CE_Entry>(GetProcAddress(library,"casio_plugin_v1"));
@@ -59,9 +65,11 @@ struct Plugins::Module {
 #endif
         if (!entry) throw std::runtime_error("Cannot load plugin or resolve casio_plugin_v1");
         auto result = call("init",info.at("settings"));
+        localOnly=result.is_object() && result.value("localOnly",false);
+        ticking=result.is_object() && result.value("tick",false);
         if (result.contains("tab")) {
             tab = result.at("tab");
-            if (!tab.at("title").is_string()) throw std::runtime_error("Invalid tab");
+            if (!tab.at("title").is_string() || !tab.at("renderer").is_string()) throw std::runtime_error("Invalid tab");
             tab["id"] = info.at("id");
             if (info.contains("locales")) tab["locales"] = info.at("locales");
         }
@@ -195,16 +203,31 @@ bool Plugins::save(const std::string& id, const J& config) {
     return true;
 }
 
-J Plugins::tabs() const {
+void Plugins::tick() {
+    for (auto& [_,module] : loaded) if (module->ticking) {
+        try { module->call("tick",nullptr); }
+        catch (...) { module->ticking=false; }
+    }
+}
+
+J Plugins::tabs(bool direct) const {
     J result = J::array();
     for (auto& [_,module] : loaded)
-        if (!module->tab.is_null()) result.push_back(module->tab);
+        if ((direct || !module->localOnly) && !module->tab.is_null()) result.push_back(module->tab);
     return result;
 }
 
-J Plugins::action(const std::string& id, const J& input) {
+J Plugins::sample(const std::string& id, const std::string& key, uint64_t now, bool direct) {
     auto& module = loaded.at(id);
-    if (module->tab.is_null() || !input.at("action").is_string()) throw std::runtime_error("Invalid action");
+    if ((!direct && module->localOnly) || !module->tab.value("stream",false)) throw std::invalid_argument("No plugin stream");
+    auto variables = module->call("sample",{{"key",key},{"now",now}});
+    if (!variables.is_object()) throw std::runtime_error("Invalid plugin sample");
+    return variables;
+}
+
+J Plugins::action(const std::string& id, const J& input, bool direct) {
+    auto& module = loaded.at(id);
+    if ((!direct && module->localOnly) || module->tab.is_null() || !input.at("action").is_string()) throw std::runtime_error("Invalid action");
     return module->call("action",input);
 }
 

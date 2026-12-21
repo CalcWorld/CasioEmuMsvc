@@ -4,10 +4,10 @@
 
 | 平台 | `Plugins` 默认构建 | 相对安装路径 |
 | --- | --- | --- |
-| Windows、Linux、macOS | 服务插件 ExamplePlugin、MCP | `plugins/<id>/` 下的动态库和 plugin.json |
+| Windows、Linux、macOS | 服务插件 ExamplePlugin、MCP、PythonPlugin | `plugins/<id>/` 下的动态库和 plugin.json |
 | 仅 Windows | 桌面版 MCP | `CasioEmuMsvc.Plugin.McpPlugin.dll`，与 EXE 同级 |
 
-未接入 CMake 的旧 Visual Studio 插件（包括 PythonPlugin）不参与此构建。仅构建服务插件可使用 [ServerPlugins](../ServerPlugins/README.md)，仅构建 Windows 桌面 MCP 可使用 [McpPlugin](../McpPlugin/README.md)。
+未接入 CMake 的旧 Visual Studio 插件（包括旧版 ImGui PythonPlugin）不参与此构建。仅构建服务插件可使用 [ServerPlugins](../ServerPlugins/README.md)，仅构建 Windows 桌面 MCP 可使用 [McpPlugin](../McpPlugin/README.md)。
 
 ## 构建和安装
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { decode } from '@msgpack/msgpack'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const url=process.env.EMU_URL
 assert.ok(url,'Set EMU_URL to a local test server')
@@ -40,11 +41,24 @@ const started=[]
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 const errors=[]
 const context=await browser.newContext({locale:'en-US',viewport:{width:1360,height:760}})
-async function pageAt(path){
+async function pageAt(path,actions=[],replies=[]){
   const page=await context.newPage()
   page.setDefaultTimeout(6000)
   page.on('pageerror',error=>errors.push(error.message))
+  page.on('console',message=>{
+    if(message.text().startsWith('DivKit '))errors.push(message.text())
+  })
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
+  page.on('websocket',socket=>{
+    socket.on('framesent',({payload})=>{
+      const packet=decode(payload)
+      if(packet[3]==='plugin')actions.push(JSON.parse(packet[5]))
+    })
+    socket.on('framereceived',({payload})=>{
+      const packet=decode(payload)
+      if(packet[0]==='debug' && packet[6]?.variables?.reading)replies.push(packet[6])
+    })
+  })
   await page.goto(url+path)
   return page
 }
@@ -58,15 +72,62 @@ try {
     started.push(id)
   }
   for(const [index,id] of [ids[0],ids[1],ids[0]].entries()){
-    const page=await pageAt('/debugger/#?id='+id)
+    const actions=[]
+    const replies=[]
+    const page=await pageAt('/debugger/#?id='+id,actions,replies)
     const tab=page.locator('#tab-plugin-ExamplePlugin')
     await tab.click()
     const panel=page.locator('#panel-plugin-ExamplePlugin')
     await panel.getByText(index===2?'#1':'#0',{exact:true}).waitFor()
+    const select=panel.getByRole('combobox')
+    const original=await select.elementHandle()
+    const editor=panel.getByRole('textbox',{name:'Register list'})
+    const log=panel.getByRole('log')
+    await editor.waitFor()
+    assert.equal(await log.innerText(),'')
+    const name=await select.inputValue()
+    await editor.click()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.insertText('# watch @{literal}\n'+name)
+    await page.keyboard.press('Control+Enter')
+    const output=await log.elementHandle()
+    await page.waitForFunction(el=>el.textContent.trim().split('\n').length>=2,output)
+    assert.ok((await log.innerText()).includes(name+'='))
+    assert.ok(await editor.evaluate(el=>el.getRootNode().activeElement===el))
     if(index===0){
-      await panel.getByText('Refresh',{exact:true}).click()
+      await page.locator('#tab-watch').click()
+      await page.waitForTimeout(100)
+      const saved=await output.textContent()
+      await page.waitForTimeout(500)
+      assert.equal(await output.textContent(),saved)
+      await tab.click()
+      await page.waitForFunction(([el,n])=>el.textContent.length>n,[output,saved.length])
+    }
+    await panel.getByRole('button',{name:'Stop',exact:true}).click()
+    await panel.getByRole('button',{name:'Watch',exact:true}).waitFor()
+    await panel.getByRole('button',{name:'Clear',exact:true}).click()
+    await page.waitForTimeout(350)
+    assert.equal(await log.innerText(),'')
+    if(index===0){
+      await editor.click()
+      await page.keyboard.press('Control+a')
+      await page.keyboard.insertText('INVALID')
+      await panel.getByRole('button',{name:'Watch',exact:true}).click()
+      await panel.getByText(example.locales.en_US.invalid).waitFor()
+      await panel.getByRole('button',{name:'Refresh'}).click()
       await panel.getByText('#1',{exact:true}).waitFor()
-      await panel.locator('select').selectOption({index:1})
+      await panel.getByRole('button',{name:'Reset'}).click()
+      await panel.getByText('#0',{exact:true}).waitFor()
+      const [reg]=await select.selectOption({index:1})
+      await select.focus()
+      await panel.getByRole('button',{name:'Refresh'}).evaluate(el=>el.click())
+      await panel.getByText('#1',{exact:true}).waitFor()
+      assert.ok(await original.evaluate(el=>el===document.activeElement))
+      assert.deepEqual(actions.at(-1),{action:'sample',values:{reg}})
+      assert.ok(actions.some(a=>a.action==='inspect' && a.values.reg===reg))
+      assert.equal(replies.filter(r=>r.document).length,1)
+      assert.ok(replies[0].document.card.states.length)
+      assert.ok((await panel.innerText()).includes(reg+' = '+replies.at(-1).variables.reading))
       await page.locator('.dock-picker select').first().selectOption('right')
       await page.waitForFunction(()=>document.querySelectorAll('.dock-picker').length===2)
       await panel.waitFor()
@@ -82,10 +143,15 @@ try {
         await manager.locator('[data-plugin="ExamplePlugin"] .card-actions button').first().click()
         await manager.getByLabel(dict['settings.hex']).waitFor()
         await manager.keyboard.press('Escape')
-        await panel.getByLabel(dict.register).waitFor()
+        await panel.getByLabel(dict.register,{exact:true}).waitFor()
+        assert.equal(await panel.getByRole('textbox',{name:dict.list}).innerText(),'INVALID')
+        await panel.getByRole('button',{name:dict.watch,exact:true}).waitFor()
         await panel.getByText(dict.samples,{exact:true}).waitFor()
         assert.equal(await page.locator('.dock-picker').count(),2)
         assert.ok(await panel.getByText('#1',{exact:true}).isVisible())
+        assert.equal(await select.inputValue(),reg)
+        assert.ok(await original.evaluate(el=>el.isConnected))
+        assert.equal(actions.filter(a=>a.action==='open').length,1)
       }
       await language.selectOption('en_US')
     }

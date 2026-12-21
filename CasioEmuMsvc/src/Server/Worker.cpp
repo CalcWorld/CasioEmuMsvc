@@ -43,9 +43,9 @@ struct Worker {
 		Json data;
 		if (op=="tool") {
 			try {
-				if (cmd[3]=="plugins") data=plugins.tabs();
-				else if (cmd[3]=="plugin" && cmd.size()==7)
-					data=plugins.action(cmd[4],Json::parse(cmd[5].get_ref<const std::string&>()));
+				if (cmd[3]=="plugins" && cmd.size()==6) data=plugins.tabs(cmd[4]);
+				else if (cmd[3]=="plugin" && cmd.size()==8)
+					data=plugins.action(cmd[4],Json::parse(cmd[5].get_ref<const std::string&>()),cmd[6]);
 				else data=core.request(cmd);
 			}
 			catch (const std::exception&) { error="invalid"; }
@@ -94,7 +94,44 @@ struct Worker {
 #endif
 		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
 		NativeSession core(model, path, std::move(resources));
-		Plugins plugins(executable,"instance",[&](const std::string& method,const Json&,const CE_Stream*) -> Json {
+		std::deque<Json> pending;
+		std::set<int> requestedKeys, scriptKeys, clientKeys;
+		Plugins plugins(executable,"instance",[&](const std::string& method,const Json& args,const CE_Stream*) -> Json {
+			if (method=="pause") {
+				core.pause(args.get<bool>());
+				return nullptr;
+			}
+			if (method=="hardware") return core.devices.hardware();
+			if (method=="irq") {
+				core.devices.configure("irq",args.get<uint32_t>());
+				core.tools.changed();
+				return nullptr;
+			}
+			if (method=="memory") {
+				return core.tools.memoryByte(args.at("address"),args.value("value",-1));
+			}
+			if (method=="release") {
+				for (int code:requestedKeys) pending.push_back({wire::key,code,false,true});
+				requestedKeys.clear();
+				return nullptr;
+			}
+			if (method=="key") {
+				const bool ti=model.hardware_id==HW_TI_MATH_PRINT;
+				for (const auto& button:model.buttons) {
+					const int code=button.kiko;
+					if (code<0 || code>255) continue;
+					const int col=ti?((code+7)&7):(code&15);
+					int row=ti?code>>3:code>>4;
+					if (ti && col==7 && row>0) --row;
+					if (args.contains("code") ? args.at("code")!=code :
+						args.at("ki")!=col || args.at("ko")!=row) continue;
+					const bool down=args.at("down");
+					if (down ? requestedKeys.insert(code).second : requestedKeys.erase(code)>0)
+						pending.push_back({wire::key,code,down,true});
+					return nullptr;
+				}
+				throw std::invalid_argument("Unknown key");
+			}
 			if (method!="cpu") throw std::invalid_argument("Unknown operation");
 			auto state=core.debugger.snapshot();
 			return {{"architecture",state.architecture},{"paused",core.paused()},
@@ -113,7 +150,6 @@ struct Worker {
 		Subscriptions subscriptions;
 		std::set<int> held;
 		std::array<uint64_t,256> releaseAfter{};
-		std::deque<Json> pending;
 		uint64_t nextStroke = 0;
 		while (!stopping) {
 			{
@@ -128,6 +164,7 @@ struct Worker {
 			auto version=core.tools.version();
 			auto wasPaused=core.paused();
 			core.pump(now);
+			plugins.tick();
 			if (!wasPaused && core.paused()) core.tools.stopped();
 			bool changed = version!=core.tools.version();
 			while (!pending.empty()) {
@@ -142,7 +179,7 @@ struct Worker {
 					if (!debug(core,plugins,c)) stopping = true;
 					if(core.restored){
 						core.restored=false;
-						held.clear();
+						held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
 						releaseAfter.fill(0);
 						nextStroke=0;
 						++resetId;
@@ -153,14 +190,24 @@ struct Worker {
 				}
 				if (c[0] == wire::key) {
 					int code = c[1];
+					auto& owner=c.size()==4 ? scriptKeys : clientKeys;
+					auto& other=c.size()==4 ? clientKeys : scriptKeys;
+					if (other.contains(code)) {
+						if (c[2].get<bool>()) owner.insert(code);
+						else owner.erase(code);
+						pending.pop_front();
+						continue;
+					}
 					// Give the firmware a scan of short taps and the gap between
 					// separate strokes. Overlapping downs form a chord immediately.
 					if (c[2].get<bool>()) {
 						if (held.empty() && now < nextStroke) break;
+						owner.insert(code);
 						held.insert(code);
 						releaseAfter[code] = now + minHold;
 					} else {
 						if (now < releaseAfter[code]) break;
+						owner.erase(code);
 						held.erase(code);
 						if (held.empty()) nextStroke = now + interval + 2;
 					}
@@ -168,7 +215,7 @@ struct Worker {
 				} else if (c[0] == wire::pause) core.pause(c[1]);
 				else if (c[0] == wire::reset) {
 					core.reset();
-					held.clear();
+					held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
 					++resetId;
 				}
 				pending.pop_front();
@@ -188,7 +235,7 @@ struct Worker {
 					if (!send(wire::displayFrame(++seq,paused,pixels,icons,held,resetId,core.tools.version()))) break;
 				}
 			}
-			if (!subscriptions.publish(core,now,
+			if (!subscriptions.publish(core,plugins,now,
 				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
 			casioemu::platform::SleepMs(1);
 		}

@@ -159,6 +159,12 @@ class DebugSession {
 		else throw std::invalid_argument("action");
 	}
 public:
+	uint8_t memoryByte(uint32_t address,int value=-1) {
+		require(address<0x100000 && value>=-1 && value<=255);
+		auto result=mapped(address,value);
+		if (value>=0) changed();
+		return result;
+	}
 	explicit DebugSession(Emulator& e):emu(e),chip(e.chipset),code(chip),executionTools(DebuggerFor(e)),calls(executionTools.Recorder()) {
 		spaces=DebugMemorySpaces(emu);
 		if (!chip.t4x) labels=parseFile(e.GetModelFilePath("labels.txt"));

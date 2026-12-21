@@ -107,11 +107,12 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 
 - slot 为每条连接独立的 0–31 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。快照列表和编译器独立检测变化，接收方不能按 revision 去重。
 - hz 为 1–60 的整数。订阅后立即返回完整快照，其后仅在数据变化时发送完整快照。error 成功时为空字符串。工具不支持或范围无效时返回 invalid 和 null，并移除该订阅。消息结构错误、slot 或频率越界会断开连接。
-- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码、ROP 输入区和蜂鸣器继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
+- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码、ROP 输入区、插件和蜂鸣器继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
 - 慢连接按 slot 合并待发快照，调试命令的独立应答不参与合并。取消订阅不撤回已经在途的消息。断开时回收连接的订阅，SDK 重连成功后重订仍有效的范围。浏览器隐藏或切走调试页时取消对应订阅。
 
 | name | args | data | 网页默认 Hz |
 | --- | --- | --- | --- |
+| plugin | 插件 id、字符串 key | 已声明 stream 的实例插件的 sample 方法返回的变量对象。暂停时按订阅频率继续采样 | 由插件指定 |
 | cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 30 |
 | position | 无 | pc，按机型附加 lr | 30 |
 | memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 30 |
@@ -214,8 +215,8 @@ stop() // 离开内存页时调用
 |snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
-|plugins|无|当前实例实际加载的标签数组，每项含 id、title 和可选的 locales 语言字典（语言 ID → 词条 → 文本）|
-|plugin|插件 id、JSON 字符串|发送 action 和 values，返回[控件列表](../../ServerPlugins/README.md)。不调用插件生命周期函数|
+|plugins|无|当前连接可见的实例标签数组（localOnly 标签要求回环直连并匹配 Origin，动作和订阅也执行此检查），每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
+|plugin|插件 id、JSON 字符串|发送 action 和 values。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../ServerPlugins/README.md#divkit-调试器标签页)|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
 |variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|

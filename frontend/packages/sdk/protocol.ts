@@ -55,17 +55,19 @@ export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,messa
 export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
 export type PluginTranslations = {locales?:Record<string,Record<string,string>>}
-export type PluginTab = PluginTranslations & {id:string,title:string}
-export type PluginControl =
-  | {type:'text',label?:string,text:string}
-  | {type:'button',label:string,action:string}
-  | {type:'select',label?:string,key:string,options:string[],value:string,action:string}
+export type PluginTab = PluginTranslations & {id:string,title:string,renderer:string,stream?:boolean}
+export type PluginView = {
+  stream?:{hz:number,key:string}|null
+  document?:unknown
+  variables?:Record<string,unknown>
+  strings?:Record<string,string>
+}
 export type ServerPlugin = PluginTranslations & {
   id:string,version:string,author:string,description:string,scope:'service'|'instance',
   enabled:boolean,settings:Record<string,boolean>,running?:boolean,pending?:boolean,error?:string,failure?:string
 }
 export type DebugTools = {
-  plugins:PluginTab[],plugin:PluginControl[],
+  plugins:PluginTab[],plugin:PluginView,
   hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropCustomLoad:true,ropCustomApply:true,
   ropCompiler:RopCompilerData,ropCompilerCompile:RopCompilerData,ropCompilerDatabaseLoad:RopCompilerData,ropCompilerDatabaseLoadNamed:RopCompilerData,ropCompilerDatabaseUnload:RopCompilerData,ropCompilerClearOutput:RopCompilerData,ropCompilerInject:true,
   snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
@@ -83,11 +85,13 @@ export type DebugTools = {
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
 export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'|'ropCompiler'> & {
+  plugin:Record<string,unknown>,
   buzzer:Buzzer,
   cpu:Omit<CpuState,'error'>, position:Pick<MemoryPage,'pc'|'lr'>,
   memory:Omit<MemoryPage,'pc'|'lr'>
 }
 export type StreamArgs<K extends keyof LiveData> =
+  K extends 'plugin' ? [id:string,key:string] :
   K extends 'calls' ? [pc:number|null,offset:number] :
   K extends 'bitmap'|'files' ? [address:number,count:number] :
   K extends 'memory' ? [space:string,start:number,count:number] :

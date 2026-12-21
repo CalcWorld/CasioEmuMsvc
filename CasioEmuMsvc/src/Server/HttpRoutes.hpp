@@ -295,7 +295,7 @@ public:
 		service.connect=[this](const Request& req,net::Wake wake)->net::Session {
 			auto entry=catalog.find(req.id);
 			if(entry && (!entry->folder.empty() || directOrigin(req)))
-				if(auto instance=entry->get()) return instance->client(std::move(wake));
+				if(auto instance=entry->get()) return instance->client(std::move(wake),directOrigin(req));
 			return {};
 		};
 		service.http=[this](Request& req) {
