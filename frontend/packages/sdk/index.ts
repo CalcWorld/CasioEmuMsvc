@@ -1,4 +1,4 @@
-import { apiFetch, routes, managerHeaders, wire, requestLimit, type IncomingPacket } from './protocol.ts'
+import { apiFetch, routes, wire, requestLimit, type IncomingPacket } from './protocol.ts'
 export * from './protocol.ts'
 import { decode, encode } from '@msgpack/msgpack'
 
@@ -21,10 +21,10 @@ export async function launchLocal(id:string) {
   await apiFetch(routes.launch,{method:'POST',body:id})
 }
 export async function restartInstance(id:string) {
-  await apiFetch(routes.instance(id)+'/restart',{method:'POST',headers:managerHeaders})
+  await apiFetch(routes.instance(id)+'/restart',{method:'POST'})
 }
 export async function restartService() {
-  const response=await apiFetch(routes.service+'/restart',{method:'POST',headers:managerHeaders})
+  const response=await apiFetch(routes.service+'/restart',{method:'POST'})
   const {generation}=await response.json()
   const deadline=Date.now()+30000
   while(Date.now()<deadline){
@@ -42,7 +42,7 @@ export async function stopInstance(id:string) {
 }
 export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'address'|'launch'|'refresh',body?:string) {
   const read=op==='status'||op==='models'
-  const res=await apiFetch(routes.online(op),read?{}:{method:'POST',headers:managerHeaders,body})
+  const res=await apiFetch(routes.online(op),read?{}:{method:'POST',body})
   return res.status===204?null:await res.json()
 }
 type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void, fail:()=>void}

@@ -24,14 +24,14 @@ int main(int, char** argv) {
         return {{"architecture","TestCPU"},{"paused",false},{"registers",J::array()}};
     },&bus);
     CHECK(plugins.takeFailures().contains("Missing"));
-    CHECK(plugins.tabs(true).size()==2 && plugins.tabs(false).size()==1);
+    CHECK(plugins.tabs().size()==2);
     auto items=plugins.list();
     auto item=items.at(0);
     CHECK(item["id"]=="CpuBadge" && item["enabled"]==true);
     auto values=item.at("settings");
     CHECK(values.size()==5 && values["prefix"]=="saved" && values["rate"]==2);
     CHECK(values["scale"]==1.0 && values["showCount"]==true && values["color"]=="green");
-    CHECK(plugins.sample("CpuBadge","cpu",0,true)["label"]=="savedTestCPU (0)");
+    CHECK(plugins.sample("CpuBadge","cpu",0)["label"]=="savedTestCPU (0)");
     J config={{"enabled",true},{"settings",values}};
     CHECK(plugins.save("CpuBadge",config));
     config["settings"]["rate"]=1.25;
@@ -39,16 +39,16 @@ int main(int, char** argv) {
     config["settings"]["rate"]=1;
     config["settings"]["color"]="red";
     CHECK(!plugins.save("CpuBadge",config));
-    CHECK(plugins.action("Probe",{{"action","fail"}},true)["error"]=="Recoverable");
+    CHECK(plugins.action("Probe",{{"action","fail"}})["error"]=="Recoverable");
     plugins.tick(1);
-    plugins.action("Probe",{{"action","watch"}},true);
+    plugins.action("Probe",{{"action","watch"}});
     for (unsigned pc:{15,16,17}) {
         InstructionEventArgs e{pc,pc+1};
         bus.eps_instruction.Emit(e);
         CHECK(e.should_break==(pc==16));
     }
-    CHECK(plugins.sample("Probe","bad",0,true).contains("$error"));
-    CHECK(plugins.sample("Probe","ok",0,true).at("value")==1);
+    CHECK(plugins.sample("Probe","bad",0).contains("$error"));
+    CHECK(plugins.sample("Probe","ok",0).at("value")==1);
     for (unsigned addr:{31,32,33,34}) {
         MemoryEventArgs e{addr,false,0};
         bus.eps_read.Emit(e);

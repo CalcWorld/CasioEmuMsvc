@@ -146,7 +146,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		forward({wire::key,code,down});
 	}
 
-	bool message(uint64_t channel,std::string_view raw,bool direct) {
+	bool message(uint64_t channel,std::string_view raw) {
 		if (raw.size() > wire::maxPacketBytes) return false;
 		const auto msg = Json::from_msgpack(raw.begin(),raw.end(),true,false);
 		if (!wire::validSize(msg,raw.size())) return false;
@@ -166,8 +166,6 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		else if (wire::isSubscription(msg)) {
 			replies.updates.erase(msg[1].get<uint8_t>());
 			auto command=msg;
-			// Stamp the trusted origin after client fields, before the IPC channel.
-			if (msg.size()>4 && msg[4]=="plugin") command.push_back(direct);
 			command.push_back(channel);
 			forward(command);
 		}
@@ -175,7 +173,6 @@ struct Instance : std::enable_shared_from_this<Instance> {
 			if (replies.outstanding >= wire::maxPending) return false;
 			++replies.outstanding;
 			auto command = msg;
-			if (msg.size()>3 && (msg[3]=="plugins" || msg[3]=="plugin")) command.push_back(direct);
 			command.push_back(channel);
 			forward(command);
 		}
@@ -250,14 +247,14 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		}
 	}
 
-	net::Session client(net::Wake wake,bool direct) {
+	net::Session client(net::Wake wake) {
 		std::lock_guard lock(mutex);
 		if(closing) return {};
 		auto self=shared_from_this();
 		const auto id=++nextChannel;
 		channels[id].wake=std::move(wake);
 		return {
-			[self,id,direct](std::string_view raw){return self->message(id,raw,direct);},
+			[self,id](std::string_view raw){return self->message(id,raw);},
 			[self,id]{return self->next(id);},
 			[self,id]{self->detach(id);}
 		};

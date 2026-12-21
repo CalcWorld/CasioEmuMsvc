@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 const base=process.env.EMU_URL
 assert.ok(base && process.env.ONLINE_MODEL_ID,'Set EMU_URL and ONLINE_MODEL_ID')
-const headers={Origin:base,'X-CasioEmu-Local-Manager':'1'}
+const headers={Origin:base}
 async function request(path,method='GET',body) {
   const response=await fetch(base+'/api/'+path,{method,headers,body})
   assert.ok(response.ok,path+' returned '+response.status)

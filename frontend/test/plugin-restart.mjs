@@ -30,8 +30,7 @@ const restart=async()=>{
   await page.locator('.operation-toast button').click()
 }
 try {
-  assert.equal((await fetch(url+'/api/service/restart',{method:'POST'})).status,403)
-  assert.equal((await fetch(url+'/api/instances/'+ids[0]+'/restart',{method:'POST'})).status,403)
+  assert.equal((await fetch(url+'/api/instances/'+ids[0]+'/restart',{method:'POST'})).status,409)
   await page.goto(url)
   await page.locator('nav').getByText('Plugins').click()
   for(const id of ids)assert.equal((await fetch(url+'/api/local/launch',{method:'POST',body:id})).status,204)
@@ -70,5 +69,5 @@ try {
   await browser.close()
   for(const id of ids)await fetch(url+'/api/instances/'+id,{method:'DELETE'})
   for(const {id,settings,enabled} of initial.filter(p=>['MCP','ExamplePlugin'].includes(p.id)))
-    await fetch(url+'/api/plugins/'+id,{method:'PUT',headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:JSON.stringify({settings,enabled})})
+    await fetch(url+'/api/plugins/'+id,{method:'PUT',headers:{Origin:url},body:JSON.stringify({settings,enabled})})
 }

@@ -39,7 +39,7 @@ try {
   const transientPassword='测试 fixture only'
   const protectedBytes=await downloadPackage(transientPassword)
   const request=async (route,options={})=>await fetch(base+'/api/local/'+route,{method:'POST',...options,headers:{
-    Origin:base,'X-CasioEmu-Local-Manager':'1',...options.headers}})
+    Origin:base,...options.headers}})
   const pick=async data=>await page.locator('input[type=file]').setInputFiles({name:'p0-test-model.package',mimeType:'application/octet-stream',buffer:data})
   const click=()=>page.locator('.package-form').getByRole('button',{name:'Import',exact:true}).click()
   await pick(protectedBytes)
@@ -70,7 +70,7 @@ try {
   assert.equal(imported.width,original.width)
   assert.equal(imported.height,original.height)
   assert.ok(after.models.some(m=>m.folder==='p0-test-model-2'))
-  assert.equal((await fetch(base+'/api/local/refresh',{method:'POST',headers:{Origin:'http://invalid.test','X-CasioEmu-Local-Manager':'1'}})).status,403)
+  assert.equal((await fetch(base+'/api/local/refresh',{method:'POST',headers:{Origin:'https://emu.example','X-Forwarded-Proto':'https'}})).status,204)
   assert.equal((await request('refresh',{headers:{'X-Forwarded-Host':'preview.test'}})).status,204)
   const otherBase=base.replace('127.0.0.1','localhost')
   if(otherBase!==base){

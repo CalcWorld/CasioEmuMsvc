@@ -82,7 +82,7 @@ try {
   const stop=card.getByRole('button',{name:'Stop',exact:true})
   await launch.waitFor()
   const json=async path=>{
-    const r=await context.request.get(base+path,{headers:{'X-CasioEmu-Local-Manager':'1'}})
+    const r=await context.request.get(base+path)
     assert.equal(r.status(),200,path)
     return r.json()
   }

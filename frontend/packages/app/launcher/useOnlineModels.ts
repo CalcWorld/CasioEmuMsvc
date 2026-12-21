@@ -122,7 +122,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     const popup=op==='login'?window.open('about:blank','_blank'):null
     try {
       if(op==='login'){
-        const data=await onlineRequest('login')
+        const data=await onlineRequest('login',location.origin)
         if(session!==onlineSession){popup?.close();return}
         authorizationDeadline=Date.now()+600000
         if(popup && !popup.closed) popup.location.replace(data.verificationUrl)

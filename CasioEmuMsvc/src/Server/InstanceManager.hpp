@@ -47,7 +47,7 @@ struct InstanceManager {
 #endif
 
 	Json pluginRequest(const std::string& method,const Json& args,const CE_Stream* io) {
-		if (method=="instances") return catalog.instances(true);
+		if (method=="instances") return catalog.instances();
 		if (method=="models") {
 			Json result=Json::array();
 			auto listing=catalog.list();
@@ -57,7 +57,7 @@ struct InstanceManager {
 		}
 		if (method=="launch") {
 			launchLocal(args.at("modelId"));
-			return catalog.instances(true);
+			return catalog.instances();
 		}
 		auto entry=catalog.find(args.at("instanceId"));
 		auto instance=entry?entry->get():nullptr;

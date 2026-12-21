@@ -14,7 +14,7 @@ cmake --install build-server-plugins --config Release --prefix /path/to/server
 
 每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和设置字段。描述与按钮可使用本地化键或纯文本。
 
-启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新本机插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
+启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
 
 ### 设置升级与校验
 
@@ -59,7 +59,7 @@ min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 
 
 - `init` 收到设置对象，返回可选的 `{"tab":{"renderer":"divkit","title":"name"}}`。正常卸载时调用 `shutdown`。
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。可用 `host.request("card")` 读取插件安装目录下的 card.json，或自行生成文档。详见下文。
-- 服务插件可声明单段 endpoint，接受本机直连的 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
+- 服务插件可声明单段 endpoint，接受 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
 
@@ -70,7 +70,7 @@ min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 
 
 ## Python 控制台
 
-[PythonPlugin](PythonPlugin) 默认关闭，使用仓库子模块提供的 libuv，编译无需 Python 开发包。运行时需在服务进程的 PATH 中提供 Python 3（Windows 为 python.exe，其他平台为 python3）。在插件管理页启用，再启动机型或重启已有实例。只允许通过 127.0.0.1 或 localhost 同源直连。脚本以服务账户的权限执行，没有沙箱，只运行可信代码。
+[PythonPlugin](PythonPlugin) 默认关闭，使用仓库子模块提供的 libuv，编译无需 Python 开发包。运行时需在服务进程的 PATH 中提供 Python 3（Windows 为 python.exe，其他平台为 python3）。在插件管理页启用，再启动机型或重启已有实例。请在代理层保护插件管理接口和 WebSocket 握手。脚本以服务账户的权限执行，没有沙箱，只运行可信代码。
 
 每个实例在首次执行时启动一个解释器。Ctrl+Enter 或 Cmd+Enter 运行编辑器脚本。下方命令行按 Enter 执行，↑/↓ 调取历史。两者共享变量。清空只清除输出，停止会结束解释器并释放脚本按键，下次执行重新初始化。切换标签或关闭调试器不会终止脚本。输出保留最近约 24–32 KiB。
 
@@ -125,7 +125,7 @@ emu.set_instruction_callback(None)
 
 调用 host.request("tick", 毫秒数) 设定实例的最小调度间隔，范围 1 到 60000，传 0 关闭。Python 控制台启动解释器前和停止后不轮询，运行时约 1 ms，空闲时约 100 ms。回调直接由核心事件触发。管理器可调超时与输出刷新率。
 
-实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。宿主请求 hooks 接收事件名数组，空数组解除全部订阅。instruction、memory_read、memory_write 也接受对象，例如 `{"name":"instruction","start":4608,"end":4609}`，地址区间左闭右开。宿主同步调用 event 并传入 event 和 args，事件名对应上表中去掉 set_ 和 _callback 的部分。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
+实例插件的 init 可以返回布尔字段 tick，请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。宿主请求 hooks 接收事件名数组，空数组解除全部订阅。instruction、memory_read、memory_write 也接受对象，例如 `{"name":"instruction","start":4608,"end":4609}`，地址区间左闭右开。宿主同步调用 event 并传入 event 和 args，事件名对应上表中去掉 set_ 和 _callback 的部分。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
 
 ```sh
 node frontend/test/python-plugin.mjs "fx-991CN X_emu"
@@ -188,7 +188,7 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 ## MCP
 
-在启动页启用 MCP，然后确认重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。仅允许回环直连。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
+在启动页启用 MCP，然后确认重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。部署时由代理负责认证和 [MCP 要求的 Origin 校验](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning)。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
 
 插件默认关闭，首次启用默认只读。取消只读并重启服务后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 

@@ -237,12 +237,11 @@ struct Catalog {
 		}
 	}
 
-	Json instances(bool includeOnline) {
+	Json instances() {
 		std::lock_guard lock(mutex);
 		Json items=Json::array();
 		for (const auto& [id,entry]:entries) {
 			const bool online=entry->folder.empty();
-			if (online && !includeOnline) continue;
 			const auto [instance,status]=active(entry);
 			if (instance) {
 				auto info=instance->presentation;

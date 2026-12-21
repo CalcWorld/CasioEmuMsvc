@@ -132,15 +132,13 @@ export const routes = {
   socket:(origin:string,id:string)=>origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(id)
 } as const
 
-export const managerHeaders = {'X-CasioEmu-Local-Manager':'1'} as const
-
 export async function listPlugins():Promise<ServerPlugin[]> {
   return (await apiFetch(routes.plugins)).json()
 }
 
 export async function configurePlugin({id,enabled,settings}:ServerPlugin) {
   await apiFetch(routes.plugins+'/'+encodeURIComponent(id),{
-    method:'PUT',headers:{...managerHeaders,'Content-Type':'application/json'},body:JSON.stringify({enabled,settings})
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,settings})
   })
 }
 
@@ -168,7 +166,7 @@ export async function apiFetch(url:string,options?:RequestInit) {
 }
 
 export async function importModel(file:File,password:string) {
-  const headers:Record<string,string>={...managerHeaders,'Content-Type':'application/octet-stream',
+  const headers:Record<string,string>={'Content-Type':'application/octet-stream',
     'X-CasioEmu-Package-Name':file.name.replace(/\.package$/i,'').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,80)}
   if(password) headers['X-CasioEmu-Package-Password']=passwordHeader(password)
   await apiFetch(routes.importPackage,{method:'POST',body:file,headers})
@@ -179,10 +177,10 @@ function passwordHeader(value:string) {
   return String.fromCharCode(...new TextEncoder().encode(value))
 }
 export async function exportModel(id:string,password:string) {
-  const headers:Record<string,string>={...managerHeaders}
+  const headers:Record<string,string>={}
   if(password) headers['X-CasioEmu-Package-Password']=passwordHeader(password)
   return (await apiFetch(routes.exportPackage(id),{method:'POST',headers})).blob()
 }
 export async function refreshModels() {
-  await apiFetch(routes.refresh,{method:'POST',headers:managerHeaders})
+  await apiFetch(routes.refresh,{method:'POST'})
 }

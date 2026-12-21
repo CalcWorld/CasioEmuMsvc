@@ -60,14 +60,14 @@ function selectTab(tab:LauncherTab) {
   else if(tab!=='plugins') void refresh()
 }
 
-const toast = ref<{key:string,id:number,success:boolean}>()
+const toast = ref<{key:string,id:number,success:boolean,status?:number}>()
 let toastTimer=0, toastId=0
 function dismissToast() {
   clearTimeout(toastTimer)
   toast.value=undefined
 }
-function notify(key:string,success=false) {
-  toast.value={key,id:++toastId,success}
+function notify(key:string,success=false,status?:number) {
+  toast.value={key,id:++toastId,success,status}
   clearTimeout(toastTimer)
   toastTimer=window.setTimeout(dismissToast,6500)
 }
@@ -243,7 +243,7 @@ onUnmounted(()=>{
   </main>
   <Teleport to="body">
     <aside v-if="toast" class="operation-toast" :class="{success:toast.success}" :key="toast.id">
-      <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}</span>
+      <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}{{toast.status?' (HTTP '+toast.status+')':''}}</span>
       <button type="button" class="tool-action" :aria-label="t('CallAnalysis.Close')" @click="dismissToast">×</button>
     </aside>
   </Teleport>

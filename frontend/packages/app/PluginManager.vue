@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed,onMounted,ref } from 'vue'
-import { configurePlugin,instances,listPlugins,restartInstance,restartService,type ServerPlugin } from '../sdk'
+import { ApiError,configurePlugin,instances,listPlugins,restartInstance,restartService,type ServerPlugin } from '../sdk'
 import { pluginText,t } from './i18n'
 
-const emit=defineEmits<{notify:[key:string,success:boolean]}>()
+const emit=defineEmits<{notify:[key:string,success:boolean,status?:number]}>()
 const items=ref<ServerPlugin[]>([])
-const busy=ref(false),failed=ref(false)
+const busy=ref(false),failed=ref('')
+const status=(error:unknown)=>error instanceof ApiError?error.status:undefined
 const settings=ref<HTMLDialogElement>(),confirm=ref<HTMLDialogElement>()
 const selected=ref<ServerPlugin>()
 const draft=ref<ServerPlugin["settings"]>({})
@@ -17,8 +18,10 @@ async function refresh(){
   busy.value=true
   try {
     items.value=await listPlugins()
-    failed.value=false
-  } catch {failed.value=true}
+    failed.value=''
+  } catch(error) {
+    failed.value=t('Web.PluginLoadFailed')+(status(error)?' (HTTP '+status(error)+')':'')
+  }
   finally {busy.value=false}
 }
 onMounted(refresh)
@@ -34,10 +37,12 @@ function ask(item:ServerPlugin,running:typeof targets.value=[]){
   confirm.value?.showModal()
 }
 async function save(item:ServerPlugin){
+  let saved=false
   const wasEnabled=items.value.find(p=>p.id===item.id)?.enabled
   busy.value=true
   try {
     await configurePlugin(item)
+    saved=true
     settings.value?.close()
     items.value=await listPlugins()
     const updated=items.value.find(p=>p.id===item.id)
@@ -48,9 +53,9 @@ async function save(item:ServerPlugin){
       if(running.length)return ask(updated,running)
     }
     emit('notify','Web.Editor.Saved',true)
-  } catch {
+  } catch(error) {
     settings.value?.close()
-    emit('notify','Web.Invalid',false)
+    emit('notify',saved?'Web.PluginSyncFailed':'Web.PluginSaveFailed',false,status(error))
   } finally {busy.value=false}
 }
 async function restart(){
@@ -67,7 +72,7 @@ async function restart(){
       if(results.some(r=>r.status==='rejected')||items.value.find(p=>p.id===selected.value?.id)?.failure)throw Error()
     }
     emit('notify','Web.RestartDone',true)
-  } catch {emit('notify','Web.RestartFailed',false)}
+  } catch(error) {emit('notify','Web.RestartFailed',false,status(error))}
   finally {
     busy.value=false
     confirm.value?.close()
@@ -80,7 +85,7 @@ async function restart(){
     <div class="launcher-tools">
       <button class="tool-action" :disabled="busy" @click="refresh">{{ t('Button.Refresh') }}</button>
     </div>
-    <span v-if="failed" role="alert">{{ t('Web.Invalid') }}</span>
+    <span v-if="failed" role="alert">{{ failed }}</span>
     <p v-else-if="!busy&&!items.length">{{ t('Web.NoPlugins') }}</p>
     <div class="plugin-grid">
       <article v-for="item in items" :key="item.id" :data-plugin="item.id">

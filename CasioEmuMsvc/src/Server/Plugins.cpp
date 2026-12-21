@@ -22,7 +22,6 @@ struct Plugins::Module {
     bool dispatching=false;
     J manifest, tab, lastSample;
     std::string lastKey;
-    bool localOnly=false;
     uint32_t interval=0;
     uint64_t nextTick=0;
     Plugins& owner;
@@ -164,7 +163,6 @@ struct Plugins::Module {
 #endif
         if (!entry) throw std::runtime_error("Cannot load plugin or resolve casio_plugin_v1");
         auto result = call("init",info.at("settings"));
-        localOnly=result.is_object() && result.value("localOnly",false);
         if (result.is_object() && result.value("tick",false)) interval=1;
         if (result.contains("tab")) {
             tab = result.at("tab");
@@ -312,20 +310,20 @@ void Plugins::tick(uint64_t now) {
     }
 }
 
-J Plugins::tabs(bool direct) const {
+J Plugins::tabs() const {
     J result = J::array();
     for (auto& [id,module] : loaded) {
-        if ((!direct && module->localOnly) || module->tab.is_null()) continue;
+        if (module->tab.is_null()) continue;
         auto tab=module->tab;
-        if (direct && failures.contains(id)) tab["failure"]=failures.at(id);
+        if (failures.contains(id)) tab["failure"]=failures.at(id);
         result.push_back(std::move(tab));
     }
     return result;
 }
 
-J Plugins::sample(const std::string& id, const std::string& key, uint64_t now, bool direct) {
+J Plugins::sample(const std::string& id, const std::string& key, uint64_t now) {
     auto& module = loaded.at(id);
-    if ((!direct && module->localOnly) || !module->tab.value("stream",false)) throw std::invalid_argument("No plugin stream");
+    if (!module->tab.value("stream",false)) throw std::invalid_argument("No plugin stream");
     try {
         if (failures.contains(id)) throw std::runtime_error(failures.at(id));
         auto variables = module->call("sample",{{"key",key},{"now",now}});
@@ -338,19 +336,19 @@ J Plugins::sample(const std::string& id, const std::string& key, uint64_t now, b
     } catch (const std::exception& e) {
         // The key is supplied by one subscriber. A bad key must not stop other clients.
         std::cerr << id << ": sample: " << e.what() << '\n';
-        return {{"$error",direct?e.what():"Plugin unavailable"}};
+        return {{"$error",e.what()}};
     }
 }
 
-J Plugins::action(const std::string& id, const J& input, bool direct) {
+J Plugins::action(const std::string& id, const J& input) {
     auto& module = loaded.at(id);
-    if ((!direct && module->localOnly) || module->tab.is_null() || !input.at("action").is_string()) throw std::runtime_error("Invalid action");
+    if (module->tab.is_null() || !input.at("action").is_string()) throw std::runtime_error("Invalid action");
     try {
         if (failures.contains(id)) throw std::runtime_error(failures.at(id));
         return module->call("action",input);
     } catch (const std::exception& e) {
         std::cerr << id << ": action: " << e.what() << '\n';
-        return {{"error",direct?e.what():"Plugin unavailable"}};
+        return {{"error",e.what()}};
     }
 }
 

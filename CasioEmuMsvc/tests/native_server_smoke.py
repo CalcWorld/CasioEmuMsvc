@@ -90,7 +90,7 @@ def make_browser_model(parent):
 
 
 def model_editor_smoke(base, parent):
-    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1", "Content-Type": "application/json"}
+    headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https", "Content-Type": "application/json"}
 
     def call(route, body=None):
         req = urllib.request.Request(base + route,
@@ -174,7 +174,7 @@ def model_editor_smoke(base, parent):
 
 
 def model_asset_path_smoke(base, parent):
-    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1"}
+    headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https"}
     def request(route, method="GET", body=None, extra=None):
         req = urllib.request.Request(base + route, method=method, data=body,
                                      headers={**headers, **(extra or {})})
@@ -246,7 +246,7 @@ def model_asset_path_smoke(base, parent):
 
 
 def editor_hardware_smoke(base, parent):
-    headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1", "Content-Type": "application/json"}
+    headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https", "Content-Type": "application/json"}
 
     def call(route, method="GET", body=None):
         req = urllib.request.Request(base + route, headers=headers, method=method,
@@ -311,7 +311,7 @@ def model_transfer_smoke(executable, use_classic_entry=True):
                 pick.bind(("127.0.0.1", 0))
                 port = pick.getsockname()[1]
             base = f"http://127.0.0.1:{port}"
-            headers = {"Origin": base, "X-CasioEmu-Local-Manager": "1"}
+            headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https"}
             def request(path, method="GET", body=None, **extra):
                 req = urllib.request.Request(base + path, data=body, method=method,
                                              headers={**headers, **extra})

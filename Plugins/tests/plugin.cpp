@@ -3,7 +3,7 @@
 namespace plugin {
 Json invoke(Host host,std::string_view method,const Json& args) {
     static int count=0;
-    if (method=="init") return {{"localOnly",true},{"tab",{{"renderer","divkit"},{"title","Probe"},{"stream",true}}}};
+    if (method=="init") return {{"tab",{{"renderer","divkit"},{"title","Probe"},{"stream",true}}}};
     if (method=="sample") {
         if (args.at("key")!="ok") throw std::invalid_argument("Bad key");
         return {{"value",1}};

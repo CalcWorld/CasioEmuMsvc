@@ -20,8 +20,8 @@ class Subscriptions {
 
 	static J sample(NativeSession& core, server::Plugins& plugins, const J& query, uint64_t now) {
 		const auto& name = query.at(3);
-		if (name=="plugin" && query.size()==8 && query[4].is_string() && query[5].is_string())
-			return plugins.sample(query[4],query[5],now,query[6]);
+		if (name=="plugin" && query.size()==7 && query[4].is_string() && query[5].is_string())
+			return plugins.sample(query[4],query[5],now);
 		if (name == "buzzer" && query.size()==5 && core.buzzer) {
 			const auto pulse = core.buzzer->tone(now);
 			// Compare absolute deadlines, so one-shots do not produce a stream of countdown packets.

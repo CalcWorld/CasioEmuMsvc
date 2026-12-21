@@ -43,9 +43,9 @@ struct Worker {
 		Json data;
 		if (op=="tool") {
 			try {
-				if (cmd[3]=="plugins" && cmd.size()==6) data=plugins.tabs(cmd[4]);
-				else if (cmd[3]=="plugin" && cmd.size()==8)
-					data=plugins.action(cmd[4],Json::parse(cmd[5].get_ref<const std::string&>()),cmd[6]);
+				if (cmd[3]=="plugins" && cmd.size()==5) data=plugins.tabs();
+				else if (cmd[3]=="plugin" && cmd.size()==7)
+					data=plugins.action(cmd[4],Json::parse(cmd[5].get_ref<const std::string&>()));
 				else data=core.request(cmd);
 			}
 			catch (const std::exception&) { error="invalid"; }

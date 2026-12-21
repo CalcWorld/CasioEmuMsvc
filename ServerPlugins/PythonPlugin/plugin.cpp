@@ -191,7 +191,7 @@ Json invoke(Host host,std::string_view method,const Json& args) {
     if (method=="init") {
         console.timeoutNs=args.at("timeoutMs").get<uint64_t>()*1000000;
         console.refreshHz=args.at("refreshHz");
-        return {{"localOnly",true},{"tab",{{"renderer","divkit"},{"title","name"},{"stream",true}}}};
+        return {{"tab",{{"renderer","divkit"},{"title","name"},{"stream",true}}}};
     }
     if (method=="shutdown") {console.stop(host);return nullptr;}
     if (method=="sample") {

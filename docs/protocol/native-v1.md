@@ -4,15 +4,17 @@
 
 ## 机型与实例
 
+服务不检查请求的来源地址、Host、Origin 或代理转发头。部署方负责在请求进入服务前对所有 HTTP 路由和 WebSocket 握手执行身份认证与来源校验。管理 API 无需专用请求头。
+
 默认入口为 http://127.0.0.1:8796/ 。机型 id 和运行实例 instanceId 都是不透明字符串，不能转成 JS Number。本地机型按目录标识，启动后 instanceId 与 id 相同。在线机型按提供方的 id 标识，启动后另分配 instanceId。同一来源的同一机型同时最多运行一个实例。
 
 | HTTP 请求 | 作用 |
 | --- | --- |
 | GET `/api/service` | 当前服务在本进程内的 generation 序号 |
-| POST `/api/service/restart` | 同源管理请求，202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
-| POST `/api/instances/{id}/restart` | 同源管理请求，在线实例另需回环直连。使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
-| GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。本机直连可从 failure 获得实例加载及后台错误 |
-| PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
+| POST `/api/service/restart` | 202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
+| POST `/api/instances/{id}/restart` | 使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
+| GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。可从 failure 获得实例加载及后台错误 |
+| PUT `/api/plugins/{id}` | JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
 | GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
@@ -34,11 +36,11 @@
 
 列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/#?id={id}`、`/debugger/#?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
 
-在线接口仅限本机回环地址直连。在线 POST、本地刷新和导入导出需要同源 Origin 以及 `X-CasioEmu-Local-Manager: 1`。停止在线实例也需要直连且同源。在线功能仅在支持该功能的构建中提供。
+登录时请求体传浏览器的 location.origin，例如 https://emu.example。服务将授权回调路径追加到这个地址，省略时使用服务端的回环地址。提供方仍需接受该回调 URL。在线功能仅在支持该功能的构建中提供。
 
 ### 本地编辑与包管理
 
-读取编辑快照需要管理头 `X-CasioEmu-Local-Manager: 1`。PUT 还要求同源 Origin，JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 提供启动时的 name、width、height、face、source、board 和 panelRevision。运行中的在线机型、实例列表也提供这组字段。编辑快照中的 revision 用于检查保存冲突，panelRevision 仅标识图片内容。
+编辑快照 PUT 的 JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 提供启动时的 name、width、height、face、source、board 和 panelRevision。运行中的在线机型、实例列表也提供这组字段。编辑快照中的 revision 用于检查保存冲突，panelRevision 仅标识图片内容。
 
 ### 浏览器缓存与导航
 
@@ -215,7 +217,7 @@ stop() // 离开内存页时调用
 |snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
-|plugins|无|当前连接可见的实例标签数组（localOnly 标签要求回环直连并匹配 Origin，动作和订阅也执行此检查），每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
+|plugins|无|当前连接可见的实例标签数组，每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
 |plugin|插件 id、JSON 字符串|发送 action 和 values。可恢复失败返回 error 字符串。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../ServerPlugins/README.md#divkit-调试器标签页)|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|

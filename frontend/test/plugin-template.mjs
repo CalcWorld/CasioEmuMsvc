@@ -10,7 +10,7 @@ const badge=async()=>(await get('/api/plugins')).find(p=>p.id==='CpuBadge')
 const original=await badge()
 assert.ok(original?.schema)
 const configure=async(enabled,settings)=>fetch(url+'/api/plugins/CpuBadge',{method:'PUT',
-  headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:JSON.stringify({enabled,settings})})
+  headers:{Origin:url},body:JSON.stringify({enabled,settings})})
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 const page=await browser.newPage({locale:'en-US'})
 const errors=[]

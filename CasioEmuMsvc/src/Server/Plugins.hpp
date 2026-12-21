@@ -29,9 +29,9 @@ public:
     bool save(const std::string& id, const J& config);
     void tick(uint64_t now);
     J takeFailures();
-    J tabs(bool direct) const;
-    J sample(const std::string& id, const std::string& key, uint64_t now, bool direct);
-    J action(const std::string& id, const J& input, bool direct);
+    J tabs() const;
+    J sample(const std::string& id, const std::string& key, uint64_t now);
+    J action(const std::string& id, const J& input);
     std::vector<std::string> endpoints() const;
     J post(const std::string& endpoint, const std::string& body);
 };

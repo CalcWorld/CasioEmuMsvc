@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { ApiError, apiFetch, managerHeaders, routes, wire, requestLimit } from '../packages/sdk/protocol.ts'
+import { ApiError, apiFetch, routes, wire, requestLimit } from '../packages/sdk/protocol.ts'
 
 test('v1 client matches native message tags and limits', () => {
   const header=readFileSync(new URL('../../CasioEmuMsvc/src/Server/Protocol.hpp',import.meta.url),'utf8')
@@ -20,11 +20,11 @@ test('v1 client matches native message tags and limits', () => {
 
 test('native HTTP failures retain status and typed error codes', async () => {
   const origin=process.env.EMU_URL || 'http://127.0.0.1:8796'
-  const headers={...managerHeaders,Origin:origin}
+  const headers={Origin:'https://emu.example','X-Forwarded-Proto':'https'}
   for(const [path,options,status,code] of [
     ['/api/not-a-route',{},404,'not-found'],
     [routes.launch,{method:'POST',body:'bad-id'},400,'invalid'],
-    [routes.refresh,{method:'POST'},403,'forbidden'],
+    [routes.plugins+'/ExamplePlugin',{method:'PUT',headers,body:'{}'},400,'invalid'],
     [routes.editor('0'),{headers},404,'not-found'],
     [routes.editor('0'),{method:'PUT',headers,body:'{'},400,'invalid'],
     [routes.importPackage,{method:'POST',headers},413,'payload-too-large'],

@@ -11,7 +11,7 @@ const model=(await get('/api/local/models')).models.find(m=>m.folder===process.a
 assert.equal(model?.state,'off','Provide a stopped ClassWiz model folder')
 const configure=async (enabled,settings)=>{
   const res=await fetch(url+'/api/plugins/PythonPlugin',{method:'PUT',
-    headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:JSON.stringify({enabled,settings})})
+    headers:{Origin:url},body:JSON.stringify({enabled,settings})})
   assert.equal(res.status,204)
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
@@ -40,7 +40,7 @@ try {
   const res=await fetch(url+'/api/local/launch',{method:'POST',body:model.id})
   assert.ok(res.ok)
   launched=true
-  // A socket without a matching browser Origin cannot enumerate, invoke or sample Python.
+  // Native clients can access the same tabs, actions and streams without a browser Origin.
   const socket=new WebSocket(url.replace('http','ws')+'/ws?id='+model.id)
   socket.binaryType='arraybuffer'
   const packets=[]
@@ -57,9 +57,10 @@ try {
     }
     throw Error('Missing '+type+' packet')
   }
-  assert.ok(!(await packet('debug',1))[6].some(t=>t.id==='PythonPlugin'))
-  assert.equal((await packet('debug',2))[2],'invalid')
-  assert.equal((await packet('update',1))[4],'invalid')
+  assert.ok((await packet('debug',1))[6].some(t=>t.id==='PythonPlugin'))
+  assert.equal((await packet('debug',2))[2],'')
+  assert.equal((await packet('update',1))[4],'')
+  socket.send(encode(['unsubscribe',1]))
   const code=packets.find(p=>p[0]==='model')[5].find(k=>k[0]>0&&k[0]<64)[0]
   await page.goto(url+'/debugger/#?id='+model.id)
   await tab.click()

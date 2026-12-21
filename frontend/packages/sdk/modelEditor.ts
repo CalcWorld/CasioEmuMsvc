@@ -1,4 +1,4 @@
-import {apiFetch,ApiError,managerHeaders,routes} from './protocol.ts'
+import {apiFetch,ApiError,routes} from './protocol.ts'
 import type { Rect } from '.'
 
 export type EditorKey = {kiko:number, keyname:string, rect:Rect, shape:string}
@@ -27,12 +27,12 @@ async function responseModel(request:Promise<Response>): Promise<EditorModel> {
   }
 }
 export async function loadEditorModel(id:string) {
-  return responseModel(apiFetch(editorPath(id),{headers:managerHeaders}))
+  return responseModel(apiFetch(editorPath(id)))
 }
 export async function saveEditorModel(id:string, model:EditorModel) {
   const {revision,general,keys,sprites,status}=model
   return responseModel(apiFetch(editorPath(id),{
-    method:'PUT', headers:{'Content-Type':'application/json',...managerHeaders},
+    method:'PUT', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({revision,general,keys:keys.map(({kiko,keyname,rect})=>({kiko,keyname,rect})),
       sprites:sprites.map(({name,source,dest})=>({name,source,dest})),status:status.map(({name,index})=>({name,index}))})
   }))

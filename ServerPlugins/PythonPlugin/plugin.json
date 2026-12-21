@@ -23,7 +23,7 @@
   "locales": {
     "zh_CN": {
       "name": "Python 控制台",
-      "description": "使用本机 Python 3 执行脚本并控制模拟器。仅限本机直连。",
+      "description": "使用服务端 Python 3 执行脚本并控制模拟器。脚本拥有服务账户的系统权限。",
       "run": "运行",
       "source": "脚本",
       "settings.timeoutMs": "回调超时（毫秒）",
@@ -31,7 +31,7 @@
     },
     "en_US": {
       "name": "Python Console",
-      "description": "Run scripts and control the emulator with local Python 3. Direct localhost connections only.",
+      "description": "Run Python 3 scripts on the server with the permissions of the service account.",
       "run": "Run",
       "source": "Script",
       "settings.timeoutMs": "Callback timeout (ms)",
@@ -39,7 +39,7 @@
     },
     "de_DE": {
       "name": "Python-Konsole",
-      "description": "Skripte mit lokalem Python 3 ausführen und den Emulator steuern. Nur über localhost.",
+      "description": "Python-3-Skripte auf dem Server mit den Rechten des Dienstkontos ausführen.",
       "run": "Ausführen",
       "source": "Skript",
       "settings.timeoutMs": "Callback-Timeout (ms)",
@@ -47,7 +47,7 @@
     },
     "es_ES": {
       "name": "Consola de Python",
-      "description": "Ejecuta scripts y controla el emulador con Python 3 local. Solo por localhost.",
+      "description": "Ejecuta scripts de Python 3 en el servidor con los permisos de la cuenta del servicio.",
       "run": "Ejecutar",
       "source": "Script",
       "settings.timeoutMs": "Tiempo límite de callback (ms)",
@@ -55,7 +55,7 @@
     },
     "fr_FR": {
       "name": "Console Python",
-      "description": "Exécutez des scripts et contrôlez l’émulateur avec Python 3 local. Connexion directe locale uniquement.",
+      "description": "Exécutez des scripts Python 3 sur le serveur avec les droits du compte de service.",
       "run": "Exécuter",
       "source": "Script",
       "settings.timeoutMs": "Délai du rappel (ms)",
@@ -63,7 +63,7 @@
     },
     "ja_JP": {
       "name": "Python コンソール",
-      "description": "ローカルの Python 3 でスクリプトを実行し、エミュレーターを操作します。ローカル直結のみ。",
+      "description": "サーバー上でサービスアカウントの権限で Python 3 スクリプトを実行します。",
       "run": "実行",
       "source": "スクリプト",
       "settings.timeoutMs": "コールバックのタイムアウト (ms)",
@@ -71,7 +71,7 @@
     },
     "ko_KR": {
       "name": "Python 콘솔",
-      "description": "로컬 Python 3로 스크립트를 실행하고 에뮬레이터를 제어합니다. 로컬 직접 연결 전용입니다.",
+      "description": "서버에서 서비스 계정 권한으로 Python 3 스크립트를 실행합니다.",
       "run": "실행",
       "source": "스크립트",
       "settings.timeoutMs": "콜백 제한 시간 (ms)",
@@ -79,7 +79,7 @@
     },
     "ru_RU": {
       "name": "Консоль Python",
-      "description": "Запускайте скрипты и управляйте эмулятором через локальный Python 3. Только прямое локальное подключение.",
+      "description": "Запускайте скрипты Python 3 на сервере с правами учётной записи службы.",
       "run": "Запуск",
       "source": "Скрипт",
       "settings.timeoutMs": "Тайм-аут вызова (мс)",
@@ -87,7 +87,7 @@
     },
     "vi_VN": {
       "name": "Bảng điều khiển Python",
-      "description": "Chạy mã và điều khiển trình giả lập bằng Python 3 cục bộ. Chỉ kết nối trực tiếp trên máy.",
+      "description": "Chạy mã Python 3 trên máy chủ với quyền của tài khoản dịch vụ.",
       "run": "Chạy",
       "source": "Mã nguồn",
       "settings.timeoutMs": "Thời hạn gọi lại (ms)",

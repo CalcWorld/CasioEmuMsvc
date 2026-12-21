@@ -23,15 +23,19 @@ try {
 
 只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
 
-例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6` 在所有 IPv4 接口监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认仅监听 127.0.0.1。服务不提供访问密码，绑定非回环地址前请确认访问范围。在线机型接口仍仅限本机直连。
+例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6` 在所有 IPv4 接口监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认仅监听 127.0.0.1。服务不内置访问认证或来源校验。
+
+**部署边界**
+
+反向代理需覆盖所有页面、HTTP API、在线授权回调、MCP 和 WebSocket 握手。对浏览器请求校验 Origin，并限制对上游端口的直接访问。仅绑定回环地址不能阻止其他网站从本机浏览器发起连接。启用 Python 后，可访问调试器的客户端可用服务账户权限执行脚本。请勿将未受保护的服务暴露给不可信客户端。
 
 打开 [本机启动器](http://127.0.0.1:8796/)。搜索名称、目录或系列，点击卡片打开独立计算器。浏览器决定是否用弹窗或标签页，阻止弹窗时会在当前页面打开。
 
-- 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建和本机直连，登出会结束所有在线实例。
+- 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建，登出会结束所有在线实例。
 - 启动 HTML 服务时加 `model_transfer=0`（例如 `CasioEmuMsvc headless=1 model_transfer=0`），可同时禁用网页本地机型 `.package` 导入和导出。启动器隐藏这两个入口，服务端拒绝直接请求；省略参数或设为 `1` 时照常开放。不影响现有机型的启动、编辑、重扫、在线机型或 ImGui。
 - 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
 - 默认绑定本机 8796 端口。通过 `host=<地址>`、`port=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。缺少默认目录时服务仍提供 HTTP API 和 WebSocket，静态资源请求返回 404。显式指定的 `webroot` 必须是有效目录。
-- 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。验证在线授权请直接访问 8796。
+- 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。登录回调地址由浏览器当前地址生成，在线服务提供方也需允许该回调地址。
 
 ## 多语言
 
@@ -55,7 +59,7 @@ Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsv
 
 刷新列表只重新读取清单。独立和内嵌调试器使用同一组插件标签页，均可停靠。首次打开 DivKit 标签页时按需加载渲染器，插件的卡片和数据由当前模拟器实例提供。支持 `emu.code-editor`、`emu.console` 和 `emu.command`。示例插件中可输入寄存器名，按 Ctrl+Enter 或 Cmd+Enter 开始监视。
 
-[安装插件](../Plugins/README.md)后，ExamplePlugin 默认启用。在调试器选择寄存器，点击刷新采样。重置只清除该实例的计数。PythonPlugin 默认关闭，在本机启用后可用 Ctrl+Enter 或 Cmd+Enter 执行脚本，底部输入框用 Enter 执行单行命令。MCP 默认关闭，启用并重启后，把支持 Streamable HTTP 的本机客户端指向 `http://127.0.0.1:8796/mcp`。工具默认只读。详见[原生服务插件](../ServerPlugins/README.md)。
+[安装插件](../Plugins/README.md)后，ExamplePlugin 默认启用。在调试器选择寄存器，点击刷新采样。重置只清除该实例的计数。PythonPlugin 默认关闭，启用后可用 Ctrl+Enter 或 Cmd+Enter 执行脚本，底部输入框用 Enter 执行单行命令。MCP 默认关闭，启用并重启后，把支持 Streamable HTTP 的客户端指向 `http://127.0.0.1:8796/mcp`。工具默认只读。详见[原生服务插件](../ServerPlugins/README.md)。
 
 ## 调试器分屏
 
