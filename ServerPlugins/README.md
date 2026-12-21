@@ -66,9 +66,36 @@ finally:
     e.resume()
 ```
 
-另有 is_paused()、read_memory(address)、write_memory(address, value)、raise_interrupt(index)、key_press(ki, ko)、key_release(ki, ko)、key_press_code(code)、key_release_code(code)、key_release_all()。内存按调试器映射读写，硬件功能取决于机型。控制调用需在脚本主线程进行。不支持旧版逐指令、调用、返回、内存和中断等同步回调。
+另有 is_paused()、read_memory(address)、write_memory(address, value)、raise_interrupt(index)、key_press(ki, ko)、key_release(ki, ko)、key_press_code(code)、key_release_code(code)、key_release_all()。内存按调试器映射读写，硬件功能取决于机型。可在脚本主线程和回调线程中调用模拟器。已预置 emulator 和 emu。命令行输入 help 查看接口，clear 清空输出。
 
-实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
+### 同步回调
+
+每个事件保留一个回调。传入 None 取消，重新注册则替换。回调在独立 Python 线程中执行，可以在脚本等待期间触发。脚本结束后注册仍然有效，可点停止结束解释器并移除全部回调。以下示例只在下一条指令完成时暂停一次。
+
+```python
+def once(pc_before, pc_after):
+    emu.set_instruction_callback(None)
+    print(hex(pc_before), "->", hex(pc_after))
+    return {"should_break": True}
+
+emu.set_instruction_callback(once)
+emu.resume()
+```
+
+| 接口 | 参数 | 返回值 |
+|---|---|---|
+| set_instruction_callback | pc_before, pc_after | should_break 为 True 时暂停 |
+| set_call_callback、set_return_callback | pc, lr | 忽略 |
+| set_memory_read_callback | offset, value | handled 为 True 时跳过原读取，可用 value 指定返回字节 |
+| set_memory_write_callback | offset, value | handled 为 True 时阻止原写入 |
+| set_brk_callback、set_interrupt_callback | index | handled 为 True 时请求拦截 |
+| set_reset_callback | 无 | 忽略 |
+
+结果可用字典、同名属性对象或布尔值。True 等同于对应标志为真。返回 None 不干预。回调只接收核心实际提供的事件。nX 读取在总线访问前触发，初始 value 为 0，可用 emu.read_memory(offset) 查看映射内容。调试器读写不递归触发总线回调。ePS 的中断仅通知，T4x 只提供函数调用、返回和复位事件。
+
+逐条指令或内存访问都需要解释器往返，调试时会降低运行速度。回调中不要等待模拟器继续执行。回调异常会输出堆栈并移除该回调，单次响应超过 500 ms 会终止解释器并撤销所有回调。
+
+实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。宿主请求 hooks 接收事件名数组，空数组解除全部订阅。宿主同步调用 event 并传入 event 和 args，事件名对应上表中去掉 set_ 和 _callback 的部分。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
 
 ```sh
 node frontend/test/python-plugin.mjs "fx-991CN X_emu"

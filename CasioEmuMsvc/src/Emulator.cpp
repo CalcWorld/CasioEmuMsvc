@@ -231,7 +231,7 @@ namespace casioemu {
 			throw std::runtime_error("Cannot write model resource: " + name);
 	}
 
-	void Emulator::TimerCallback() {
+	void Emulator::TimerCallback(std::uint64_t deadline) {
 		const std::lock_guard execution_lock(access_mx);
 		if (hardware_id == HW_TI_MULTI_VIEW) {
 			const auto elapsed = cycles.GetDelta();
@@ -285,6 +285,8 @@ namespace casioemu {
 		for (std::uint64_t ix = 0; ix != cycles_to_emulate && !Paused; ++ix) {
 			Tick();
 			if (chipset.WaitingForTiKey()) break;
+			// Synchronous debugger callbacks can make a nominal tick very slow.
+			if (deadline && platform::Milliseconds()>=deadline) break;
 		}
 	}
 

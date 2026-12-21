@@ -13,6 +13,7 @@
       { "name": "source", "type": "string", "value": "import emulator\nprint(hex(emulator.read_register('PC')))" },
       { "name": "output", "type": "string", "value": "" },
       { "name": "command", "type": "string", "value": "" },
+      { "name": "watching", "type": "boolean", "value": false },
       { "name": "running", "type": "boolean", "value": false },
       { "name": "sourceLabel", "type": "string", "value": "Script" },
       { "name": "outputLabel", "type": "string", "value": "Output" },
@@ -38,9 +39,17 @@
             "margins": { "top": 10, "bottom": 10 },
             "items": [
               {
-                "type": "button", "text": "@{running ? stop : run}", "text_color": "#FFFFFF",
-                "background": [{ "type": "solid", "color": "@{running ? '#A73624' : '#176D61'}" }],
-                "action": { "log_id": "run", "url": "emu://action/@{running ? 'stop' : 'run'}", "payload": { "source": "@{source}" } }
+                "type": "button", "text": "@{run}", "text_color": "#FFFFFF",
+                "visibility": "@{running ? 'gone' : 'visible'}",
+                "background": [{ "type": "solid", "color": "#176D61" }],
+                "action": { "log_id": "run", "url": "emu://action/run", "payload": { "source": "@{source}" } }
+              },
+              {
+                "type": "button", "text": "@{stop}", "text_color": "#FFFFFF",
+                "visibility": "@{watching || running ? 'visible' : 'gone'}",
+                "margins": { "left": "@{running ? 0 : 10}" },
+                "background": [{ "type": "solid", "color": "#A73624" }],
+                "action": { "log_id": "stop", "url": "emu://action/stop" }
               },
               {
                 "type": "button", "text": "@{clear}", "text_color": "#204D46",

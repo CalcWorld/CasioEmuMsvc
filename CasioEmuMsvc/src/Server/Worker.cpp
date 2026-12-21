@@ -136,7 +136,7 @@ struct Worker {
 			auto state=core.debugger.snapshot();
 			return {{"architecture",state.architecture},{"paused",core.paused()},
 				{"registers",wire::registerRows(state.registers)}};
-		});
+		}, &core.events());
 		if (!send(wire::describe(model,core.width,core.height,core.screen->GetStatusAlphaCount(),
 			[&](int i) { return core.screen->StatusSpriteName(i); },core.buzzer!=nullptr))) return 1;
 		auto descriptor = FindHardwareDescriptor(model.hardware_id);
@@ -163,7 +163,7 @@ struct Worker {
 			const auto now = casioemu::platform::Milliseconds();
 			auto version=core.tools.version();
 			auto wasPaused=core.paused();
-			core.pump(now);
+			core.pump(now,plugins.hasHooks());
 			plugins.tick();
 			if (!wasPaused && core.paused()) core.tools.stopped();
 			bool changed = version!=core.tools.version();

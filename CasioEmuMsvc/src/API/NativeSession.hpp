@@ -59,11 +59,14 @@ public:
 		cpuTime = peripheralTime = casioemu::platform::Milliseconds();
 	}
 
-	void pump(uint64_t now) {
+	DebugEventBus& events() { return emu.debugEvents; }
+
+	void pump(uint64_t now, bool synchronousHooks=false) {
 		emu.HostTick(now);
 		for (int i = 0; i < 4 && now >= cpuTime + emu.timer_interval; ++i) {
-			emu.TimerCallback();
+			emu.TimerCallback(synchronousHooks ? now+12 : 0);
 			cpuTime += emu.timer_interval;
+			if (synchronousHooks && platform::Milliseconds()>=now+12) break;
 		}
 		if (now > cpuTime + 250) cpuTime = now;
 		if (now >= peripheralTime + 25) {

@@ -92,7 +92,7 @@ struct Interpreter {
 struct Console {
     std::unique_ptr<Interpreter> python;
     std::string output;
-    bool running=false;
+    bool running=false, watching=false;
 
     void append(const std::string& text) {
         output+=text;
@@ -106,11 +106,13 @@ struct Console {
     void stop(Host host) {
         python.reset();
         running=false;
+        if (watching) host.request("hooks",Json::array());
+        watching=false;
         host.request("release");
     }
 
-    void tick(Host host) {
-        if (!python) return;
+    Json poll(Host host) {
+        if (!python) return nullptr;
         python->poll();
         auto& lines=python->incoming;
         for (int count=0;count<64;++count) {
@@ -121,6 +123,7 @@ struct Console {
             }
             auto packet=Json::parse(lines.begin(),lines.begin()+end);
             lines.erase(0,end+1);
+            if (packet.contains("answer")) return packet.at("answer");
             if (packet.contains("output")) append(packet.at("output"));
             else if (packet.contains("done")) {
                 running=false;
@@ -128,15 +131,38 @@ struct Console {
             }
             else {
                 Json reply;
-                try { reply["result"]=host.request(packet.at("method").get_ref<const std::string&>().c_str(),packet.at("args")); }
-                catch (const std::exception& e) { reply={{"error",e.what()}}; }
+                try {
+                    auto& method=packet.at("method").get_ref<const std::string&>();
+                    reply["result"]=host.request(method.c_str(),packet.at("args"));
+                    if (method=="hooks") watching=!packet.at("args").empty();
+                } catch (const std::exception& e) { reply={{"error",e.what()}}; }
+                // A nested interrupt callback may have timed out and closed the child.
+                if (!python) return nullptr;
+                reply["channel"]=packet.at("channel");
                 python->send(reply);
             }
         }
+        return nullptr;
+    }
+
+    Json event(Host host,const Json& packet) {
+        if (!python) return nullptr;
+        python->send(packet);
+        const auto start=uv_hrtime();
+        while (python) {
+            // A callback can itself query the CPU or change its subscriptions.
+            auto answer=poll(host);
+            if (!answer.is_null()) return answer;
+            auto elapsed=uv_hrtime()-start;
+            if (elapsed>500000000) throw std::runtime_error("Callback timed out: "+packet.at("event").get<std::string>());
+            if (elapsed>1000000) uv_sleep(1);
+        }
+        return nullptr;
     }
 
     void run(const std::string& source,bool single) {
         if (running || source.empty()) return;
+        if (single && source=="clear") { output.clear(); return; }
         if (!python) {
             python=std::make_unique<Interpreter>();
             python->start();
@@ -146,7 +172,7 @@ struct Console {
         running=true;
     }
 
-    Json state() const { return {{"output",output},{"running",running}}; }
+    Json state() const { return {{"output",output},{"running",running},{"watching",watching}}; }
 };
 }
 
@@ -157,7 +183,8 @@ Json invoke(Host host,std::string_view method,const Json& args) {
     if (method=="shutdown") {console.stop(host);return nullptr;}
     if (method=="sample") return console.state();
     try {
-        if (method=="tick") {console.tick(host);return nullptr;}
+        if (method=="tick") return console.poll(host);
+        if (method=="event") return console.event(host,args);
         auto action=args.at("action");
         if (action=="open") return {{"document",host.request("card")},{"variables",console.state()},
             {"stream",{{"hz",10},{"key","console"}}},
@@ -170,6 +197,7 @@ Json invoke(Host host,std::string_view method,const Json& args) {
     } catch (const std::exception& e) {
         console.stop(host);
         console.append(std::string("Python: ")+e.what()+"\n");
+        if (method=="event") return nullptr;
     }
     return {{"variables",console.state()}};
 }

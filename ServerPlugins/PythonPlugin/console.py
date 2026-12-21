@@ -1,6 +1,7 @@
 """Private JSON Lines transport for one emulator interpreter."""
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -24,11 +25,32 @@ def receive():
     return json.loads(line)
 
 
+# The script may be sleeping or waiting on a host request when a synchronous
+# CPU event arrives. Keep the callback and script reply channels independent.
+jobs = queue.Queue()
+events = queue.Queue()
+replies = [queue.Queue(), queue.Queue()]
+callbacks = {}
+
+
+def dispatch():
+    while True:
+        packet = receive()
+        if "event" in packet:
+            events.put(packet)
+        elif "source" in packet:
+            jobs.put(packet)
+        else:
+            replies[packet["channel"]].put(packet)
+
+
 def request(method, args=None):
-    if threading.current_thread() is not threading.main_thread():
-        raise RuntimeError("Use emulator on the script thread")
-    send(method=method, args=args)
-    reply = receive()
+    thread = threading.current_thread()
+    if thread not in (threading.main_thread(), event_thread):
+        raise RuntimeError("Use emulator on the script or callback thread")
+    channel = int(thread is event_thread)
+    send(method=method, args=args, channel=channel)
+    reply = replies[channel].get()
     if "error" in reply:
         raise ValueError(reply["error"])
     return reply["result"]
@@ -87,6 +109,77 @@ emu.key_release_code = lambda code: request("key", dict(code=code, down=False))
 emu.key_release_all = lambda: request("release")
 
 
+SIGNATURES = {
+    "instruction": "pc_before, pc_after",
+    "call": "pc, lr",
+    "return": "pc, lr",
+    "memory_read": "offset, value",
+    "memory_write": "offset, value",
+    "brk": "index",
+    "interrupt": "index",
+    "reset": "",
+}
+
+
+def setter(name):
+    def register(callback):
+        if callback is not None and not callable(callback):
+            raise TypeError("Expected callable or None")
+        if callback is None:
+            callbacks.pop(name, None)
+        else:
+            callbacks[name] = callback
+        request("hooks", list(callbacks))
+    register.__name__ = "set_" + name + "_callback"
+    register.__doc__ = f"Register cb({SIGNATURES[name]}) or pass None to unsubscribe."
+    return register
+
+
+for name in SIGNATURES:
+    setattr(emu, "set_" + name + "_callback", setter(name))
+
+
+def response(name, result):
+    if result is None or name in ("call", "return", "reset"):
+        return {}
+    key = "should_break" if name == "instruction" else "handled"
+    field = result.get if isinstance(result, dict) else lambda k: getattr(result, k, None)
+    flag = result if isinstance(result, bool) else field(key)
+    reply = {key: flag is True}
+    if name == "memory_read" and reply[key] and field("value") is not None:
+        reply["value"] = bounded(field("value"), 256)
+    return reply
+
+
+def handle_events():
+    while True:
+        packet = events.get()
+        name = packet["event"]
+        callback = callbacks.get(name)
+        answer = {}
+        if callback is not None:
+            try:
+                answer = response(name, callback(*packet["args"]))
+            except BaseException:
+                traceback.print_exc()
+                # Avoid flooding the console on every instruction after a failure.
+                if callbacks.get(name) is callback:
+                    setter(name)(None)
+        send(answer=answer)
+
+
+def show_help():
+    import inspect
+    print("import emulator as emu")
+    for name in sorted(vars(emu)):
+        if not name.startswith("_"):
+            fn = getattr(emu, name)
+            print(f"emu.{name}{inspect.signature(fn)}", fn.__doc__ or "")
+    print("Return True or {'should_break': True} to pause after an instruction.")
+    print("Return {'handled': True} to intercept memory, BRK or IRQ events.")
+    print("For reads include 'value' (0..255). clear clears output.")
+
+
 def watch_parent(pid):
     if os.name == "nt":
         import ctypes
@@ -104,11 +197,17 @@ def watch_parent(pid):
 threading.Thread(target=watch_parent, args=(os.getppid(),), daemon=True).start()
 sys.stdout = sys.stderr = Output()
 sys.stdin = None
-scope = {"__name__": "__main__", "emulator": emu}
+scope = {"__name__": "__main__", "emulator": emu, "emu": emu}
+event_thread = threading.Thread(target=handle_events, daemon=True)
+event_thread.start()
+threading.Thread(target=dispatch, daemon=True).start()
 while True:
-    job = receive()
+    job = jobs.get()
     try:
-        exec(compile(job["source"], "<console>", job["mode"]), scope)
+        if job["mode"] == "single" and job["source"] == "help":
+            show_help()
+        else:
+            exec(compile(job["source"], "<console>", job["mode"]), scope)
     except BaseException:
         traceback.print_exc()
         send(done=True, failed=True)

@@ -70,7 +70,7 @@ namespace casioemu {
 		// Hosts consume optional physical effects; simulations never need a UI.
 		std::function<void(unsigned)> vibration;
 		void LoadModelDefinition();
-		void TimerCallback();
+		void TimerCallback(std::uint64_t deadline=0);
 		void HostTick(std::uint64_t now);
 		void StartDesktopScheduler();
 		void StopScheduler();

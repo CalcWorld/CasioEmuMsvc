@@ -244,6 +244,7 @@ namespace casioemu {
 	// * Miscellaneous Instructions
 	void CPU::OP_RT() {
 #ifdef DBG
+		const auto oldaddr = (uint32_t)reg_pc | reg_csr << 16;
 		auto stack = this->stack.get();
 		if (stack->empty()) {}
 		else {
@@ -253,6 +254,10 @@ namespace casioemu {
 #endif
 		reg_csr = reg_lcsr;
 		reg_pc = reg_lr;
+#ifdef DBG
+		const FunctionEventArgs event{oldaddr, (uint32_t)reg_pc | reg_csr << 16};
+		emulator.debugEvents.returned.Emit(*this, event);
+#endif
 	}
 
 	void CPU::OP_RTI() {

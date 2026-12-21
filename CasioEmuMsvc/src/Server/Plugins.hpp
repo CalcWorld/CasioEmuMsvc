@@ -8,6 +8,7 @@
 #include <mutex>
 #include <vector>
 
+namespace casioemu { struct DebugEventBus; }
 namespace casioemu::server {
 class Plugins {
     using J = nlohmann::json;
@@ -20,7 +21,8 @@ class Plugins {
     std::mutex configLock;
     J scan() const;
 public:
-    Plugins(const char* executable, const char* scope, Request request);
+    Plugins(const char* executable, const char* scope, Request request, DebugEventBus* events=nullptr);
+    bool hasHooks() const;
     ~Plugins();
     J list();
     bool save(const std::string& id, const J& config);

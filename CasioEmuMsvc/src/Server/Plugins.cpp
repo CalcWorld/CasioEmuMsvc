@@ -1,4 +1,5 @@
 #include "Plugins.hpp"
+#include "Core/DebugEventBus.hpp"
 #include <fstream>
 #include <iostream>
 #include <regex>
@@ -14,7 +15,11 @@ using J = nlohmann::json;
 
 struct Plugins::Module {
     Request& request;
-    std::mutex lock;
+    // A host operation such as raise_interrupt can synchronously emit an event.
+    std::recursive_mutex lock;
+    DebugEventBus* events;
+    std::vector<DebugConnection> hooks;
+    bool dispatching=false;
     J manifest, tab;
     bool localOnly=false, ticking=false;
     fs::path directory;
@@ -25,7 +30,65 @@ struct Plugins::Module {
 #else
     void* library = nullptr;
 #endif
-    explicit Module(Request& request) : request(request) {}
+    Module(Request& request, DebugEventBus* events) : request(request), events(events) {}
+
+    J event(const char* name, J args) {
+        if (dispatching) return nullptr;
+        dispatching=true;
+        J result;
+        try { result=call("event",{{"event",name},{"args",std::move(args)}}); }
+        catch (...) { hooks.clear(); }
+        dispatching=false;
+        return result;
+    }
+
+    J subscribe(const J& names) {
+        if (!events || !names.is_array()) throw std::invalid_argument("Expected instance hooks");
+        std::vector<DebugConnection> next;
+        auto& bus=*events;
+        for (const auto& name:names) {
+            if (name=="instruction") {
+                auto instruction=[this](InstructionEventArgs& e) {
+                    auto r=event("instruction",{e.pc_before,e.pc_after});
+                    if (r.contains("should_break") && r["should_break"]==true) e.should_break=true;
+                };
+                next.push_back(bus.instruction.Subscribe([instruction](CPU&,auto& e){instruction(e);}));
+                next.push_back(bus.eps_instruction.Subscribe(instruction));
+            } else if (name=="call" || name=="return") {
+                const bool call=name=="call";
+                auto function=[this,call](const FunctionEventArgs& e) {
+                    event(call?"call":"return",{e.pc,e.lr});
+                };
+                auto standalone=[function](const StandaloneFunctionEventArgs& e){function(e.function);};
+                next.push_back((call?bus.call:bus.returned).Subscribe([function](CPU&,const auto& e){function(e);}));
+                next.push_back((call?bus.eps_call:bus.eps_returned).Subscribe(standalone));
+                next.push_back((call?bus.t4x_call:bus.t4x_returned).Subscribe(standalone));
+            } else if (name=="memory_read" || name=="memory_write") {
+                const bool read=name=="memory_read";
+                auto memory=[this,read](MemoryEventArgs& e) {
+                    auto r=event(read?"memory_read":"memory_write",{e.offset,e.value});
+                    if (!r.contains("handled") || r["handled"]!=true) return;
+                    if (read && r.contains("value") && r["value"].is_number_unsigned() && r["value"]<=255)
+                        e.value=r["value"].get<uint8_t>();
+                    e.handled=true;
+                };
+                next.push_back((read?bus.read:bus.write).Subscribe([memory](MMU&,auto& e){memory(e);}));
+                next.push_back((read?bus.eps_read:bus.eps_write).Subscribe(memory));
+            } else if (name=="brk" || name=="interrupt") {
+                const bool brk=name=="brk";
+                auto interrupt=[this,brk](Chipset&,InterruptEventArgs& e) {
+                    auto r=event(brk?"brk":"interrupt",{e.index});
+                    if (r.contains("handled") && r["handled"]==true) e.handled=true;
+                };
+                next.push_back((brk?bus.breakpoint:bus.interrupt).Subscribe(interrupt));
+                if (!brk) next.push_back(bus.eps_interrupt.Subscribe(interrupt));
+            } else if (name=="reset") {
+                next.push_back(bus.reset.Subscribe([this](Chipset&){event("reset",J::array());}));
+            } else throw std::invalid_argument("Unknown hook");
+        }
+        hooks.swap(next);
+        return nullptr;
+    }
 
     static const char* callback(void* context, const char* method, const char* args) {
         if (std::string_view(method)=="stream.v1") return R"({"result":true})";
@@ -37,6 +100,7 @@ struct Plugins::Module {
         try {
             auto result = std::string_view(method)=="card"
                 ? J::parse(std::ifstream(self.directory/"card.json"))
+                : std::string_view(method)=="hooks" ? self.subscribe(J::parse(args))
                 : self.request(method,J::parse(args),io);
             self.buffer = J{{"result",std::move(result)}}.dump();
         } catch (const std::exception& e) {
@@ -143,7 +207,7 @@ J Plugins::scan() const {
     return items;
 }
 
-Plugins::Plugins(const char* executable, const char* scope, Request callback)
+Plugins::Plugins(const char* executable, const char* scope, Request callback, DebugEventBus* events)
     : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)) {
     auto items = scan();
     for (auto& [id,item] : items.items()) {
@@ -158,7 +222,7 @@ Plugins::Plugins(const char* executable, const char* scope, Request callback)
                 for (auto& [_,module] : loaded)
                     if (module->manifest.value("endpoint","")==item.at("endpoint").get<std::string>())
                         throw std::runtime_error("Duplicate endpoint");
-            auto module = std::make_unique<Module>(request);
+            auto module = std::make_unique<Module>(request,events);
             module->load(file,item);
             loaded.emplace(id,std::move(module));
         } catch (const std::exception& e) {
@@ -201,6 +265,11 @@ bool Plugins::save(const std::string& id, const J& config) {
     out.close();
     fs::rename(temp,path);
     return true;
+}
+
+bool Plugins::hasHooks() const {
+    for (const auto& [_,module]:loaded) if (!module->hooks.empty()) return true;
+    return false;
 }
 
 void Plugins::tick() {
