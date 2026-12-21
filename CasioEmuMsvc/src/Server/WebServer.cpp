@@ -32,7 +32,7 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		return value;
 	};
 	if (args.contains("ws")) throw std::runtime_error("Use port= instead of ws=");
-	const auto port=number("port",8796,1,65535);
+	const auto port=number("port",defaultPort,1,65535);
 	const auto limit=number("max_instances",0,0,UINT32_MAX);
 	const bool modelTransfer=number("model_transfer",1,0,1)!=0;
 	const auto host=args.contains("host") ? args.at("host") : "127.0.0.1";

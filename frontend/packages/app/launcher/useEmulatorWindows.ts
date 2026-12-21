@@ -57,7 +57,10 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     const old=owned(m.id)
     if(old && (old.attempt || (m.state==='running' && ready))) {
       if(!old.attempt) onReadyFocus?.()
-      old.popup.focus()
+      // WebView2 needs the host to restore a minimized HWND. Its popup handler
+      // recognizes the instance URL and activates the existing window.
+      if(usesNativeWindows() && !old.attempt) window.open(pageUrl('/emu/',{id:m.id}),'_blank','popup')
+      else old.popup.focus()
       return
     }
     const target:LaunchTarget={id:m.id,token:launchToken(),online}

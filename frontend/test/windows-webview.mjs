@@ -1,9 +1,9 @@
-// Attach to a fresh webview=1 launcher with WebView2 remote debugging enabled for this test only.
+// Attach to a fresh desktop launcher with WebView2 remote debugging enabled for this test only.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
 const {chromium}=createRequire(import.meta.url)('playwright')
-const base=process.env.EMU_URL||'http://127.0.0.1:8797'
+const base=process.env.EMU_URL||'http://127.0.0.1:8796'
 const folder=process.argv[2]
 assert.ok(folder && process.env.WEBVIEW_CDP,'Specify WEBVIEW_CDP and a local model folder')
 let browser

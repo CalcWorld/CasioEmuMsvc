@@ -23,9 +23,9 @@ try {
 
 ### Windows 桌面窗口
 
-在上述 Release 目录执行 `.\CasioEmuMsvc.exe webview=1` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。默认读取 EXE 旁的 `frontend/dist`，若使用仓库中的构建产物，请按上例传入 `"webroot=$webroot"`。无参数启动仍使用 ImGui。
+在上述 Release 目录执行 `.\CasioEmuMsvc.exe` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。默认读取 EXE 旁的 `frontend/dist`，若使用仓库中的构建产物，请按上例传入 `"webroot=$webroot"`。使用 `imgui=1` 启动原来的 ImGui 界面。
 
-桌面模式只监听 `127.0.0.1`，默认端口为 8797，可用 `port=` 指定其他端口。端口被占用时启动失败。语言和布局等浏览器偏好按端口保存，WebView2 数据目录为 `%LOCALAPPDATA%\CasioEmu\WebView2`，无法创建时使用 EXE 旁的 `CasioEmu.WebView2`。关闭启动器可保留模拟器窗口，关闭模拟器时一并关闭其调试窗口并停止对应实例，最后一个窗口关闭时退出内置服务。
+桌面模式只监听 `127.0.0.1`，与独立服务共用默认端口 8796，二者不能同时占用该端口。可用 `port=` 指定其他端口。端口被占用时启动失败。语言和布局等浏览器偏好按端口保存，WebView2 数据目录为 `%LOCALAPPDATA%\CasioEmu\WebView2`，无法创建时使用 EXE 旁的 `CasioEmu.WebView2`。关闭启动器可保留模拟器窗口，关闭模拟器时一并关闭其调试窗口并停止对应实例，最后一个窗口关闭时退出内置服务。
 
 Windows MSVC 桌面构建启用原生服务时默认包含此功能，首次配置会下载固定版本的 WebView2 SDK，运行需要 Microsoft Edge WebView2 Runtime。配置时可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。纯服务构建无需 WebView2。
 

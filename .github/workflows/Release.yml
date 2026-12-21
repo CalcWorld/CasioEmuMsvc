@@ -50,6 +50,11 @@ jobs:
         cmake --build build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --parallel
         cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x86/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
 
+    - name: Package Windows frontend
+      uses: ./.github/actions/windows-frontend
+      with:
+        builds: build-x64 build-x86
+
     - name: Compress x64 Output
       run: Compress-Archive -Path .\build-x64\CasioEmuMsvc\Release\ -DestinationPath Release-x64.zip
       shell: pwsh

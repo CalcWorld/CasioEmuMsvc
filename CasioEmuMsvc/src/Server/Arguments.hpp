@@ -3,7 +3,10 @@
 #include <map>
 #include <string>
 
-namespace casioemu::server { struct ServerControl; }
+namespace casioemu::server {
+	inline constexpr unsigned defaultPort = 8796;
+	struct ServerControl;
+}
 int RunWindowsWebView(std::map<std::string,std::string> args, const char* executable);
 int RunWebServer(const std::map<std::string, std::string>& args, const char* executable,
     casioemu::server::ServerControl* desktop = nullptr);

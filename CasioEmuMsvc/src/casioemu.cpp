@@ -202,14 +202,10 @@ int main(int argc, char* argv[]) {
 		return 2;
 #endif
 	}
-	if (argv_map.contains("webview") && argv_map.at("webview") != "0") {
 #ifdef CASIOEMU_WEBVIEW
+	if (!argv_map.contains("imgui") || argv_map.at("imgui") == "0")
 		return RunWindowsWebView(std::move(argv_map), argv[0]);
-#else
-		std::fprintf(stderr, "This build does not include the Windows WebView2 host.\n");
-		return 2;
 #endif
-	}
 #ifdef ENABLE_SENTRY
 	sentry_options_t* options = sentry_options_new();
 	sentry_options_set_dsn(options, "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");

@@ -52,6 +52,11 @@ jobs:
         cmake --build build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --parallel
         cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x86/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
 
+    - name: Package Windows frontend
+      uses: ./.github/actions/windows-frontend
+      with:
+        builds: build-x64 build-x86
+
     - name: Upload x86 Build Artifact
       uses: actions/upload-artifact@v4.4.0
       with:

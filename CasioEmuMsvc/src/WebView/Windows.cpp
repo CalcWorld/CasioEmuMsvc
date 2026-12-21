@@ -29,6 +29,8 @@ int error(const std::wstring& message) {
     return 1;
 }
 
+enum class WindowKind { Launcher, Emulator, Child };
+
 struct Window {
     HWND hwnd{};
     HWND parent{};
@@ -178,13 +180,14 @@ struct Desktop {
                 ComPtr<ICoreWebView2Deferral> deferred;
                 if (FAILED(args->GetDeferral(&deferred))) return E_FAIL;
                 // An emulator outlives its launcher. Debugger and LCD follow their opener.
-                bool independent=url.starts_with(origin+L"/emu/") || url==origin+L"/";
-                open(independent?nullptr:hwnd,args,deferred);
+                auto kind=url.starts_with(origin+L"/emu/") ? WindowKind::Emulator :
+                    url==origin+L"/" ? WindowKind::Launcher : WindowKind::Child;
+                open(hwnd,kind,args,deferred);
                 return S_OK;
             }).Get(),&token);
     }
 
-    void open(HWND parent,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
+    void open(HWND opener,WindowKind kind,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
               ComPtr<ICoreWebView2Deferral> deferred={}) {
         UINT width=1180, height=820;
         if (!request && server.height>0 && server.width>0)
@@ -206,7 +209,7 @@ struct Desktop {
             }
         }
         auto w=std::make_shared<Window>();
-        w->parent=parent;
+        w->parent=kind==WindowKind::Child ? opener : nullptr;
         auto hwnd=w->hwnd=CreateWindowExW(0,windowClass,L"CasioEmu",WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,nullptr,nullptr,GetModuleHandleW(nullptr),this);
         if (!hwnd) {
@@ -220,16 +223,27 @@ struct Desktop {
         RECT rect{0,0,pixels(std::clamp(width,100u,16384u)),pixels(std::clamp(height,100u,16384u))};
         AdjustWindowRectExForDpi(&rect,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
         MONITORINFO monitor{sizeof(MONITORINFO)};
-        GetMonitorInfoW(MonitorFromWindow(parent?parent:hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
+        GetMonitorInfoW(MonitorFromWindow(opener?opener:hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
         auto work=monitor.rcWork;
         LONG cx=std::min(rect.right-rect.left,work.right-work.left);
         LONG cy=std::min(rect.bottom-rect.top,work.bottom-work.top);
         LONG x=positioned?pixels(left):work.left+(work.right-work.left-cx)/2;
         LONG y=positioned?pixels(top):work.top+(work.bottom-work.top-cy)/2;
-        if (!positioned && request) {
-            auto count=std::count_if(windows.begin(),windows.end(),
-                [](const auto& pair){return !pair.second->instance.empty();});
-            if (count) x+=(count%2 ? 1 : -1)*(cx+pixels(10));
+        if (kind==WindowKind::Emulator) {
+            x=work.left;
+            y=work.top;
+            // Use the first available column; a closed window leaves its slot free.
+            for (;;) {
+                LONG next=x;
+                for (const auto& [handle,other]:windows) {
+                    RECT r{};
+                    if (other->instance.empty() || IsIconic(handle) || !GetWindowRect(handle,&r)) continue;
+                    if (r.bottom>y && r.top<y+cy && r.left<x+cx && r.right>x)
+                        next=std::max(next,r.right+pixels(8));
+                }
+                if (next==x || next+cx>work.right) break;
+                x=next;
+            }
         }
         SetWindowPos(hwnd,nullptr,std::clamp(x,work.left,work.right-cx),std::clamp(y,work.top,work.bottom-cy),
                      cx,cy,SWP_NOZORDER|SWP_NOACTIVATE);
@@ -266,11 +280,11 @@ struct Desktop {
 
     int run(std::map<std::string,std::string> args,const char* executable) {
         args["host"]="127.0.0.1";
-        if (!args.contains("port")) args["port"]="8797";
+        if (!args.contains("port")) args["port"]=std::to_string(casioemu::server::defaultPort);
         if (!args.contains("webroot"))
             args["webroot"]=(fs::absolute(executable).parent_path()/"frontend/dist").string();
         if (!fs::is_regular_file(fs::path(args.at("webroot"))/"index.html"))
-            return error(L"Missing frontend/dist/index.html. Build the HTML frontend first.");
+            return error(L"Missing frontend/dist/index.html. Build the HTML frontend or start with imgui=1.");
         WNDCLASSW wc{};
         wc.hInstance=GetModuleHandleW(nullptr);
         wc.lpfnWndProc=procedure;
@@ -308,7 +322,7 @@ struct Desktop {
                     Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                         [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
                             if (FAILED(status) || !env) PostQuitMessage(1);
-                            else { environment=env; open(nullptr); }
+                            else { environment=env; open(nullptr,selected.empty()?WindowKind::Launcher:WindowKind::Emulator); }
                             return S_OK;
                         }).Get());
                 if (FAILED(hr)) { result=1; break; }

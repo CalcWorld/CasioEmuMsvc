@@ -27,7 +27,7 @@ test('floating panel stays reachable after rotation and unfolding',()=>{
 })
 
 test('emulator popup keeps the skin ratio within height and width limits',()=>{
-  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1920,availHeight:1080}),'popup,width=526,height=890')
-  assert.equal(emulatorPopupFeatures({width:200,height:100},{availWidth:375,availHeight:900}),'popup,width=374,height=187')
-  assert.equal(emulatorPopupFeatures({width:80,height:144},{availWidth:375,availHeight:190}),'popup,width=56,height=100')
+  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1920,availHeight:1080}),'popup,width=526,height=890,left=0,top=0')
+  assert.equal(emulatorPopupFeatures({width:200,height:100},{availWidth:375,availHeight:900}),'popup,width=374,height=187,left=0,top=0')
+  assert.equal(emulatorPopupFeatures({width:80,height:144},{availWidth:375,availHeight:190}),'popup,width=56,height=100,left=0,top=0')
 })
