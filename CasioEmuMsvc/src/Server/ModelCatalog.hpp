@@ -219,9 +219,10 @@ struct Catalog {
 
 	static std::string state(const std::shared_ptr<Entry>& entry) { return active(entry).second; }
 
-	void pluginFailures(Json& plugins) {
+	void pluginFailures(Json& plugins,bool includeOnline) {
 		std::lock_guard guard(mutex);
 		for (const auto& [id,entry]:entries) {
+			if (!includeOnline && entry->folder.empty()) continue;
 			auto instance=entry->get();
 			if (!instance) continue;
 			std::lock_guard lock(instance->mutex);
@@ -237,11 +238,12 @@ struct Catalog {
 		}
 	}
 
-	Json instances() {
+	Json instances(bool includeOnline) {
 		std::lock_guard lock(mutex);
 		Json items=Json::array();
 		for (const auto& [id,entry]:entries) {
 			const bool online=entry->folder.empty();
+			if (online && !includeOnline) continue;
 			const auto [instance,status]=active(entry);
 			if (instance) {
 				auto info=instance->presentation;

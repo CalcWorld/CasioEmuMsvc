@@ -46,8 +46,8 @@ struct InstanceManager {
 	}
 #endif
 
-	Json pluginRequest(const std::string& method,const Json& args,const CE_Stream* io) {
-		if (method=="instances") return catalog.instances();
+	Json pluginRequest(const std::string& method,const Json& args,const CE_Stream* io,bool includeOnline=false) {
+		if (method=="instances") return catalog.instances(includeOnline);
 		if (method=="models") {
 			Json result=Json::array();
 			auto listing=catalog.list();
@@ -57,10 +57,10 @@ struct InstanceManager {
 		}
 		if (method=="launch") {
 			launchLocal(args.at("modelId"));
-			return catalog.instances();
+			return catalog.instances(includeOnline);
 		}
 		auto entry=catalog.find(args.at("instanceId"));
-		auto instance=entry?entry->get():nullptr;
+		auto instance=entry && (includeOnline || !entry->folder.empty())?entry->get():nullptr;
 		if (!instance) throw std::invalid_argument("Unknown instance");
 		if (method=="stop") return stop(entry);
 		if (method=="keyboard") return pluginServices::keyboard(*instance,args);

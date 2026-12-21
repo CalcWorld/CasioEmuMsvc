@@ -25,13 +25,12 @@ class OnlineModels {
 		}
 		return std::string();
 	}
-	static bool validAddress(std::string_view value, bool origin=false) {
+	static bool validProvider(std::string_view value) {
 		const bool secure=value.starts_with("https://");
-		if (value.size()>=512 || (!secure && !value.starts_with(origin?"http://":"http://127.0.0.1:"))
+		if (value.size()>=512 || (!secure && !value.starts_with("http://127.0.0.1:"))
 			|| value.find_first_of("?#@ ")!=std::string_view::npos || value.find(char(92))!=std::string_view::npos
 			|| std::any_of(value.begin(),value.end(),[](unsigned char c){return c<32 || c==127;})) return false;
 		const auto afterScheme=value.substr(secure?8:7);
-		if (origin && afterScheme.find('/')!=std::string_view::npos) return false;
 		const auto authority=afterScheme.substr(0,afterScheme.find('/'));
 		if(authority.empty() || authority.front()==':') return false;
 		const auto hostEnd=authority.front()=='['?authority.find(']'):authority.find(':');
@@ -55,7 +54,7 @@ class OnlineModels {
 			if (seen.insert(model.id).second) catalog.onlineModels.push_back(std::move(model));
 	}
 	void restoreLogin() {
-		if (!validAddress(provider)) return;
+		if (!validProvider(provider)) return;
 		try {
 			auto client=std::make_unique<OnlineModelClient>(provider);
 			auto token=LoadOnlineToken(client->ApiBase());
@@ -78,7 +77,7 @@ class OnlineModels {
 
 	void changeAddress(const std::string& address) {
 		if (!onlineToken.empty()) throw ServiceError(Failure::conflict,"already-signed-in");
-		if (!address.empty() && !validAddress(address)) throw ServiceError(Failure::invalid,"invalid-address");
+		if (!address.empty() && !validProvider(address)) throw ServiceError(Failure::invalid,"invalid-address");
 		std::ofstream settings{"online_api.cfg",std::ios::trunc};
 		if (!settings) throw ServiceError(Failure::internal,"settings-write-failed");
 		settings<<address;
@@ -90,20 +89,16 @@ class OnlineModels {
 		restoreLogin();
 	}
 
-	Json login(const std::string& origin) {
-		// The browser knows the public scheme and authority even behind several proxies.
-		const auto base=origin.empty()?"http://"+localHost:origin;
-		if (!validAddress(base,true))
-			throw ServiceError(Failure::invalid,"invalid-address");
+	Json login() {
 		if (!onlineToken.empty()) throw ServiceError(Failure::conflict,"already-signed-in");
-		if (!validAddress(provider)) throw ServiceError(Failure::invalid,"invalid-address");
+		if (!validProvider(provider)) throw ServiceError(Failure::invalid,"invalid-address");
 		onlineClient=std::make_unique<OnlineModelClient>(provider);
 		ClearOnlineToken(onlineClient->ApiBase());
 		std::random_device r;
 		onlineState.clear();
 		for (int i=0;i<5;++i) onlineState+=std::to_string(r());
 		onlineExpiry=std::chrono::steady_clock::now()+10min;
-		auto auth=onlineClient->StartAuthorization(base+"/online-approval/"+onlineState);
+		auto auth=onlineClient->StartAuthorization("http://"+localHost+"/online-approval/"+onlineState);
 		if (!(auth.verification_uri.starts_with("https://") ||
 			auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
 		return {{"verificationUrl",auth.verification_uri}};
@@ -156,7 +151,7 @@ public:
 		std::lock_guard lock(onlineMutex);
 		try {
 			if (op=="address") { changeAddress(body); return nullptr; }
-			if (op=="login") return login(body);
+			if (op=="login") return login();
 			if (op=="logout") {
 				if (onlineClient && !onlineToken.empty()) {
 					try { onlineClient->RevokeDevice(onlineToken); }

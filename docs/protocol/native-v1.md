@@ -4,7 +4,7 @@
 
 ## 机型与实例
 
-服务不检查请求的来源地址、Host、Origin 或代理转发头。部署方负责在请求进入服务前对所有 HTTP 路由和 WebSocket 握手执行身份认证与来源校验。管理 API 无需专用请求头。
+除在线机型外，服务不检查请求来源。部署方负责在请求进入服务前对所有 HTTP 路由和 WebSocket 握手执行身份认证与来源校验。
 
 默认入口为 http://127.0.0.1:8796/ 。机型 id 和运行实例 instanceId 都是不透明字符串，不能转成 JS Number。本地机型按目录标识，启动后 instanceId 与 id 相同。在线机型按提供方的 id 标识，启动后另分配 instanceId。同一来源的同一机型同时最多运行一个实例。
 
@@ -36,7 +36,7 @@
 
 列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/#?id={id}`、`/debugger/#?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
 
-登录时请求体传浏览器的 location.origin，例如 https://emu.example。服务将授权回调路径追加到这个地址，省略时使用服务端的回环地址。提供方仍需接受该回调 URL。在线功能仅在支持该功能的构建中提供。
+在线机型要求构建支持，且对端为 127.0.0.1，Host 为 127.0.0.1 或 localhost 加监听端口，不带代理转发头。在线 POST 需同源 HTTP Origin 和 `X-CasioEmu-Local-Manager: 1`。登录无需请求体，授权回调固定为 `http://127.0.0.1:<port>/online-approval/<state>`。在线实例的停止、重启和 WebSocket 握手也要求同源 Origin。代理访问时 onlineModels 为 false，实例列表、插件诊断和 MCP 仅提供本地实例，在线接口和在线面板返回 403。
 
 ### 本地编辑与包管理
 

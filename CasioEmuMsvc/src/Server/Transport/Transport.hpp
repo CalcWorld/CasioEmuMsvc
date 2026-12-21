@@ -11,7 +11,7 @@
 namespace casioemu::net {
 // These values own all their storage; uWS request views expire on callback return.
 struct Request {
-	std::string method,path,body,id,grant,version;
+	std::string method,path,remote_addr,body,id,grant,version;
 	std::map<std::string,std::string> headers;
 	std::string parameter;
 	std::string get_header_value(std::string key) const {

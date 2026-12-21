@@ -121,19 +121,21 @@ struct Plugins::Module {
         return nullptr;
     }
 
+    struct CallContext { Module& module; const Request& handler; };
+
     static const char* callback(void* context, const char* method, const char* args) {
         if (std::string_view(method)=="stream.v1") return R"({"result":true})";
         return stream(context,method,args,nullptr);
     }
 
     static const char* stream(void* context, const char* method, const char* args, const CE_Stream* io) {
-        auto& self = *static_cast<Module*>(context);
+        auto& [self,handler] = *static_cast<CallContext*>(context);
         try {
             auto result = std::string_view(method)=="card"
                 ? J::parse(std::ifstream(self.directory/"card.json"))
                 : std::string_view(method)=="tick" ? self.schedule(J::parse(args))
                 : std::string_view(method)=="hooks" ? self.subscribe(J::parse(args))
-                : self.owner.request(method,J::parse(args),io);
+                : handler(method,J::parse(args),io);
             self.buffer = J{{"result",std::move(result)}}.dump();
         } catch (const std::exception& e) {
             self.buffer = J{{"error",e.what()}}.dump(-1,' ',false,J::error_handler_t::replace);
@@ -141,9 +143,10 @@ struct Plugins::Module {
         return self.buffer.c_str();
     }
 
-    J call(const char* method, const J& input) {
+    J call(const char* method, const J& input, const Request* handler=nullptr) {
         std::lock_guard guard(lock);
-        CE_Host host{1,this,callback,stream};
+        CallContext context{*this,handler?*handler:owner.request};
+        CE_Host host{1,&context,callback,stream};
         auto result = entry(&host,method,input.dump().c_str());
         if (!result) throw std::runtime_error("Plugin call failed");
         auto reply=J::parse(result);
@@ -359,10 +362,10 @@ std::vector<std::string> Plugins::endpoints() const {
     return paths;
 }
 
-J Plugins::post(const std::string& endpoint, const std::string& body) {
+J Plugins::post(const std::string& endpoint, const std::string& body, const Request& handler) {
     for (auto& [_,module] : loaded)
         if (module->manifest.value("endpoint","")==endpoint)
-            return module->call("post",body);
+            return module->call("post",body,&handler);
     return {{"status",404}};
 }
 }

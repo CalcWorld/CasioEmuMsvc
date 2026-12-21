@@ -28,14 +28,15 @@ class HttpRoutes {
 	Catalog& catalog;
 	LocalModels& local;
 	InstanceManager& instances;
+	const std::string localHost, localhostAlias;
 	Plugins plugins;
 	const unsigned generation;
 	const bool modelTransfer;
 
 	void pluginRoutes() {
-		route("GET","/api/plugins",[this](const Request&,Response& res) {
+		route("GET","/api/plugins",[this](const Request& req,Response& res) {
 			auto items=plugins.list();
-			catalog.pluginFailures(items);
+			catalog.pluginFailures(items,directHost(req));
 			reply(res,items);
 		});
 		route("PUT","/api/plugins/([A-Za-z0-9_-]+)",[this](const Request& req,Response& res) {
@@ -49,7 +50,10 @@ class HttpRoutes {
 			});
 			route("POST",path.c_str(),[this,endpoint](const Request& req,Response& res) {
 				if (req.body.size()>65536) {res.status=413;return;}
-				auto result=plugins.post(endpoint,req.body);
+				const bool includeOnline=directHost(req) && (!req.headers.contains("origin") || directOrigin(req));
+				auto result=plugins.post(endpoint,req.body,[this,includeOnline](const auto& method,const auto& args,const CE_Stream* io){
+					return instances.pluginRequest(method,args,io,includeOnline);
+				});
 				res.status=result.at("status");
 				if (result.contains("body")) reply(res,result.at("body"));
 			});
@@ -59,6 +63,17 @@ class HttpRoutes {
 	OnlineModels online;
 	UpdateChecker updateChecker;
 #endif
+
+	bool directHost(const Request& req) const {
+		const auto host=req.get_header_value("Host");
+		return req.remote_addr=="127.0.0.1" && (host==localHost || host==localhostAlias) &&
+			!req.headers.contains("forwarded") && !req.headers.contains("x-forwarded-host") &&
+			!req.headers.contains("x-forwarded-for") && !req.headers.contains("x-forwarded-proto") &&
+			!req.headers.contains("x-real-ip") && !req.headers.contains("cf-connecting-ip");
+	}
+	bool directOrigin(const Request& req) const {
+		return directHost(req) && req.get_header_value("Origin")=="http://"+req.get_header_value("Host");
+	}
 
 	static void reply(Response& res,const Json& value) {
 		res.set_header("Cache-Control","no-store");
@@ -104,18 +119,22 @@ class HttpRoutes {
 
 #ifdef CASIOEMU_SERVER_ONLINE
 	void onlineRoutes() {
-		route("GET","/api/online/status", [this](const Request&,Response& res) {
+		route("GET","/api/online/status", [this](const Request& req,Response& res) {
+			if (!directHost(req)) {res.status=403;return;}
 			reply(res,online.status());
 		});
-		route("GET","/api/online/models", [this](const Request&,Response& res) {
+		route("GET","/api/online/models", [this](const Request& req,Response& res) {
+			if (!directHost(req)) {res.status=403;return;}
 			reply(res,online.list());
 		});
 		route("POST","/api/online/([a-z]+)", [this](const Request& req,Response& res) {
+			if (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1") {res.status=403;return;}
 			auto result=online.command(req.parameter,req.body);
 			if (result.is_null()) res.status=204;
 			else reply(res,result);
 		});
 		route("GET","/online-approval/([0-9]+)", [this](const Request& req,Response& res) {
+			if (!directHost(req) || req.get_header_value("Host")!=localHost) {res.status=403;return;}
 			online.approve(req.parameter,req.grant);
 			res.set_header("Cache-Control","no-store");
 			res.set_redirect("/");
@@ -131,11 +150,11 @@ class HttpRoutes {
 #endif
 
 	void modelRoutes() {
-		route("GET","/api/local/models", [this](const Request&,Response& res) {
+		route("GET","/api/local/models", [this](const Request& req,Response& res) {
 			auto listing=catalog.list();
 			listing["modelTransfer"]=modelTransfer;
 #ifdef CASIOEMU_SERVER_ONLINE
-			listing["onlineModels"]=true;
+			listing["onlineModels"]=directHost(req);
 #endif
 			reply(res,listing);
 		});
@@ -182,14 +201,15 @@ class HttpRoutes {
 		route("POST","/api/instances/([0-9]+)/restart",[this](const Request& req,Response& res) {
 			auto entry=catalog.find(req.parameter);
 			if (!entry) {res.status=404;return;}
+			if (entry->folder.empty() && !directOrigin(req)) {res.status=403;return;}
 			auto current=entry->get();
 			if (!current) {res.status=409;return;}
 			auto next=entry->start(instances.executable,instances.slots,nullptr,current);
 			if (!next) {res.status=409;return;}
 			res.status=InstanceManager::ready(next,true)?204:503;
 		});
-		route("GET","/api/instances", [this](const Request&,Response& res) {
-			reply(res,catalog.instances());
+		route("GET","/api/instances", [this](const Request& req,Response& res) {
+			reply(res,catalog.instances(directHost(req)));
 		});
 		route("POST","/api/local/launch", [this](const Request& req, Response& res) {
 			if (req.body.empty() || req.body.size()>20 || req.body.find_first_not_of("0123456789")!=std::string::npos) {res.status=400;return;}
@@ -199,6 +219,7 @@ class HttpRoutes {
 		route("DELETE","/api/instances/([0-9]+)", [this](const Request& req, Response& res) {
 			auto entry = catalog.find(req.parameter);
 			if (!entry) { res.status = 404; return; }
+			if (entry->folder.empty() && !directOrigin(req)) {res.status=403;return;}
 			res.status=instances.stop(entry)?204:202;
 		});
 		route("GET","/api/instances/([0-9]+)/panel", [this](const Request& req, Response& res) {
@@ -206,6 +227,7 @@ class HttpRoutes {
 			if (!entry) { res.status = 404; return; }
 #ifdef CASIOEMU_SERVER_ONLINE
 			if (entry->folder.empty()) {
+				if (!directHost(req)) {res.status=403;return;}
 				servePanel(req,res,entry->renderedPanel,entry->panelMime,entry->info.at("panelRevision").get<std::string>());
 				return;
 			}
@@ -253,9 +275,10 @@ class HttpRoutes {
 public:
 	HttpRoutes(LocalModels& models,InstanceManager& manager,int port,unsigned generation,bool modelTransfer)
 		: catalog(manager.catalog), local(models), instances(manager),
+		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
 		  plugins(manager.executable,"service",[this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),generation(generation),modelTransfer(modelTransfer)
 #ifdef CASIOEMU_SERVER_ONLINE
-		  ,online(manager,"127.0.0.1:"+std::to_string(port))
+		  ,online(manager,localHost)
 #endif
 	{}
 
@@ -266,7 +289,7 @@ public:
 		}
 		service.connect=[this](const Request& req,net::Wake wake)->net::Session {
 			auto entry=catalog.find(req.id);
-			if(entry)
+			if(entry && (!entry->folder.empty() || directOrigin(req)))
 				if(auto instance=entry->get()) return instance->client(std::move(wake));
 			return {};
 		};

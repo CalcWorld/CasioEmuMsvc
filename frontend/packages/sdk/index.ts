@@ -42,7 +42,7 @@ export async function stopInstance(id:string) {
 }
 export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'address'|'launch'|'refresh',body?:string) {
   const read=op==='status'||op==='models'
-  const res=await apiFetch(routes.online(op),read?{}:{method:'POST',body})
+  const res=await apiFetch(routes.online(op),read?{}:{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'},body})
   return res.status===204?null:await res.json()
 }
 type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void, fail:()=>void}

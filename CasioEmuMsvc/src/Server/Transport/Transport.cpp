@@ -16,10 +16,11 @@ struct Peer;
 using Connection=std::shared_ptr<Peer>;
 using Socket=uWS::WebSocket<false,true,Connection>;
 
-Request capture(uWS::HttpRequest* req) {
+Request capture(Http* res,uWS::HttpRequest* req) {
 	Request r;
 	r.method=req->getCaseSensitiveMethod();
 	r.path=req->getUrl();
+	r.remote_addr=res->getRemoteAddressAsText();
 	for(auto [key,value]:*req) r.headers.emplace(key,value);
 	if(r.path.ends_with("/panel")) r.version=req->getQuery("v");
 	if(r.path=="/ws") r.id=req->getQuery("id");
@@ -199,7 +200,7 @@ bool Service::run(const std::atomic<bool>& stopping) {
 	behavior.maxBackpressure=1024*1024;
 	behavior.upgrade=[this](Http* res,uWS::HttpRequest* req,us_socket_context_t* context) {
 		auto peer=std::make_shared<Peer>();
-		peer->session=connect(capture(req),[weak=std::weak_ptr<Peer>(peer)]{
+		peer->session=connect(capture(res,req),[weak=std::weak_ptr<Peer>(peer)]{
 			if(auto p=weak.lock()) p->schedule();
 		});
 		if(!peer->session.next) return failure(res,404,R"({"error":"not-found"})");
@@ -219,7 +220,7 @@ bool Service::run(const std::atomic<bool>& stopping) {
 	behavior.close=[](Socket* ws,int,std::string_view){ (*ws->getUserData())->close(); };
 	app.ws<Connection>("/ws",std::move(behavior));
 	app.any("/*",[this,loop,&jobs,&restart](Http* res,uWS::HttpRequest* req) {
-		auto work=std::make_shared<Pending>(Pending{res,capture(req)});
+		auto work=std::make_shared<Pending>(Pending{res,capture(res,req)});
 		res->onAborted([work]{work->res=nullptr;});
 		const size_t limit=work->request.path=="/api/local/import"?16*1024*1024:4*1024*1024;
 		auto submit=[this,loop,&jobs,work,&restart] {

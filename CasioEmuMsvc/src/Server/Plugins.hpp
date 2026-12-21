@@ -33,6 +33,6 @@ public:
     J sample(const std::string& id, const std::string& key, uint64_t now);
     J action(const std::string& id, const J& input);
     std::vector<std::string> endpoints() const;
-    J post(const std::string& endpoint, const std::string& body);
+    J post(const std::string& endpoint, const std::string& body, const Request& handler);
 };
 }

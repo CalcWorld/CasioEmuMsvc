@@ -5,6 +5,19 @@ const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:8796'
 const catalog=async()=>await(await fetch(base+'/api/local/models')).json()
 const before=await catalog()
+if(before.onlineModels) {
+  const headers={Origin:base,'X-CasioEmu-Local-Manager':'1'}
+  const proxy={...headers,'X-Forwarded-For':'192.0.2.1'}
+  const forwarded=await fetch(base+'/api/local/models',{headers:proxy})
+  assert.equal((await forwarded.json()).onlineModels,false)
+  assert.equal((await fetch(base+'/api/online/status')).status,200)
+  for(const path of ['/api/online/status','/api/online/models','/online-approval/0'])
+    assert.equal((await fetch(base+path,{headers:proxy})).status,403,path)
+  const invalidAddress=h=>fetch(base+'/api/online/address',{method:'POST',headers:h,body:'invalid'})
+  assert.equal((await invalidAddress(proxy)).status,403)
+  assert.equal((await invalidAddress({...headers,Origin:'https://emu.example'})).status,403)
+  assert.ok([400,409].includes((await invalidAddress(headers)).status))
+}
 assert.equal(Object.hasOwn(before,"localManager"),false)
 const original=process.env.PACKAGE_MODEL
   ? before.models.find(m=>m.folder===process.env.PACKAGE_MODEL)
