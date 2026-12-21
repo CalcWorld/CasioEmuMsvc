@@ -164,7 +164,7 @@ struct Worker {
 			auto version=core.tools.version();
 			auto wasPaused=core.paused();
 			core.pump(now,plugins.hasHooks());
-			plugins.tick();
+			plugins.tick(now);
 			if (!wasPaused && core.paused()) core.tools.stopped();
 			bool changed = version!=core.tools.version();
 			while (!pending.empty()) {
@@ -220,6 +220,11 @@ struct Worker {
 				}
 				pending.pop_front();
 				changed = true;
+			}
+			auto errors=plugins.takeFailures();
+			if (!errors.is_null()) {
+				auto packet=wire::pluginStatus+errors.dump(-1,' ',false,Json::error_handler_t::replace);
+				if (!link.send(packet.data(),packet.size())) break;
 			}
 			core.tools.finishBatch();
 			const auto tick = now*60/1000;

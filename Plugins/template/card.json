@@ -1,0 +1,16 @@
+{
+  "templates": {},
+  "card": {
+    "log_id": "cpu_badge",
+    "variables": [
+      {"name":"label","type":"string","value":"CPU"},
+      {"name":"ink","type":"string","value":"#176D61"},
+      {"name":"scale","type":"number","value":1.0}
+    ],
+    "states": [{"state_id":0,"div":{
+      "type":"text","text":"@{label}","text_color":"@{ink}",
+      "font_size":"@{round(18 * scale)}","font_weight":"medium",
+      "paddings":{"top":12,"left":12,"right":12,"bottom":12}
+    }}]
+  }
+}

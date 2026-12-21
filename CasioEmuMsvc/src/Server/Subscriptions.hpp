@@ -106,7 +106,7 @@ public:
 					update[5][5] = end > now ? end - now : 0;
 				}
 				if (!send(channel,id,update)) return false;
-				if (data.is_null()) { it=streams.erase(it); continue; }
+				if (data.is_null() || (name=="plugin" && data.contains("$error"))) { it=streams.erase(it); continue; }
 				s.last=data;
 			}
 			++it;

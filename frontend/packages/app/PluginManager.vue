@@ -8,7 +8,7 @@ const items=ref<ServerPlugin[]>([])
 const busy=ref(false),failed=ref(false)
 const settings=ref<HTMLDialogElement>(),confirm=ref<HTMLDialogElement>()
 const selected=ref<ServerPlugin>()
-const draft=ref<Record<string,boolean>>({})
+const draft=ref<ServerPlugin["settings"]>({})
 const changed=computed(()=>Object.keys(draft.value).some(key=>draft.value[key]!==selected.value?.settings[key]))
 const targets=ref<Awaited<ReturnType<typeof instances>>>([])
 const name=(item:ServerPlugin)=>pluginText(item,'name',item.id)
@@ -63,7 +63,8 @@ async function restart(){
       if(!item||item.failure||item.error||item.pending)throw Error()
     } else {
       const results=await Promise.allSettled(targets.value.map(i=>restartInstance(i.id)))
-      if(results.some(r=>r.status==='rejected'))throw Error()
+      items.value=await listPlugins()
+      if(results.some(r=>r.status==='rejected')||items.value.find(p=>p.id===selected.value?.id)?.failure)throw Error()
     }
     emit('notify','Web.RestartDone',true)
   } catch {emit('notify','Web.RestartFailed',false)}
@@ -102,8 +103,17 @@ async function restart(){
     <dialog ref="settings" class="launcher-dialog" aria-labelledby="plugin-settings-title" @cancel="busy&&$event.preventDefault()">
       <form v-if="selected" @submit.prevent="save({...selected,settings:draft})">
         <h2 id="plugin-settings-title">{{name(selected)}} · {{t('Web.PluginSettings')}}</h2>
-        <label v-for="(_,key) in draft" :key="key">
-          <input type="checkbox" v-model="draft[key]" :disabled="busy">{{pluginText(selected,'settings.'+key,key)}}
+        <label v-for="(field,key) in selected.schema" :key="key" :class="{field:field.type!=='boolean'}">
+          <input v-if="field.type==='boolean'" type="checkbox" v-model="draft[key]" :disabled="busy">
+          <span>{{pluginText(selected,'settings.'+key,key)}}</span>
+          <select v-if="field.type==='enum'" v-model="draft[key]" :disabled="busy">
+            <option v-for="option in field.options" :key="option" :value="option">
+              {{pluginText(selected,'settings.'+key+'.'+option,option)}}
+            </option>
+          </select>
+          <input v-else-if="field.type==='string'" type="text" v-model="draft[key]" :disabled="busy">
+          <input v-else-if="field.type!=='boolean'" type="number" v-model.number="draft[key]" required
+            :min="field.min" :max="field.max" :step="field.type==='integer'?1:'any'" :disabled="busy">
         </label>
         <footer>
           <button type="button" class="tool-action" :disabled="busy" @click="settings?.close()">{{t('Button.Negative')}}</button>
@@ -138,11 +148,13 @@ small {display:block;margin-top:4px;color:#637773}
 .toggle {margin-left:auto}
 .pending {margin-left:6px;color:#926000;font-size:18px;line-height:1}
 label {width:100%;gap:8px;cursor:pointer;padding:8px 0;border:0;color:inherit}
-input {width:16px;height:16px;accent-color:#126e60}
+.field {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;cursor:default;white-space:normal}
+.field input,.field select {width:100%;min-width:0;height:36px;border:1px solid #bcd4ce;border-radius:4px;background:white;color:inherit;padding:0 8px}
+input[type=checkbox] {width:16px;height:16px;accent-color:#126e60}
 input:focus-visible {outline:2px solid #126e60;outline-offset:2px}
 footer {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
 .spinner {width:1em;height:1em;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin {to {transform:rotate(360deg)}}
 ul {max-height:30vh;overflow:auto;padding-left:20px}
-[role=alert] {color:#9c351a}
+[role=alert] {color:#9c351a;white-space:pre-line}
 </style>

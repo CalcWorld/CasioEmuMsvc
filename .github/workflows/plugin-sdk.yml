@@ -1,0 +1,27 @@
+name: Plugin SDK
+on:
+  push:
+    paths: &paths
+      - 'Plugins/**'
+      - 'ServerPlugins/**'
+      - 'CasioEmuMsvc/src/Server/Plugin*'
+      - 'CasioEmuMsvc/src/Core/DebugEvent*'
+      - '.github/workflows/plugin-sdk.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cmake -S Plugins/tests -B build-sdk-tests -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build-sdk-tests --config Release --parallel 2
+      - run: ctest --test-dir build-sdk-tests -C Release --output-on-failure

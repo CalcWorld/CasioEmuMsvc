@@ -11,8 +11,8 @@
 | GET `/api/service` | 当前服务在本进程内的 generation 序号 |
 | POST `/api/service/restart` | 同源管理请求，202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
 | POST `/api/instances/{id}/restart` | 同源管理请求，在线实例另需回环直连。使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
-| GET `/api/plugins` | 扫描本机安装清单和保存的设置，服务级还含 running、pending、failure（加载失败时） |
-| PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 布尔值对象。成功返回 204 |
+| GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。本机直连可从 failure 获得实例加载及后台错误 |
+| PUT `/api/plugins/{id}` | 同源管理请求，JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
 | GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
@@ -112,7 +112,7 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 
 | name | args | data | 网页默认 Hz |
 | --- | --- | --- | --- |
-| plugin | 插件 id、字符串 key | 已声明 stream 的实例插件的 sample 方法返回的变量对象。暂停时按订阅频率继续采样 | 由插件指定 |
+| plugin | 插件 id、字符串 key | 已声明 stream 的实例插件的 sample 方法返回的变量对象。$error 表示该订阅已失败并停止。暂停时按订阅频率继续采样 | 由插件指定 |
 | cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 30 |
 | position | 无 | pc，按机型附加 lr | 30 |
 | memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 30 |
@@ -216,7 +216,7 @@ stop() // 离开内存页时调用
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
 |plugins|无|当前连接可见的实例标签数组（localOnly 标签要求回环直连并匹配 Origin，动作和订阅也执行此检查），每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
-|plugin|插件 id、JSON 字符串|发送 action 和 values。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../ServerPlugins/README.md#divkit-调试器标签页)|
+|plugin|插件 id、JSON 字符串|发送 action 和 values。可恢复失败返回 error 字符串。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../ServerPlugins/README.md#divkit-调试器标签页)|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
 |variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|

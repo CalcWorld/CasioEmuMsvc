@@ -12,9 +12,27 @@ cmake --build build-server-plugins --config Release
 cmake --install build-server-plugins --config Release --prefix /path/to/server
 ```
 
-每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和布尔设置。描述与按钮可使用本地化键或纯文本。
+每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和设置字段。描述与按钮可使用本地化键或纯文本。
 
-启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。加载失败请查看服务输出，服务级错误也会显示在管理页。
+启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新本机插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
+
+### 设置升级与校验
+
+[独立模板](../Plugins/template/README.md) 演示以下字段。settings 中每项声明 type、default。布尔值可直接简写为 true 或 false。
+
+```json
+{
+  "settings": {
+    "showCount": true,
+    "prefix": {"type":"string","default":"CPU"},
+    "rate": {"type":"integer","min":1,"max":10,"default":2},
+    "scale": {"type":"number","min":0.5,"max":2,"default":1},
+    "color": {"type":"enum","options":["green","blue"],"default":"green"}
+  }
+}
+```
+
+min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 settings.字段名，枚举选项使用 settings.字段名.选项值。init 收到校验后的值对象，不含字段声明。读取旧配置时，缺失、越界、类型错误或已删除的枚举选项回退到默认值，已删除的字段忽略。下次保存才写回。文件语法或顶层结构损坏会报错，避免意外覆盖。管理接口只接受完整、合法的值对象。
 
 ## 插件本地化
 
@@ -93,9 +111,21 @@ emu.resume()
 
 结果可用字典、同名属性对象或布尔值。True 等同于对应标志为真。返回 None 不干预。回调只接收核心实际提供的事件。nX 读取在总线访问前触发，初始 value 为 0，可用 emu.read_memory(offset) 查看映射内容。调试器读写不递归触发总线回调。ePS 的中断仅通知，T4x 只提供函数调用、返回和复位事件。
 
-逐条指令或内存访问都需要解释器往返，调试时会降低运行速度。回调中不要等待模拟器继续执行。回调异常会输出堆栈并移除该回调，单次响应超过 500 ms 会终止解释器并撤销所有回调。
+逐条指令或内存访问都需要解释器往返，调试时会降低运行速度。回调中不要等待模拟器继续执行。回调异常会输出堆栈并移除该回调，单次响应超过设置的超时（默认 500 ms）会终止解释器并撤销所有回调。
 
-实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。宿主请求 hooks 接收事件名数组，空数组解除全部订阅。宿主同步调用 event 并传入 event 和 args，事件名对应上表中去掉 set_ 和 _callback 的部分。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
+可以在原生侧过滤地址，未命中的事件不会发给 Python。pc 匹配执行前的完整地址。start 和 end 必须成对出现，范围包含 start，不包含 end。
+
+```python
+emu.set_instruction_callback(lambda before, after: True, pc=0x1200)
+emu.set_memory_write_callback(lambda addr, val: print(hex(addr), val), start=0xd000, end=0xd100)
+emu.set_instruction_callback(None)
+```
+
+### 后台调度和采样
+
+调用 host.request("tick", 毫秒数) 设定实例的最小调度间隔，范围 1 到 60000，传 0 关闭。Python 控制台启动解释器前和停止后不轮询，运行时约 1 ms，空闲时约 100 ms。回调直接由核心事件触发。管理器可调超时与输出刷新率。
+
+实例插件的 init 可以返回 localOnly 和 tick 布尔字段。前者限制标签、动作和订阅的访问，后者请求在 CPU 批次之间调用 tick，即使暂停或没有订阅也继续。tick 必须非阻塞。宿主请求 hooks 接收事件名数组，空数组解除全部订阅。instruction、memory_read、memory_write 也接受对象，例如 `{"name":"instruction","start":4608,"end":4609}`，地址区间左闭右开。宿主同步调用 event 并传入 event 和 args，事件名对应上表中去掉 set_ 和 _callback 的部分。实例宿主提供 cpu、hardware、pause（布尔）、memory（address 和可选 value）、irq（编号）、key（code 或 ki/ko，加 down）、release。参考 [控制台实现](PythonPlugin/plugin.cpp)。
 
 ```sh
 node frontend/test/python-plugin.mjs "fx-991CN X_emu"
@@ -154,7 +184,7 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 实例插件在 init 的 tab 中声明 `"stream":true`。open 或普通操作可返回 `"stream":{"hz":4,"key":"PC SP"}` 启动或替换当前视图的一条订阅。省略 stream 保留当前订阅，返回 `"stream":null` 停止。隐藏标签或浏览器页面会释放订阅，恢复可见后重新订阅。不同视图可使用各自的 key。
 
-宿主在 CPU 批次间调用独立的 `sample` 方法，传入 `{"key":"PC SP","now":1250}`。插件直接返回变量对象，例如 `{"output":"1250 ms  PC=0x9368  SP=0xEDDE\n"}`。校验 key，保持回调只读且快速，避免阻塞 CPU。订阅包含完整编码最多 128 字节，大文本应通过普通 action 提交。相同查询共享采样，重复快照不发送，慢连接仅保留最新快照。需要逐字无损输出的插件应另行保留日志并提供按游标读取的动作。
+宿主在 CPU 批次间调用独立的 `sample` 方法，传入 `{"key":"PC SP","now":1250}`。插件直接返回变量对象，例如 `{"output":"1250 ms  PC=0x9368  SP=0xEDDE\n"}`。校验 key，保持回调只读且快速，避免阻塞 CPU。订阅包含完整编码最多 128 字节，大文本应通过普通 action 提交。单一 key 的插件在已有快照且内容不变时可返回 null 复用最近一次相同 key 的快照。切换 key 后应返回完整变量对象。保留 $error 用于报告异常。相同查询共享采样，重复快照不发送，慢连接仅保留最新快照。需要逐字无损输出的插件应另行保留日志并提供按游标读取的动作。
 
 ## MCP
 

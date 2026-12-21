@@ -16,9 +16,10 @@ class Plugins {
     struct Module;
     std::filesystem::path root;
     Request request;
-    std::map<std::string, std::unique_ptr<Module>> loaded;
     std::map<std::string, std::string> failures;
+    bool reportPending=false;
     std::mutex configLock;
+    std::map<std::string, std::unique_ptr<Module>> loaded;
     J scan() const;
 public:
     Plugins(const char* executable, const char* scope, Request request, DebugEventBus* events=nullptr);
@@ -26,7 +27,8 @@ public:
     ~Plugins();
     J list();
     bool save(const std::string& id, const J& config);
-    void tick();
+    void tick(uint64_t now);
+    J takeFailures();
     J tabs(bool direct) const;
     J sample(const std::string& id, const std::string& key, uint64_t now, bool direct);
     J action(const std::string& id, const J& input, bool direct);

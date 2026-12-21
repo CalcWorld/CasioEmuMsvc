@@ -26,5 +26,10 @@ extern "C" CE_EXPORT const char* casio_plugin_v1(const CE_Host* host, const char
         if (host->abi != 1) return nullptr;
         reply = plugin::invoke({host}, method, plugin::Json::parse(args)).dump();
         return reply.c_str();
+    } catch (const std::exception& e) {
+        try {
+            reply=plugin::Json{{"$error",e.what()}}.dump(-1,' ',false,plugin::Json::error_handler_t::replace);
+            return reply.c_str();
+        } catch (...) { return nullptr; }
     } catch (...) { return nullptr; }
 }

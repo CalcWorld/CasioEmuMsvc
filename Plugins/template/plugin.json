@@ -1,0 +1,30 @@
+{
+  "abi": 1,
+  "id": "CpuBadge",
+  "author": "Example",
+  "version": "1.0.0",
+  "scope": "instance",
+  "description": "description",
+  "enabled": false,
+  "settings": {
+    "showCount": true,
+    "rate": {"type":"integer","default":2,"min":1,"max":10},
+    "scale": {"type":"number","default":1.0,"min":0.5,"max":2},
+    "prefix": {"type":"string","default":"CPU · "},
+    "color": {"type":"enum","options":["green","blue"],"default":"green"}
+  },
+  "locales": {
+    "en_US": {
+      "name": "CPU badge", "description": "Display the CPU architecture and register count.",
+      "settings.rate": "Refresh rate (Hz)", "settings.scale": "Scale", "settings.prefix": "Prefix",
+      "settings.showCount": "Show register count", "settings.color": "Color",
+      "settings.color.green": "Green", "settings.color.blue": "Blue"
+    },
+    "zh_CN": {
+      "name": "CPU 信息", "description": "显示 CPU 架构和寄存器数量。",
+      "settings.rate": "刷新率（Hz）", "settings.scale": "缩放", "settings.prefix": "前缀",
+      "settings.showCount": "显示寄存器数量", "settings.color": "颜色",
+      "settings.color.green": "绿色", "settings.color.blue": "蓝色"
+    }
+  }
+}

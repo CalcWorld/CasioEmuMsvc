@@ -92,9 +92,15 @@ struct Interpreter {
 struct Console {
     std::unique_ptr<Interpreter> python;
     std::string output;
-    bool running=false, watching=false;
+    bool running=false, watching=false, dirty=true;
+    uint64_t timeoutNs=500000000;
+    unsigned refreshHz=10;
+    void schedule(Host host) {
+        host.request("tick",!python?0:running?1:100);
+    }
 
     void append(const std::string& text) {
+        dirty=true;
         output+=text;
         if (output.size()>32768) {
             size_t first=output.size()-24576;
@@ -105,6 +111,8 @@ struct Console {
 
     void stop(Host host) {
         python.reset();
+        dirty=true;
+        schedule(host);
         running=false;
         if (watching) host.request("hooks",Json::array());
         watching=false;
@@ -127,6 +135,8 @@ struct Console {
             if (packet.contains("output")) append(packet.at("output"));
             else if (packet.contains("done")) {
                 running=false;
+                dirty=true;
+                schedule(host);
                 if (packet.value("failed",false)) host.request("release");
             }
             else {
@@ -134,7 +144,7 @@ struct Console {
                 try {
                     auto& method=packet.at("method").get_ref<const std::string&>();
                     reply["result"]=host.request(method.c_str(),packet.at("args"));
-                    if (method=="hooks") watching=!packet.at("args").empty();
+                    if (method=="hooks") {watching=!packet.at("args").empty();dirty=true;}
                 } catch (const std::exception& e) { reply={{"error",e.what()}}; }
                 // A nested interrupt callback may have timed out and closed the child.
                 if (!python) return nullptr;
@@ -154,7 +164,7 @@ struct Console {
             auto answer=poll(host);
             if (!answer.is_null()) return answer;
             auto elapsed=uv_hrtime()-start;
-            if (elapsed>500000000) throw std::runtime_error("Callback timed out: "+packet.at("event").get<std::string>());
+            if (elapsed>timeoutNs) throw std::runtime_error("Callback timed out: "+packet.at("event").get<std::string>());
             if (elapsed>1000000) uv_sleep(1);
         }
         return nullptr;
@@ -178,22 +188,32 @@ struct Console {
 
 Json invoke(Host host,std::string_view method,const Json& args) {
     static Console console;
-    if (method=="init") return {{"localOnly",true},{"tick",true},
-        {"tab",{{"renderer","divkit"},{"title","name"},{"stream",true}}}};
+    if (method=="init") {
+        console.timeoutNs=args.at("timeoutMs").get<uint64_t>()*1000000;
+        console.refreshHz=args.at("refreshHz");
+        return {{"localOnly",true},{"tab",{{"renderer","divkit"},{"title","name"},{"stream",true}}}};
+    }
     if (method=="shutdown") {console.stop(host);return nullptr;}
-    if (method=="sample") return console.state();
+    if (method=="sample") {
+        if (args.at("key")!="console") throw std::invalid_argument("Unknown console stream");
+        if (!console.dirty) return nullptr;
+        console.dirty=false;
+        return console.state();
+    }
     try {
         if (method=="tick") return console.poll(host);
         if (method=="event") return console.event(host,args);
         auto action=args.at("action");
         if (action=="open") return {{"document",host.request("card")},{"variables",console.state()},
-            {"stream",{{"hz",10},{"key","console"}}},
+            {"stream",{{"hz",console.refreshHz},{"key","console"}}},
             {"strings",{{"run","run"},{"stop","CallAnalysis.Stop"},{"clear","CallAnalysis.Clear"},
                         {"sourceLabel","source"},{"outputLabel","RopCompiler.OutputTitle"}}}};
+        console.dirty=true;
         if (action=="stop") console.stop(host);
         else if (action=="clear") console.output.clear();
         else if (action=="run" || action=="command")
             console.run(args.at("values").at("source"),action=="command");
+        console.schedule(host);
     } catch (const std::exception& e) {
         console.stop(host);
         console.append(std::string("Python: ")+e.what()+"\n");

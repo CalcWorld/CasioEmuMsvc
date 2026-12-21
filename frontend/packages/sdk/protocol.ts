@@ -55,16 +55,21 @@ export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,messa
 export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
 export type PluginTranslations = {locales?:Record<string,Record<string,string>>}
-export type PluginTab = PluginTranslations & {id:string,title:string,renderer:string,stream?:boolean}
+export type PluginTab = PluginTranslations & {id:string,title:string,renderer:string,stream?:boolean,failure?:string}
 export type PluginView = {
+  error?:string
   stream?:{hz:number,key:string}|null
   document?:unknown
   variables?:Record<string,unknown>
   strings?:Record<string,string>
 }
+export type PluginSetting = {
+  type:'boolean'|'string'|'integer'|'number'|'enum',default:boolean|string|number,
+  min?:number,max?:number,options?:string[]
+}
 export type ServerPlugin = PluginTranslations & {
   id:string,version:string,author:string,description:string,scope:'service'|'instance',
-  enabled:boolean,settings:Record<string,boolean>,running?:boolean,pending?:boolean,error?:string,failure?:string
+  enabled:boolean,settings:Record<string,boolean|string|number>,schema:Record<string,PluginSetting>,running?:boolean,pending?:boolean,error?:string,failure?:string
 }
 export type DebugTools = {
   plugins:PluginTab[],plugin:PluginView,

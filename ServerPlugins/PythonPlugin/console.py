@@ -31,6 +31,7 @@ jobs = queue.Queue()
 events = queue.Queue()
 replies = [queue.Queue(), queue.Queue()]
 callbacks = {}
+filters = {}
 
 
 def dispatch():
@@ -79,7 +80,7 @@ def read_register(name):
 
 
 def bounded(value, limit):
-    if not isinstance(value, int) or not 0 <= value < limit:
+    if type(value) is not int or not 0 <= value < limit:
         raise ValueError("Expected integer in range 0.." + str(limit - 1))
     return value
 
@@ -122,14 +123,30 @@ SIGNATURES = {
 
 
 def setter(name):
-    def register(callback):
+    def register(callback, *, pc=None, start=None, end=None):
+        spec = name
+        if pc is not None:
+            if name != "instruction" or start is not None or end is not None:
+                raise ValueError("pc requires an instruction hook without a range")
+            start = bounded(pc, 1 << 24)
+            end = start + 1
+        if start is not None or end is not None:
+            if name not in ("instruction", "memory_read", "memory_write"):
+                raise ValueError("Range requires an instruction or memory hook")
+            start = bounded(start, 1 << 24)
+            end = bounded(end, (1 << 24) + 1)
+            if end <= start:
+                raise ValueError("Expected start < end")
+            spec = dict(name=name, start=start, end=end)
         if callback is not None and not callable(callback):
             raise TypeError("Expected callable or None")
         if callback is None:
             callbacks.pop(name, None)
+            filters.pop(name, None)
         else:
             callbacks[name] = callback
-        request("hooks", list(callbacks))
+            filters[name] = spec
+        request("hooks", list(filters.values()))
     register.__name__ = "set_" + name + "_callback"
     register.__doc__ = f"Register cb({SIGNATURES[name]}) or pass None to unsubscribe."
     return register
@@ -175,6 +192,7 @@ def show_help():
         if not name.startswith("_"):
             fn = getattr(emu, name)
             print(f"emu.{name}{inspect.signature(fn)}", fn.__doc__ or "")
+    print("Instruction: pc=address. Memory or instruction: start=first, end=exclusive.")
     print("Return True or {'should_break': True} to pause after an instruction.")
     print("Return {'handled': True} to intercept memory, BRK or IRQ events.")
     print("For reads include 'value' (0..255). clear clears output.")

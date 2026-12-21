@@ -31,4 +31,24 @@ cmake --build build-plugins --config Release --target MCP
 cmake --install build-plugins --config Release --component MCP --prefix build/CasioEmuMsvc/Release
 ```
 
+第三方作者可使用[独立插件模板及 SDK](template/README.md)。模板和测试插件不会随正常构建安装。
+
 服务插件的目标名和组件名均为插件 ID。桌面 MCP 的目标名为 `CasioEmuMsvcMcpPlugin`，组件名为 `DesktopMCP`。重新构建宿主不会删除已安装的插件。
+
+## 回归测试
+
+SDK 的 CTest 使用独立工作目录，不需要模拟器、ROM 或浏览器。覆盖清单升级、设置校验、动态加载、采样失败隔离、回调地址过滤、定时调用和故障上报。相同命令用于 Windows、Linux 和 macOS CI。
+
+```sh
+cmake -S Plugins/tests -B build-sdk-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build-sdk-tests --config Release
+ctest --test-dir build-sdk-tests -C Release --output-on-failure
+```
+
+浏览器测试另需本机测试服务、Playwright 及对应机型，使用 EMU_URL 指定服务地址。模板测试需要先安装 CpuBadge。Python 测试会在测试实例内临时修改 ROM 和寄存器，选用未启动的测试机型。
+
+```sh
+node frontend/test/plugin-template.mjs "fx-991CN X_emu"
+node frontend/test/python-plugin.mjs "fx-991CN X_emu"
+node frontend/test/server-plugins.mjs "fx-991CN X_emu" "ti30xb-svg"
+```

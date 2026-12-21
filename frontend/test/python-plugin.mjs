@@ -9,9 +9,9 @@ const get=async path=>(await fetch(url+path)).json()
 const plugin=(await get('/api/plugins')).find(p=>p.id==='PythonPlugin')
 const model=(await get('/api/local/models')).models.find(m=>m.folder===process.argv[2])
 assert.equal(model?.state,'off','Provide a stopped ClassWiz model folder')
-const configure=async enabled=>{
+const configure=async (enabled,settings)=>{
   const res=await fetch(url+'/api/plugins/PythonPlugin',{method:'PUT',
-    headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:JSON.stringify({enabled,settings:{}})})
+    headers:{Origin:url,'X-CasioEmu-Local-Manager':'1'},body:JSON.stringify({enabled,settings})})
   assert.equal(res.status,204)
 }
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
@@ -36,7 +36,7 @@ async function expectOutput(value){
   await log.filter({hasText:value}).waitFor()
 }
 try {
-  if(!plugin.enabled)await configure(true)
+  await configure(true,{...plugin.settings,timeoutMs:500,refreshHz:10})
   const res=await fetch(url+'/api/local/launch',{method:'POST',body:model.id})
   assert.ok(res.ok)
   launched=true
@@ -116,11 +116,11 @@ try {
       'from types import SimpleNamespace',
       'seen=[]',
       'old=emu.read_memory(a)',
-      'emu.set_instruction_callback(lambda before,after: SimpleNamespace(should_break=True))',
+      'emu.set_instruction_callback(lambda before,after: SimpleNamespace(should_break=True),pc=0x1200)',
       'emu.set_call_callback(lambda pc,lr: seen.append(("call",pc,lr)))',
       'emu.set_return_callback(lambda pc,lr: seen.append(("return",pc,lr)))',
-      'emu.set_memory_read_callback(lambda addr,val: {"handled":addr==a,"value":old^1})',
-      'emu.set_memory_write_callback(lambda addr,val: seen.append(("write",addr,val)) or True)',
+      'emu.set_memory_read_callback(lambda addr,val: {"handled":addr==a,"value":old^1},start=a,end=a+1)',
+      'emu.set_memory_write_callback(lambda addr,val: seen.append(("write",addr,val)) or True,start=a,end=a+1)',
       'emu.set_brk_callback(lambda i: seen.append(("brk",i)) or True)',
       'emu.set_interrupt_callback(lambda i: seen.append(("irq",i,emu.read_register("PC"))) or SimpleNamespace(handled=True))',
       'emu.raise_interrupt(5)',
@@ -197,5 +197,5 @@ try {
 } finally {
   await browser.close()
   if(launched)await fetch(url+'/api/instances/'+model.id,{method:'DELETE'})
-  if(!plugin.enabled)await configure(false)
+  await configure(plugin.enabled,plugin.settings)
 }

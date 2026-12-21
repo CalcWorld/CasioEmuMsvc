@@ -27,7 +27,7 @@ inline constexpr char stop[] = "stop";
 
 // Private worker link: normal messages start with a MessagePack array header.
 // Prefix directed replies with a channel, stripped before browser delivery.
-constexpr char directed = 'D', stream = 'S';
+constexpr char directed = 'D', stream = 'S', pluginStatus = 'P';
 
 inline Json rect(Rect r) { return {r.x, r.y, r.w, r.h}; }
 

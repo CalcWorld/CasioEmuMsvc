@@ -34,7 +34,11 @@ class HttpRoutes {
 	const bool modelTransfer;
 
 	void pluginRoutes() {
-		route("GET","/api/plugins",[this](const Request&,Response& res) {reply(res,plugins.list());});
+		route("GET","/api/plugins",[this](const Request& req,Response& res) {
+			auto items=plugins.list();
+			if (directHost(req)) catalog.pluginFailures(items);
+			reply(res,items);
+		});
 		route("PUT","/api/plugins/([A-Za-z0-9_-]+)",[this](const Request& req,Response& res) {
 			if (!localRequest(req)) {res.status=403;return;}
 			res.status=req.body.size()<=16384 && plugins.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;

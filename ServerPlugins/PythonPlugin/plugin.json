@@ -6,61 +6,92 @@
   "scope": "instance",
   "enabled": false,
   "description": "description",
-  "settings": {},
+  "settings": {
+    "timeoutMs": {
+      "type": "integer",
+      "default": 500,
+      "min": 100,
+      "max": 3000
+    },
+    "refreshHz": {
+      "type": "integer",
+      "default": 10,
+      "min": 1,
+      "max": 60
+    }
+  },
   "locales": {
     "zh_CN": {
       "name": "Python 控制台",
       "description": "使用本机 Python 3 执行脚本并控制模拟器。仅限本机直连。",
       "run": "运行",
-      "source": "脚本"
+      "source": "脚本",
+      "settings.timeoutMs": "回调超时（毫秒）",
+      "settings.refreshHz": "输出刷新率（Hz）"
     },
     "en_US": {
       "name": "Python Console",
       "description": "Run scripts and control the emulator with local Python 3. Direct localhost connections only.",
       "run": "Run",
-      "source": "Script"
+      "source": "Script",
+      "settings.timeoutMs": "Callback timeout (ms)",
+      "settings.refreshHz": "Output refresh rate (Hz)"
     },
     "de_DE": {
       "name": "Python-Konsole",
       "description": "Skripte mit lokalem Python 3 ausführen und den Emulator steuern. Nur über localhost.",
       "run": "Ausführen",
-      "source": "Skript"
+      "source": "Skript",
+      "settings.timeoutMs": "Callback-Timeout (ms)",
+      "settings.refreshHz": "Ausgabeaktualisierung (Hz)"
     },
     "es_ES": {
       "name": "Consola de Python",
       "description": "Ejecuta scripts y controla el emulador con Python 3 local. Solo por localhost.",
       "run": "Ejecutar",
-      "source": "Script"
+      "source": "Script",
+      "settings.timeoutMs": "Tiempo límite de callback (ms)",
+      "settings.refreshHz": "Actualización de salida (Hz)"
     },
     "fr_FR": {
       "name": "Console Python",
       "description": "Exécutez des scripts et contrôlez l’émulateur avec Python 3 local. Connexion directe locale uniquement.",
       "run": "Exécuter",
-      "source": "Script"
+      "source": "Script",
+      "settings.timeoutMs": "Délai du rappel (ms)",
+      "settings.refreshHz": "Actualisation de la sortie (Hz)"
     },
     "ja_JP": {
       "name": "Python コンソール",
       "description": "ローカルの Python 3 でスクリプトを実行し、エミュレーターを操作します。ローカル直結のみ。",
       "run": "実行",
-      "source": "スクリプト"
+      "source": "スクリプト",
+      "settings.timeoutMs": "コールバックのタイムアウト (ms)",
+      "settings.refreshHz": "出力更新頻度 (Hz)"
     },
     "ko_KR": {
       "name": "Python 콘솔",
       "description": "로컬 Python 3로 스크립트를 실행하고 에뮬레이터를 제어합니다. 로컬 직접 연결 전용입니다.",
       "run": "실행",
-      "source": "스크립트"
+      "source": "스크립트",
+      "settings.timeoutMs": "콜백 제한 시간 (ms)",
+      "settings.refreshHz": "출력 갱신 빈도 (Hz)"
     },
     "ru_RU": {
       "name": "Консоль Python",
       "description": "Запускайте скрипты и управляйте эмулятором через локальный Python 3. Только прямое локальное подключение.",
       "run": "Запуск",
-      "source": "Скрипт"
+      "source": "Скрипт",
+      "settings.timeoutMs": "Тайм-аут вызова (мс)",
+      "settings.refreshHz": "Обновление вывода (Гц)"
     },
     "vi_VN": {
       "name": "Bảng điều khiển Python",
       "description": "Chạy mã và điều khiển trình giả lập bằng Python 3 cục bộ. Chỉ kết nối trực tiếp trên máy.",
       "run": "Chạy",
-      "source": "Mã nguồn"
+      "source": "Mã nguồn",
+      "settings.timeoutMs": "Thời hạn gọi lại (ms)",
+      "settings.refreshHz": "Tần số làm mới đầu ra (Hz)"
     }
   }
 }

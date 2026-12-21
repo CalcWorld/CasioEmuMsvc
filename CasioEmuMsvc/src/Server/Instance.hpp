@@ -23,6 +23,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 	WorkerPipe pipe;
 	std::deque<std::string> commands;
 	std::string hello;
+	Json pluginFailures;
 	std::shared_ptr<const std::string> latest;
 	struct Replies {
 		std::deque<std::string> packets;
@@ -93,6 +94,10 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		while (pipe.read(raw)) {
 			std::lock_guard lock(mutex);
 			if (hello.empty()) hello = std::move(raw);
+			else if (!raw.empty() && raw.front()==wire::pluginStatus) {
+				pluginFailures=Json::parse(raw.begin()+1,raw.end(),nullptr,false);
+				continue;
+			}
 			else if (raw.size()>1+sizeof(uint64_t) && (raw.front()==wire::directed || raw.front()==wire::stream)) {
 				uint64_t channel;
 				std::memcpy(&channel,raw.data()+1,sizeof(channel));
