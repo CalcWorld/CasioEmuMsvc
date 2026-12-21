@@ -3,7 +3,10 @@
 #include <map>
 #include <string>
 
-int RunWebServer(const std::map<std::string, std::string>& args, const char* executable);
+namespace casioemu::server { struct ServerControl; }
+int RunWindowsWebView(std::map<std::string,std::string> args, const char* executable);
+int RunWebServer(const std::map<std::string, std::string>& args, const char* executable,
+    casioemu::server::ServerControl* desktop = nullptr);
 
 namespace casioemu {
 	inline std::map<std::string, std::string> ParseNativeArguments(int argc, char** argv) {

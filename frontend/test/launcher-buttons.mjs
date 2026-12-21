@@ -88,7 +88,7 @@ try {
     })
   }
   await page.route('**/api/instances',route=>route.fulfill({json:{instances:[]}}))
-  const plugin={id:'ExamplePlugin',scope:'instance',enabled:true,settings:{hex:true}}
+  const plugin={id:'ExamplePlugin',scope:'instance',enabled:true,settings:{hex:true},schema:{hex:{type:'boolean'}}}
   await page.route('**/api/plugins',route=>route.fulfill({json:[plugin]}))
   await page.route('**/api/plugins/ExamplePlugin',route=>{
     Object.assign(plugin,route.request().postDataJSON())

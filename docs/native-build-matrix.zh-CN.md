@@ -5,6 +5,7 @@
 |配置|结果|
 |---|---|
 |默认 `CASIOEMU_BUILD_DESKTOP=ON`、`CASIOEMU_BUILD_SERVER=ON`|Windows/Linux 继续使用一个兼容程序。不带参数打开桌面，`headless=1` 启动服务，服务用同一程序启动工作进程|
+|Windows MSVC 桌面和服务同时启用|额外支持 `webview=1` 打开 [WebView2 桌面窗口](../frontend/README.md#windows-桌面窗口)，可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除。运行前需另行构建前端|
 |`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|

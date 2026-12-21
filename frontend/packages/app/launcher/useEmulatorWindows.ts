@@ -2,7 +2,7 @@ import { pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
 import type { Entry, Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
-import { emulatorPopupFeatures } from '../windows'
+import { emulatorPopupFeatures, usesNativeWindows } from '../windows'
 
 type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation>
 type Popup = {popup:Window,attempt?:{token:string,online:boolean,deadline:number}}
@@ -69,7 +69,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       if(old) popup.location.replace(url)
       popups.set(m.id,{popup,attempt:{token:target.token,online,deadline:Date.now()+launchReadyTimeout+1000}})
       popup.focus()
-    } else {
+    } else if(!usesNativeWindows()) {
       setSamePageLaunch(target)
       location.assign(url)
     }

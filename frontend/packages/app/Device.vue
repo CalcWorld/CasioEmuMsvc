@@ -3,7 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTi
 import { ApiError, routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
-import { popupRect } from './windows'
+import { popupRect, usesNativeWindows } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
@@ -122,6 +122,7 @@ client.onDisconnect = async () => {
       client.close()
       error.value = 'Web.Stopped'
       settleLaunch(false)
+      if(!props.debug && !disposed && usesNativeWindows()) window.close()
     } else if (current.state==='closing') {
       error.value = 'Web.Stopping'
     }

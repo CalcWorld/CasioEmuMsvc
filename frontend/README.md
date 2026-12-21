@@ -21,6 +21,16 @@ try {
 }
 ```
 
+### Windows 桌面窗口
+
+在上述 Release 目录执行 `.\CasioEmuMsvc.exe webview=1` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。默认读取 EXE 旁的 `frontend/dist`，若使用仓库中的构建产物，请按上例传入 `"webroot=$webroot"`。无参数启动仍使用 ImGui。
+
+桌面模式只监听 `127.0.0.1`，默认端口为 8797，可用 `port=` 指定其他端口。端口被占用时启动失败。语言和布局等浏览器偏好按端口保存，WebView2 数据目录为 `%LOCALAPPDATA%\CasioEmu\WebView2`，无法创建时使用 EXE 旁的 `CasioEmu.WebView2`。关闭启动器可保留模拟器窗口，关闭模拟器时一并关闭其调试窗口并停止对应实例，最后一个窗口关闭时退出内置服务。
+
+Windows MSVC 桌面构建启用原生服务时默认包含此功能，首次配置会下载固定版本的 WebView2 SDK，运行需要 Microsoft Edge WebView2 Runtime。配置时可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。纯服务构建无需 WebView2。
+
+### 独立服务
+
 只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
 
 例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6` 在所有 IPv4 接口监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认仅监听 127.0.0.1。服务不内置访问认证。在线机型仅限本机直连。

@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Arguments.hpp"
+#include "ServerControl.hpp"
 #include "HttpRoutes.hpp"
 #include "Worker.hpp"
 #include "Platform/Clock.hpp"
@@ -13,7 +14,7 @@ static_assert(std::atomic<bool>::is_always_lock_free);
 void stopServer(int) { stopping.store(true); }
 }
 
-int RunWebServer(const std::map<std::string, std::string>& args, const char* executable) try {
+int RunWebServer(const std::map<std::string, std::string>& args, const char* executable, casioemu::server::ServerControl* desktop) try {
 	using namespace casioemu::server;
 	using namespace std::chrono_literals;
 #ifndef _WIN32
@@ -46,8 +47,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	auto models = args.count("models") ? fs::path(args.at("models")) : fs::path("models");
 	if (!args.count("models") && !fs::exists(models))
 		models = fs::absolute(executable).parent_path()/"models";
-	std::signal(SIGINT,stopServer);
-	std::signal(SIGTERM,stopServer);
+	if (!desktop) {
+		std::signal(SIGINT,stopServer);
+		std::signal(SIGTERM,stopServer);
+	}
+	auto& shutdown = desktop ? desktop->stopping : stopping;
 	// Each generation owns a fresh thread-local uWS loop, routes and plugin modules.
 	auto serve=[&](unsigned generation) {
 		Catalog catalog;
@@ -63,17 +67,42 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 		service.maxPayload=wire::maxPacketBytes;
 		routes.mount(service,root);
 		std::jthread firmware([&](std::stop_token stop){catalog.inspectWaiting(stop);});
+		// Detach before destroying the catalog, including failed restarts.
+		struct Registration {
+			ServerControl* host;
+			~Registration() {
+				if (!host) return;
+				std::lock_guard lock(host->mutex);
+				host->closeInstance = {};
+			}
+		} registration{desktop};
 		service.onListen=[&] {
 			if(!generation && !catalog.selected.empty() && !instances.start(catalog.selected))
 				throw std::runtime_error("Cannot launch selected model");
+			if (desktop) {
+				std::lock_guard lock(desktop->mutex);
+				desktop->closeInstance = [&](const std::string& id) {
+					if (auto entry=catalog.find(id))
+						if (auto instance=entry->get()) instance->stop();
+				};
+				if (!generation) {
+					desktop->selected=catalog.selected;
+					if (auto model=catalog.find(catalog.selected)) {
+						std::lock_guard modelLock(model->mutex);
+						desktop->width=model->info.at("width");
+						desktop->height=model->info.at("height");
+					}
+					desktop->ready();
+				}
+			}
 			printf("CasioEmu %s/ (%zu models)\n",address.c_str(),catalog.list()["models"].size());
 			fflush(stdout);
 		};
-		bool restart=service.run(stopping);
+		bool restart=service.run(shutdown);
 		catalog.stopAll();
 		return restart;
 	};
-	for (unsigned generation=0; !stopping; ++generation) {
+	for (unsigned generation=0; !shutdown; ++generation) {
 		std::packaged_task<bool(unsigned)> task(serve);
 		auto restart=task.get_future();
 		std::thread(std::move(task),generation).join();

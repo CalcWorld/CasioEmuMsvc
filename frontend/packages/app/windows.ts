@@ -1,3 +1,9 @@
+// A WebView2 host can handle window.open by focusing an existing native window.
+// In this case there is no new WindowProxy to return to the calling page.
+export function usesNativeWindows() {
+  return Boolean((window as Window & {chrome?:{webview?:unknown}}).chrome?.webview)
+}
+
 type Rect = { left:number, top:number, width:number, height:number }
 const clamp = (n:number, lo:number, hi:number) => Math.max(lo, Math.min(hi,n))
 
