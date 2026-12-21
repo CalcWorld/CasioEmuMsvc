@@ -20,15 +20,22 @@ struct DebugMemorySpace {
 	bool mapped;
 };
 
+inline constexpr uint32_t kEpsFlashBaseWord=0x18000;
+inline constexpr size_t kEpsFlashBaseByte=kEpsFlashBaseWord*2;
+
+inline size_t EpsRomImageBytes(const Chipset& chip) {
+	return chip.epscpu->RomFormat()==Eps6800RomFormat::UnpackedNibbles?chip.rom_data.size()/2:chip.rom_data.size();
+}
+
 inline std::vector<DebugMemorySpace> DebugMemorySpaces(Emulator& emu) {
 	auto& chip = emu.chipset;
 	if (chip.t4x) return {{"Registers",0,64,4,true},{"WRAM",256,1024,4,true},
 		{"DRAM",4096,4096,8,true},{"Rom",0,chip.rom_data.size(),8,false}};
 	if (auto* e = chip.epscpu) {
-		std::vector<DebugMemorySpace> spaces{{"Rom",0,e->RomWordCount()*2,8,false},
+		std::vector<DebugMemorySpace> spaces{{"Rom",0,EpsRomImageBytes(chip),8,false},
 			{"Ram",0,e->DebugLinearMemorySize(),8,true},{"Regs",0,128,8,true},
 			{"VRam",0,e->LcdRawSize(),8,false}};
-		if (!chip.flash_data.empty()) spaces.push_back({"Flash",0x30000,chip.flash_data.size(),8,false});
+		if (!chip.flash_data.empty()) spaces.push_back({"Flash",kEpsFlashBaseByte,chip.flash_data.size(),8,false});
 		return spaces;
 	}
 	std::vector<DebugMemorySpace> spaces{{"Rom",0,chip.rom_data.size(),8,false},
@@ -87,20 +94,23 @@ inline uint8_t PeekEpsCodeByte(const ePSCPU& eps, size_t address,
 }
 
 inline bool EditEpsCodeByte(Chipset& chip, size_t address, uint8_t value,
-		bool flash, DebugCodeByteOrder order = DebugCodeByteOrder::HighByteFirst) {
+		bool flash, DebugCodeByteOrder order = DebugCodeByteOrder::HighByteFirst,
+		bool requireImage = false) {
 	if (!chip.epscpu || address / 2 > std::numeric_limits<uint32_t>::max())
 		return false;
 	const auto index = static_cast<uint32_t>(address / 2);
-	if (flash && index < 0x18000) return false;
+	if (flash && address < kEpsFlashBaseByte) return false;
+	const bool inImage=flash?address-kEpsFlashBaseByte<chip.flash_data.size():address<EpsRomImageBytes(chip);
+	if (requireImage && !inImage) return false;
 	auto& eps = *chip.epscpu;
 	const auto old = eps.ReadCodeWord(index);
 	const uint16_t word = IsHighCodeByte(address, order)
 		? static_cast<uint16_t>((old & 0x00ff) | (uint16_t(value) << 8))
 		: static_cast<uint16_t>((old & 0xff00) | value);
 	if (!eps.WriteCodeWord(index,word)) return false;
-	if (flash) eps.WriteFlashImageWord(chip.flash_data,index - 0x18000,word);
-	else eps.WriteRomImageWord(chip.rom_data,index,word);
-	return true;
+	if (!inImage) return true; // A logical code write can still target an unbacked word.
+	return flash?eps.WriteFlashImageWord(chip.flash_data,index-kEpsFlashBaseWord,word)
+		:eps.WriteRomImageWord(chip.rom_data,index,word);
 }
 
 inline constexpr uint32_t kBitmapAddressMask = 0xfffff;

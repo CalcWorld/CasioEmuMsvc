@@ -175,8 +175,8 @@ stop() // 离开内存页时调用
 |caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr、rop、ropCompiler 指示可用工具。liveMemory 表示运行时可写内存|
 |watch|无|完整 pc、停止原因 reason、栈、跟踪状态及各架构的计数或模式。栈从内到外，行格式为 [PC,LR 或 null,SP,类型,可选 ER0,可选 ER2]|
 |labels|无|[组,地址,长度,名称] 列表。Code 为代码地址，Ram 和 SFR 为数据地址|
-|code|位置,是否按地址定位,可选行数|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文|
-|find|起始行号,搜索串,是否搜机器码|循环查找，返回匹配的代码地址或 null|
+|code|位置,是否按地址定位,可选行数,可选是否附显示文本|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,原始指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文；请求显示文本时另有与 rows 对齐的 display 数组|
+|find|起始行号,搜索串,是否搜机器码,可选从地址之后继续|循环查找，返回匹配的代码地址或 null。第四个参数为 true 时，第一个参数是上次匹配的代码地址而不是行号|
 |export|起始行号|text 为最多 4096 条指令的文本，total 为总指令数|
 |run|动作,目标地址|暂停时执行 over 或 out。ePS/T4x 另支持 free、to，仅 to 使用目标，其余传 0。通过帧确认停止|
 |memory|空间名,显示地址,单元数|最多 4096 个单元，每单元占一个二进制字节，到区域末尾截断。返回 pc，按机型附加 sp、lr 和 cursor|

@@ -198,7 +198,7 @@ function monitor(write:boolean){
   const a=sel.value
   void act(async()=>{
     const points=await p.client.tool('points')
-    if(!points.memory.some(b=>b[0]===a&&b[1]===write))await p.client.tool('break',a,write,false,true,true,false,0,255,0)
+    if(!points.memory.some(b=>b[0]===a&&b[1]===write))await p.client.tool('break',a,write,false,true,false,false,0,255,0)
     menu.value=false;emit('go','points',a,'memory',write)
   })
 }

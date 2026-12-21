@@ -8,11 +8,18 @@ const p=defineProps<Panel & {jump?:Jump,pc?:number}>()
 const emit=defineEmits<{pause:[],go:[string,number,string?,boolean?]}>()
 const page=shallowRef<CodePage>(), selected=ref(-1), list=ref<InstanceType<typeof VirtualRows>>()
 const input=ref(''), key=ref(''), hexMode=ref(false), search=ref(false), help=ref(false), finder=ref<HTMLInputElement>()
-const exporting=ref(0), missing=ref(false), busy=ref(false)
+const exporting=ref(0), missing=ref(false), busy=ref(false), rejectedJump=ref<number>()
 const emptyLine:CodePage['rows'][number]=[-1,'','',-1,'','']
 function line(row:number){
   const pg=page.value
   return pg?.rows[row-pg.index]??emptyLine
+}
+function display(row:number,text:string){
+  const pg=page.value
+  return pg?.display?.[row-pg.index]??text
+}
+function select(pc:number,text:string){
+  selected.value=pc;instruction.value=text;rejectedJump.value=undefined
 }
 const markers=computed(()=>new Map(page.value?.breaks.map(b=>[b[0],b])))
 const instruction=ref('')
@@ -45,24 +52,33 @@ const {refresh,act,error}=usePage(p,async()=>{
   }
   const center=first.value
   const index=destination??Math.max(0,Math.min(total.value-count.value,center-Math.floor(count.value/3)))
-  const result=await p.client.tool('code',index,destination!==undefined,count.value)
+  const result=await p.client.tool('code',index,destination!==undefined,count.value,true)
   if(version!==epoch)return
   if(destination===undefined && p.frame.paused && page.value && page.value.pc!==result.pc) {
     current()
     return
   }
   if(destination===undefined && (first.value<result.index||first.value>=result.index+result.rows.length))return
-  page.value=result
-  if(destination===undefined&&center!==first.value)ensure()
   if(destination!==undefined){
     follow=false
     target=undefined
-    const found=result.rows.findIndex(r=>r[0]>=destination!)
-    const i=found<0?result.rows.length-1:found
-    selected.value=result.rows[i]?.[0]??-1
-    instruction.value=result.rows[i]?.[2]??''
+    const i=result.rows.findIndex(r=>r[0]===destination)
+    if(i<0){
+      rejectedJump.value=destination
+      if(!page.value){
+        page.value=result
+        await nextTick()
+        if(version===epoch)list.value?.reveal(result.index,true)
+      }else ensure()
+      return
+    }
+    page.value=result
+    select(result.rows[i][0],result.rows[i][2])
     await nextTick()
     if(version===epoch)list.value?.reveal(result.index+Math.max(0,i-Math.floor(capacity.value/3)),true)
+  } else {
+    page.value=result
+    if(center!==first.value)ensure()
   }
 })
 watch([first,capacity],ensure)
@@ -83,12 +99,21 @@ function move(n:number){
 function current(){target=undefined;follow=true;epoch++;void refresh()}
 watch([()=>p.frame.paused,()=>p.frame.resetId],()=>{if(p.frame.paused)current()})
 watch(()=>p.jump,j=>{if(j?.space==='code')move(j.address)},{immediate:true})
-function rom(){
+const romDestination=computed(()=>{
   const a=selected.value
+  if(a<0)return
+  const word=p.caps.unit==='word'
   const flash=p.caps.spaces.find(s=>s[0]==='Flash')
-  if(flash && a>=0x80000 && !p.caps.advanced)emit('go','Flash',a-0x80000)
-  else if(!p.caps.advanced && a>=0x70000 && a<0x72000)emit('go','Rom',a-0x12000)
-  else emit('go','Rom',a*(p.caps.unit==='word'?2:1))
+  const rom=p.caps.spaces.find(s=>s[0]==='Rom')
+  const byte=word?a*2:a
+  const flashByte=word?byte:byte-0x80000
+  if(flash && flashByte>=flash[1] && flashByte<flash[1]+flash[2])return ['Flash',flashByte] as const
+  const romByte=!word && byte>=0x70000 && byte<0x72000?byte-0x12000:byte
+  if(rom && romByte>=rom[1] && romByte<rom[1]+rom[2])return ['Rom',romByte] as const
+})
+function rom(){
+  const dest=romDestination.value
+  if(dest)emit('go',dest[0],dest[1])
 }
 function toggle(a:number){
   void act(()=>p.client.tool('exec',a,markers.value.has(a),true,0))
@@ -107,15 +132,19 @@ async function control(action:string){
   })
   busy.value=false
 }
+let lastHit:number|undefined, findRequest=0
+watch([key,hexMode],()=>{lastHit=undefined;findRequest++;missing.value=false})
 function find(next=false){
-  const request=++epoch
+  const request=++findRequest, version=epoch
+  const previous=next?lastHit:undefined
+  const query=key.value, hex=hexMode.value
   void act(async()=>{
-    const pg=page.value
-    const start=pg && next?pg.index+Math.max(0,pg.rows.findIndex(l=>l[0]===selected.value))+1:0
-    const result=await p.client.tool('find',start,key.value,hexMode.value)
-    if(request!==epoch)return
+    const result=previous===undefined
+      ?await p.client.tool('find',0,query,hex)
+      :await p.client.tool('find',previous,query,hex,true)
+    if(request!==findRequest || version!==epoch || query!==key.value || hex!==hexMode.value)return
     missing.value=result===null
-    if(result!==null)move(result)
+    if(result!==null){lastHit=result;move(result)}
   })
 }
 function showSearch(){search.value=true;void nextTick(()=>finder.value?.focus())}
@@ -177,18 +206,22 @@ async function download(){
   </form>
   <div v-if="page" class="bar pager">
     <button v-if="selected>=0" @click="toggle(selected)">{{markers.has(selected)?'●':'○'}} {{hex(selected,5)}}</button>
-    <button :disabled="selected<0" @click="rom()">ROM ↗</button>
+    <button :disabled="!romDestination" @click="rom()">{{romDestination?.[0]==='Flash'?'Flash':'ROM'}} ↗</button>
+    <small v-if="rejectedJump!==undefined" role="status">{{t('Web.Invalid')}} · {{t('AddressWindow.Address')}} 0x{{hex(rejectedJump,5)}}</small>
   </div>
   <div v-if="!page&&!error">{{t('CodeViewer.Loading')}}</div>
   <VirtualRows ref="list" v-model:first="first" :total="total" @capacity="capacity=$event">
     <template #default="{row}">
     <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
-      :class="{chosen:selected===pc,current:pc===pcNow}" @click="selected=pc;instruction=text"
+      :class="{chosen:selected===pc,current:pc===pcNow}" @click="select(pc,text)"
       @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
       <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+hex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
       <b>{{hex(pc,5)}}</b><span :title="bytes">{{bytes}}</span>
-      <code :title="text"><em>{{text.split(/\s/)[0]}}</em>{{text.slice(text.split(/\s/)[0].length)}}</code>
-      <button :class="{empty:target<0}" :title="to" @click.stop="move(target)">{{target>=0?'↗ '+(to||hex(target)):''}}</button>
+      <code :title="target>=0?display(row,text)+' · 0x'+hex(target,5):display(row,text)">
+        <em>{{display(row,text).split(/\s/)[0]}}</em>{{display(row,text).slice(display(row,text).split(/\s/)[0].length)}}
+      </code>
+      <button v-if="target>=0" :title="'0x'+hex(target,5)" :aria-label="'↗ '+(to||'0x'+hex(target,5))" @click.stop="move(target)">↗</button>
+      <i v-else aria-hidden="true"></i>
       <strong>{{symbol}}</strong>
     </div>
     </template>

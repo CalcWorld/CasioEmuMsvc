@@ -22,8 +22,7 @@ namespace {
 		return spans;
 	}
 
-	constexpr uint32_t kEpsFlashBaseWord = 0x18000;
-	constexpr size_t kEpsFlashBaseByte = static_cast<size_t>(kEpsFlashBaseWord) * 2;
+	using casioemu::kEpsFlashBaseByte;
 }
 
 // Write highlights are only UI presentation state. Do not paint them from the
@@ -164,11 +163,11 @@ inline auto EPS_Code_Hex(auto he, bool flash) {
 	};
 	he->WriteFn = flash ? +[](ImU8*, size_t off, ImU8 value) {
 		const std::lock_guard lock(m_emu->access_mx);
-		if (casioemu::EditEpsCodeByte(m_emu->chipset,kEpsFlashBaseByte+off,value,true))
+		if (casioemu::EditEpsCodeByte(m_emu->chipset,kEpsFlashBaseByte+off,value,true,casioemu::DebugCodeByteOrder::HighByteFirst,true))
 			m_emu->debugEvents.rom_changed.Emit();
 	} : +[](ImU8*, size_t off, ImU8 value) {
 		const std::lock_guard lock(m_emu->access_mx);
-		if (casioemu::EditEpsCodeByte(m_emu->chipset,off,value,false))
+		if (casioemu::EditEpsCodeByte(m_emu->chipset,off,value,false,casioemu::DebugCodeByteOrder::HighByteFirst,true))
 			m_emu->debugEvents.rom_changed.Emit();
 	};
 	return he;
@@ -231,9 +230,7 @@ std::vector<UIWindow*> GetEditors() {
 		return windows;
 	}
 	if (casioemu::IsEpsFamily(m_emu->hardware_id)) {
-		const size_t rom_display_bytes = m_emu->chipset.epscpu->RomFormat() == casioemu::Eps6800RomFormat::UnpackedNibbles
-											 ? m_emu->chipset.rom_data.size() / 2
-											 : m_emu->chipset.rom_data.size();
+		const auto rom_display_bytes=casioemu::EpsRomImageBytes(m_emu->chipset);
 		windows.push_back(EPS_Code_Hex(new HexEditor{"Rom", nullptr, rom_display_bytes, 0},false));
 		if (!m_emu->chipset.flash_data.empty())
 			windows.push_back(EPS_Code_Hex(new HexEditor{"Flash", nullptr, m_emu->chipset.flash_data.size(), kEpsFlashBaseByte},true));

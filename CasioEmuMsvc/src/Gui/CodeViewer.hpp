@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <chrono>
@@ -19,10 +20,13 @@ struct CodeElem {
 	uint8_t instructionOffset = 0;
 	int xref_operand = -1;
 
-	// srcbuf remains the formatted listing for export and the v2 plugin.
-	// Its instruction span starts where the decoded text was appended.
+	// Keep the raw listing buffer for the v2 plugin and instruction search.
+	std::string presentation;
 	std::string_view InstructionText() const {
 		return is_label ? std::string_view{} : std::string_view(srcbuf + instructionOffset);
+	}
+	std::string_view DisplayText() const {
+		return presentation.empty()?InstructionText():std::string_view(presentation);
 	}
 };
 
@@ -56,6 +60,7 @@ private:
 	bool search_focus = false;
 	int hovered_line = 0;
 	uint32_t selected_addr = -1;
+	std::optional<uint32_t> rejectedJump;
 
 	// Search related
 	char search_buf[256]{0};

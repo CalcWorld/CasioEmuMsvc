@@ -25,7 +25,7 @@
 .tools.analysis-view,.tools.code-view,.tools.mem-view {display:flex;flex-direction:column}
 .tools .listing {font:13px/24px Consolas,monospace;overflow:auto;min-height:125px;flex:1;border:1px solid #dae6e1;background:white;border-radius:6px;white-space:pre}
 .tools .op-line,.tools .mem-row {display:flex;width:max-content;min-width:100%;align-items:center}
-.tools .op-line {cursor:pointer;display:grid;grid-template-columns:3ch 5ch 10ch 32ch 16ch auto;gap:10px}
+.tools .op-line {cursor:pointer;display:grid;grid-template-columns:3ch 5ch 10ch 32ch 3ch auto;gap:10px}
 .op-line > * {height:24px}
 .op-line .empty {visibility:hidden}
 .op-line code,.op-line button {white-space:pre;overflow:hidden;text-overflow:ellipsis;text-align:left}
@@ -38,7 +38,7 @@
 .compact-bytes {display:none}
 @container (max-width:440px) {
   .compact-bytes {display:block;font:12px Consolas,monospace;margin-top:4px;color:#627771}
-  .tools .op-line {gap:5px;grid-template-columns:3ch 5ch 32ch 16ch auto}
+  .tools .op-line {gap:5px;grid-template-columns:3ch 5ch 32ch 3ch auto}
   .op-line span {display:none}
   .op-line em {display:inline-block;min-width:4ch}
 }

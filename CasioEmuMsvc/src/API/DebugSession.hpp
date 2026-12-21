@@ -51,7 +51,8 @@ class DebugSession {
 				if (value>=0) require(e->WriteLcdMemory(a,uint8_t(value)));
 				return e->ReadLcdMemory(a);
 			}
-			if (value>=0) require(EditEpsCodeByte(chip,a,uint8_t(value),std::string_view(s.name)=="Flash"));
+			if (value>=0) require(EditEpsCodeByte(chip,a,uint8_t(value),std::string_view(s.name)=="Flash",
+					DebugCodeByteOrder::HighByteFirst,true));
 			return PeekEpsCodeByte(*e,a);
 		}
 		auto& b=(std::string_view(s.name)=="Rom"?chip.rom_data:chip.flash_data).at(a);
@@ -260,7 +261,8 @@ public:
 			prepare();
 			const auto& lines=code.lines;
 			if (op=="find") {
-				auto start=num(4);
+				size_t start=num(4);
+				if (q.size()>8 && flag(7)) start=code.indexAfter(static_cast<uint32_t>(start));
 				auto key=Disassembly::normalize(q.at(5).get<std::string>());
 				bool hex=flag(6);
 				if (!key.empty()) for (size_t i=0;i<lines.size();++i) {
@@ -275,7 +277,7 @@ public:
 				for (size_t i=index;i<lines.size() && i<index+4096;++i) {
 					auto& l=lines[i];
 					if (auto name=code.symbol(l.pc);!name.empty()) text<<name<<":\n";
-					text<<std::hex<<std::uppercase<<l.pc<<"\t"<<l.bytes<<"\t"<<l.text<<"\n";
+					text<<std::hex<<std::uppercase<<l.pc<<"\t"<<l.bytes<<"\t"<<code.present(l)<<"\n";
 				}
 				return {{"text",text.str()},{"total",lines.size()}};
 			}
@@ -284,13 +286,18 @@ public:
 				index=index>6?index-6:0;
 			}
 			if (index>=lines.size()) index=lines.size()>64?lines.size()-64:0;
-			J rows=J::array();
+			J rows=J::array(), display=J::array();
+			const bool present=q.size()>8 && flag(7);
 			const size_t count=q.size()>7 ? num(6,512) : 96;
 			for (size_t i=index;i<lines.size() && i<index+count;++i) {
 				auto& l=lines[i];
 				rows.push_back({l.pc,l.bytes,l.text,l.target,code.symbol(l.pc),code.symbol(l.target)});
+				if (present) display.push_back(code.present(l));
 			}
-			return {{"rows",rows},{"index",index},{"total",lines.size()},{"breaks",execution()},{"pc",pc()},{"reason",executionTools.Reason()}};
+			J result={{"rows",std::move(rows)},{"index",index},{"total",lines.size()},
+				{"breaks",execution()},{"pc",pc()},{"reason",executionTools.Reason()}};
+			if (present) result["display"]=std::move(display);
+			return result;
 		}
 		if (op=="clearPoints") {
 			if (q.at(4)=="exec") executionTools.ClearExecution();
@@ -311,7 +318,10 @@ public:
 			auto at=num(5);
 			if (reading) at&=~1u;
 			const auto size=reading?num(6,32768)*2:q.at(6).size();
-			require(at>=it->base && uint64_t(at)+size<=it->base+it->size);
+			// "Code" is the existing logical MCP code space. The two
+			// physical editor panes must not truncate its Flash coverage.
+			const auto limit=logical && chip.epscpu?chip.epscpu->RomWordCount()*2:it->base+it->size;
+			require(at>=it->base && uint64_t(at)+size<=limit);
 			if (reading) {
 				J words=J::array();
 				for (size_t i=0;i<size;i+=2) {
@@ -327,9 +337,10 @@ public:
 			if (!it->mapped) code.invalidate();
 			changed();
 			for (const auto& byte:data) {
-				if (logical && chip.epscpu)
-					require(EditEpsCodeByte(chip,at,byte,false,DebugCodeByteOrder::LowByteFirst));
-				else cell(*it,at,byte.get<int>());
+				if (logical && chip.epscpu) {
+					const bool flash=at>=kEpsFlashBaseByte && at-kEpsFlashBaseByte<chip.flash_data.size();
+					require(EditEpsCodeByte(chip,at,byte,flash,DebugCodeByteOrder::LowByteFirst,false));
+				} else cell(*it,at,byte.get<int>());
 				++at;
 			}
 			return size;

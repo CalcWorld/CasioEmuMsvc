@@ -44,7 +44,7 @@ export type Hit = {pc:number,count:number,value:number|null,stack?:string,regist
 export type PointList = {memory:DataPoint[],exec:ExecPoint[],compare:number,target:number}
 export type WatchState = {sp?:number,pc:number,stack:[number,number|null,number,string,number?,number?][],reason:string,trace:boolean,
   capacity:number,mode?:string,pending?:number,instructions?:number,cycles?:number}
-export type CodePage = {rows:[number,string,string,number,string,string][],index:number,total:number,breaks:ExecPoint[],pc:number,reason:string}
+export type CodePage = {rows:[number,string,string,number,string,string][],index:number,total:number,breaks:ExecPoint[],pc:number,reason:string,display?:string[]}
 export type MemoryPage = {pc:number,lr?:number,data:Uint8Array,sp?:number,cursor?:number}
 export type LockRow = [number,number,boolean]
 type VariablePart = [address:number,value:string,hex:string]

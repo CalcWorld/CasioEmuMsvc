@@ -1,5 +1,6 @@
 #pragma once
 #include "BranchTarget.hpp"
+#include "DisassemblyPresentation.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Chipset/T4xCore.hpp"
 #include "Ext/U8Disas.h"
@@ -14,7 +15,7 @@ namespace casioemu {
 class Disassembly {
 	Chipset* chip = nullptr;
 public:
-	enum class Architecture { Nx, Eps, T4x };
+	using Architecture = DisassemblyArchitecture;
 	struct Source {
 		Architecture arch;
 		std::vector<uint8_t> rom, flash;
@@ -34,11 +35,15 @@ public:
 		std::string bytes, text;
 		int target = -1;
 	};
+	Architecture architecture=Architecture::Nx;
 	std::vector<Line> lines;
 	std::map<uint32_t,std::string> symbols;
 	std::string symbol(uint32_t pc) const {
 		auto it=symbols.find(pc);
 		return it==symbols.end()?std::string{}:it->second;
+	}
+	std::string present(const Line& line) const {
+		return PresentInstruction(architecture,line.text,line.target,line.target<0?std::string{}:symbol(line.target));
 	}
 	explicit Disassembly(Chipset& c) : chip(&c) {}
 	explicit Disassembly(const Source& source) { build(source); }
@@ -47,8 +52,13 @@ public:
 		auto it = std::lower_bound(lines.begin(),lines.end(),pc,[](const Line& l,uint32_t a){return l.pc<a;});
 		return size_t(it-lines.begin());
 	}
+	size_t indexAfter(uint32_t pc) const {
+		auto it=std::upper_bound(lines.begin(),lines.end(),pc,[](uint32_t a,const Line& l){return a<l.pc;});
+		return size_t(it-lines.begin());
+	}
 	void prepare() { if (lines.empty() && chip) build(Capture(*chip)); }
 	void build(const Source& source) {
+		architecture=source.arch;
 		char bytes[24];
 		if (source.arch==Architecture::T4x) {
 			T4xCore t;

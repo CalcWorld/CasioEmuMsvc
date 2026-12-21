@@ -83,7 +83,7 @@ static void RenderSyntaxHighlight(const CodeElem& row) {
 		return;
 	}
 
-	const auto sv = row.InstructionText();
+	const auto sv = row.DisplayText();
 	if (sv.empty()) {
 		ImGui::TextUnformatted("");
 		return;
@@ -220,7 +220,11 @@ void CodeViewer::PrepareDisasm() {
 				: std::snprintf(row.srcbuf,sizeof(row.srcbuf),"%-13s",l.bytes.c_str());
 			row.instructionOffset = static_cast<uint8_t>(std::clamp(prefix,0,int(sizeof(row.srcbuf)-1)));
 			std::snprintf(row.srcbuf+row.instructionOffset,sizeof(row.srcbuf)-row.instructionOffset,"%s",l.text.c_str());
-			result.push_back(row);
+			if (l.target>=0) {
+				auto shown=model.present(l);
+				if (shown!=l.text) row.presentation=std::move(shown);
+			}
+			result.push_back(std::move(row));
 		}
 		return result;
 	});
@@ -250,7 +254,7 @@ void CodeViewer::DrawContent() {
 	while (c.Step()) {
 		first_col = c.DisplayStart;
 		for (int line_i = c.DisplayStart; line_i < c.DisplayEnd; line_i++) {
-			CodeElem e = codes[line_i];
+			const auto& e = codes[line_i];
 			auto it = visibleBreakpoints.find(e.offset);
 			auto bb = it == visibleBreakpoints.end();
 			if (!e.is_label) {
@@ -317,13 +321,16 @@ void CodeViewer::DrawContent() {
 
 			// 绘制占位背景，响应用户点击逻辑（但不使用默认文本显示）
 			if (ImGui::Selectable("##sel", selected, ImGuiSelectableFlags_AllowItemOverlap)) {
-				if (!e.is_label)
+				if (!e.is_label) {
 					selected_addr = e.offset;
+					rejectedJump.reset();
+				}
 				if (e.xref_operand >= 0)
 					JumpTo(e.xref_operand);
 			}
 			if (!e.is_label && ImGui::IsItemHovered()) {
 				hovered_line = line_i;
+				if (e.xref_operand>=0) ImGui::SetTooltip("0x%05X",static_cast<unsigned>(e.xref_operand));
 			}
 
 			// 光标回到本行的原点位置，准备绘制分色的文本内容
@@ -353,9 +360,13 @@ void CodeViewer::DrawMonitor() {
 }
 
 void CodeViewer::JumpTo(uint32_t offset) {
+	if (codes.empty()) return;
 	int idx = 0;
-	// printf("jumpto:seg%d\n",seg);
-	LookUp(offset, &idx);
+	if (LookUp(offset,&idx).offset!=offset) {
+		rejectedJump=offset;
+		return;
+	}
+	rejectedJump.reset();
 	cur_col = idx;
 	need_roll = true;
 }
@@ -454,7 +465,7 @@ void CodeViewer::ExportDisassembly() {
 				out << ce.srcbuf << "\n";
 			}
 			else {
-				out << "  " << ce.srcbuf << "\n";
+				out << "  " << std::string_view(ce.srcbuf,ce.instructionOffset) << ce.DisplayText() << "\n";
 			}
 		}
 		out.close();
@@ -469,7 +480,7 @@ void CodeViewer::ExportDisassembly() {
 					out << ce.srcbuf << "\n";
 				}
 				else {
-					out << "  " << ce.srcbuf << "\n";
+					out << "  " << std::string_view(ce.srcbuf,ce.instructionOffset) << ce.DisplayText() << "\n";
 				}
 			}
 			out.close();
@@ -719,7 +730,7 @@ void CodeViewer::RenderCore() {
 	}
 	ImGui::TextUnformatted(header.c_str());
 	ImGui::Separator();
-	const float bottom_height = (2 + int(search_activated)) * ImGui::GetFrameHeightWithSpacing()
+	const float bottom_height = (2 + int(search_activated) + int(rejectedJump.has_value())) * ImGui::GetFrameHeightWithSpacing()
 		+ (help_activated ? 45.0f + ImGui::GetStyle().ItemSpacing.y : 0.0f)
 		+ ImGui::GetStyle().ItemSpacing.y;
 	ImGui::BeginChild("##scrolling", ImVec2(0, -bottom_height));
@@ -817,6 +828,8 @@ void CodeViewer::RenderCore() {
 
 		ImGui::EndChild();
 	}
+	if (rejectedJump)
+		ImGui::TextColored(~UIHelpers::kColorWarning,"%s: 0x%05X","Web.Invalid"_lc,*rejectedJump);
 	// Second line: Goto and Control
 	ImGui::TextUnformatted("CodeViewer.Goto"_lc);
 	ImGui::SameLine();
