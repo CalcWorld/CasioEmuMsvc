@@ -227,7 +227,7 @@ bool Service::run(const std::atomic<bool>& stopping) {
 		auto work=std::make_shared<Pending>(Pending{res,capture(res,req)});
 		res->onAborted([work]{work->res=nullptr;});
 		const size_t limit=httpBodyLimit?httpBodyLimit:
-            work->request.path=="/api/local/import"?16*1024*1024:4*1024*1024;
+            requestBodyLimit(work->request.path);
 		auto submit=[this,loop,&jobs,work,&restart] {
 			if(!jobs.post([this,loop,work,&jobs,&restart] {
 				Response reply;

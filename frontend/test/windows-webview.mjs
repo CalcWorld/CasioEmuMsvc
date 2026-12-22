@@ -64,6 +64,38 @@ try{
   const root=p=>p.url()===base+'/'
   const launcher=(await attach(p=>p.url===base+'/')).find(root)
   assert.deepEqual(await list(launcher),[],'Use an idle test service')
+  const statuses=await launcher.evaluate(async()=>{
+    const host=window.chrome.webview
+    const send=msg=>host.postMessage(JSON.stringify(msg))
+    const ids=Array.from({length:8},(_,i)=>0xfe000000+i)
+    function reply(msg){
+      return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>reject(Error('Missing IPC reply')),3000)
+        function receive({data}){
+          if(data.id!==msg.id)return
+          clearTimeout(timer)
+          host.removeEventListener('message',receive)
+          resolve(data)
+        }
+        host.addEventListener('message',receive)
+        send(msg)
+      })
+    }
+    const request={type:'request',method:'POST',path:'/api/service/restart'}
+    const restart=await reply({...request,id:ids[0]+10,length:0})
+    send({type:'cancel',id:restart.id})
+    try {
+      // Reserve the document quota with unfinished uploads.
+      await Promise.all(ids.map(id=>reply({...request,id,length:1})))
+      const busy=await reply({type:'authorize',id:ids[0]+8,url:'https://example.invalid/'})
+      const full=await reply({...request,id:ids[0]+9,length:0})
+      return [restart.status,busy.status,full.status]
+    } finally {
+      for(const id of ids)send({type:'cancel',id})
+    }
+  })
+  assert.deepEqual(statuses,[404,503,503])
+  console.log('PASS IPC quota, busy authorization and desktop restart exclusion')
   const model=page=>page.locator('article').filter({has:page.locator('.folder').getByText(folder,{exact:true})})
   await launcher.locator('.folder').first().waitFor()
   for(let i=0;i<2 && await launcher.locator('dialog[open]').count();i++)

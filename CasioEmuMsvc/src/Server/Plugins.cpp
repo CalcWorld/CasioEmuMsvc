@@ -292,10 +292,24 @@ bool Plugins::reloadService(const std::string& id,const std::function<void(unsig
     // same settings snapshot that will be passed to its initialization.
     prepare(enabled ? listenerPort(item) : 0);
     std::unique_lock guard(moduleLock);
+    // ABI v1 modules can keep global state. Never initialize the same DLL
+    // twice concurrently or shut down the old settings after the new init.
+    auto current=loaded.find(id);
+    J previous;
+    if (enabled && current!=loaded.end()) previous=current->second->manifest;
     loaded.erase(id);
     failures.erase(id);
     if (enabled) load(id,item,nullptr);
-    return !failures.contains(id);
+    if (!failures.contains(id)) return true;
+    if (!previous.is_null()) {
+        auto reason=failures.at(id);
+        failures.erase(id);
+        load(id,previous,nullptr);
+        if (!failures.contains(id))
+            throw std::runtime_error(reason+" (previous settings restored)");
+        failures[id]=reason+" (restore failed: "+failures.at(id)+")";
+    }
+    return false;
 }
 
 Plugins::~Plugins() = default;

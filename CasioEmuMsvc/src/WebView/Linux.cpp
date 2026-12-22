@@ -298,7 +298,9 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         g_signal_handlers_disconnect_by_data(w->hwnd,w.get());
         gtk_widget_destroy(w->hwnd);
         w->view=nullptr;
-        if (windows.empty() && gtk_main_level()) gtk_main_quit();
+        auto home=findTarget({WindowKind::Launcher});
+        if (gtk_main_level() && (windows.empty() ||
+            (windows.size()==1 && home && !gtk_widget_get_visible(home->hwnd)))) gtk_main_quit();
     }
 
     void size(const std::shared_ptr<Window>& w) {

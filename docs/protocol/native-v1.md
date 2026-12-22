@@ -11,7 +11,7 @@
 | HTTP 请求 | 作用 |
 | --- | --- |
 | GET `/api/service` | 当前服务在本进程内的 generation 序号 |
-| POST `/api/service/restart` | 202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
+| POST `/api/service/restart` | 仅 Headless 模式提供，桌面 IPC 不支持整体重启。202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
 | POST `/api/instances/{id}/restart` | 使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
 | GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。可从 failure 获得实例加载及后台错误 |
 | PUT `/api/plugins/{id}` | JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |

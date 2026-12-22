@@ -5,6 +5,7 @@ webroot. The test supplies no real firmware, credentials or external traffic.
 """
 import argparse
 import json
+import shutil
 import socket
 import sys
 import subprocess
@@ -41,6 +42,11 @@ def run(executable, webroot):
     with tempfile.TemporaryDirectory(prefix="casio-plugin-listener-") as tmp:
         root = Path(tmp)
         make_models(root / "models")
+        # Change only the fixture's manifest to induce a real plugin init failure.
+        directory = root / "plugins/MCP"
+        shutil.copytree(executable.parent / "plugins/MCP", directory)
+        executable = Path(shutil.copy2(executable, root))
+        manifest = directory / "plugin.json"
         config = root / "config/plugins/MCP.json"
         config.parent.mkdir(parents=True)
         with reserve() as occupied, reserve() as available, reserve() as service:
@@ -100,6 +106,17 @@ def run(executable, webroot):
                 assert "pause" not in tools(separate)
                 assert request(separate,"/api/local/models")[0] == 404
                 assert request(separate,"/ws")[0] == 404
+                original = manifest.read_bytes()
+                invalid = json.loads(original)
+                del invalid["settings"]["readOnly"]
+                manifest.write_text(json.dumps(invalid), encoding="utf-8")
+                assert request(main,plugin+"/restart","POST")[0] == 503
+                restored = mcp()
+                assert restored["running"] and restored["pending"] and "restored" in restored["failure"]
+                assert restored["activePort"] == new_port and "pause" not in tools(separate)
+                manifest.write_bytes(original)
+                assert configure(new_port) == 204 and "failure" not in mcp()
+                print("PASS failed init restores previous module settings and listener")
                 assert configure(busy_port) == 503
                 assert request(main,"/mcp")[0] == 404
                 status, installed = request(main,"/api/plugins")

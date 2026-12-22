@@ -3,7 +3,7 @@
 #include "../Server/Protocol.hpp"
 #include <deque>
 #include <set>
-#include <shared_mutex>
+#include <mutex>
 #include <thread>
 #include <condition_variable>
 
@@ -12,11 +12,9 @@ using server::Json;
 using Task=std::function<void()>;
 
 class Backend {
-    server::RuntimeConfig config;
     std::string executable;
-    std::shared_mutex stateMutex;
-    std::unique_ptr<server::AppRuntime> runtime;
-    unsigned generation=0;
+    server::AppRuntime runtime;
+    void enqueueControl(Task job);
     std::mutex jobsMutex;
     std::condition_variable available;
     std::deque<Task> jobs;
@@ -33,7 +31,6 @@ public:
     void stop(std::string id);
     void cancelAuthorization();
     bool canOpenVerification(std::string_view url);
-    void restart();
 };
 
 // One bridge belongs to one top-level document. Platform callbacks construct

@@ -34,7 +34,7 @@ class PluginListeners {
             try {
                 net::Service service;
                 service.port=state->port;
-                service.httpBodyLimit=65536;
+                service.httpBodyLimit=net::pluginBodyBytes;
                 service.http=[this,state](const net::Request& req){return handle(req,state->port);};
                 service.onListen=[&]{bound=true;started.set_value();};
                 service.run(state->stopping);
@@ -63,6 +63,13 @@ public:
     void stop() {
         std::lock_guard lock(mutex);
         active.clear();
+    }
+
+    bool save(const std::string& id,const nlohmann::json& config) {
+        std::lock_guard lock(mutex);
+        if (!modules.save(id,config)) return false;
+        errors.erase(id);
+        return true;
     }
 
     int reload(const std::string& id) {
@@ -103,7 +110,7 @@ public:
                 item.erase("activePort");
                 item["failure"]="Plugin listener stopped";
             }
-            if (auto it=errors.find(id);it!=errors.end() && item.value("pending",false))
+            if (auto it=errors.find(id);it!=errors.end())
                 item["failure"]=it->second;
         }
         return items;

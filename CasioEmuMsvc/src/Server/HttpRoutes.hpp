@@ -43,7 +43,7 @@ class HttpRoutes {
 			reply(res,items);
 		});
 		route("PUT","/api/plugins/([A-Za-z0-9_-]+)",[this](const Request& req,Response& res) {
-			res.status=req.body.size()<=16384 && plugins.modules.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;
+			res.status=req.body.size()<=16384 && plugins.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;
 		});
         route("POST","/api/plugins/([A-Za-z0-9_-]+)/restart",[this](const Request& req,Response& res) {
             res.status=plugins.reload(req.parameter);
@@ -62,7 +62,7 @@ public:
             return res;
         }
         if (req.method!="POST") {res.status=404;return res;}
-        if (req.body.size()>65536) {res.status=413;return res;}
+        if (req.body.size()>net::pluginBodyBytes) {res.status=413;return res;}
         try {
             // Preserve access to online instances only for a direct local
             // client on this listener (not for traffic arriving via a proxy).
@@ -218,7 +218,7 @@ private:
 		route("GET","/api/service",[this](const Request&,Response& res) {
 			reply(res,{{"generation",generation}});
 		});
-		route("POST","/api/service/restart",[this](const Request&,Response& res) {
+		if (!desktopMode) route("POST","/api/service/restart",[this](const Request&,Response& res) {
 			reply(res,{{"generation",generation}});
 			res.status=202;
 			res.restart=true;
@@ -264,7 +264,7 @@ private:
 
 	void staticFile(const Request& req,Response& res) const {
 		res.status=404;
-		if(req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
+		if(req.path.empty() || req.path.front()!='/' || req.path.size()>net::maxPathBytes) return;
 		auto path=req.path.substr(1);
 		if(path.empty() || path=="emu" || path=="emu/" || path=="debugger" || path=="debugger/") path="index.html";
 		// Only serve real files below the public directory. Reject Windows
@@ -340,7 +340,7 @@ public:
 	Response resource(Request& req) {
 		Response res;
 		res.status=404;
-		if ((req.method!="GET" && req.method!="HEAD") || req.path.size()>2048) return res;
+		if ((req.method!="GET" && req.method!="HEAD") || req.path.size()>net::maxPathBytes) return res;
 		// Virtual-resource adapters may load only published model images and
 		// frontend files, not invoke the full management API.
 		if (req.path.starts_with("/api/")) {
@@ -354,7 +354,7 @@ public:
 		Response res;
 		res.set_header("Cache-Control","no-store");
 		try {
-			if(req.path.size()>2048) {res.status=400;emptyError(req,res);return res;}
+			if(req.path.size()>net::maxPathBytes) {res.status=400;emptyError(req,res);return res;}
 			const auto method=req.method=="HEAD"?"GET":req.method;
 			std::smatch match;
 			for(const auto& route:routes) {

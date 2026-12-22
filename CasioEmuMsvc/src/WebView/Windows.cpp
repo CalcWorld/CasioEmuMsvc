@@ -54,14 +54,16 @@ std::wstring wide(std::string_view value) {
 }
 
 struct UiTasks {
-    DWORD thread=GetCurrentThreadId();
+    HWND receiver=nullptr;
     std::mutex mutex;
     std::deque<Task> tasks;
     bool closed=false;
     void schedule(Task task) {
         std::lock_guard lock(mutex);
         if (closed) return;
-        if (tasks.empty() && !PostThreadMessageW(thread,taskMessage,0,0)) return;
+        // A window message also reaches us in nested modal loops.
+        if (tasks.empty() && !PostMessageW(receiver,taskMessage,0,0))
+            SetTimer(receiver,1,10,nullptr);
         tasks.push_back(std::move(task));
     }
     void dispatch() {
@@ -103,6 +105,11 @@ struct Desktop : WindowManager<HWND,Window> {
         }
         auto self=reinterpret_cast<Desktop*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
         if (!self) return DefWindowProcW(hwnd,msg,wp,lp);
+        if (hwnd==self->tasks->receiver && (msg==taskMessage || (msg==WM_TIMER && wp==1))) {
+            if (msg==WM_TIMER) KillTimer(hwnd,1);
+            self->tasks->dispatch();
+            return 0;
+        }
         auto it=self->windows.find(hwnd);
         if (it==self->windows.end()) return DefWindowProcW(hwnd,msg,wp,lp);
         auto w=it->second;
@@ -453,6 +460,10 @@ struct Desktop : WindowManager<HWND,Window> {
         if (FAILED(hr)) finish(hr,nullptr);
     }
 
+    ~Desktop() {
+        if (tasks->receiver) DestroyWindow(tasks->receiver);
+    }
+
     int run(std::map<std::string,std::string> args,const char* executable) {
         WNDCLASSW wc{};
         wc.hInstance=GetModuleHandleW(nullptr);
@@ -472,7 +483,8 @@ struct Desktop : WindowManager<HWND,Window> {
             fs::create_directories(data);
         }
         MSG msg{};
-        PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
+        tasks->receiver=CreateWindowExW(0,windowClass,L"",0,0,0,0,0,HWND_MESSAGE,nullptr,wc.hInstance,this);
+        if (!tasks->receiver) return error(L"Cannot create the IPC message window.");
         backend=std::make_unique<Backend>(args,executable);
         selected=backend->selected();
         auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),nullptr,
@@ -484,11 +496,8 @@ struct Desktop : WindowManager<HWND,Window> {
                 }).Get());
         if (FAILED(hr)) return error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
         while (GetMessageW(&msg,nullptr,0,0)>0) {
-            if (!msg.hwnd && msg.message==taskMessage) tasks->dispatch();
-            else {
-                TranslateMessage(&msg);
-                DispatchMessageW(&msg);
-            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
         if (msg.message==WM_QUIT && msg.wParam) result=1;
         stopping=true;

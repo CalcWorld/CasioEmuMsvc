@@ -79,11 +79,11 @@ net::Request asset(std::string uri) {
 }
 
 Backend::Backend(const std::map<std::string,std::string>& args,const char* exe)
-    : config(args,exe,true),executable(exe),runtime(std::make_unique<server::AppRuntime>(config,executable.c_str(),0)) {
+    : executable(exe),runtime(server::RuntimeConfig(args,exe,true),executable.c_str(),0) {
 #ifndef _WIN32
     std::signal(SIGPIPE,SIG_IGN);
 #endif
-    runtime->startListeners();
+    runtime.startListeners();
     try {
         for (int i=0;i<4;++i) workers.emplace_back([this] {
             for (;;) {
@@ -116,47 +116,25 @@ bool Backend::enqueue(Task job) {
     available.notify_one();
     return true;
 }
-server::Selection Backend::selected() { std::shared_lock lock(stateMutex); return runtime->selected(true); }
-net::Response Backend::request(net::Request req) {
-    std::shared_lock lock(stateMutex);
-    return runtime?runtime->desktopRequest(std::move(req)):error(503,"unavailable");
+// Host lifecycle operations bypass the ordinary request quota.
+void Backend::enqueueControl(Task job) {
+    std::lock_guard lock(jobsMutex);
+    jobs.push_back(std::move(job));
+    available.notify_one();
 }
-net::Response Backend::resource(net::Request req) {
-    std::shared_lock lock(stateMutex);
-    return runtime?runtime->desktopResource(std::move(req)):error(503,"unavailable");
-}
+server::Selection Backend::selected() { return runtime.selected(true); }
+net::Response Backend::request(net::Request req) { return runtime.desktopRequest(std::move(req)); }
+net::Response Backend::resource(net::Request req) { return runtime.desktopResource(std::move(req)); }
 net::Session Backend::connect(std::string id,net::Wake wake) {
-    std::shared_lock lock(stateMutex,std::try_to_lock);
-    return lock.owns_lock() && runtime?runtime->desktopConnect(std::move(id),std::move(wake)):net::Session{};
+    return runtime.desktopConnect(std::move(id),std::move(wake));
 }
 void Backend::stop(std::string id) {
-    enqueue([this,id=std::move(id)] {
-        std::shared_lock lock(stateMutex);
-        if (runtime) runtime->stopInstance(id);
-    });
+    enqueueControl([this,id=std::move(id)] {runtime.stopInstance(id);});
 }
 void Backend::cancelAuthorization() {
-    enqueue([this] {
-        std::shared_lock lock(stateMutex);
-        if (runtime) runtime->cancelAuthorization();
-    });
+    enqueueControl([this] {runtime.cancelAuthorization();});
 }
-bool Backend::canOpenVerification(std::string_view url) {
-    std::shared_lock lock(stateMutex);
-    return runtime && runtime->canOpenVerification(url);
-}
-void Backend::restart() {
-    enqueue([this] {
-        std::unique_lock lock(stateMutex);
-        // Build a candidate first. Its service plugins are dormant until
-        // startListeners(), so there is no overlap with the old DLLs/ports.
-        auto replacement=std::make_unique<server::AppRuntime>(config,executable.c_str(),generation+1);
-        runtime.swap(replacement);
-        replacement.reset();
-        ++generation;
-        runtime->startListeners();
-    });
-}
+bool Backend::canOpenVerification(std::string_view url) { return runtime.canOpenVerification(url); }
 
 std::string responseBytes(net::Response& res) {
     if (!res.staticBody.empty()) return std::string(res.staticBody);
@@ -175,7 +153,6 @@ void Bridge::response(unsigned id,net::Response value) {
     auto length=value.body.size();
     if (length) downloads.emplace(id,Download{std::move(value.body)});
     emit({{"type","reply"},{"id",id},{"status",value.status},{"headers",value.headers},{"length",length}});
-    if (value.restart) backend.restart();
 }
 void Bridge::submit(unsigned id,net::Request req) {
     auto weak=weak_from_this();
@@ -196,19 +173,14 @@ void Bridge::submit(unsigned id,net::Request req) {
 }
 
 void Bridge::request(unsigned id,const Json& msg) {
-    if (pending.contains(id) || uploads.contains(id) || downloads.contains(id)) return;
-    if (pending.size()+uploads.size()+downloads.size()>=maxInflight) {
-        emit({{"type","reply"},{"id",id},{"status",503},{"length",0}});
-        return;
-    }
     net::Request req;
     req.path=msg.at("path");
     req.method=msg.at("method");
     auto length=msg.at("length").get<size_t>();
-    if (!req.path.starts_with("/api/") || req.path.size()>2048 ||
+    if (!req.path.starts_with("/api/") || req.path.size()>net::maxPathBytes ||
         (req.method!="GET" && req.method!="POST" && req.method!="PUT" && req.method!="DELETE"))
         throw std::invalid_argument("Invalid request");
-    if (length>(req.path=="/api/local/import"?16*1024*1024:4*1024*1024)) {
+    if (length>net::requestBodyLimit(req.path)) {
         pending.insert(id);
         response(id,error(413,"payload-too-large"));
         return;
@@ -277,6 +249,13 @@ void Bridge::message(std::string_view json) {
     const unsigned id=msg.at("id");
     const auto& type=msg.at("type");
     try {
+        if (type=="request" || type=="authorize") {
+            if (pending.contains(id) || uploads.contains(id) || downloads.contains(id)) return;
+            if (pending.size()+uploads.size()+downloads.size()>=maxInflight) {
+                emit({{"type","reply"},{"id",id},{"status",503},{"length",0}});
+                return;
+            }
+        }
         if (type=="request") request(id,msg);
         else if (type=="upload") {
             auto it=uploads.find(id);
@@ -321,7 +300,7 @@ void Bridge::message(std::string_view json) {
         else if (type=="send" && id==channel && session.message) {
             auto packet=fromBase64(msg.at("payload").get_ref<const std::string&>(),server::wire::maxPacketBytes);
             if (!session.message(packet)) detach(true);
-        } else if (type=="authorize" && pending.size()+uploads.size()+downloads.size()<maxInflight) {
+        } else if (type=="authorize") {
             auto url=msg.at("url").get<std::string>();
             pending.insert(id);
             auto weak=weak_from_this();
