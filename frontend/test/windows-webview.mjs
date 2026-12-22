@@ -1,4 +1,5 @@
 // Attach to a fresh desktop launcher with WebView2 remote debugging enabled for this test only.
+import {execFileSync} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -6,6 +7,18 @@ const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:8796'
 const folder=process.argv[2]
 assert.ok(folder && process.env.WEBVIEW_CDP,'Specify WEBVIEW_CDP and a local model folder')
+// Address exactly the test host's HWND by title and class, never the foreground app.
+function native(title,action) {
+  return Number(execFileSync('python',['-c',`
+import ctypes as c,sys
+u=c.windll.user32
+h=u.FindWindowW("CasioEmu.WebView",sys.argv[1])
+assert h
+if sys.argv[2]=="minimize": u.ShowWindow(h,6)
+if sys.argv[2]=="close": u.PostMessageW(h,16,0,0)
+print(u.IsIconic(h))
+`,title,action],{encoding:'utf8'}))
+}
 let browser
 // Newly created native controllers appear in the target list before Playwright
 // knows about them. Reattach after creation to pick up each WebView2 page.
@@ -47,11 +60,44 @@ try{
   assert.ok(id)
   assert.ok(await emu.evaluate(()=>window.opener?.location.origin===location.origin))
   console.log('PASS model launch, LCD and opener',await emu.title())
+  const home=pages.find(root)
+  const emuTitle=await emu.title()
+  assert.equal(native(emuTitle,'minimize'),1)
+  await model(home).locator('.primary').click()
+  await until(()=>!native(emuTitle,'check'),'restore minimized emulator')
+  await model(home).locator('[data-editor-open]').click()
+  const field=home.locator('input:visible').first()
+  await field.click()
+  await field.press('End')
+  await field.press('a')
+  const changed=await field.inputValue()
+  const dialog=home.waitForEvent('dialog')
+  native(await home.title(),'close')
+  const prompt=await dialog
+  assert.equal(prompt.type(),'confirm')
+  await prompt.dismiss()
+  await emu.mouse.click(5,5,{button:'right'})
+  await emu.locator('.menu a').click()
+  await delay(500)
+  assert.equal((await targets()).filter(t=>t.type==='page' && new URL(t.url).pathname==='/').length,1)
+  assert.equal(await field.inputValue(),changed)
+  await field.press('Backspace')
+  await home.goBack()
+  await model(home).locator('.stop').waitFor()
+  console.log('PASS cancelled native close and single launcher during editing')
   await emu.mouse.click(5,5,{button:'right'})
   await emu.locator('.menu button').last().click()
   pages=await attach(p=>p.url.startsWith(base+'/debugger/'))
   const debug=pages.find(p=>p.url().startsWith(base+'/debugger/'))
   await debug.locator('#tab-hardware').click()
+  const debugTitle=await debug.title()
+  assert.equal(native(debugTitle,'minimize'),1)
+  const host=pages.find(p=>p.url().startsWith(base+'/emu/'))
+  await host.mouse.click(5,5,{button:'right'})
+  await host.locator('.menu button').last().click()
+  await until(()=>!native(debugTitle,'check'),'restore minimized debugger')
+  assert.equal((await targets()).filter(t=>t.url.startsWith(base+'/debugger/')).length,1)
+  console.log('PASS debugger restore')
   await debug.locator('#panel-hardware button').nth(1).click()
   pages=await attach(p=>p.title.endsWith(' · LCD'))
   const lcd=await until(async()=>{
@@ -61,6 +107,10 @@ try{
   const lcdCanvas=()=>lcd.locator('canvas').evaluate(c=>c.toDataURL())
   const live=pages.find(p=>p.url().startsWith(base+'/debugger/'))
   await until(async()=> (await lcdCanvas())===await live.locator('#panel-hardware canvas').evaluate(c=>c.toDataURL()),'LCD mirror frame')
+  const lcdTitle=await lcd.title()
+  assert.equal(native(lcdTitle,'minimize'),1)
+  await live.locator('#panel-hardware button').nth(1).click()
+  await until(()=>!native(lcdTitle,'check'),'restore minimized LCD')
   console.log('PASS debugger and LCD popup')
   await pages.find(p=>p.url().startsWith(base+'/emu/')).evaluate(()=>window.close())
   await until(async()=> (await targets()).filter(t=>t.type==='page').length===1,'close child windows')

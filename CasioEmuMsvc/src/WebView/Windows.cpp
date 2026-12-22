@@ -1,7 +1,9 @@
 #define NOMINMAX
 #include "../Server/Arguments.hpp"
 #include "../Server/ServerControl.hpp"
+#include "WindowManager.hpp"
 #include <windows.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -17,6 +19,7 @@ using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 constexpr wchar_t windowClass[] = L"CasioEmu.WebView";
 constexpr UINT readyMessage = WM_APP+1, stoppedMessage = WM_APP+2;
+constexpr UINT closeMessage = WM_APP+3, browserFailedMessage = WM_APP+4;
 
 struct Text {
     LPWSTR value = nullptr;
@@ -29,12 +32,14 @@ int error(const std::wstring& message) {
     return 1;
 }
 
-enum class WindowKind { Launcher, Emulator, Child };
+using namespace casioemu::desktop;
 
 struct Window {
     HWND hwnd{};
     HWND parent{};
-    std::string instance;
+    WindowTarget target{WindowKind::Child};
+    bool checkingClose=false;
+    ULONGLONG lastRecovery=0;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     void resize() const {
@@ -43,11 +48,9 @@ struct Window {
     }
 };
 
-struct Desktop {
+struct Desktop : WindowManager<HWND,Window> {
     casioemu::server::ServerControl server;
     ComPtr<ICoreWebView2Environment> environment;
-    std::map<HWND,std::shared_ptr<Window>> windows;
-    HWND launcher{};
     std::wstring origin;
     std::string selected;
     int result = 0;
@@ -64,13 +67,34 @@ struct Desktop {
         auto w=it->second;
         switch (msg) {
         case WM_CLOSE:
-            // Retain the launcher and its WindowProxy references while emulators are open.
-            if (hwnd==self->launcher && std::any_of(self->windows.begin(),self->windows.end(),
-                [](const auto& pair){ return !pair.second->instance.empty(); })) {
-                ShowWindow(hwnd,SW_HIDE);
-                return 0;
+            if (w->target.kind==WindowKind::Launcher && w->view) {
+                if (w->checkingClose) return 0;
+                w->checkingClose=true;
+                auto check=Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                    [weak=std::weak_ptr(w)](HRESULT status,LPCWSTR value) -> HRESULT {
+                        if (auto win=weak.lock()) {
+                            win->checkingClose=false;
+                            if (FAILED(status) || !value || std::wstring_view(value)!=L"false")
+                                PostMessageW(win->hwnd,closeMessage,0,0);
+                        }
+                        return S_OK;
+                    });
+                if (SUCCEEDED(w->view->ExecuteScript(
+                    L"window.dispatchEvent(new Event('emu-before-close',{cancelable:true}))",check.Get()))) return 0;
+                w->checkingClose=false;
             }
-            self->close(w);
+            [[fallthrough]];
+        case closeMessage:
+            if (w->target.kind==WindowKind::Launcher && self->hasEmulator())
+                ShowWindow(hwnd,SW_HIDE);
+            else self->close(w);
+            return 0;
+        case browserFailedMessage:
+            if (!self->result) {
+                self->result=1;
+                error(L"WebView2 stopped unexpectedly. Please restart CasioEmu.");
+                PostQuitMessage(1);
+            }
             return 0;
         case WM_SIZE:
             if (w->controller) w->controller->put_IsVisible(wp!=SIZE_MINIMIZED);
@@ -93,44 +117,30 @@ struct Desktop {
 
     void close(std::shared_ptr<Window> w) {
         if (!windows.erase(w->hwnd)) return;
-        std::vector<std::shared_ptr<Window>> children;
-        for (auto& [hwnd,child]:windows)
-            if (child->parent==w->hwnd) children.push_back(child);
-        for (auto& child:children) close(child);
-        if (!w->instance.empty() && std::none_of(windows.begin(),windows.end(),[&](const auto& pair) {
-                return pair.second->instance==w->instance;
-            })) {
-            std::lock_guard lock(server.mutex);
-            if (!server.stopping && server.closeInstance) server.closeInstance(w->instance);
-        }
+        for (auto& child:childrenOf(w->hwnd)) close(child);
+        if (w->target.kind==WindowKind::Emulator) stopInstance(w->target);
         if (w->controller) w->controller->Close();
         DestroyWindow(w->hwnd);
-        if (launcher==w->hwnd) launcher=nullptr;
-        if (windows.empty() || (windows.size()==1 && windows.contains(launcher) && !IsWindowVisible(launcher)))
+        auto launcher=findTarget({WindowKind::Launcher});
+        if (windows.empty() || (windows.size()==1 && launcher && !IsWindowVisible(launcher->hwnd)))
             PostQuitMessage(0);
     }
 
-    std::string instanceId(const std::wstring& url) const {
-        const auto prefix=origin+L"/emu/#?id=";
-        if (!url.starts_with(prefix)) return {};
-        auto id=url.substr(prefix.size());
-        id=id.substr(0,id.find(L'&'));
-        if (id.empty() || id.find_first_not_of(L"0123456789")!=std::wstring::npos) return {};
-        std::string result(id.size(),'0');
-        std::transform(id.begin(),id.end(),result.begin(),[](wchar_t c){ return static_cast<char>(c); });
-        return result;
+    void stopInstance(const WindowTarget& target) {
+        std::lock_guard lock(server.mutex);
+        if (!server.stopping && server.closeInstance) server.closeInstance(target.instance);
     }
 
-    bool activate(const std::wstring& url) {
-        auto id=instanceId(url);
-        if (url!=origin+L"/" && id.empty()) return false;
-        for (auto& [handle,win]:windows) {
-            if (id.empty() ? handle!=launcher : id!=win->instance) continue;
-            ShowWindow(handle,IsIconic(handle)?SW_RESTORE:SW_SHOW);
-            SetForegroundWindow(handle);
-            return true;
-        }
-        return false;
+    static void activate(HWND handle) {
+        ShowWindow(handle,IsIconic(handle)?SW_RESTORE:SW_SHOW);
+        SetForegroundWindow(handle);
+    }
+
+    bool local(const std::wstring& url) const { return url.starts_with(origin+L"/"); }
+
+    static void external(HWND hwnd,const std::wstring& url) {
+        if (url.starts_with(L"https://") || url.starts_with(L"http://"))
+            ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
     }
 
     HRESULT attach(const std::shared_ptr<Window>& w,ICoreWebView2Controller* controller) {
@@ -156,17 +166,43 @@ struct Desktop {
                 PostMessageW(hwnd,WM_CLOSE,0,0);
                 return S_OK;
             }).Get(),&token);
-        w->view->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>(
-            [this,hwnd](ICoreWebView2*,ICoreWebView2SourceChangedEventArgs*) -> HRESULT {
-                if (auto it=windows.find(hwnd);it!=windows.end()) {
-                    Text source;
-                    it->second->view->get_Source(&source.value);
-                    auto url=source.str();
-                    it->second->instance=instanceId(url);
-                    if (url==origin+L"/") {
-                        if (launcher && launcher!=hwnd) PostMessageW(hwnd,WM_CLOSE,0,0);
-                        else launcher=hwnd;
-                    } else if (launcher==hwnd) launcher=nullptr;
+        w->view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
+            [weak=std::weak_ptr(w)](ICoreWebView2* view,ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
+                if (!win) return S_OK;
+                COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
+                if (FAILED(args->get_ProcessFailedKind(&kind))) return S_OK;
+                if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+                    auto now=GetTickCount64();
+                    if (win->target.kind!=WindowKind::Child && (!win->lastRecovery || now-win->lastRecovery>10000)) {
+                        win->lastRecovery=now;
+                        if (SUCCEEDED(view->Reload())) return S_OK;
+                    }
+                    PostMessageW(win->hwnd,WM_CLOSE,0,0);
+                } else if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
+                    PostMessageW(win->hwnd,browserFailedMessage,0,0);
+                return S_OK;
+            }).Get(),&token);
+        w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+            [hwnd](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                Text command;
+                if (SUCCEEDED(args->TryGetWebMessageAsString(&command.value)) && command.str()==L"emu-activate")
+                    activate(hwnd);
+                return S_OK;
+            }).Get(),&token);
+        w->view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
+            [this,hwnd,child=w->target.kind==WindowKind::Child](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                Text uri;
+                args->get_Uri(&uri.value);
+                auto url=uri.str();
+                // The login popup navigates from about:blank to the provider and back.
+                if (child && url==origin+L"/") {
+                    args->put_Cancel(TRUE);
+                    PostMessageW(hwnd,WM_CLOSE,0,0);
+                } else if (!child && !local(url) && url!=L"about:blank" && !url.starts_with(L"blob:"+origin+L"/")) {
+                    args->put_Cancel(TRUE);
+                    BOOL user=FALSE;
+                    if (SUCCEEDED(args->get_IsUserInitiated(&user)) && user) external(hwnd,url);
                 }
                 return S_OK;
             }).Get(),&token);
@@ -176,18 +212,28 @@ struct Desktop {
                 args->get_Uri(&uri.value);
                 auto url=uri.str();
                 args->put_Handled(TRUE);
-                if (activate(url)) return S_OK;
+                if (!local(url) && url!=L"about:blank" && !url.empty()) {
+                    BOOL user=FALSE;
+                    if (SUCCEEDED(args->get_IsUserInitiated(&user)) && user) external(hwnd,url);
+                    return S_OK;
+                }
+                auto target=local(url) ? WindowTarget::local(std::wstring_view(url).substr(origin.size()))
+                                       : WindowTarget{WindowKind::Child};
+                if (auto existing=findTarget(target)) {
+                    activate(existing->hwnd);
+                    return S_OK;
+                }
                 ComPtr<ICoreWebView2Deferral> deferred;
-                if (FAILED(args->GetDeferral(&deferred))) return E_FAIL;
-                // An emulator outlives its launcher. Debugger and LCD follow their opener.
-                auto kind=url.starts_with(origin+L"/emu/") ? WindowKind::Emulator :
-                    url==origin+L"/" ? WindowKind::Launcher : WindowKind::Child;
-                open(hwnd,kind,args,deferred);
+                if (FAILED(args->GetDeferral(&deferred))) {
+                    if (target.kind==WindowKind::Emulator) stopInstance(target);
+                    return E_FAIL;
+                }
+                open(hwnd,target,args,deferred);
                 return S_OK;
             }).Get(),&token);
     }
 
-    void open(HWND opener,WindowKind kind,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
+    void open(HWND opener,WindowTarget target,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
               ComPtr<ICoreWebView2Deferral> deferred={}) {
         UINT width=1180, height=820;
         if (!request && server.height>0 && server.width>0)
@@ -209,10 +255,12 @@ struct Desktop {
             }
         }
         auto w=std::make_shared<Window>();
-        w->parent=kind==WindowKind::Child ? opener : nullptr;
+        w->target=target;
+        w->parent=target.followsOpener()?opener:nullptr;
         auto hwnd=w->hwnd=CreateWindowExW(0,windowClass,L"CasioEmu",WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,nullptr,nullptr,GetModuleHandleW(nullptr),this);
         if (!hwnd) {
+            if (target.kind==WindowKind::Emulator) stopInstance(target);
             if (deferred) deferred->Complete();
             if (!request) PostQuitMessage(1);
             return;
@@ -229,7 +277,7 @@ struct Desktop {
         LONG cy=std::min(rect.bottom-rect.top,work.bottom-work.top);
         LONG x=positioned?pixels(left):work.left+(work.right-work.left-cx)/2;
         LONG y=positioned?pixels(top):work.top+(work.bottom-work.top-cy)/2;
-        if (kind==WindowKind::Emulator) {
+        if (target.kind==WindowKind::Emulator) {
             x=work.left;
             y=work.top;
             // Use the first available column; a closed window leaves its slot free.
@@ -237,7 +285,7 @@ struct Desktop {
                 LONG next=x;
                 for (const auto& [handle,other]:windows) {
                     RECT r{};
-                    if (other->instance.empty() || IsIconic(handle) || !GetWindowRect(handle,&r)) continue;
+                    if (handle==hwnd || other->target.kind!=WindowKind::Emulator || IsIconic(handle) || !GetWindowRect(handle,&r)) continue;
                     if (r.bottom>y && r.top<y+cy && r.left<x+cx && r.right>x)
                         next=std::max(next,r.right+pixels(8));
                 }
@@ -268,8 +316,7 @@ struct Desktop {
                 close(w);
                 error(L"WebView2 window creation failed ("+std::to_wstring(status)+L").");
             } else {
-                ShowWindow(w->hwnd,SW_SHOW);
-                SetForegroundWindow(w->hwnd);
+                activate(w->hwnd);
             }
             return S_OK;
         };
@@ -324,7 +371,7 @@ struct Desktop {
                     Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                         [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
                             if (FAILED(status) || !env) PostQuitMessage(1);
-                            else { environment=env; open(nullptr,selected.empty()?WindowKind::Launcher:WindowKind::Emulator); }
+                            else { environment=env; open(nullptr,{selected.empty()?WindowKind::Launcher:WindowKind::Emulator,selected}); }
                             return S_OK;
                         }).Get());
                 if (FAILED(hr)) { result=1; break; }

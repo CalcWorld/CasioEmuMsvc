@@ -100,6 +100,16 @@ function confirmProceed() {
     saved.value=false
   }
 }
+function beforeDesktopClose(event:Event) {
+  if (saving.value || (dirty.value && !window.confirm(t('Web.Editor.DiscardHint')))) {
+    event.preventDefault()
+    return
+  }
+  // Closing may hide the launcher while an emulator is still open.
+  if (dirty.value && original.value) setData(original.value)
+}
+onMounted(()=>window.addEventListener('emu-before-close',beforeDesktopClose))
+onBeforeUnmount(()=>window.removeEventListener('emu-before-close',beforeDesktopClose))
 function beforeUnload(event:BeforeUnloadEvent) {
   if (!dirty.value) return
   event.preventDefault()

@@ -3,7 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTi
 import { ApiError, routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
-import { popupRect, usesNativeWindows } from './windows'
+import { activatePopup, popupRect, usesNativeWindows } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
@@ -213,15 +213,19 @@ function showMenu(x:number,y:number) {
 function pause() { input.release(); client.pause(!frame.value?.paused) }
 function reset() { input.release(); client.reset() }
 function separate() {
-  if (!debuggerWindow || debuggerWindow.closed) {
-    const s = screen as Screen & {availLeft?:number,availTop?:number}
-    const rect = popupRect({left:screenX,top:screenY,width:outerWidth,height:outerHeight},
-      {left:s.availLeft??0,top:s.availTop??0,width:s.availWidth,height:s.availHeight})
-    const features = Object.entries(rect).map(([key,value])=>key+'='+Math.round(value)).join(',')
-    // Each emulator window owns its popup, even for two views of one instance.
-    debuggerWindow = window.open(pageUrl('/debugger/',{id:props.id}),'_blank','popup,'+features)
+  const url=pageUrl('/debugger/',{id:props.id})
+  if (debuggerWindow && !debuggerWindow.closed) {
+    panelOpen.value=false
+    activatePopup(debuggerWindow)
+    return
   }
-  panelOpen.value = !debuggerWindow
+  const s = screen as Screen & {availLeft?:number,availTop?:number}
+  const rect = popupRect({left:screenX,top:screenY,width:outerWidth,height:outerHeight},
+    {left:s.availLeft??0,top:s.availTop??0,width:s.availWidth,height:s.availHeight})
+  const features = Object.entries(rect).map(([key,value])=>key+'='+Math.round(value)).join(',')
+  // Each emulator window owns its popup, even for two views of one instance.
+  debuggerWindow = window.open(url,'_blank','popup,'+features)
+  panelOpen.value = !debuggerWindow && !usesNativeWindows()
   debuggerWindow?.focus()
 }
 function closeDebugger() {
@@ -267,7 +271,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="workspace" @pointerdown="menu=undefined" @contextmenu.prevent="contextMenu">
     <div v-if="notice" class="message connection-message" role="status">
-      {{ t(notice) }} <a v-if="error && !model" href="/">{{ t('Web.Models') }}</a>
+      {{ t(notice) }} <a v-if="error && !model" href="/" :target="usesNativeWindows()?'_blank':undefined">{{ t('Web.Models') }}</a>
     </div>
     <section v-if="!debug && layout" class="stage" :style="{backgroundColor}">
       <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">

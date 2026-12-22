@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
+import {activatePopup} from './windows'
 import {prepareDisplay,download} from '../renderer/capture'
 import type {Model,Hardware} from '../sdk'
 import {type Panel,useStream,useActions} from './debug'
@@ -45,7 +46,7 @@ watchEffect(()=>{
 function popout(){
   const c=canvas.value!
   const win=mirror.value?.ownerDocument.defaultView
-  if(win && !win.closed){win.focus();return}
+  if(win && !win.closed){activatePopup(win);return}
   const w=window.open('','_blank','popup,width='+Math.max(c.width,320)+',height='+Math.max(c.height,140))
   if(!w){error.value='Web.CaptureFailed';return}
   w.document.title=p.model.name+' · LCD'

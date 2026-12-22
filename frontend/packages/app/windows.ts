@@ -1,7 +1,14 @@
-// A WebView2 host can handle window.open by focusing an existing native window.
-// In this case there is no new WindowProxy to return to the calling page.
+// Only this adapter needs to know which desktop host provides native windows.
+function desktopHost(target:Window) {
+  return (target as Window & {chrome?:{webview?:{postMessage:(command:string)=>void}}}).chrome?.webview
+}
 export function usesNativeWindows() {
-  return Boolean((window as Window & {chrome?:{webview?:unknown}}).chrome?.webview)
+  return Boolean(desktopHost(window))
+}
+export function activatePopup(popup:Window) {
+  const host=desktopHost(popup)
+  if(host) host.postMessage('emu-activate')
+  else popup.focus()
 }
 
 type Rect = { left:number, top:number, width:number, height:number }
