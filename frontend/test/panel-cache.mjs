@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:8796'
-const get=path=>fetch(base+path)
+const get=path=>fetch(base+path,{headers:{'Accept-Encoding':'identity'}})
 const listing=await get('/api/local/models')
 assert.equal(listing.headers.get('cache-control'),'no-store')
 const {models}=await listing.json()
@@ -17,7 +17,7 @@ async function check(path,immutable) {
   const bytes=Buffer.from(await r.arrayBuffer())
   assert.equal(tag,'"'+createHash('sha256').update(bytes).digest('hex')+'"')
   for(const method of ['GET','HEAD']){
-    const cached=await fetch(base+path,{method,headers:{'If-None-Match':'"other", W/'+tag}})
+    const cached=await fetch(base+path,{method,headers:{'Accept-Encoding':'identity','If-None-Match':'"other", W/'+tag}})
     assert.equal(cached.status,304,path)
     assert.equal(cached.headers.get('etag'),tag)
     assert.equal((await cached.arrayBuffer()).byteLength,0)

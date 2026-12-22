@@ -409,7 +409,7 @@ def model_transfer_smoke(executable, use_classic_entry=True):
     print("PASS model transfer: default and explicit round-trip; disabled forbidden with no writes; rescan, panel, editor, launch and restart")
 
 
-def run(executable, webroot, use_classic_entry=True, browser=False):
+def run(executable, webroot, use_classic_entry=True, browser=False, api_only=False):
     with tempfile.TemporaryDirectory(prefix="casioemu-smoke-") as work:
         work = Path(work)
         model_dir = work / "models"
@@ -447,9 +447,14 @@ def run(executable, webroot, use_classic_entry=True, browser=False):
                     raise RuntimeError("Server failed to advertise HTTP API")
                 try:
                     with urllib.request.urlopen(env["EMU_URL"], timeout=1) as response:
-                        assert webroot is not None and response.read() == (webroot / "index.html").read_bytes()
+                        html = response.read()
+                        assert not api_only
+                        if webroot is not None:
+                            assert html == (webroot / "index.html").read_bytes()
+                        else:
+                            assert b'id="app"' in html
                 except urllib.error.HTTPError as error:
-                    assert webroot is None and error.code == 404
+                    assert api_only and error.code == 404
                 for test in ("native-boundary.mjs", "headless.mjs"):
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
                 subprocess.run(["node", "--experimental-strip-types", "--test", "frontend/test/protocol.mjs"],
@@ -494,10 +499,11 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("--webroot", type=Path, default=None)
     parser.add_argument("--server-only", action="store_true")
+    parser.add_argument("--api-only", action="store_true", help="expect a build without embedded or external HTML")
     parser.add_argument("--browser", action="store_true",
-                        help="also exercise the served Vue app (requires Playwright and a built webroot)")
+                        help="also exercise the served Vue app (requires Playwright)")
     args = parser.parse_args()
-    if args.browser and (args.webroot is None or not (args.webroot / "index.html").is_file()):
-        parser.error("--browser requires --webroot with the built Vue frontend")
+    if args.api_only and (args.webroot or args.browser):
+        parser.error("--api-only cannot be used with --browser or --webroot")
     model_transfer_smoke(args.executable.resolve(), not args.server_only)
-    run(args.executable.resolve(), args.webroot and args.webroot.resolve(), not args.server_only, args.browser)
+    run(args.executable.resolve(), args.webroot and args.webroot.resolve(), not args.server_only, args.browser, args.api_only)

@@ -44,6 +44,8 @@
 
 ### 浏览器缓存与导航
 
+- 内嵌网页响应带有 `Vary: Accept-Encoding`。gzip 和原始内容使用各自的 SHA-256 ETag，均可通过 HEAD 获取长度。显式指定 `webroot` 时直接读取外部文件。
+
 - 本地列表、编辑器、模拟器和截图使用 `/api/local/models/{id}/panel?v={panelRevision}`。在线实例使用 `/api/instances/{id}/panel?v={panelRevision}`。panelRevision 为原始图片字节的 SHA-256 小写十六进制摘要。外部更换图片后需重新扫描。运行中的本地实例记录启动时的图片路径，不保存旧文件副本。
 - 匹配内容摘要的面板和 Vite 带哈希的构建资源使用 `private, max-age=31536000, immutable`。其他静态文件、HTML 和缺失或不匹配版本号的面板使用 `private, no-cache`。GET 和 HEAD 支持 ETag 与 If-None-Match，匹配时返回 304。动态接口使用 `no-store`。
 - 启动器将临时 attempt 放入 URL 片段，首帧成功或启动失败后清除。编辑器使用 `/#?edit={id}`。这些片段留在浏览器中，WebSocket 握手仍发送 id 查询参数。

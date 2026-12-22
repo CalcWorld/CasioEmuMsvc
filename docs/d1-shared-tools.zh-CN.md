@@ -20,7 +20,7 @@ D1 保留原有 ImGui 窗口、插件 v2 接口、网页协议和 WASM 入口。
 ```sh
 python3 -B CasioEmuMsvc/tests/desktop_render_smoke.py BUILD
 python3 -B CasioEmuMsvc/tests/d1_local_regression.py BUILD
-python3 -B CasioEmuMsvc/tests/native_server_smoke.py SERVER_BUILD/CasioEmuMsvc/CasioEmuMsvc --server-only --webroot frontend/dist
+python3 -B CasioEmuMsvc/tests/native_server_smoke.py SERVER_BUILD/CasioEmuMsvc/CasioEmuMsvc --server-only
 python3 -B CasioEmuMsvc/tests/d1_native_regression.py SERVER_BUILD/CasioEmuMsvc/CasioEmuMsvc
 ```
 

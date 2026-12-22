@@ -8,11 +8,12 @@
 
 | 启动示例 | 行为 |
 | --- | --- |
-| `CasioEmuMsvc.exe` | 保持现有选机和 ImGui 桌面流程 |
+| `CasioEmuMsvc.exe` | Windows 默认构建打开 WebView2 桌面窗口，其他桌面构建使用 ImGui |
+| `CasioEmuMsvc.exe imgui=1` | 打开 ImGui 桌面窗口 |
 | `CasioEmuMsvc.exe headless=1 port=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
 | `CasioEmuMsvc.exe headless=1` | 在 8796 端口启动服务，等待客户端选机 |
 
-服务默认从工作目录的 `frontend/dist` 提供网页。只部署原生服务时可省略该目录，自定义客户端可直接使用 HTTP API 和 WebSocket。显式设置 `webroot` 时会检查目录是否有效。
+服务默认从可执行文件提供内嵌网页。显式指定 `webroot` 后，仅从该目录读取静态文件。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 且未指定目录时，独立服务只提供 HTTP API 和 WebSocket。
 
 沿用 `key=value` 和位置参数指定机型的习惯。无窗口模式在选机窗口和 ImGui 初始化之前分流。原生服务和工作进程使用标准库单调时钟，不初始化 SDL 视频、音频或定时器子系统。
 
@@ -20,7 +21,7 @@
 
 服务进程扫描机型并管理连接。由于原生显示、RAM 等模块仍有共享全局状态，每个运行中的机型通过同一可执行文件启动独立进程，通过一对匿名管道连接服务。前端只使用一个端口。实例按机型目录复用，停止时先通知子进程退出，等待释放文件。各实例的内存、输入状态和暂停状态相互隔离，代价是额外的进程和本机消息转发。
 
-桌面端与服务端不共享运行实例。请避免同时打开同一存档目录，以免 RAM、Flash 和快照互相覆盖。
+WebView2 与连接其内置服务的浏览器共享实例。独立运行的服务进程和 ImGui 不共享这些实例。请避免同时打开同一存档目录，以免 RAM、Flash 和快照互相覆盖。
 
 ## 无窗口运行与共享数据
 

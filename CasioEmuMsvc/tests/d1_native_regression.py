@@ -5,7 +5,7 @@ from native_server_smoke import make_models
 repo=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description="Exercise D1 over the real local SDK using a generated benign NOP/call/return program.")
 parser.add_argument("executable",type=Path)
-parser.add_argument("--webroot",type=Path,default=repo/"frontend/dist")
+parser.add_argument("--webroot",type=Path)
 parser.add_argument("--points-browser",action="store_true",help="Run targeted UI clear regression (requires Playwright, optional CHROMIUM environment variable)")
 parser.add_argument("--combined",action="store_true",help="Use headless=1 for the combined desktop/server executable")
 args=parser.parse_args()
@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix='cd1-debug-sdk-') as tmp:
              NO_PROXY='127.0.0.1,localhost',no_proxy='127.0.0.1,localhost',EMU_URL=url)
     for k in ('SENTRY_DSN','DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR'):env.pop(k,None)
     with (d/'server.log').open('w+') as log:
-        command=[str(exe),f'port={port}',f'models={model}',f'webroot={args.webroot.resolve()}']
+        command=[str(exe),f'port={port}',f'models={model}']
+        if args.webroot:command.append(f'webroot={args.webroot.resolve()}')
         if args.combined:command.append("headless=1")
         srv=subprocess.Popen(command,
                              env=env,cwd=d,stdout=log,stderr=subprocess.STDOUT)

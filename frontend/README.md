@@ -3,19 +3,16 @@
 Windows 下使用 Visual Studio 2022 的 x64 Developer PowerShell，从仓库根目录运行下列命令。需要 CMake、Node.js 22.12 或更高版本和 npm。其他平台参见[原生构建矩阵](../docs/native-build-matrix.zh-CN.md)。
 
 ```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend run build
 cmake -S . -B out/build/x64-Release -G "Visual Studio 17 2022" -A x64 -DBUILD_EXECUTABLE=ON
 cmake --build out/build/x64-Release --config Release --parallel
 ```
 
-将机型目录放在 `out/build/x64-Release/CasioEmuMsvc/Release/models/` 下。然后从仓库根目录启动服务。以下命令以 Release 目录为工作目录，直接读取仓库中的网页构建产物。
+将机型目录放在 `out/build/x64-Release/CasioEmuMsvc/Release/models/` 下。默认构建会安装前端依赖、编译 Vue 并将 gzip 资源嵌入可执行文件。发布时无需复制前端目录。以下命令以 Release 目录为工作目录启动独立服务。
 
 ```powershell
-$webroot = (Resolve-Path .\frontend\dist).Path
 Push-Location .\out\build\x64-Release\CasioEmuMsvc\Release
 try {
-    .\CasioEmuMsvc.exe headless=1 port=8796 "webroot=$webroot"
+    .\CasioEmuMsvc.exe headless=1 port=8796
 } finally {
     Pop-Location
 }
@@ -23,7 +20,7 @@ try {
 
 ### Windows 桌面窗口
 
-在上述 Release 目录执行 `.\CasioEmuMsvc.exe` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。默认读取 EXE 旁的 `frontend/dist`，若使用仓库中的构建产物，请按上例传入 `"webroot=$webroot"`。使用 `imgui=1` 启动原来的 ImGui 界面。
+在上述 Release 目录执行 `.\CasioEmuMsvc.exe` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。使用 `imgui=1` 启动原来的 ImGui 界面。
 
 桌面模式只监听 `127.0.0.1`，与独立服务共用默认端口 8796，二者不能同时占用该端口。可用 `port=` 指定其他端口。端口被占用时启动失败。语言和布局等浏览器偏好按端口保存，WebView2 数据目录为 `%LOCALAPPDATA%\CasioEmu\WebView2`，无法创建时使用 EXE 旁的 `CasioEmu.WebView2`。关闭启动器可保留模拟器窗口，关闭模拟器时一并关闭其调试窗口并停止对应实例，最后一个窗口关闭时退出内置服务。
 
@@ -31,7 +28,9 @@ Windows MSVC 桌面构建启用原生服务时默认包含此功能，首次配�
 
 ### 独立服务
 
-只修改网页时，在仓库根目录重新执行 `npm.cmd --prefix frontend run build` 并刷新浏览器即可。
+默认使用内嵌网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可跳过 Node.js 和前端构建，此时独立服务只提供 API 和 WebSocket，WebView2 需要显式指定网页目录。
+
+开发时可在仓库根目录执行 `npm.cmd --prefix frontend run build` 生成 `frontend/dist`。如未安装依赖，先执行 `npm.cmd --prefix frontend ci`。启动桌面或服务时传入 `webroot=<该目录的绝对路径>`，后续重新构建网页并刷新即可，无需重新链接 EXE。显式目录完全替代内嵌资源，缺少文件时返回 404。
 
 例如 `.\CasioEmuMsvc.exe headless=1 host=0.0.0.0 port=8796 max_instances=6` 在所有 IPv4 接口监听，本地和在线实例合计最多 6 个。省略 `max_instances` 或设为 0 时不限制。默认仅监听 127.0.0.1。服务不内置访问认证。在线机型仅限本机直连。
 
@@ -44,7 +43,7 @@ Windows MSVC 桌面构建启用原生服务时默认包含此功能，首次配�
 - 默认读取工作目录的 `models`，没有该目录时查找 EXE 旁的 `models`。启动时扫描一级子目录。可指定 `models=<目录>`。支持本地编辑、重扫及带密码的包导入导出。在线机型需要支持在线功能的构建，登出会结束所有在线实例。
 - 启动 HTML 服务时加 `model_transfer=0`（例如 `CasioEmuMsvc headless=1 model_transfer=0`），可同时禁用网页本地机型 `.package` 导入和导出。启动器隐藏这两个入口，服务端拒绝直接请求；省略参数或设为 `1` 时照常开放。不影响现有机型的启动、编辑、重扫、在线机型或 ImGui。
 - 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
-- 默认绑定本机 8796 端口。通过 `host=<地址>`、`port=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。网页目录默认是工作目录的 `frontend/dist`，仅应包含可公开读取的静态文件。缺少默认目录时服务仍提供 HTTP API 和 WebSocket，静态资源请求返回 404。显式指定的 `webroot` 必须是有效目录。
+- 默认绑定本机 8796 端口。通过 `host=<地址>`、`port=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。显式指定的 `webroot` 必须是有效目录，仅应包含可公开读取的静态文件。
 - 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。测试在线机型需直接打开 http://127.0.0.1:8796/ 。登录回调固定使用服务监听端口的 127.0.0.1 地址。反向代理请保留外部 Host 或设置 X-Forwarded-For，避免服务将本机代理误认为直连。
 
 ## 多语言
@@ -126,8 +125,10 @@ node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-mu
 要验证 Vue 启动器、模型编辑器与真实原生进程（无需真实机型），先构建前端，再运行合成夹具：
 
 ```sh
-python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsvc --webroot frontend/dist --browser
+python3 CasioEmuMsvc/tests/native_server_smoke.py BUILD/CasioEmuMsvc/CasioEmuMsvc --browser
 ```
+
+运行 `node frontend/test/embedded-assets.mjs [构建目录/CasioEmuMsvc/frontend/dist]` 可验证内嵌页面、gzip、ETag 与条件请求，传入构建产物目录会逐文件校验内容。默认连接 8796，可用 EMU_URL 指定地址。
 
 纯服务构建可加 `--server-only`。需要 Playwright 和 Chromium；可用 `CHROMIUM` 指定 Chromium 路径。夹具检查实际首帧、按键改变 LCD、当前实例保留原配置、重启加载新配置；Linux 另验证延迟退出时的 202 和正常存盘，不访问在线机型服务。
 

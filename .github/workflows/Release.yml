@@ -26,6 +26,13 @@ jobs:
       with:
         submodules: recursive
 
+    - name: Set up Node.js for the embedded frontend
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
     - name: Configure and build x64
       working-directory: ${{env.GITHUB_WORKSPACE}}
       run: |
@@ -49,11 +56,6 @@ jobs:
         cmake -S Plugins -B build-plugins-x86 -A Win32
         cmake --build build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --parallel
         cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x86/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
-
-    - name: Package Windows frontend
-      uses: ./.github/actions/windows-frontend
-      with:
-        builds: build-x64 build-x86
 
     - name: Compress x64 Output
       run: Compress-Archive -Path .\build-x64\CasioEmuMsvc\Release\ -DestinationPath Release-x64.zip

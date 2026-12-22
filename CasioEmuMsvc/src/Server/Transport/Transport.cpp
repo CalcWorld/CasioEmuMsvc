@@ -41,6 +41,7 @@ std::string_view statusLine(int status) {
 	case 403:return "403 Forbidden";
 	case 404:return "404 Not Found";
 	case 405:return "405 Method Not Allowed";
+	case 406:return "406 Not Acceptable";
 	case 409:return "409 Conflict";
 	case 413:return "413 Payload Too Large";
 	case 422:return "422 Unprocessable Entity";
@@ -132,8 +133,9 @@ void respond(const std::shared_ptr<Pending>& work,Response& reply,Jobs& jobs) {
 	auto* res=work->res;
 	res->writeStatus(statusLine(reply.status));
 	for(auto& [key,value]:reply.headers) res->writeHeader(key,value);
+	const auto body=reply.staticBody.empty()?std::string_view(reply.body):reply.staticBody;
 	if(reply.status==304) res->endWithoutBody();
-	else if(work->request.method=="HEAD") res->endWithoutBody(reply.file?reply.fileSize:reply.body.size());
+	else if(work->request.method=="HEAD") res->endWithoutBody(reply.fileSize?reply.fileSize:body.size());
 	else if(reply.file && reply.fileSize) {
 		auto transfer=std::make_shared<Transfer>();
 		transfer->jobs=&jobs;
@@ -142,7 +144,7 @@ void respond(const std::shared_ptr<Pending>& work,Response& reply,Jobs& jobs) {
 		transfer->size=reply.fileSize;
 		transfer->read(0);
 		return;
-	} else res->end(reply.body);
+	} else res->end(body);
 	work->res=nullptr;
 }
 

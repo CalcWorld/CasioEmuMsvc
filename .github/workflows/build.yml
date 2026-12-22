@@ -53,6 +53,14 @@ jobs:
       with:
         submodules: recursive
 
+    - name: Set up Node.js for the embedded frontend
+      if: matrix.platform != 'android'
+      uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
     - name: Configure CMake
       if: matrix.platform == 'windows'
       working-directory: ${{env.GITHUB_WORKSPACE}}
@@ -69,12 +77,6 @@ jobs:
         cmake -S Plugins -B build-plugins -A ${{ matrix.platform_arch == 'x86' && 'Win32' || 'x64' }}
         cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
         cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
-
-    - name: Package Windows frontend
-      if: matrix.platform == 'windows'
-      uses: ./.github/actions/windows-frontend
-      with:
-        builds: build
 
     - name: Check Sentry token
       if: matrix.platform == 'windows' && github.event_name != 'pull_request'

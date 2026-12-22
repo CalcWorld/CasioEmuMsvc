@@ -281,10 +281,12 @@ struct Desktop {
     int run(std::map<std::string,std::string> args,const char* executable) {
         args["host"]="127.0.0.1";
         if (!args.contains("port")) args["port"]=std::to_string(casioemu::server::defaultPort);
+#ifndef CASIOEMU_EMBED_FRONTEND
         if (!args.contains("webroot"))
-            args["webroot"]=(fs::absolute(executable).parent_path()/"frontend/dist").string();
-        if (!fs::is_regular_file(fs::path(args.at("webroot"))/"index.html"))
-            return error(L"Missing frontend/dist/index.html. Build the HTML frontend or start with imgui=1.");
+            return error(L"This build needs webroot=<frontend directory> or imgui=1.");
+#endif
+        if (args.contains("webroot") && !fs::is_regular_file(fs::path(args.at("webroot"))/"index.html"))
+            return error(L"Missing index.html in the specified webroot.");
         WNDCLASSW wc{};
         wc.hInstance=GetModuleHandleW(nullptr);
         wc.lpfnWndProc=procedure;

@@ -39,11 +39,11 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	if (host.empty() || host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_:")!=std::string::npos)
 		throw std::runtime_error("Invalid host");
 	const auto address="http://"+(host.find(':')==std::string::npos ? host : "["+host+"]")+":"+std::to_string(port);
-	fs::path root="frontend/dist";
+	fs::path root;
 	if (args.count("webroot")) {
 		root=args.at("webroot");
 		if (root.empty()) throw std::runtime_error("Invalid webroot");
-	} else if (!fs::exists(root)) root.clear();
+	}
 	auto models = args.count("models") ? fs::path(args.at("models")) : fs::path("models");
 	if (!args.count("models") && !fs::exists(models))
 		models = fs::absolute(executable).parent_path()/"models";

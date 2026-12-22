@@ -3,6 +3,7 @@
 #include "Plugins.hpp"
 #include "InstanceManager.hpp"
 #include "PanelResource.hpp"
+#include "FrontendAssets.hpp"
 #include "Ext/3rd_licenses.h"
 #include "git_info.h"
 #include <regex>
@@ -239,37 +240,47 @@ class HttpRoutes {
 
 	void staticFile(const Request& req,Response& res) const {
 		res.status=404;
-		if(webroot.empty() || req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
+		if(req.path.empty() || req.path.front()!='/' || req.path.size()>2048) return;
 		auto path=req.path.substr(1);
 		if(path.empty() || path=="emu" || path=="emu/" || path=="debugger" || path=="debugger/") path="index.html";
 		// Only serve real files below the public directory. Reject Windows
 		// drive names, UNC paths, alternate streams and path traversal.
 		if(path.find_first_of("\\:%")!=std::string::npos || path.starts_with('/') ||
 			path.find("..")!=std::string::npos || path.find('\0')!=std::string::npos) return;
-		std::error_code error;
-		auto file=fs::canonical(webroot/path,error);
-		if(error || !fs::is_regular_file(file,error)) return;
-		const auto relative=file.lexically_relative(webroot);
-		if(relative.empty() || *relative.begin()=="..") return;
 		static const std::map<std::string,std::string> mime={
 			{".html","text/html; charset=utf-8"},{".js","text/javascript"},{".mjs","text/javascript"},
 			{".css","text/css"},{".json","application/json"},{".png","image/png"},{".svg","image/svg+xml"},
 			{".ico","image/x-icon"},{".jpg","image/jpeg"},{".webp","image/webp"},{".wasm","application/wasm"},
 			{".woff","font/woff"},{".woff2","font/woff2"},{".ttf","font/ttf"},{".txt","text/plain"}
 		};
-		auto type=mime.find(file.extension().string());
+		static const std::regex hashedAsset(R"(^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$)");
+		const bool immutable=std::regex_match(path,hashedAsset);
+		const auto dot=path.find_last_of('.');
+		const auto type=dot==path.npos?mime.end():mime.find(path.substr(dot));
+		const auto contentType=type==mime.end()?"application/octet-stream":type->second;
+		if (webroot.empty()) {
+#ifdef CASIOEMU_EMBED_FRONTEND
+			serveEmbedded(req,res,path,immutable);
+			if (res.status==200) res.set_header("Content-Type",contentType);
+#endif
+			return;
+		}
+		std::error_code error;
+		auto file=fs::canonical(webroot/path,error);
+		if(error || !fs::is_regular_file(file,error)) return;
+		const auto relative=file.lexically_relative(webroot);
+		if(relative.empty() || *relative.begin()=="..") return;
 		auto in=std::make_shared<std::ifstream>(file,std::ios::binary|std::ios::ate);
 		const auto end=in->tellg();
 		if(end<0 || static_cast<uintmax_t>(end)>SIZE_MAX) return;
 		in->seekg(0);
-		static const std::regex hashedAsset(R"(^assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$)");
 		const auto revision=fileHash(*in);
 		if (revision.empty()) return;
 		res.file=std::move(in);
 		res.fileSize=static_cast<size_t>(end);
 		res.status=200;
-		cacheResource(req,res,revision,std::regex_match(path,hashedAsset));
-		res.set_header("Content-Type",type==mime.end()?"application/octet-stream":type->second);
+		cacheResource(req,res,revision,immutable);
+		res.set_header("Content-Type",contentType);
 	}
 
 public:
