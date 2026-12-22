@@ -249,7 +249,11 @@ file(GLOB MAIN_SOURCES_TINYXML2 "${TINYXML2_DIR}/*.cpp")
 file(GLOB MAIN_SOURCES_CHIPSET CONFIGURE_DEPENDS "${SOURCE_DIR}/Chipset/*.cpp")
 file(GLOB MAIN_SOURCES_EPS6800_CORE "${SOURCE_DIR}/Chipset/EPS6800Core/*.c")
 file(GLOB MAIN_SOURCES_CRASH "${SOURCE_DIR}/CrashHandler/*.cpp")
-file(GLOB MAIN_SOURCES_EXT "${SOURCE_DIR}/Ext/*.cpp" "${SOURCE_DIR}/Ext/*.mm")
+file(GLOB MAIN_SOURCES_EXT "${SOURCE_DIR}/Ext/*.cpp")
+if(APPLE)
+    file(GLOB MAIN_SOURCES_APPLE "${SOURCE_DIR}/Ext/*.mm")
+    list(APPEND MAIN_SOURCES_EXT ${MAIN_SOURCES_APPLE})
+endif()
 file(GLOB MAIN_SOURCES_EXT_CAM "${SOURCE_DIR}/Ext/cam/*.cc")
 file(GLOB MAIN_SOURCES_ROP "${SOURCE_DIR}/Rop/*.cpp")
 file(GLOB MAIN_SOURCES_GUI "${SOURCE_DIR}/Gui/*.cpp")
@@ -357,6 +361,8 @@ endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES
         "${SOURCE_DIR}/Server/WebServer.cpp"
+        "${SOURCE_DIR}/Server/AppRuntime.cpp"
+        "${SOURCE_DIR}/WebView/Bridge.cpp"
         "${SOURCE_DIR}/Server/Plugins.cpp"
         "${SOURCE_DIR}/Server/Worker.cpp"
         "${SOURCE_DIR}/Models/ModelLibrary.cpp")
@@ -476,13 +482,15 @@ if(CASIOEMU_WITH_NATIVE_SERVER)
     if(CASIOEMU_EMBED_FRONTEND)
         add_subdirectory(../frontend "${CMAKE_CURRENT_BINARY_DIR}/frontend")
         target_link_libraries(${TARGET_NAME} PRIVATE CasioFrontend)
-        set_property(SOURCE "${SOURCE_DIR}/Server/WebServer.cpp" "${SOURCE_DIR}/WebView/Windows.cpp"
+        set_property(SOURCE "${SOURCE_DIR}/Server/AppRuntime.cpp"
             APPEND PROPERTY COMPILE_DEFINITIONS CASIOEMU_EMBED_FRONTEND)
     endif()
     target_link_libraries(${TARGET_NAME} PRIVATE CasioTransport ${CMAKE_DL_LIBS})
 endif()
+if(CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER AND ((WIN32 AND MSVC) OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    option(CASIOEMU_BUILD_WEBVIEW "Include the native WebView desktop host" ON)
+endif()
 if(WIN32 AND MSVC AND CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER)
-    option(CASIOEMU_BUILD_WEBVIEW "Include the Windows WebView2 desktop host" ON)
     if(CASIOEMU_BUILD_WEBVIEW)
         FetchContent_Declare(webview2sdk
             URL https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg
@@ -496,9 +504,22 @@ if(WIN32 AND MSVC AND CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER)
         endif()
         set(wv_sdk "${webview2sdk_SOURCE_DIR}/build/native")
         target_sources(${TARGET_NAME} PRIVATE "${SOURCE_DIR}/WebView/Windows.cpp")
-        set_property(SOURCE "${SOURCE_DIR}/casioemu.cpp" APPEND PROPERTY COMPILE_DEFINITIONS CASIOEMU_WEBVIEW)
+        set_property(SOURCE "${SOURCE_DIR}/casioemu.cpp" APPEND PROPERTY COMPILE_DEFINITIONS CASIOEMU_WEBVIEW_WINDOWS)
         set_property(SOURCE "${SOURCE_DIR}/WebView/Windows.cpp" APPEND PROPERTY INCLUDE_DIRECTORIES "${wv_sdk}/include")
         target_link_libraries(${TARGET_NAME} PRIVATE "${wv_sdk}/${wv_arch}/WebView2LoaderStatic.lib" shlwapi version ole32 shell32)
+    endif()
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER AND CASIOEMU_BUILD_WEBVIEW)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WEBKITGTK QUIET IMPORTED_TARGET "webkit2gtk-4.1>=2.40" gtk+-3.0)
+    endif()
+    if(WEBKITGTK_FOUND)
+        target_sources(${TARGET_NAME} PRIVATE "${SOURCE_DIR}/WebView/Linux.cpp")
+        set_property(SOURCE "${SOURCE_DIR}/casioemu.cpp" APPEND PROPERTY COMPILE_DEFINITIONS CASIOEMU_WEBVIEW_LINUX)
+        target_link_libraries(${TARGET_NAME} PRIVATE PkgConfig::WEBKITGTK)
+    else()
+        message(WARNING "WebKitGTK 4.1 (>=2.40) development files not found; using the ImGui desktop.")
     endif()
 endif()
 target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
@@ -537,6 +558,7 @@ if(CASIOEMU_USE_SERVER_ONLINE)
         find_package(CURL REQUIRED)
         target_sources(${TARGET_NAME} PRIVATE
             "${SOURCE_DIR}/StartupUi/OnlineModelClient.cpp"
+            "${SOURCE_DIR}/StartupUi/OnlineLoopbackServer.cpp"
             "${SOURCE_DIR}/StartupUi/OnlineDeviceIdentity.cpp"
             "${SOURCE_DIR}/StartupUi/OnlineModelPackage.cpp"
             "${SOURCE_DIR}/StartupUi/UpdateChecker.cpp")

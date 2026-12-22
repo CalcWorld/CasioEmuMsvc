@@ -24,7 +24,7 @@ const local=useLocalModels(windows,notify)
 const remote=useOnlineModels(windows,notify)
 const {models,recent,onlineEnabled,modelTransferEnabled,loaded:catalogLoaded,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
-  stopPending,enterOnline,stopOnline,onlineAction,pollOnline}=remote
+  stopPending,enterOnline,stopOnline,onlineAction,pollOnline,canCancelAuthorization,cancelAuthorization}=remote
 const {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
   exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify)
 
@@ -79,13 +79,14 @@ function applyLaunchResult(result:LaunchResult) {
     else local.confirmReady(result.id)
   } else notify(result.limited?'Web.InstanceLimit':result.online?'Web.OnlineRequestFailed':'Web.StartFailed')
 }
-function instanceReady(event:MessageEvent) {
-  const result=windows.accept(event)
-  if(!result) return
+function settleLaunchResult(result:LaunchResult|undefined) {
+  if(!result)return
   applyLaunchResult(result)
   if(result.online) void pollOnline()
   else void refresh()
 }
+function instanceReady(event:MessageEvent) { settleLaunchResult(windows.accept(event)) }
+function nativeInstanceReady(event:Event) { settleLaunchResult(windows.acceptHost(event)) }
 function returnToLauncher() {
   local.restoreRecent()
   const result=consumeSamePageResult()
@@ -99,7 +100,10 @@ function restoreLauncher(event:PageTransitionEvent) {
 function pollLauncher() {
   windows.poll()
   void remote.pollStops()
-  if(!online.value) return local.poll()
+  if(!online.value) {
+    if(canCancelAuthorization.value) remote.tick()
+    return local.poll()
+  }
   if(local.hasStopping.value) local.poll()
   remote.tick()
 }
@@ -107,12 +111,14 @@ function pollLauncher() {
 let refreshTimer:number
 onMounted(()=>{
   window.addEventListener('message',instanceReady)
+  window.addEventListener('casio-launch-result',nativeInstanceReady)
   window.addEventListener('pageshow',restoreLauncher)
   returnToLauncher()
   refreshTimer=window.setInterval(pollLauncher,2500)
 })
 onUnmounted(()=>{
   window.removeEventListener('message',instanceReady)
+  window.removeEventListener('casio-launch-result',nativeInstanceReady)
   window.removeEventListener('pageshow',restoreLauncher)
   clearInterval(refreshTimer)
   clearTimeout(toastTimer)
@@ -175,6 +181,7 @@ onUnmounted(()=>{
           <input v-model="onlineAddress" :disabled="signedIn || onlinePending.has('address')" type="text" inputmode="url" autocomplete="off" maxlength="511" :aria-label="t('StartupUI.OnlineApiAddress')" :placeholder="t('StartupUI.OnlineApiAddress')">
           <button class="tool-action" type="submit" :disabled="signedIn||onlinePending.has('address')||onlineAddress.trim()===savedOnlineAddress">{{ t('Button.Save') }}</button>
           <button v-if="!signedIn" class="tool-action primary" type="button" :disabled="onlinePending.has('login')||!savedOnlineAddress" @click="onlineAction('login')">{{ t('StartupUI.OnlineLogin') }}</button>
+          <button v-if="canCancelAuthorization" class="tool-action" type="button" @click="cancelAuthorization">{{ t('Button.Negative') }}</button>
           <button class="tool-action" type="button" :disabled="onlinePending.has('refresh')||!savedOnlineAddress" @click="onlineAction('refresh')">{{ t('Button.Refresh') }}</button>
           <button v-if="signedIn" class="tool-action" type="button" :disabled="onlinePending.has('logout')" @click="onlineAction('logout')">{{ t('StartupUI.OnlineLogout') }}</button>
         </form>
@@ -243,7 +250,7 @@ onUnmounted(()=>{
   </main>
   <Teleport to="body">
     <aside v-if="toast" class="operation-toast" :class="{success:toast.success}" :key="toast.id">
-      <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}{{toast.status?' (HTTP '+toast.status+')':''}}</span>
+      <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}{{toast.status?' ('+toast.status+')':''}}</span>
       <button type="button" class="tool-action" :aria-label="t('CallAnalysis.Close')" @click="dismissToast">×</button>
     </aside>
   </Teleport>

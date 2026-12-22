@@ -52,7 +52,7 @@ def smoke(build):
             if (runtime / resource).exists():
                 (tmp / resource).symlink_to(runtime / resource)
         try:
-            result = subprocess.run([str(output), f"model={models / 'fixture-cwii'}"],
+            result = subprocess.run([str(output), "imgui=1", f"model={models / 'fixture-cwii'}"],
                                     env=env, cwd=tmp, capture_output=True, text=True, timeout=25)
         except subprocess.TimeoutExpired as error:
             print((error.stdout or b"").decode(errors="replace")[-6000:])

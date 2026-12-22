@@ -64,8 +64,8 @@ class Jobs {
 	bool done=false;
 	std::vector<std::thread> threads;
 public:
-	Jobs() {
-		for(int i=0;i<8;++i) threads.emplace_back([this] {
+	explicit Jobs(int count) {
+		for(int i=0;i<count;++i) threads.emplace_back([this] {
 			for(;;) {
 				std::unique_lock lock(mutex);
 				changed.wait(lock,[this]{return done||!jobs.empty();});
@@ -195,36 +195,39 @@ bool Service::run(const std::atomic<bool>& stopping) {
 	bool restart=false;
 	auto* loop=Loop::get();
 	uWS::App app;
-	Jobs jobs;
-	uWS::App::WebSocketBehavior<Connection> behavior;
-	behavior.compression=uWS::CompressOptions(uWS::SHARED_COMPRESSOR | uWS::SHARED_DECOMPRESSOR);
-	behavior.maxPayloadLength=maxPayload;
-	behavior.maxBackpressure=1024*1024;
-	behavior.upgrade=[this](Http* res,uWS::HttpRequest* req,us_socket_context_t* context) {
-		auto peer=std::make_shared<Peer>();
-		peer->session=connect(capture(res,req),[weak=std::weak_ptr<Peer>(peer)]{
-			if(auto p=weak.lock()) p->schedule();
-		});
-		if(!peer->session.next) return failure(res,404,R"({"error":"not-found"})");
-		res->upgrade<Connection>(std::move(peer),req->getHeader("sec-websocket-key"),{},
-			req->getHeader("sec-websocket-extensions"),context);
-	};
-	behavior.open=[](Socket* ws) {
-		auto p=*ws->getUserData();
-		p->socket=ws;
-		p->schedule();
-	};
-	behavior.message=[](Socket* ws,std::string_view raw,uWS::OpCode op) {
-		auto p=*ws->getUserData();
-		if(op!=uWS::BINARY || !p->session.message(raw)) ws->end(1008);
-	};
-	behavior.drain=[](Socket* ws){ (*ws->getUserData())->schedule(); };
-	behavior.close=[](Socket* ws,int,std::string_view){ (*ws->getUserData())->close(); };
-	app.ws<Connection>("/ws",std::move(behavior));
+	Jobs jobs(connect?8:2);
+	if (connect) {
+		uWS::App::WebSocketBehavior<Connection> behavior;
+		behavior.compression=uWS::CompressOptions(uWS::SHARED_COMPRESSOR | uWS::SHARED_DECOMPRESSOR);
+		behavior.maxPayloadLength=maxPayload;
+		behavior.maxBackpressure=1024*1024;
+		behavior.upgrade=[this](Http* res,uWS::HttpRequest* req,us_socket_context_t* context) {
+			auto peer=std::make_shared<Peer>();
+			peer->session=connect(capture(res,req),[weak=std::weak_ptr<Peer>(peer)]{
+				if(auto p=weak.lock()) p->schedule();
+			});
+			if(!peer->session.next) return failure(res,404,R"({"error":"not-found"})");
+			res->upgrade<Connection>(std::move(peer),req->getHeader("sec-websocket-key"),{},
+				req->getHeader("sec-websocket-extensions"),context);
+		};
+		behavior.open=[](Socket* ws) {
+			auto p=*ws->getUserData();
+			p->socket=ws;
+			p->schedule();
+		};
+		behavior.message=[](Socket* ws,std::string_view raw,uWS::OpCode op) {
+			auto p=*ws->getUserData();
+			if(op!=uWS::BINARY || !p->session.message(raw)) ws->end(1008);
+		};
+		behavior.drain=[](Socket* ws){ (*ws->getUserData())->schedule(); };
+		behavior.close=[](Socket* ws,int,std::string_view){ (*ws->getUserData())->close(); };
+		app.ws<Connection>("/ws",std::move(behavior));
+	}
 	app.any("/*",[this,loop,&jobs,&restart](Http* res,uWS::HttpRequest* req) {
 		auto work=std::make_shared<Pending>(Pending{res,capture(res,req)});
 		res->onAborted([work]{work->res=nullptr;});
-		const size_t limit=work->request.path=="/api/local/import"?16*1024*1024:4*1024*1024;
+		const size_t limit=httpBodyLimit?httpBodyLimit:
+            work->request.path=="/api/local/import"?16*1024*1024:4*1024*1024;
 		auto submit=[this,loop,&jobs,work,&restart] {
 			if(!jobs.post([this,loop,work,&jobs,&restart] {
 				Response reply;
@@ -254,7 +257,7 @@ bool Service::run(const std::atomic<bool>& stopping) {
 	bool bound=false;
 	app.listen(host,port,LIBUS_LISTEN_EXCLUSIVE_PORT,[&](auto* socket){bound=socket!=nullptr;});
 	if(!bound) throw std::runtime_error("Cannot listen on "+host+":"+std::to_string(port));
-	onListen();
+	if (onListen) onListen();
 	struct Shutdown {const std::atomic<bool>& stop;uWS::App& app;bool& restart;} state{stopping,app,restart};
 	auto* timer=us_create_timer((us_loop_t*)loop,0,sizeof(Shutdown*));
 	*static_cast<Shutdown**>(us_timer_ext(timer))=&state;

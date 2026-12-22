@@ -1,0 +1,179 @@
+type Bridge = { send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
+export function nativeBridge(target?:Window):Bridge|undefined {
+  if(!target && typeof window==='undefined')return
+  target??=window
+  type View = Window & {
+    chrome?:{webview?:{postMessage(message:string):void,addEventListener(type:'message',receive:(e:{data:unknown})=>void):void}}
+  }
+  const view=target as View
+  const url=new URL(target.location.href==='about:blank'?target.document.baseURI:target.location.href)
+  // Only these in-process resource origins select the native adapter. The
+  // host independently enforces source/frame checks for each invocation.
+  if (url.origin==='https://casioemu.invalid' && view.chrome?.webview) {
+    const host=view.chrome.webview
+    return {send:message=>host.postMessage(message),listen:receive=>host.addEventListener('message',e=>receive(e.data))}
+  }
+  if (url.protocol==='casioemu:' && url.hostname==='app')
+    return {send:message=>target.document.dispatchEvent(new CustomEvent('casio-native-request',{detail:message}))}
+}
+
+type Message = {type:string,id:number,status:number,length:number,payload:string,headers?:HeadersInit}
+const block = 48*1024
+const headers = ['content-type','x-casioemu-package-name','x-casioemu-package-password']
+let token=0
+const nextId=()=>token=(token+1)>>>0
+const receivers=new Map<number,(msg:Message)=>void>()
+let listening=false
+
+function attach() {
+  if(listening)return
+  listening=true
+  const receive=(data:unknown)=>{
+    const msg=data as Message
+    if(msg && Number.isSafeInteger(msg.id)) receivers.get(msg.id)?.(msg)
+  }
+  const bridge=nativeBridge()
+  if(bridge?.listen)bridge.listen(receive)
+  else window.addEventListener('casio-native',event=>receive((event as CustomEvent<Message>).detail))
+}
+
+function encoded(data:Uint8Array) {
+  let text=''
+  for(let i=0;i<data.length;i+=0x4000)text+=String.fromCharCode(...data.subarray(i,i+0x4000))
+  return btoa(text)
+}
+const decoded=(text:string)=>Uint8Array.from(atob(text),c=>c.charCodeAt(0))
+const send=(msg:object)=>nativeBridge()!.send(JSON.stringify(msg))
+
+async function nativeRequest(create:(id:number,length:number)=>object,body?:BodyInit|null,signal?:AbortSignal|null) {
+  attach()
+  const bytes=body==null?new Uint8Array():new Uint8Array(await new Response(body).arrayBuffer())
+  signal?.throwIfAborted()
+  const id=nextId()
+  return new Promise<Response>((resolve,reject)=>{
+    let offset=0,downloaded=0,status=200,responseHeaders:HeadersInit|undefined, output=new Uint8Array()
+    const finish=()=>{
+      clearTimeout(timer)
+      signal?.removeEventListener('abort',abort)
+      receivers.delete(id)
+    }
+    const abort=()=>{
+      finish()
+      send({type:'cancel',id})
+      reject(signal?.reason??Error('Native request interrupted'))
+    }
+    const timer=setTimeout(abort,120000)
+    signal?.addEventListener('abort',abort,{once:true})
+    receivers.set(id,msg=>{
+      try {
+        if(msg.type==='ack' && offset<bytes.length){
+          const end=Math.min(offset+block,bytes.length)
+          const payload=encoded(bytes.subarray(offset,end))
+          offset=end
+          send({type:'upload',id,payload})
+        } else if(msg.type==='reply'){
+          status=msg.status
+          responseHeaders=msg.headers
+          if(!msg.length){
+            const res=new Response(null,{status,headers:responseHeaders})
+            finish()
+            resolve(res)
+          }else{
+            output=new Uint8Array(msg.length)
+            send({type:'pull',id})
+          }
+        } else if(msg.type==='chunk'){
+          const part=decoded(msg.payload)
+          if(!part.length || part.length!==Math.min(block,output.length-downloaded))throw Error('Invalid native chunk')
+          output.set(part,downloaded)
+          downloaded+=part.length
+          if(downloaded===output.length){
+            const res=new Response(output.buffer,{status,headers:responseHeaders})
+            finish()
+            resolve(res)
+          }else send({type:'pull',id})
+        }
+      } catch(error) {
+        finish()
+        send({type:'cancel',id})
+        reject(error)
+      }
+    })
+    try {send(create(id,bytes.length))}
+    catch(error) {finish();reject(error)}
+  })
+}
+
+export async function request(path:string,options?:RequestInit) {
+  if(!nativeBridge())return fetch(path,options)
+  const present=new Headers(options?.headers)
+  const forwarded=Object.fromEntries(headers.flatMap(name=>{
+    const value=present.get(name)
+    return value===null?[]:[[name,btoa(value)]]
+  }))
+  return nativeRequest((id,length)=>({type:'request',id,path,length,method:options?.method?.toUpperCase()??'GET',headers:forwarded}),
+    options?.body,options?.signal)
+}
+
+export async function openNativeAuthorization(url:string) {
+  return (await nativeRequest(id=>({type:'authorize',id,url}))).ok
+}
+
+export interface BinaryConnection {
+  onmessage: ((event:{data:ArrayBuffer})=>void)|null
+  onclose: (()=>void)|null
+  readonly readyState:number
+  send(data:Uint8Array):void
+  close():void
+}
+
+export function openConnection(instance:string):BinaryConnection {
+  if(!nativeBridge()){
+    const ws=new WebSocket(/^wss?:\/\//.test(instance)?instance:location.origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(instance))
+    ws.binaryType='arraybuffer'
+    return ws as unknown as BinaryConnection
+  }
+  attach()
+  const id=nextId()
+  let ready=0
+  const connection:BinaryConnection={
+    onmessage:null,onclose:null,
+    get readyState(){return ready},
+    send(data){if(ready===1)send({type:'send',id,payload:encoded(data)})},
+    close(){
+      ready=3
+      receivers.delete(id)
+      send({type:'close',id})
+    }
+  }
+  receivers.set(id,msg=>{
+    if(msg.type==='opened')ready=1
+    else if(msg.type==='packet' && ready===1){
+      try {connection.onmessage?.({data:decoded(msg.payload).buffer})}
+      finally {if(ready===1)send({type:'credit',id})}
+    } else if(msg.type==='closed'){
+      ready=3
+      receivers.delete(id)
+      connection.onclose?.()
+    }
+  })
+  send({type:'open',id,instance})
+  return connection
+}
+
+export function transportReachable(){return !!nativeBridge() || navigator.onLine}
+export function watchConnectivity(on:()=>void,off:()=>void) {
+  if(nativeBridge())return ()=>{}
+  window.addEventListener('offline',off)
+  window.addEventListener('online',on)
+  return ()=>{
+    window.removeEventListener('offline',off)
+    window.removeEventListener('online',on)
+  }
+}
+
+// WebKit custom-scheme subresources may be treated as opaque for canvas.
+// Decode panel bytes into a Blob owned by the app document when needed.
+export function panelBlobNeeded(){
+  return typeof location!=='undefined' && location.protocol==='casioemu:' && !!nativeBridge()
+}

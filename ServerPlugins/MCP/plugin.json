@@ -6,16 +6,20 @@
   "scope": "service",
   "enabled": false,
   "endpoint": "mcp",
+  "listener": {"portSetting": "listenPort"},
   "description": "Model Context Protocol · POST /mcp",
   "settings": {
-    "readOnly": true
+    "readOnly": true,
+    "listenPort": {"type": "integer", "default": 0, "min": 0, "max": 65535}
   },
   "locales": {
     "zh_CN": {
-      "settings.readOnly": "只读"
+      "settings.readOnly": "只读",
+      "settings.listenPort": "独立监听端口（0：沿用服务）"
     },
     "en_US": {
-      "settings.readOnly": "Read only"
+      "settings.readOnly": "Read only",
+      "settings.listenPort": "Dedicated port (0: use the HTTP service)"
     },
     "de_DE": {
       "settings.readOnly": "Schreibgeschützt"

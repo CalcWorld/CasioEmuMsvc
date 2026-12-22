@@ -21,6 +21,10 @@ struct Plugins::Module {
     std::vector<DebugConnection> hooks;
     bool dispatching=false;
     J manifest, tab, lastSample;
+    unsigned port() const {
+        if (!manifest.contains("listener")) return 0;
+        return manifest.at("settings").at(manifest.at("listener").at("portSetting").get<std::string>());
+    }
     std::string lastKey;
     uint32_t interval=0;
     uint64_t nextTick=0;
@@ -220,6 +224,16 @@ J Plugins::scan() const {
             if (item.contains("endpoint") && (item.at("scope")!="service" ||
                 !std::regex_match(item.at("endpoint").get<std::string>(),identifier)))
                 throw std::runtime_error("Invalid endpoint");
+            if (item.contains("listener")) {
+                const auto& listener=item.at("listener");
+                if (!item.contains("endpoint") || !listener.is_object() || listener.size()!=1)
+                    throw std::runtime_error("Invalid listener declaration");
+                const auto key=listener.at("portSetting").get<std::string>();
+                const auto& field=item.at("schema").at(key);
+                if (field.at("type")!="integer" || !field.contains("min") || !field.contains("max") ||
+                    field.at("min").get<int64_t>()<0 || field.at("max").get<int64_t>()>65535)
+                    throw std::runtime_error("Invalid listener port setting");
+            }
             auto path = configFile(id);
             if (fs::exists(path)) {
                 auto config = J::parse(std::ifstream(path));
@@ -233,41 +247,80 @@ J Plugins::scan() const {
     return items;
 }
 
-Plugins::Plugins(const char* executable, const char* scope, Request callback, DebugEventBus* events)
-    : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)) {
+Plugins::Plugins(const char* executable, const char* kind, Request callback, DebugEventBus* events)
+    : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)), scope(kind) {
+    if (scope=="service") return; // Start it after its owning transport is ready.
     auto items = scan();
-    for (auto& [id,item] : items.items()) {
-        if (item.contains("error") || item.at("scope")!=scope || !item.at("enabled").get<bool>()) continue;
-        try {
+    for (auto& [id,item] : items.items())
+        if (!item.contains("error") && item.at("scope")==scope && item.at("enabled").get<bool>())
+            load(id,item,events);
+}
+
+void Plugins::load(const std::string& id,const J& item,DebugEventBus* events) {
+    try {
 #ifdef _WIN32
-            auto file = root/id/(id+".dll");
+        auto file = root/id/(id+".dll");
 #else
-            auto file = root/id/(id+".so");
+        auto file = root/id/(id+".so");
 #endif
-            if (item.contains("endpoint"))
-                for (auto& [_,module] : loaded)
-                    if (module->manifest.value("endpoint","")==item.at("endpoint").get<std::string>())
-                        throw std::runtime_error("Duplicate endpoint");
-            auto module = std::make_unique<Module>(*this,events);
-            module->load(file,item);
-            loaded.emplace(id,std::move(module));
-        } catch (const std::exception& e) {
-            reportPending=true;
-            failures[id] = e.what();
-            std::cerr << id << ": " << e.what() << '\n';
-        }
+        if (item.contains("endpoint"))
+            for (auto& [_,module] : loaded)
+                if (module->manifest.value("endpoint","")==item.at("endpoint").get<std::string>())
+                    throw std::runtime_error("Duplicate endpoint");
+        auto module = std::make_unique<Module>(*this,events);
+        module->load(file,item);
+        loaded.emplace(id,std::move(module));
+    } catch (const std::exception& e) {
+        reportPending=true;
+        failures[id] = e.what();
+        std::cerr << id << ": " << e.what() << '\n';
     }
 }
+
+void Plugins::startService() {
+    if (scope!="service") return;
+    std::lock_guard config(configLock);
+    if (serviceLoaded) return;
+    std::unique_lock guard(moduleLock);
+    auto items=scan();
+    for (auto& [id,item]:items.items())
+        if (!item.contains("error") && item.at("scope")==scope && item.at("enabled").get<bool>())
+            load(id,item,nullptr);
+    serviceLoaded=true;
+}
+
+bool Plugins::reloadService(const std::string& id) {
+    if (scope!="service") return false;
+    std::lock_guard config(configLock);
+    const auto items=scan();
+    if (!items.contains(id) || items.at(id).contains("error") || items.at(id).at("scope")!="service")
+        return false;
+    std::unique_lock guard(moduleLock);
+    // The write lock drains current post calls before a module's shutdown.
+    // In particular, never initialize two handles to the same dynamic library.
+    loaded.erase(id);
+    failures.erase(id);
+    const auto& item=items.at(id);
+    if (item.at("enabled").get<bool>()) load(id,item,nullptr);
+    return !failures.contains(id);
+}
+
+void Plugins::listenerFailure(const std::string& id,std::string message) {
+    std::lock_guard guard(configLock);
+    failures[id]=std::move(message);
+}
+
 Plugins::~Plugins() = default;
 
 J Plugins::list() {
     std::lock_guard guard(configLock);
     auto items = scan();
+    std::shared_lock modules(moduleLock);
     J result = J::array();
     for (auto& [id,item] : items.items()) {
         if (!item.contains("error") && item.at("scope")=="service") {
             const auto it = loaded.find(id);
-            bool running = it!=loaded.end();
+            bool running = it!=loaded.end() && !failures.contains(id);
             bool pending = running ? it->second->manifest!=item : item.at("enabled").get<bool>();
             item["running"] = running;
             item["pending"] = pending;
@@ -281,14 +334,23 @@ J Plugins::list() {
 bool Plugins::save(const std::string& id, const J& config) {
     std::lock_guard guard(configLock);
     auto items = scan();
-    if (!items.contains(id) || items[id].contains("error") || !settings::valid(config,items[id]["schema"])) return false;
+    if (!items.contains(id) || items[id].contains("error")) return false;
+    auto values=config;
+    auto& item=items[id];
+    // Older callers that don't know the listener setting keep the current
+    // port; no unrelated schema fields are relaxed.
+    if (item.contains("listener") && values.is_object() && values.contains("settings") && values.at("settings").is_object()) {
+        const auto key=item.at("listener").at("portSetting").get<std::string>();
+        if (!values.at("settings").contains(key)) values["settings"][key]=item.at("settings").at(key);
+    }
+    if (!settings::valid(values,item["schema"])) return false;
     auto path = configFile(id);
     fs::create_directories(path.parent_path());
     auto temp = path;
     temp += ".tmp";
     std::ofstream out(temp);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << config.dump();
+    out << values.dump();
     out.close();
     fs::rename(temp,path);
     return true;
@@ -355,16 +417,26 @@ J Plugins::action(const std::string& id, const J& input) {
     }
 }
 
-std::vector<std::string> Plugins::endpoints() const {
-    std::vector<std::string> paths;
-    for (auto& [_,module] : loaded)
-        if (module->manifest.contains("endpoint")) paths.push_back(module->manifest.at("endpoint"));
+std::vector<Plugins::Endpoint> Plugins::endpoints() const {
+    std::shared_lock guard(moduleLock);
+    std::vector<Endpoint> paths;
+    for (auto& [id,module] : loaded)
+        if (module->manifest.contains("endpoint"))
+            paths.push_back({id,module->manifest.at("endpoint").get<std::string>(),module->port()});
     return paths;
 }
 
-J Plugins::post(const std::string& endpoint, const std::string& body, const Request& handler) {
+bool Plugins::endpoint(const std::string& path,unsigned port) const {
+    std::shared_lock guard(moduleLock);
+    for (const auto& [_,module] : loaded)
+        if (module->manifest.value("endpoint","")==path && module->port()==port) return true;
+    return false;
+}
+
+J Plugins::post(const std::string& endpoint,unsigned port,const std::string& body,const Request& handler) {
+    std::shared_lock guard(moduleLock);
     for (auto& [_,module] : loaded)
-        if (module->manifest.value("endpoint","")==endpoint)
+        if (module->manifest.value("endpoint","")==endpoint && module->port()==port)
             return module->call("post",body,&handler);
     return {{"status",404}};
 }

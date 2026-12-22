@@ -27,15 +27,16 @@ async function until(check,label,ms=7000) {
   assert.fail(label)
 }
 
-function ownedWorkerPid(id) {
+function ownedWorkerPid() {
   // Some Linux kernels do not provide /proc/.../task/.../children.
-  // Read command lines only for children of this temporary test server.
+  // The worker's identity is now in the inherited pipe, not argv. Read
+  // command lines only for children of this temporary single-worker server.
   const matches=readdirSync('/proc').filter(pid=>/^\d+$/.test(pid)).filter(pid=>{
     try {
       const info=readFileSync('/proc/'+pid+'/status','utf8')
       if(info.match(/^PPid:\s*(\d+)$/m)?.[1]!==serverPid) return false
       return readFileSync('/proc/'+pid+'/cmdline','utf8').split('\0')
-        .some(arg=>arg.startsWith('worker='+origin.port+'/worker/'+id+'/'))
+        .includes('worker=ipc')
     } catch(e) { if(e.code==='ENOENT'||e.code==='ESRCH')return false; throw e }
   }).map(Number)
   assert.equal(matches.length,1,'expected exactly one owned worker for the fixture')
@@ -180,7 +181,7 @@ try {
   if(process.platform==='linux'){
     // Pause the single child of this temporary harness, not an arbitrary PID.
     // Its real graceful stop (including RAM save) cannot finish until resumed.
-    const pid=ownedWorkerPid(id)
+    const pid=ownedWorkerPid()
     const ram=join(models,'fixture-browser','ram.dmp')
     const savedAt=()=>{try{return statSync(ram).mtimeMs}catch(e){if(e.code==='ENOENT')return 0;throw e}}
     const beforeStop=savedAt()

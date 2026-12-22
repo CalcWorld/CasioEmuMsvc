@@ -1,4 +1,5 @@
 import type { Presentation } from '../sdk'
+import { reportHostLaunch } from './host'
 // A launch is counted only after the target page receives a worker frame.
 export type LaunchTarget = {id:string, token:string, online:boolean}
 export type LaunchResult = LaunchTarget & {ready:boolean,limited?:boolean}
@@ -65,5 +66,6 @@ export function reportLaunch(id:string,token:string,ready:boolean,limited=false)
       return
     }
   } catch { /* Use an opener when available. */ }
-  window.opener?.postMessage({type:'casio-launch-result',id,token,ready,limited},location.origin)
+  const result={type:'casio-launch-result',id,token,ready,limited}
+  if(!reportHostLaunch(result))window.opener?.postMessage(result,location.origin)
 }

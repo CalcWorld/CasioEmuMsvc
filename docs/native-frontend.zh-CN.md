@@ -8,7 +8,7 @@
 
 | 启动示例 | 行为 |
 | --- | --- |
-| `CasioEmuMsvc.exe` | Windows 默认构建打开 WebView2 桌面窗口，其他桌面构建使用 ImGui |
+| `CasioEmuMsvc.exe` | Windows 与安装 WebKitGTK 4.1 的 Linux 默认桌面构建打开 WebView；其他构建使用 ImGui |
 | `CasioEmuMsvc.exe imgui=1` | 打开 ImGui 桌面窗口 |
 | `CasioEmuMsvc.exe headless=1 port=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
 | `CasioEmuMsvc.exe headless=1` | 在 8796 端口启动服务，等待客户端选机 |
@@ -21,7 +21,7 @@
 
 服务进程扫描机型并管理连接。由于原生显示、RAM 等模块仍有共享全局状态，每个运行中的机型通过同一可执行文件启动独立进程，通过一对匿名管道连接服务。前端只使用一个端口。实例按机型目录复用，停止时先通知子进程退出，等待释放文件。各实例的内存、输入状态和暂停状态相互隔离，代价是额外的进程和本机消息转发。
 
-WebView2 与连接其内置服务的浏览器共享实例。独立运行的服务进程和 ImGui 不共享这些实例。请避免同时打开同一存档目录，以免 RAM、Flash 和快照互相覆盖。
+桌面 WebView 用 IPC，不提供供浏览器连接的内置 HTTP/WS 服务。显式 `headless=1` 启动的服务和 ImGui 不共享桌面 WebView 的实例。请避免同时打开同一存档目录，以免 RAM、Flash 和快照互相覆盖。
 
 ## 无窗口运行与共享数据
 

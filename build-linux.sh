@@ -41,6 +41,7 @@ REQUIRED_PACKAGES=(
     libxext-dev
     libgl1-mesa-dev
     libcurl4-openssl-dev
+    libwebkit2gtk-4.1-dev
     zlib1g-dev
 )
 

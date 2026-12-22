@@ -1,5 +1,6 @@
 #pragma once
 #include "InstanceManager.hpp"
+#include "StartupUi/OnlineLoopbackServer.h"
 #include <charconv>
 #include <fstream>
 
@@ -15,6 +16,45 @@ class OnlineModels {
 	std::string provider;
 	bool sessionOnly=false;
 	std::chrono::steady_clock::time_point onlineExpiry{};
+    const bool desktop;
+    std::unique_ptr<casioemu::OnlineLoopbackServer> callback;
+    std::string verificationUrl, authorization;
+    std::jthread approvalWorker; // Joined before destroying callback or session state.
+
+    void cancelDesktopLocked() {
+        callback.reset();
+        verificationUrl.clear();
+        authorization.clear();
+    }
+    void finish(const std::string& grant) {
+        try {
+            onlineClient->PollAuthorization(grant,onlineToken);
+            sessionOnly=!OnlineTokenPersistenceAvailable();
+            if (!sessionOnly) {
+                try { SaveOnlineToken(onlineClient->ApiBase(),onlineToken); }
+                catch (const std::exception&) { sessionOnly=true; }
+            }
+        } catch(const std::exception&) { throw ServiceError(Failure::unauthorized,"approval-failed"); }
+    }
+    void watchCallback(std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            std::this_thread::sleep_for(150ms);
+            std::lock_guard lock(onlineMutex);
+            if (stop.stop_requested() || !callback) continue;
+            if (std::chrono::steady_clock::now()>onlineExpiry) {
+                cancelDesktopLocked();
+                authorization="expired";
+            } else if (callback->Completed()) {
+                auto grant=callback->ApprovalGrant();
+                cancelDesktopLocked();
+                try { finish(grant); }
+                catch (const ServiceError&) { authorization="failed"; }
+            } else if (!callback->Error().empty()) {
+                cancelDesktopLocked();
+                authorization="failed";
+            }
+        }
+    }
 
 	static std::string savedProvider() {
 		std::ifstream settings{"online_api.cfg"};
@@ -67,6 +107,7 @@ class OnlineModels {
 		}
 	}
 	void forgetLogin() {
+        cancelDesktopLocked();
 		if (onlineClient) ClearOnlineToken(onlineClient->ApiBase());
 		catalog.clearOnline();
 		onlineToken.clear();
@@ -84,6 +125,7 @@ class OnlineModels {
 		settings.close();
 		if (!settings) throw ServiceError(Failure::internal,"settings-write-failed");
 		onlineState.clear();
+        cancelDesktopLocked();
 		onlineClient.reset();
 		provider=address;
 		restoreLogin();
@@ -94,13 +136,27 @@ class OnlineModels {
 		if (!validProvider(provider)) throw ServiceError(Failure::invalid,"invalid-address");
 		onlineClient=std::make_unique<OnlineModelClient>(provider);
 		ClearOnlineToken(onlineClient->ApiBase());
-		std::random_device r;
-		onlineState.clear();
-		for (int i=0;i<5;++i) onlineState+=std::to_string(r());
-		onlineExpiry=std::chrono::steady_clock::now()+10min;
-		auto auth=onlineClient->StartAuthorization("http://"+localHost+"/online-approval/"+onlineState);
-		if (!(auth.verification_uri.starts_with("https://") ||
-			auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
+        std::string redirect;
+        std::unique_ptr<casioemu::OnlineLoopbackServer> temporary;
+        if (desktop) {
+            cancelDesktopLocked();
+            temporary=std::make_unique<casioemu::OnlineLoopbackServer>();
+            redirect=temporary->RedirectUri();
+        } else {
+            std::random_device r;
+            onlineState.clear();
+            for (int i=0;i<5;++i) onlineState+=std::to_string(r());
+            redirect="http://"+localHost+"/online-approval/"+onlineState;
+        }
+        onlineExpiry=std::chrono::steady_clock::now()+10min;
+        auto auth=onlineClient->StartAuthorization(redirect);
+        if (!(auth.verification_uri.starts_with("https://") ||
+            auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
+        if (desktop) {
+            verificationUrl=auth.verification_uri;
+            callback=std::move(temporary);
+            authorization="pending";
+        }
 		return {{"verificationUrl",auth.verification_uri}};
 	}
 
@@ -135,14 +191,27 @@ class OnlineModels {
 	}
 
 public:
-	OnlineModels(InstanceManager& manager, std::string host)
-		: catalog(manager.catalog), instances(manager), localHost(std::move(host)), provider(savedProvider()) {
+	OnlineModels(InstanceManager& manager, std::string host,bool native)
+		: catalog(manager.catalog), instances(manager), localHost(std::move(host)), provider(savedProvider()), desktop(native) {
 		restoreLogin();
+        if (desktop) approvalWorker=std::jthread([this](auto stop){watchCallback(stop);});
 	}
+
+    void cancelDesktop() {
+        std::lock_guard lock(onlineMutex);
+        cancelDesktopLocked();
+    }
+
+    bool canOpenVerification(std::string_view url) {
+        std::lock_guard lock(onlineMutex);
+        return callback && verificationUrl==url;
+    }
 
 	Json status() {
 		std::lock_guard lock(onlineMutex);
-		return {{"address",provider},{"signedIn",!onlineToken.empty()},{"sessionOnly",sessionOnly}};
+        Json result={{"address",provider},{"signedIn",!onlineToken.empty()},{"sessionOnly",sessionOnly}};
+        if (desktop) result["authorization"]=authorization;
+        return result;
 	}
 
 	Json list() { return {{"models",catalog.onlineList()}}; }
@@ -176,14 +245,7 @@ public:
 		if (!onlineClient || onlineState!=state || std::chrono::steady_clock::now()>onlineExpiry)
 			throw ServiceError(Failure::invalid,"invalid-approval");
 		onlineState.clear();
-		try {
-			onlineClient->PollAuthorization(grant,onlineToken);
-			sessionOnly=!OnlineTokenPersistenceAvailable();
-			if (!sessionOnly) {
-				try { SaveOnlineToken(onlineClient->ApiBase(),onlineToken); }
-				catch (const std::exception&) { sessionOnly=true; }
-			}
-		} catch(const std::exception&) { throw ServiceError(Failure::unauthorized,"approval-failed"); }
+		finish(grant);
 	}
 };
 }

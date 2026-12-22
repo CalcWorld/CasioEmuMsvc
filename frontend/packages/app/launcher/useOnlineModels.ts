@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { ApiError, instances, onlineRequest, stopInstance, type OnlineModel } from '../../sdk'
 import { emptyFilters, filterOnlineModels } from './modelFilters'
+import { prepareAuthorization } from '../host'
 import type { EmulatorWindows } from './useEmulatorWindows'
 
 export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>void) {
@@ -17,6 +18,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
   const stopPending=({instanceId:id}:OnlineModel)=>!!id&&(stopRequests.value.has(id)||stopping.value.has(id))
   const cardState=(m:OnlineModel)=>onlinePending.value.has(actionKey('launch',m.id)) ||
     (!m.instanceId && m.state!=='off') ? 'starting' : m.state
+  const canCancelAuthorization=ref(false)
   let authorizationDeadline=0, onlineRead=0, onlineSession=0
   let activePoll:number|undefined, observingStops:number|undefined
 
@@ -35,6 +37,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     onlineEntries.value=[]
     readyOnline.value.clear()
     authorizationDeadline=0
+    canCancelAuthorization.value=false
   }
   function applyOnline(entries:OnlineModel[]) {
     onlineEntries.value=entries
@@ -119,14 +122,17 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     onlinePending.value.add(key)
     const session=onlineSession
     let rereadCatalog=false
-    const popup=op==='login'?window.open('about:blank','_blank'):null
+    const browser=op==='login'?prepareAuthorization():null
     try {
       if(op==='login'){
         const data=await onlineRequest('login')
-        if(session!==onlineSession){popup?.close();return}
+        if(session!==onlineSession){browser?.close();return}
         authorizationDeadline=Date.now()+600000
-        if(popup && !popup.closed) popup.location.replace(data.verificationUrl)
-        else if(!popup) location.assign(data.verificationUrl)
+        canCancelAuthorization.value=!!browser?.canCancel
+        if(!await browser?.open(data.verificationUrl)){
+          await cancelAuthorization()
+          throw Error('Unable to open authorization')
+        }
       } else if(op==='launch'&&model){
         const data:OnlineModel=await onlineRequest('launch',model.id)
         if(session!==onlineSession) return
@@ -152,10 +158,16 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
         savedOnlineAddress.value=state.address
         if(addressChanged) onlineAddress.value=state.address
         signedIn.value=Boolean(state.signedIn)
+        if (state.authorization==='failed'||state.authorization==='expired') {
+          if(authorizationDeadline)notify(state.authorization==='expired'?'StartupUI.OnlineAuthorizationExpired':'Web.OnlineRequestFailed')
+          authorizationDeadline=0
+          canCancelAuthorization.value=false
+        }
         if (!signedIn.value) {
           if(onlineEntries.value.length || stopping.value.size || stopRequests.value.size) clearOnline()
         } else {
           authorizationDeadline=0
+          canCancelAuthorization.value=false
           sessionOnly.value=Boolean(state.sessionOnly)
           const result=await onlineRequest('refresh')
           if(currentSession!==onlineSession) return
@@ -166,7 +178,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
         }
       }
     } catch (err) {
-      popup?.close()
+      browser?.close()
       const expired=err instanceof ApiError && err.status===401
       if (expired && session===onlineSession) clearOnline()
       if (!background && (session===onlineSession || expired || op==='address'))
@@ -178,6 +190,13 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     }
   }
 
+  async function cancelAuthorization(){
+    authorizationDeadline=0
+    canCancelAuthorization.value=false
+    ++onlineSession
+    ++onlineRead
+    await onlineRequest('cancel').catch(()=>{})
+  }
   function confirmReady(id:string) {
     readyOnline.value.delete(id)
     readyOnline.value.add(id)
@@ -186,9 +205,10 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     if(!authorizationDeadline) return void pollOnline()
     if(Date.now()<authorizationDeadline) return void onlineAction('refresh',undefined,true)
     authorizationDeadline=0
+    canCancelAuthorization.value=false
     notify('StartupUI.OnlineAuthorizationExpired')
   }
 
   return {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
-    stopPending,cardState,enterOnline,stopOnline,onlineAction,pollOnline,pollStops,confirmReady,tick}
+    stopPending,cardState,enterOnline,stopOnline,onlineAction,pollOnline,pollStops,confirmReady,tick,canCancelAuthorization,cancelAuthorization}
 }

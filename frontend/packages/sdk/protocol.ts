@@ -1,3 +1,4 @@
+import { request } from './transport.ts'
 // Native v1. Keep transport details out of the Vue components.
 export const wire = {
   version:1, slots:32, maxHz:60, maxPending:32,
@@ -158,7 +159,7 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch(url:string,options?:RequestInit) {
-  const res=await fetch(url,options)
+  const res=await request(url,options)
   if(res.ok) return res
   const error=await res.json().catch(()=>null)
   const fallback=res.status===404?'not-found':res.status===401?'expired':'request'

@@ -1,0 +1,88 @@
+#pragma once
+#include "../Server/AppRuntime.hpp"
+#include "../Server/Protocol.hpp"
+#include <deque>
+#include <set>
+#include <shared_mutex>
+#include <thread>
+#include <condition_variable>
+
+namespace casioemu::desktop {
+using server::Json;
+using Task=std::function<void()>;
+
+class Backend {
+    server::RuntimeConfig config;
+    std::string executable;
+    std::shared_mutex stateMutex;
+    std::unique_ptr<server::AppRuntime> runtime;
+    unsigned generation=0;
+    std::mutex jobsMutex;
+    std::condition_variable available;
+    std::deque<Task> jobs;
+    std::vector<std::thread> workers;
+    bool closed=false;
+public:
+    Backend(const std::map<std::string,std::string>& args,const char* executable);
+    ~Backend();
+    bool enqueue(Task job);
+    server::Selection selected();
+    net::Response request(net::Request req);
+    net::Response resource(net::Request req);
+    net::Session connect(std::string id,net::Wake wake);
+    void stop(std::string id);
+    void cancelAuthorization();
+    bool canOpenVerification(std::string_view url);
+    void restart();
+};
+
+// One bridge belongs to one top-level document. Platform callbacks construct
+// it only for trusted app pages; external pages never get access to this type.
+class Bridge : public std::enable_shared_from_this<Bridge> {
+public:
+    using Schedule=std::function<void(Task)>;
+    using Send=std::function<void(std::string)>;
+    using External=std::function<bool(const std::string&)>;
+    using Resource=std::function<void(net::Response)>;
+private:
+    Backend& backend;
+    Schedule schedule;
+    Send send;
+    External openExternal;
+    static constexpr size_t block=48*1024;
+    static constexpr size_t maxInflight=8;
+    struct Upload {
+        net::Request request;
+        size_t length;
+    };
+    struct Download {
+        std::string data;
+        size_t offset=0;
+    };
+    std::map<unsigned,Upload> uploads;
+    std::map<unsigned,Download> downloads;
+    std::set<unsigned> pending;
+    net::Session session;
+    unsigned channel=0;
+    bool credit=false;
+    bool closed=false;
+    std::atomic<bool> queued=false;
+
+    void emit(const Json& payload);
+    void response(unsigned id,net::Response value);
+    void submit(unsigned id,net::Request req);
+    void pump();
+    void schedulePump();
+    void detach(bool notify);
+    void request(unsigned id,const Json& msg);
+public:
+    Bridge(Backend& native,Schedule schedule,Send send,External open)
+        : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)) {}
+    ~Bridge();
+    void message(std::string_view json);
+    void resource(std::string uri,Resource receive);
+    void close();
+};
+
+std::string responseBytes(net::Response&);
+}

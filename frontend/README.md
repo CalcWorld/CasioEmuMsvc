@@ -20,9 +20,9 @@ try {
 
 ### Windows 桌面窗口
 
-在上述 Release 目录执行 `.\CasioEmuMsvc.exe` 打开 WebView2 启动器，或加上 `"model=models/fx-991CN X_emu"` 直接进入指定机型。使用 `imgui=1` 启动原来的 ImGui 界面。
+Windows MSVC 的 WebView2 以及装有 WebKitGTK 4.1 开发包构建的 Linux 桌面均默认打开 HTML 启动器；可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。macOS 和未编入 WebView 的桌面构建仍使用 ImGui。
 
-桌面模式只监听 `127.0.0.1`，与独立服务共用默认端口 8796，二者不能同时占用该端口。可用 `port=` 指定其他端口。端口被占用时启动失败。语言和布局等浏览器偏好按端口保存，WebView2 数据目录为 `%LOCALAPPDATA%\CasioEmu\WebView2`，无法创建时使用 EXE 旁的 `CasioEmu.WebView2`。关闭启动器可保留模拟器窗口，关闭模拟器时一并关闭其调试窗口，默认保留实例。最后一个模拟器窗口关闭时，若启动器已隐藏或通过 `model=` 直接启动，则默认返回启动器。退出整个应用时内置服务与实例一并结束。
+桌面窗口用进程内资源和 IPC，不启动 HTTP/WS 监听，也不占用 8796。各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。安装插件时，只有已启用、声明独立监听且设置了端口的插件另开本机监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。退出整个应用时实例一并结束。
 
 浏览器和桌面 WebView 共用启动器的「系统设置」。语言、启动时检查更新、蜂鸣器音量和「关闭模拟器窗口时停止实例」保存在当前客户端的本地存储中。同源窗口之间会同步偏好。浏览器中自动停止需要保留打开模拟器弹窗的启动器页面。浮动和停靠模式直接在内嵌调试面板切换。音量设为 0 即可静音，模拟器内的蜂鸣器状态仍会正常推进。
 
@@ -30,7 +30,7 @@ try {
 
 桌面窗口身份和父子关系由 [WindowManager.hpp](../CasioEmuMsvc/src/WebView/WindowManager.hpp) 管理。宿主适配器负责创建原生窗口、处理弹窗及恢复最小化窗口。前端通过 [host.ts](packages/app/host.ts) 请求激活目标窗口。关闭启动器前，宿主向页面派发可取消的 `emu-before-close` 事件，页面可调用 `preventDefault()` 保留窗口。
 
-Windows MSVC 桌面构建启用原生服务时默认包含此功能，首次配置会下载固定版本的 WebView2 SDK，运行需要 Microsoft Edge WebView2 Runtime。配置时可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。纯服务构建无需 WebView2。
+Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebView2 Runtime。Linux 使用 GTK 3 和 WebKitGTK 4.1（≥2.40；Debian/Ubuntu 构建包为 `libwebkit2gtk-4.1-dev`，运行包为 `libwebkit2gtk-4.1-0`）。配置时可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主；纯服务不需要这些桌面库。
 
 ### 独立服务
 

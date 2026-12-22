@@ -3,7 +3,7 @@ import { pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
 import { stopInstance, type Entry, type Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
-import { activatePopup, usesNativeWindows } from '../host'
+import { activatePopup, hostOwnsPopup, usesNativeWindows } from '../host'
 import { emulatorPopupFeatures } from '../windows'
 
 type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation>
@@ -26,7 +26,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
         if(url.origin===location.origin && /^\/emu\/?$/.test(url.pathname) && pageParams(url).get('id')===id)
           return record
       }
-    } catch { /* The popup navigated to another origin. */ }
+    } catch { if(hostOwnsPopup(popup))return record /* Native host owns opaque-origin windows. */ }
     popups.delete(id)
   }
   function cancelAttempt(id:string) {
@@ -72,6 +72,15 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     cancelAttempt(id)
     return {id,token,online:attempt.online,ready:ready===true,limited:event.data.limited===true}
   }
+  function acceptHost(event:Event):LaunchResult|undefined {
+    const data=(event as CustomEvent).detail
+    if(data?.type!=='casio-launch-result')return
+    const {id,token,ready,limited}=data
+    const attempt=owned(id)?.attempt
+    if(!attempt || token!==attempt.token)return
+    cancelAttempt(id)
+    return {id,token,online:attempt.online,ready:ready===true,limited:limited===true}
+  }
   // Call directly from the local click; awaiting before opening can lose
   // browser user activation. An online launch calls this after its response.
   function open(m:Target,{online,ready,onReadyFocus}:OpenOptions) {
@@ -96,7 +105,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     }
   }
 
-  return {open,close,cancelAttempt,poll,accept,isOpening:(id:string)=>popups.get(id)?.attempt?.online===false}
+  return {open,close,cancelAttempt,poll,accept,acceptHost,isOpening:(id:string)=>popups.get(id)?.attempt?.online===false}
 }
 
 export type EmulatorWindows = ReturnType<typeof useEmulatorWindows>

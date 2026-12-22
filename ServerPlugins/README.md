@@ -188,7 +188,7 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 ## MCP
 
-在启动页启用 MCP，然后确认重启服务。使用 Streamable HTTP 地址 `http://127.0.0.1:8796/mcp` ，端口跟随服务。部署时由代理负责认证和 [MCP 要求的 Origin 校验](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning)。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
+在启动页启用 MCP，然后确认重载该插件；重载不会停止正在运行的模拟器。独立监听端口缺省或为 `0` 时，`headless=1` 沿用已有 HTTP 服务的 `/mcp`（如 `http://127.0.0.1:8796/mcp`），桌面 WebView 不监听。设置正数端口后，仅在 `127.0.0.1:<端口>/mcp` 独立提供端点，不重复注册到主服务。端口占用会在插件卡上报错。部署时由代理负责认证和 [MCP 要求的 Origin 校验](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning)。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
 
 插件默认关闭，首次启用默认只读。取消只读并重启服务后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 

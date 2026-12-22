@@ -1,10 +1,11 @@
 #define NOMINMAX
 #include "../Server/Arguments.hpp"
-#include "../Server/ServerControl.hpp"
+#include "Bridge.hpp"
 #include "WindowManager.hpp"
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
 #include <algorithm>
@@ -18,7 +19,8 @@ using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 namespace fs = std::filesystem;
 constexpr wchar_t windowClass[] = L"CasioEmu.WebView";
-constexpr UINT readyMessage = WM_APP+1, stoppedMessage = WM_APP+2;
+constexpr UINT taskMessage = WM_APP+1;
+constexpr std::wstring_view appOrigin=L"https://casioemu.invalid";
 constexpr UINT closeMessage = WM_APP+3, browserFailedMessage = WM_APP+4;
 
 struct Text {
@@ -34,6 +36,41 @@ int error(const std::wstring& message) {
 
 using namespace casioemu::desktop;
 
+std::string utf8(std::wstring_view value) {
+    if (value.empty()) return {};
+    const auto size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0,nullptr,nullptr);
+    if (!size) return {};
+    std::string out(size,'\0');
+    WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),int(value.size()),out.data(),size,nullptr,nullptr);
+    return out;
+}
+std::wstring wide(std::string_view value) {
+    if (value.empty()) return {};
+    const auto size=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0);
+    if (!size) return {};
+    std::wstring out(size,L'\0');
+    MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),out.data(),size);
+    return out;
+}
+
+struct UiTasks {
+    DWORD thread=GetCurrentThreadId();
+    std::mutex mutex;
+    std::deque<Task> tasks;
+    bool closed=false;
+    void schedule(Task task) {
+        std::lock_guard lock(mutex);
+        if (closed) return;
+        if (tasks.empty() && !PostThreadMessageW(thread,taskMessage,0,0)) return;
+        tasks.push_back(std::move(task));
+    }
+    void dispatch() {
+        std::deque<Task> queue;
+        { std::lock_guard lock(mutex);queue.swap(tasks); }
+        for (auto& task:queue) task();
+    }
+};
+
 struct Window {
     HWND hwnd{};
     HWND parent{};
@@ -43,6 +80,7 @@ struct Window {
     ULONGLONG lastRecovery=0;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
+    std::shared_ptr<Bridge> bridge;
     void resize() const {
         RECT rect{};
         if (controller && GetClientRect(hwnd,&rect)) controller->put_Bounds(rect);
@@ -50,10 +88,12 @@ struct Window {
 };
 
 struct Desktop : WindowManager<HWND,Window> {
-    casioemu::server::ServerControl server;
+    std::shared_ptr<UiTasks> tasks=std::make_shared<UiTasks>();
+    std::unique_ptr<Backend> backend;
+    casioemu::server::Selection selected;
     ComPtr<ICoreWebView2Environment> environment;
-    std::wstring origin;
-    std::string selected;
+    const std::wstring origin{appOrigin};
+    bool stopping=false;
     int result = 0;
 
     static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
@@ -86,8 +126,10 @@ struct Desktop : WindowManager<HWND,Window> {
             }
             [[fallthrough]];
         case closeMessage:
-            if (w->target.kind==WindowKind::Launcher && self->hasEmulator())
+            if (w->target.kind==WindowKind::Launcher && self->hasEmulator()) {
+                self->backend->cancelAuthorization();
                 ShowWindow(hwnd,SW_HIDE);
+            }
             else self->close(w,true);
             return 0;
         case browserFailedMessage:
@@ -120,14 +162,16 @@ struct Desktop : WindowManager<HWND,Window> {
         if (!windows.erase(w->hwnd)) return;
         if (w->target.kind==WindowKind::Emulator) {
             if (!requested || w->stopOnClose) stopInstance(w->target);
-            else if (!hasEmulator() && !server.stopping) {
+            else if (!hasEmulator() && !stopping) {
                 // Keep the desktop service reachable even after a direct model launch.
                 auto home=findTarget({WindowKind::Launcher});
                 if (!home) open(nullptr,{WindowKind::Launcher});
                 else if (!IsWindowVisible(home->hwnd)) activate(home->hwnd);
             }
         }
+        if (w->target.kind==WindowKind::Launcher && backend) backend->cancelAuthorization();
         for (auto& child:childrenOf(w->hwnd)) close(child);
+        if (w->bridge) w->bridge->close();
         if (w->controller) w->controller->Close();
         DestroyWindow(w->hwnd);
         auto launcher=findTarget({WindowKind::Launcher});
@@ -136,8 +180,7 @@ struct Desktop : WindowManager<HWND,Window> {
     }
 
     void stopInstance(const WindowTarget& target) {
-        std::lock_guard lock(server.mutex);
-        if (!server.stopping && server.closeInstance) server.closeInstance(target.instance);
+        if (backend && !stopping) backend->stop(target.instance);
     }
 
     static void activate(HWND handle) {
@@ -145,17 +188,35 @@ struct Desktop : WindowManager<HWND,Window> {
         SetForegroundWindow(handle);
     }
 
-    bool local(const std::wstring& url) const { return url.starts_with(origin+L"/"); }
+    bool local(std::wstring_view url) const {
+        return url.size()>origin.size() && url.starts_with(origin) && url[origin.size()]==L'/';
+    }
+    bool application(std::wstring_view url) const {
+        if (!local(url)) return false;
+        auto path=url.substr(origin.size());
+        path=path.substr(0,path.find_first_of(L"?#"));
+        return path==L"/" || path==L"/index.html" || path==L"/emu" || path==L"/emu/" ||
+            path==L"/debugger" || path==L"/debugger/";
+    }
 
-    static void external(HWND hwnd,const std::wstring& url) {
+    static bool external(HWND hwnd,const std::wstring& url) {
         if (url.starts_with(L"https://") || url.starts_with(L"http://"))
-            ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            return reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))>32;
+        return false;
+    }
+
+    std::shared_ptr<Bridge> bridge(const std::shared_ptr<Window>& w) {
+        return std::make_shared<Bridge>(*backend,[ui=tasks](Task task){ui->schedule(std::move(task));},
+            [weak=std::weak_ptr(w)](std::string value) {
+                if (auto win=weak.lock();win && win->view) win->view->PostWebMessageAsJson(wide(value).c_str());
+            }, [hwnd=w->hwnd](const std::string& url) { return external(hwnd,wide(url)); });
     }
 
     HRESULT attach(const std::shared_ptr<Window>& w,ICoreWebView2Controller* controller) {
         w->controller=controller;
         if (FAILED(controller->get_CoreWebView2(&w->view))) return E_FAIL;
         w->resize();
+        w->bridge=bridge(w);
         ComPtr<ICoreWebView2Settings> settings;
         if (SUCCEEDED(w->view->get_Settings(&settings))) {
             settings->put_IsStatusBarEnabled(FALSE);
@@ -192,30 +253,65 @@ struct Desktop : WindowManager<HWND,Window> {
                     PostMessageW(win->hwnd,browserFailedMessage,0,0);
                 return S_OK;
             }).Get(),&token);
-        w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-            [weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+        w->view->AddWebResourceRequestedFilter((origin+L"/*").c_str(),COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        w->view->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [this,weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
                 auto win=weak.lock();
-                Text command;
-                if (!win || FAILED(args->TryGetWebMessageAsString(&command.value))) return S_OK;
-                auto message=command.str();
-                if (message==L"emu-activate") activate(win->hwnd);
-                else if (message==L"emu-stop-on-close") win->stopOnClose=true;
-                else if (message==L"emu-keep-on-close") win->stopOnClose=false;
+                ComPtr<ICoreWebView2WebResourceRequest> resource;
+                Text url,method;
+                if (!win || FAILED(args->get_Request(&resource)) || FAILED(resource->get_Uri(&url.value)) ||
+                    FAILED(resource->get_Method(&method.value)) || !local(url.str())) return S_OK;
+                ComPtr<ICoreWebView2Deferral> deferral;
+                if (FAILED(args->GetDeferral(&deferral))) return E_FAIL;
+                ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request(args);
+                auto send=[env=environment,request,deferral,head=method.str()==L"HEAD"](casioemu::net::Response res) {
+                    ComPtr<IStream> stream;
+                    if (!head && !res.body.empty() && res.body.size()<=UINT_MAX)
+                        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(res.body.data()),UINT(res.body.size())));
+                    std::wstring headers;
+                    for (const auto& [key,value]:res.headers)
+                        headers+=wide(key)+L": "+wide(value)+L"\r\n";
+                    ComPtr<ICoreWebView2WebResourceResponse> reply;
+                    if (SUCCEEDED(env->CreateWebResourceResponse(stream.Get(),res.status,res.status==200?L"OK":L"Local resource",
+                            headers.c_str(),&reply)))
+                        request->put_Response(reply.Get());
+                    deferral->Complete();
+                };
+                if (method.str()==L"GET" || method.str()==L"HEAD")
+                    win->bridge->resource(utf8(std::wstring_view(url.str()).substr(origin.size())),std::move(send));
+                else { casioemu::net::Response res;res.status=405;send(std::move(res)); }
+                return S_OK;
+            }).Get(),&token);
+        w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+            [this,weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
+                Text command,source;
+                if (!win || FAILED(args->get_Source(&source.value)) ||
+                    FAILED(args->TryGetWebMessageAsString(&command.value))) return S_OK;
+                const auto url=source.str(), message=command.str();
+                if (message==L"emu-activate" && (application(url) ||
+                    (win->target.kind==WindowKind::Child && url==L"about:blank"))) activate(win->hwnd);
+                else if (application(url)) {
+                    if (message==L"emu-stop-on-close") win->stopOnClose=true;
+                    else if (message==L"emu-keep-on-close") win->stopOnClose=false;
+                    else win->bridge->message(utf8(message));
+                }
                 return S_OK;
             }).Get(),&token);
         w->view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
-            [this,hwnd,child=w->target.kind==WindowKind::Child](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+            [this,weak=std::weak_ptr(w),hwnd](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
+                if (!win) return S_OK;
                 Text uri;
                 args->get_Uri(&uri.value);
                 auto url=uri.str();
-                // The login popup navigates from about:blank to the provider and back.
-                if (child && url==origin+L"/") {
-                    args->put_Cancel(TRUE);
-                    PostMessageW(hwnd,WM_CLOSE,0,0);
-                } else if (!child && !local(url) && url!=L"about:blank" && !url.starts_with(L"blob:"+origin+L"/")) {
+                if (!application(url) && url!=L"about:blank" && !url.starts_with(L"blob:"+origin+L"/")) {
                     args->put_Cancel(TRUE);
                     BOOL user=FALSE;
                     if (SUCCEEDED(args->get_IsUserInitiated(&user)) && user) external(hwnd,url);
+                } else if (application(url)) {
+                    if (win->bridge) win->bridge->close();
+                    win->bridge=bridge(win);
                 }
                 return S_OK;
             }).Get(),&token);
@@ -225,7 +321,7 @@ struct Desktop : WindowManager<HWND,Window> {
                 args->get_Uri(&uri.value);
                 auto url=uri.str();
                 args->put_Handled(TRUE);
-                if (!local(url) && url!=L"about:blank" && !url.empty()) {
+                if (!application(url) && url!=L"about:blank" && !url.empty()) {
                     BOOL user=FALSE;
                     if (SUCCEEDED(args->get_IsUserInitiated(&user)) && user) external(hwnd,url);
                     return S_OK;
@@ -249,9 +345,9 @@ struct Desktop : WindowManager<HWND,Window> {
     void open(HWND opener,WindowTarget target,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
               ComPtr<ICoreWebView2Deferral> deferred={}) {
         UINT width=1180, height=820;
-        if (!request && target.kind==WindowKind::Emulator && server.height>0 && server.width>0) {
-            width=server.width;
-            height=server.height;
+        if (!request && target.kind==WindowKind::Emulator && selected.height>0 && selected.width>0) {
+            width=selected.width;
+            height=selected.height;
         }
         UINT left=0,top=0;
         BOOL positioned=FALSE;
@@ -346,14 +442,6 @@ struct Desktop : WindowManager<HWND,Window> {
     }
 
     int run(std::map<std::string,std::string> args,const char* executable) {
-        args["host"]="127.0.0.1";
-        if (!args.contains("port")) args["port"]=std::to_string(casioemu::server::defaultPort);
-#ifndef CASIOEMU_EMBED_FRONTEND
-        if (!args.contains("webroot"))
-            return error(L"This build needs webroot=<frontend directory> or imgui=1.");
-#endif
-        if (args.contains("webroot") && !fs::is_regular_file(fs::path(args.at("webroot"))/"index.html"))
-            return error(L"Missing index.html in the specified webroot.");
         WNDCLASSW wc{};
         wc.hInstance=GetModuleHandleW(nullptr);
         wc.lpfnWndProc=procedure;
@@ -373,42 +461,29 @@ struct Desktop : WindowManager<HWND,Window> {
         }
         MSG msg{};
         PeekMessageW(&msg,nullptr,0,0,PM_NOREMOVE);
-        auto thread=GetCurrentThreadId();
-        server.ready=[thread] {
-            PostThreadMessageW(thread,readyMessage,0,0);
-        };
-        std::jthread service([&](std::stop_token stop) {
-            std::stop_callback shutdown(stop,[this]{server.stopping=true;});
-            int code=RunWebServer(args,executable,&server);
-            PostThreadMessageW(thread,stoppedMessage,code,0);
-        });
+        backend=std::make_unique<Backend>(args,executable);
+        selected=backend->selected();
+        auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),nullptr,
+            Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
+                [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
+                    if (FAILED(status) || !env) PostQuitMessage(1);
+                    else { environment=env; open(nullptr,{selected.id.empty()?WindowKind::Launcher:WindowKind::Emulator,selected.id}); }
+                    return S_OK;
+                }).Get());
+        if (FAILED(hr)) return error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
         while (GetMessageW(&msg,nullptr,0,0)>0) {
-            if (!msg.hwnd && msg.message==readyMessage) {
-                // Synchronize with ready() before using the selected model.
-                { std::lock_guard lock(server.mutex); selected=server.selected; }
-                origin=L"http://127.0.0.1:"+std::to_wstring(std::stoul(args.at("port")));
-                auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),nullptr,
-                    Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-                        [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
-                            if (FAILED(status) || !env) PostQuitMessage(1);
-                            else { environment=env; open(nullptr,{selected.empty()?WindowKind::Launcher:WindowKind::Emulator,selected}); }
-                            return S_OK;
-                        }).Get());
-                if (FAILED(hr)) { result=1; break; }
-            } else if (!msg.hwnd && msg.message==stoppedMessage) {
-                result=error(L"Cannot run the local service. Check the model directory and port "+
-                    std::wstring(args.at("port").begin(),args.at("port").end())+L".");
-                break;
-            } else {
+            if (!msg.hwnd && msg.message==taskMessage) tasks->dispatch();
+            else {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
         if (msg.message==WM_QUIT && msg.wParam) result=1;
-        server.stopping=true;
+        stopping=true;
         while (!windows.empty()) close(windows.begin()->second);
-        if (result && !environment && msg.message!=stoppedMessage)
-            error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
+        backend.reset();
+        { std::lock_guard lock(tasks->mutex);tasks->closed=true;tasks->tasks.clear(); }
+        if (result && !environment) error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
         return result;
     }
 };

@@ -1,5 +1,7 @@
 import { apiFetch, routes, wire, requestLimit, type IncomingPacket } from './protocol.ts'
 export * from './protocol.ts'
+import { openConnection, type BinaryConnection } from './transport.ts'
+export { transportReachable, watchConnectivity } from './transport.ts'
 import { decode, encode } from '@msgpack/msgpack'
 
 import type { Entry, Presentation, Model, Frame, CpuState, DebugCommand, DebugTools, LiveData, StreamArgs } from './protocol.ts'
@@ -36,11 +38,14 @@ export async function restartService() {
   }
   throw Error('Service restart timed out')
 }
+export async function restartServicePlugin(id:string) {
+  await apiFetch(routes.plugins+'/'+encodeURIComponent(id)+'/restart',{method:'POST'})
+}
 export async function stopInstance(id:string) {
   const res=await apiFetch(routes.instance(id),{method:'DELETE'})
   return res.status===204
 }
-export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'address'|'launch'|'refresh',body?:string) {
+export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'address'|'launch'|'refresh'|'cancel',body?:string) {
   const read=op==='status'||op==='models'
   const res=await apiFetch(routes.online(op),read?{}:{method:'POST',headers:{'X-CasioEmu-Local-Manager':'1'},body})
   return res.status===204?null:await res.json()
@@ -49,7 +54,7 @@ type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void
 type Argument = string|number|boolean|null|Uint8Array
 
 export class Client {
-  private socket?: WebSocket
+  private socket?: BinaryConnection
   private retry?: ReturnType<typeof setTimeout>
   private streaming?:boolean
   private generation=0
@@ -60,10 +65,9 @@ export class Client {
   onFrame?: (frame: Frame) => void
   onDisconnect?: () => void
 
-  connect(url: string) {
+  connect(id: string) {
     this.close()
-    const ws = this.socket = new WebSocket(url)
-    ws.binaryType = 'arraybuffer'
+    const ws = this.socket = openConnection(id)
     ws.onmessage = ({ data }) => {
       const msg = decode(data) as IncomingPacket
       if (msg[0] === wire.model) {
@@ -91,7 +95,7 @@ export class Client {
       this.streaming=undefined
       this.cancelRequests()
       this.onDisconnect?.()
-      this.retry = setTimeout(() => this.connect(url), 1200)
+      this.retry = setTimeout(() => this.connect(id), 1200)
     }
   }
 
@@ -158,7 +162,7 @@ export class Client {
   }
   private request(command:Argument[]):Promise<CpuState> {
     return new Promise((resolve,reject)=>{
-      if (this.socket?.readyState !== WebSocket.OPEN) return reject(Error('Disconnected'))
+      if (this.socket?.readyState !== 1) return reject(Error('Disconnected'))
       if (this.pending.size>=wire.maxPending) return reject(Error('Too many pending debug requests'))
       const id = this.requestId = (this.requestId+1) >>> 0
       const op=command[0]==='tool'?String(command[1]):''
@@ -177,7 +181,7 @@ export class Client {
   }
 
   private send(message: unknown[]) {
-    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(encode(message))
+    if (this.socket?.readyState === 1) this.socket.send(encode(message))
   }
   key(code: number, down: boolean) { this.send([wire.key, code, down]) }
   pause(paused: boolean) { this.send([wire.pause, paused]) }

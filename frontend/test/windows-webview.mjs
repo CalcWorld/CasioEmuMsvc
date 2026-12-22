@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
 const {chromium}=createRequire(import.meta.url)('playwright')
-const base=process.env.EMU_URL||'http://127.0.0.1:8796'
+const base='https://casioemu.invalid'
 const folder=process.argv[2]
 assert.ok(folder && process.env.WEBVIEW_CDP,'Specify WEBVIEW_CDP and a local model folder')
 // Address exactly the test host's HWND by title and class, never the foreground app.
@@ -39,11 +39,31 @@ async function until(check,label) {
   }
   throw new Error(label)
 }
-const list=async()=> (await (await fetch(base+'/api/instances')).json()).instances
+// Uses the actual WebView IPC interface, not a loopback HTTP test endpoint.
+let requestId=0xff000000
+const list=page=>page.evaluate(id=>new Promise((resolve,reject)=>{
+  const host=window.chrome.webview
+  let data=''
+  const timer=setTimeout(()=>{host.removeEventListener('message',receive);reject(Error('IPC catalogue timed out'))},5000)
+  function finish(){clearTimeout(timer);host.removeEventListener('message',receive)}
+  function receive({data:msg}){
+    if(msg.id!==id)return
+    if(msg.type==='reply'){
+      if(msg.status!==200){finish();reject(Error('IPC status '+msg.status));return}
+      host.postMessage(JSON.stringify({type:'pull',id}))
+    }else if(msg.type==='chunk'){
+      data+=atob(msg.payload)
+      finish()
+      resolve(JSON.parse(new TextDecoder().decode(Uint8Array.from(data,char=>char.charCodeAt(0)))).instances)
+    }
+  }
+  host.addEventListener('message',receive)
+  host.postMessage(JSON.stringify({type:'request',id,path:'/api/instances',method:'GET',length:0}))
+}),++requestId)
 try{
-  assert.deepEqual(await list(),[],'Use an idle test service')
   const root=p=>p.url()===base+'/'
   const launcher=(await attach(p=>p.url===base+'/')).find(root)
+  assert.deepEqual(await list(launcher),[],'Use an idle test service')
   const model=page=>page.locator('article').filter({has:page.locator('.folder').getByText(folder,{exact:true})})
   await launcher.locator('.folder').first().waitFor()
   for(let i=0;i<2 && await launcher.locator('dialog[open]').count();i++)
@@ -120,7 +140,7 @@ try{
   await launcherPage.locator('nav button').nth(1).click()
   await pages.find(p=>p.url().startsWith(base+'/emu/')).evaluate(()=>window.close())
   await until(async()=> (await targets()).filter(t=>t.type==='page').length===1,'close child windows')
-  assert.ok((await list()).some(i=>i.id===id&&i.state==='running'))
+  assert.ok((await list(launcherPage)).some(i=>i.id===id&&i.state==='running'))
   await model(launcherPage).locator('.primary').click()
   pages=await attach(p=>p.url.startsWith(base+'/emu/'))
   const reopened=pages.find(p=>p.url().startsWith(base+'/emu/'))
@@ -133,7 +153,7 @@ try{
     await reopened.waitForFunction(()=>localStorage.getItem('casioemu.stopOnClose')==='true')
     await delay(200)
     native(await reopened.title(),'close')
-    await until(async()=>!(await list()).some(i=>i.id===id),'stop worker')
+    await until(async()=>!(await list(launcherPage)).some(i=>i.id===id),'stop worker')
   } finally {
     await toggle.setChecked(previous)
     await settingsHome.locator('nav button').nth(1).click()

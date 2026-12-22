@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed,onMounted,ref } from 'vue'
-import { ApiError,configurePlugin,instances,listPlugins,restartInstance,restartService,type ServerPlugin } from '../sdk'
+import { ApiError,configurePlugin,instances,listPlugins,restartInstance,restartServicePlugin,type ServerPlugin } from '../sdk'
 import { pluginText,t } from './i18n'
 
 const emit=defineEmits<{notify:[key:string,success:boolean,status?:number]}>()
@@ -20,7 +20,7 @@ async function refresh(){
     items.value=await listPlugins()
     failed.value=''
   } catch(error) {
-    failed.value=t('Web.PluginLoadFailed')+(status(error)?' (HTTP '+status(error)+')':'')
+    failed.value=t('Web.PluginLoadFailed')+(status(error)?' ('+status(error)+')':'')
   }
   finally {busy.value=false}
 }
@@ -62,7 +62,7 @@ async function restart(){
   busy.value=true
   try {
     if(selected.value?.scope==='service'){
-      await restartService()
+      await restartServicePlugin(selected.value.id)
       items.value=await listPlugins()
       const item=items.value.find(p=>p.id===selected.value?.id)
       if(!item||item.failure||item.error||item.pending)throw Error()

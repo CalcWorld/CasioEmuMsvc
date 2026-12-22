@@ -5,11 +5,10 @@
 
 namespace casioemu::server {
 	inline constexpr unsigned defaultPort = 8796;
-	struct ServerControl;
 }
 int RunWindowsWebView(std::map<std::string,std::string> args, const char* executable);
-int RunWebServer(const std::map<std::string, std::string>& args, const char* executable,
-    casioemu::server::ServerControl* desktop = nullptr);
+int RunLinuxWebView(std::map<std::string,std::string> args, const char* executable);
+int RunWebServer(const std::map<std::string, std::string>& args, const char* executable);
 
 namespace casioemu {
 	inline std::map<std::string, std::string> ParseNativeArguments(int argc, char** argv) {
@@ -23,5 +22,5 @@ namespace casioemu {
 				std::fprintf(stderr, "[argv][Info] #%d: key '%s' already set\n", i, key.c_str());
 		}
 		return args;
-	}
+}
 }

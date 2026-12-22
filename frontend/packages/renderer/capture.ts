@@ -1,12 +1,16 @@
-import { panelUrl } from '../sdk'
+import { apiFetch, panelUrl } from '../sdk'
+import { panelBlobNeeded } from '../sdk/transport'
 import type {Frame,Model,Rect} from '../sdk'
 import {displayRect,drawLcd,prepareSprites,statusImage} from './index'
 
 async function image(src:string){
   const img=new Image()
-  img.src=src
-  await img.decode()
-  return img
+  const blob=panelBlobNeeded() && src.startsWith('/api/') ? URL.createObjectURL(await (await apiFetch(src)).blob()) : undefined
+  try {
+    img.src=blob??src
+    await img.decode()
+    return img
+  } finally {if(blob)URL.revokeObjectURL(blob)}
 }
 
 // Compose only the LCD bounds. Segmented machines may consist entirely of icons.

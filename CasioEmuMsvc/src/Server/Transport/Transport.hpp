@@ -14,6 +14,9 @@ struct Request {
 	std::string method,path,remote_addr,body,id,grant,version;
 	std::map<std::string,std::string> headers;
 	std::string parameter;
+    // Set only by an application adapter after checking the native document.
+    // Never extracted from HTTP headers or IPC request arguments.
+    bool desktop=false;
 	std::string get_header_value(std::string key) const {
 		for(auto& c:key) if(c>='A' && c<='Z') c+='a'-'A';
 		auto it=headers.find(key);
@@ -51,6 +54,7 @@ struct Service {
 	std::function<void()> onListen;
 	std::string host="127.0.0.1";
 	unsigned port=8796, maxPayload=0;
+	size_t httpBodyLimit=0; // Zero preserves the main service limits.
 	bool run(const std::atomic<bool>& stopping);
 };
 }

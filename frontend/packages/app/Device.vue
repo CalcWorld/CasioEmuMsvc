@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { ApiError, routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
+import { ApiError, Client, transportReachable, watchConnectivity, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
@@ -9,6 +9,7 @@ import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
+import { panelPicture } from './panelPicture'
 import { finishAttempt, pageParams, pageUrl } from './navigation'
 import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
 import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
@@ -24,8 +25,9 @@ const launchAttempt=props.debug?'':pageParams().get('attempt')??''
 const initial=takePreview(props.id,launchAttempt)
 const preview=shallowRef<Presentation|undefined>(initial?.presentation)
 const online=ref(initial?.online??false)
-const url=computed(()=>preview.value?.panelRevision
+const panelPath=computed(()=>preview.value?.panelRevision
   ?panelUrl(props.id,preview.value.panelRevision,online.value):panelUrl(props.id))
+const {url,failed:panelFailed}=panelPicture(panelPath)
 let disposed=false
 let reportedLaunch=false, launchTimer=0
 function settleLaunch(ready:boolean,limited=false) {
@@ -60,7 +62,6 @@ const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? st
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
-const panelFailed=ref(false)
 const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 function render() {
   if (!frame.value || !model.value || !lcd.value) return
@@ -92,7 +93,7 @@ function stopBuzzer(){
   buzzer.silence()
 }
 function listenBuzzer(){
-  if(!navigator.onLine || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
+  if(!transportReachable() || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
   unsubscribeBuzzer=client.subscribe('buzzer',60,[],tone=>buzzer.play(tone),()=>buzzer.silence())
 }
 function unlockAudio(){
@@ -104,7 +105,7 @@ function unlockAudio(){
 }
 client.onModel = m => {
   connection.value++
-  m.panelUrl=url.value
+  m.panelUrl=panelPath.value
   model.value = m
   listenBuzzer()
   lookup = shortcuts(m.keys)
@@ -157,7 +158,7 @@ async function connect() {
         await Promise.all([launchLocal(props.id),metadata])
       }
     }
-    if(!disposed) client.connect(routes.socket(location.origin,props.id))
+    if(!disposed) client.connect(props.id)
   } catch (err) {
     const limited=err instanceof ApiError && err.code==='instance-limit'
     error.value=limited?'Web.InstanceLimit':'Web.StartFailed'
@@ -236,6 +237,7 @@ function separate() {
   panelOpen.value = !debuggerWindow && !usesNativeWindows()
   debuggerWindow?.focus()
 }
+let removeConnectivity: (()=>void)|undefined
 function closeDebugger() {
   debuggerWindow?.close()
   debuggerWindow = null
@@ -246,8 +248,7 @@ onMounted(() => {
   window.addEventListener('pagehide',closeDebugger)
   window.addEventListener('pagehide',stopBuzzer)
   window.addEventListener('pageshow',listenBuzzer)
-  window.addEventListener('offline',stopBuzzer)
-  window.addEventListener('online',listenBuzzer)
+  removeConnectivity=watchConnectivity(listenBuzzer,stopBuzzer)
   window.addEventListener('pointerdown',unlockAudio,true)
   window.addEventListener('pointerup',unlockAudio,true)
   window.addEventListener('keydown',unlockAudio,true)
@@ -262,8 +263,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pagehide',closeDebugger)
   window.removeEventListener('pagehide',stopBuzzer)
   window.removeEventListener('pageshow',listenBuzzer)
-  window.removeEventListener('offline',stopBuzzer)
-  window.removeEventListener('online',listenBuzzer)
+  removeConnectivity?.()
   window.removeEventListener('pointerdown',unlockAudio,true)
   window.removeEventListener('pointerup',unlockAudio,true)
   window.removeEventListener('keydown',unlockAudio,true)
@@ -285,7 +285,7 @@ onBeforeUnmount(() => {
     </div>
     <section v-if="!debug && layout" class="stage" :style="{backgroundColor}">
       <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
-        <img ref="panel" :src="url" @load="loadFace" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
+        <img ref="panel" :src="url || undefined" @load="loadFace" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
         <canvas v-if="!layout.board" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
         <template v-if="model">
           <canvas ref="lcd" v-show="display[2] && display[3]" class="lcd" :style="position(display,model.face)"

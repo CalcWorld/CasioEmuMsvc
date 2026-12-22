@@ -202,9 +202,14 @@ int main(int argc, char* argv[]) {
 		return 2;
 #endif
 	}
-#ifdef CASIOEMU_WEBVIEW
-	if (!argv_map.contains("imgui") || argv_map.at("imgui") == "0")
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+	if (!argv_map.contains("imgui") || argv_map.at("imgui") == "0") {
+#ifdef CASIOEMU_WEBVIEW_WINDOWS
 		return RunWindowsWebView(std::move(argv_map), argv[0]);
+#else
+		return RunLinuxWebView(std::move(argv_map), argv[0]);
+#endif
+	}
 #endif
 #ifdef ENABLE_SENTRY
 	sentry_options_t* options = sentry_options_new();

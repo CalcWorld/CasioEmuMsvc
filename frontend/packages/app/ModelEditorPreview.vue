@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Rect } from '../sdk'
 import type { EditorKey, EditorModel, EditorSprite } from '../sdk/modelEditor'
 import { panelUrl } from '../sdk'
+import {panelPicture} from './panelPicture'
 import { kikoHex } from '../sdk/modelEditor'
 import { drawFace, geometry, position, prepareSprites, drawSprites, statusImage } from '../renderer'
 import { t } from './i18n'
@@ -28,7 +29,7 @@ const graphic=computed(()=>props.model.sprites.find(s=>s.name==='rsd_interface')
 const safeRect=(r:Rect|undefined):r is Rect=>!!r && r.every(Number.isFinite) && r[2]>0 && r[3]>0
 const validSize=(r:Rect|undefined):r is Rect=>safeRect(r) && r[2]<=8192 && r[3]<=8192 && r[2]*r[3]<=16*1024*1024
 const face=computed<Rect>(()=>validSize(graphic.value?.dest)?graphic.value.dest:[0,0,300,600])
-const url=computed(()=>panelUrl(props.id,props.model.panelRevision,false))
+const {url,failed:sourceFailed}=panelPicture(computed(()=>panelUrl(props.id,props.model.panelRevision,false)))
 const defs=computed(()=>geometry(props.model.defs))
 const keys=computed(()=>props.model.keys.map((key,i)=>({key,i,shape:geometry(key.shape)})).filter(({key})=>safeRect(key.rect)))
 const targetKey=computed<EditorKey|undefined>(()=>props.model.keys[props.selectedKey])
@@ -113,9 +114,9 @@ function selectKey(event:KeyboardEvent,i:number) {
       </button>
     </div>
     <div class="preview-window">
-      <p v-if="failed" class="preview-error" role="status">{{ t('Web.Editor.PanelError') }}</p>
+      <p v-if="failed || sourceFailed" class="preview-error" role="status">{{ t('Web.Editor.PanelError') }}</p>
       <div v-else ref="surface" class="preview-machine" :style="{width:previewWidth,aspectRatio:scale}">
-        <img ref="photo" :src="url" :alt="model.board?model.general.name:''" :class="{invisible:!model.board}" draggable="false"
+        <img ref="photo" :src="url || undefined" :alt="model.board?model.general.name:''" :class="{invisible:!model.board}" draggable="false"
           @load="imageReady" @error="failed=true">
         <canvas v-if="!model.board" ref="canvas" :width="face[2]" :height="face[3]" :aria-label="model.general.name"/>
         <canvas v-if="!model.board" ref="overlays" :width="face[2]" :height="face[3]" aria-hidden="true"/>
