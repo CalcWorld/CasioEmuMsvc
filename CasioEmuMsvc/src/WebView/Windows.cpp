@@ -249,8 +249,10 @@ struct Desktop : WindowManager<HWND,Window> {
     void open(HWND opener,WindowTarget target,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
               ComPtr<ICoreWebView2Deferral> deferred={}) {
         UINT width=1180, height=820;
-        if (!request && target.kind==WindowKind::Emulator && server.height>0 && server.width>0)
-            width=MulDiv(height,server.width,server.height);
+        if (!request && target.kind==WindowKind::Emulator && server.height>0 && server.width>0) {
+            width=server.width;
+            height=server.height;
+        }
         UINT left=0,top=0;
         BOOL positioned=FALSE;
         ComPtr<ICoreWebView2WindowFeatures> features;
@@ -281,16 +283,21 @@ struct Desktop : WindowManager<HWND,Window> {
         windows[hwnd]=w;
         UINT dpi=GetDpiForWindow(hwnd);
         auto pixels=[dpi](UINT v){return MulDiv(static_cast<int>(v),dpi,96);};
-        RECT rect{0,0,pixels(std::clamp(width,100u,16384u)),pixels(std::clamp(height,100u,16384u))};
-        AdjustWindowRectExForDpi(&rect,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
+        RECT frame{};
+        AdjustWindowRectExForDpi(&frame,WS_OVERLAPPEDWINDOW,FALSE,0,dpi);
+        const LONG borderX=frame.right-frame.left, borderY=frame.bottom-frame.top;
         MONITORINFO monitor{sizeof(MONITORINFO)};
         GetMonitorInfoW(MonitorFromWindow(opener?opener:hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
         auto work=monitor.rcWork;
-        LONG cx=std::min(rect.right-rect.left,work.right-work.left);
-        LONG cy=std::min(rect.bottom-rect.top,work.bottom-work.top);
+        LONG cx=std::min(borderX+pixels(std::clamp(width,100u,16384u)),work.right-work.left);
+        LONG cy=std::min(borderY+pixels(std::clamp(height,100u,16384u)),work.bottom-work.top);
         LONG x=positioned?pixels(left):work.left+(work.right-work.left-cx)/2;
         LONG y=positioned?pixels(top):work.top+(work.bottom-work.top-cy)/2;
         if (target.kind==WindowKind::Emulator) {
+            // Fill the work area vertically. Only the panel aspect ratio matters here.
+            cy=work.bottom-work.top;
+            if (width && height && cy>borderY)
+                cx=std::min(borderX+MulDiv(cy-borderY,width,height),work.right-work.left);
             x=work.left;
             y=work.top;
             // Use the first available column; a closed window leaves its slot free.

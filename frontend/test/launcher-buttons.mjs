@@ -99,7 +99,7 @@ try {
     await page.goto(base)
     await button('Enter').waitFor()
     await page.locator('input[accept=".package"]').waitFor({state:'attached'})
-    assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins'])
+    assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins','System settings'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
     const navTop=()=>page.locator('nav').evaluate(node=>node.offsetTop)
     const top=await navTop()
@@ -132,8 +132,8 @@ try {
     const local=await localEvent
     assert.ok(await button('Launch').isDisabled())
     const expected=await page.evaluate(()=>{
-      const h=Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth*1270/750))
-      return 'popup,width='+Math.round(h*750/1270)+',height='+h+',left='+(screen.availLeft??0)+',top='+(screen.availTop??0)
+      const h=screen.availHeight
+      return 'popup,width='+Math.min(screen.availWidth,Math.round(h*750/1270))+',height='+h+',left='+(screen.availLeft??0)+',top='+(screen.availTop??0)
     })
     assert.equal(await page.evaluate(()=>window.openCalls[0].features),expected)
     await local.close()
