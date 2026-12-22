@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
-import {activatePopup} from './windows'
+import {activatePopup} from './host'
 import {prepareDisplay,download} from '../renderer/capture'
 import type {Model,Hardware} from '../sdk'
 import {type Panel,useStream,useActions} from './debug'

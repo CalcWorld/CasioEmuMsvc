@@ -23,7 +23,7 @@ async function check(m){
     }
     const connect=AudioNode.prototype.connect
     AudioNode.prototype.connect=function(...args){
-      if(this instanceof AudioBufferSourceNode && args[0]===this.context.destination){
+      if(this instanceof GainNode && args[0]===this.context.destination){
         const meter=window.meter=this.context.createAnalyser()
         connect.call(this,meter)
         connect.call(meter,args[0])
@@ -70,6 +70,17 @@ async function check(m){
     await page.waitForFunction(()=>window.sound())
     assert.deepEqual(tones.at(-1),[44100,215,107,3,true,0])
     assert.equal(await debug.evaluate(()=>!!window.meter),false)
+    const launcher=await ctx.newPage()
+    await launcher.route('**/api/startup',route=>route.fulfill({status:204}))
+    await launcher.goto(base+'/')
+    await launcher.locator('nav button').last().click()
+    const volume=launcher.locator('.settings input[type=range]')
+    await volume.press('Home')
+    await page.waitForFunction(()=>!window.sound())
+    await volume.press('End')
+    await page.waitForFunction(()=>window.sound())
+    await launcher.close()
+    await page.bringToFront()
     await write(0xf2c2,7)
     await until(()=>tones.at(-1)?.[1]===861)
     assert.equal(tones.at(-1)[2],430)

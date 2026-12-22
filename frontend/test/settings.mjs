@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+const {chromium}=createRequire(import.meta.url)('playwright')
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+const base=process.env.EMU_URL||'http://127.0.0.1:8796'
+try {
+  const ctx=await browser.newContext({locale:'en-US'})
+  ctx.setDefaultTimeout(6000)
+  let updates=0
+  await ctx.route('**/api/startup',route=>route.fulfill({json:{tag:'',commit:'',notice:'',licenses:''}}))
+  await ctx.route('**/api/startup/update',route=>{updates++;return route.fulfill({status:204})})
+  const page=await ctx.newPage()
+  const settings=page.locator('.settings')
+  async function open(){
+    await page.goto(base+'/')
+    await page.locator('dialog[open]').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('nav button').last().click()
+    await settings.waitFor()
+  }
+  await open()
+  assert.equal(updates,1)
+  await settings.getByRole('switch').first().uncheck()
+  await settings.getByRole('slider').press('Home')
+  assert.equal(await settings.getByRole('switch').last().isChecked(),false)
+  await settings.locator('select').first().selectOption('zh_CN')
+  assert.equal(await page.locator('header select').count(),0)
+  await open()
+  assert.equal(updates,1)
+  assert.equal((await page.locator('nav .chosen').textContent()).trim(),'系统设置')
+  assert.equal(await settings.getByRole('switch').first().isChecked(),false)
+  assert.equal(await settings.getByRole('slider').inputValue(),'0')
+  assert.equal(await settings.locator('select').count(),1)
+  await page.setViewportSize({width:360,height:740})
+  for(const id of await settings.locator('option').evaluateAll(list=>list.map(o=>o.value))){
+    await settings.locator('select').selectOption(id)
+    assert.equal(await settings.locator('select').first().inputValue(),id)
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id)
+  }
+  await settings.getByRole('switch').first().check()
+  await open()
+  assert.equal(updates,2)
+  if(process.argv[2]){
+    await settings.locator('select').selectOption('en_US')
+    await page.locator('nav button').nth(1).click()
+    const card=page.locator('article').filter({has:page.locator('.folder').getByText(process.argv[2],{exact:true})})
+    assert.equal(await card.locator('.stop').count(),0)
+    async function enter(){
+      const popup=ctx.waitForEvent('page')
+      await card.locator('.primary').click()
+      const emu=await popup
+      await emu.locator('.lcd').waitFor()
+      await card.locator('.stop').waitFor()
+      return emu
+    }
+    try {
+      const first=await enter()
+      await first.mouse.click(5,5,{button:'right'})
+      await first.locator('.menu button').nth(1).click()
+      await first.locator('.debug-bar').getByRole('button',{name:'Dock',exact:true}).click()
+      await first.locator('.debug.docked').waitFor()
+      const id=new URLSearchParams(new URL(first.url()).hash.slice(2)).get('id')
+      const running=async()=> (await (await fetch(base+'/api/instances')).json()).instances.some(i=>i.id===id&&i.state==='running')
+      await first.close()
+      await page.waitForTimeout(600)
+      assert.ok(await running())
+      const second=await enter()
+      await page.locator('nav button').last().click()
+      await settings.getByRole('switch').last().check()
+      await second.reload()
+      await second.locator('.lcd').waitFor()
+      await page.waitForTimeout(600)
+      assert.ok(await running())
+      await second.close()
+      await page.locator('nav button').nth(1).click()
+      await card.locator('.stop').waitFor({state:'detached'})
+      assert.ok(!await running())
+      console.log('PASS keep on close, reopen, reload and opt-in stop')
+    } finally {
+      await page.locator('nav button').nth(1).click()
+      if(await card.locator('.stop').count())await card.locator('.stop').click()
+    }
+  }
+  console.log('PASS settings, persistence, startup requests and narrow layout in all locales')
+} finally { await browser.close() }

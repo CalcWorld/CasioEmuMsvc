@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
 import { ApiError, routes, Client, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
+import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
-import { activatePopup, popupRect, usesNativeWindows } from './windows'
+import { activatePopup, setStopOnClose, usesNativeWindows } from './host'
+import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
@@ -13,6 +15,11 @@ import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground,
 
 const props = defineProps<{ id: string, debug: boolean }>()
 const client = new Client()
+if(!props.debug && usesNativeWindows()) watchEffect(()=>setStopOnClose(stopOnClose.value))
+function leavingEmulator() {
+  if(!props.debug && !usesNativeWindows() && stopOnClose.value && ready.value)
+    window.opener?.postMessage({type:'emu-leaving',id:props.id},location.origin)
+}
 const launchAttempt=props.debug?'':pageParams().get('attempt')??''
 const initial=takePreview(props.id,launchAttempt)
 const preview=shallowRef<Presentation|undefined>(initial?.presentation)
@@ -76,6 +83,7 @@ watchEffect(()=>{
   document.title = props.debug ? name+' · '+t('Web.Debugger') : name
 })
 const buzzer=new BuzzerPlayer()
+watchEffect(()=>buzzer.setVolume(buzzerVolume.value))
 let unsubscribeBuzzer:(()=>void)|undefined
 let audioReady=false
 function stopBuzzer(){
@@ -234,6 +242,7 @@ function closeDebugger() {
 }
 onMounted(() => {
   connect()
+  window.addEventListener('pagehide',leavingEmulator)
   window.addEventListener('pagehide',closeDebugger)
   window.addEventListener('pagehide',stopBuzzer)
   window.addEventListener('pageshow',listenBuzzer)
@@ -249,6 +258,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed=true
   clearTimeout(launchTimer)
+  window.removeEventListener('pagehide',leavingEmulator)
   window.removeEventListener('pagehide',closeDebugger)
   window.removeEventListener('pagehide',stopBuzzer)
   window.removeEventListener('pageshow',listenBuzzer)

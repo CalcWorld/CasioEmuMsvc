@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { pageParams } from './navigation'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { floatingPanel } from './preferences'
+import { computed, watch, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fitPanel } from './windows'
 import { t } from './i18n'
 
@@ -9,19 +10,18 @@ defineEmits<{close:[]}>()
 const storageKey='casioemu.debug.layout'
 const narrow=matchMedia('(max-width:690px)')
 const bottom=ref(narrow.matches)
-const layout={left:innerWidth-376,top:12,width:364,height:530,side:0,below:42,floating:true}
+const layout={left:innerWidth-376,top:12,width:364,height:530,side:0,below:42}
 try {
   const saved=JSON.parse(localStorage.getItem(storageKey)??'{}')
   for(const key of ['left','top','width','height','side','below'] as const)
     if(Number.isFinite(saved[key]))layout[key]=saved[key]
-  if(typeof saved.floating==='boolean')layout.floating=saved.floating
 }catch{}
-const floating = ref(!props.standalone && pageParams().get('debug')!=='docked' && layout.floating)
+const floating = ref(!props.standalone && pageParams().get('debug')!=='docked' && floatingPanel.value)
 const folded = ref(false)
 const rect = ref(fitPanel(layout,innerWidth,innerHeight,false))
 const side=ref(layout.side),below=ref(layout.below)
 function save(){
-  try{localStorage.setItem(storageKey,JSON.stringify({...layout,side:side.value,below:below.value,floating:floating.value}))}catch{}
+  try{localStorage.setItem(storageKey,JSON.stringify({...layout,side:side.value,below:below.value}))}catch{}
 }
 const style = computed(()=>{
   if (props.standalone) return
@@ -33,11 +33,16 @@ function fit() {
   bottom.value=narrow.matches
   rect.value = fitPanel(layout,innerWidth,innerHeight,folded.value)
 }
-function toggleDock(){
-  floating.value=!floating.value
+function setFloating(value:boolean) {
+  if(props.standalone)return
+  floating.value=value
   folded.value=false
   fit()
-  save()
+}
+watch(floatingPanel,setFloating)
+function toggleDock(){
+  setFloating(!floating.value)
+  floatingPanel.value=floating.value
 }
 function fold() {
   folded.value = !folded.value

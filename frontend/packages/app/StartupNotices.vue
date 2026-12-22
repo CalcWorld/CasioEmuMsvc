@@ -2,6 +2,7 @@
 import {apiFetch,routes} from '../sdk/protocol'
 import {nextTick,onMounted,onUnmounted,ref,watch} from 'vue'
 import {t} from './i18n'
+import {checkUpdates} from './preferences'
 
 const props=defineProps<{inactive?:boolean}>()
 
@@ -38,7 +39,7 @@ function maybeNotice() {
   if(get(licenseKey)!==today())show('notice')
 }
 function maybeUpdate() {
-  if(props.inactive || showing.value || !release.value || promptedUpdate)return
+  if(!checkUpdates.value || props.inactive || showing.value || !release.value || promptedUpdate)return
   promptedUpdate=true
   show('update')
 }
@@ -58,7 +59,7 @@ async function checkUpdate() {
   // The native service queries and validates the upstream release; the browser
   // only waits briefly for its local result and remembers its own dismissal.
   try {
-    for(let i=0;i<30&&!abort.signal.aborted;i++){
+    for(let i=0;i<30&&checkUpdates.value&&!abort.signal.aborted;i++){
       const res=await apiFetch(routes.update,{signal:abort.signal})
       if(res.status===202){await new Promise(resolve=>setTimeout(resolve,400));continue}
       if(res.status===204)return
@@ -78,7 +79,7 @@ onMounted(async()=>{
     if(abort.signal.aborted || typeof data.notice!=='string'||typeof data.licenses!=='string'||typeof data.tag!=='string'||typeof data.commit!=='string')return
     build.value=data
     maybeNotice()
-    void checkUpdate()
+    if(checkUpdates.value) void checkUpdate()
   }catch{/* Keep launcher usable offline or on an older native build. */}
 })
 watch(()=>props.inactive,inactive=>{if(!inactive){maybeNotice();maybeUpdate()}})

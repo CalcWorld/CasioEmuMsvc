@@ -39,6 +39,7 @@ struct Window {
     HWND parent{};
     WindowTarget target{WindowKind::Child};
     bool checkingClose=false;
+    bool stopOnClose=false;
     ULONGLONG lastRecovery=0;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
@@ -87,7 +88,7 @@ struct Desktop : WindowManager<HWND,Window> {
         case closeMessage:
             if (w->target.kind==WindowKind::Launcher && self->hasEmulator())
                 ShowWindow(hwnd,SW_HIDE);
-            else self->close(w);
+            else self->close(w,true);
             return 0;
         case browserFailedMessage:
             if (!self->result) {
@@ -115,14 +116,22 @@ struct Desktop : WindowManager<HWND,Window> {
         return DefWindowProcW(hwnd,msg,wp,lp);
     }
 
-    void close(std::shared_ptr<Window> w) {
+    void close(std::shared_ptr<Window> w,bool requested=false) {
         if (!windows.erase(w->hwnd)) return;
+        if (w->target.kind==WindowKind::Emulator) {
+            if (!requested || w->stopOnClose) stopInstance(w->target);
+            else if (!hasEmulator() && !server.stopping) {
+                // Keep the desktop service reachable even after a direct model launch.
+                auto home=findTarget({WindowKind::Launcher});
+                if (!home) open(nullptr,{WindowKind::Launcher});
+                else if (!IsWindowVisible(home->hwnd)) activate(home->hwnd);
+            }
+        }
         for (auto& child:childrenOf(w->hwnd)) close(child);
-        if (w->target.kind==WindowKind::Emulator) stopInstance(w->target);
         if (w->controller) w->controller->Close();
         DestroyWindow(w->hwnd);
         auto launcher=findTarget({WindowKind::Launcher});
-        if (windows.empty() || (windows.size()==1 && launcher && !IsWindowVisible(launcher->hwnd)))
+        if (windows.empty() || (windows.size()==1 && launcher && launcher->view && !IsWindowVisible(launcher->hwnd)))
             PostQuitMessage(0);
     }
 
@@ -184,10 +193,14 @@ struct Desktop : WindowManager<HWND,Window> {
                 return S_OK;
             }).Get(),&token);
         w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
-            [hwnd](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+            [weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
                 Text command;
-                if (SUCCEEDED(args->TryGetWebMessageAsString(&command.value)) && command.str()==L"emu-activate")
-                    activate(hwnd);
+                if (!win || FAILED(args->TryGetWebMessageAsString(&command.value))) return S_OK;
+                auto message=command.str();
+                if (message==L"emu-activate") activate(win->hwnd);
+                else if (message==L"emu-stop-on-close") win->stopOnClose=true;
+                else if (message==L"emu-keep-on-close") win->stopOnClose=false;
                 return S_OK;
             }).Get(),&token);
         w->view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
@@ -236,7 +249,7 @@ struct Desktop : WindowManager<HWND,Window> {
     void open(HWND opener,WindowTarget target,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
               ComPtr<ICoreWebView2Deferral> deferred={}) {
         UINT width=1180, height=820;
-        if (!request && server.height>0 && server.width>0)
+        if (!request && target.kind==WindowKind::Emulator && server.height>0 && server.width>0)
             width=MulDiv(height,server.width,server.height);
         UINT left=0,top=0;
         BOOL positioned=FALSE;
@@ -304,7 +317,7 @@ struct Desktop : WindowManager<HWND,Window> {
                 if (request) status=request->put_NewWindow(w->view.Get());
                 else {
                     auto url=origin+L"/";
-                    if (!selected.empty()) url+=L"emu/#?id="+std::wstring(selected.begin(),selected.end());
+                    if (w->target.kind==WindowKind::Emulator) url+=L"emu/#?id="+std::wstring(w->target.instance.begin(),w->target.instance.end());
                     status=w->view->Navigate(url.c_str());
                 }
             }

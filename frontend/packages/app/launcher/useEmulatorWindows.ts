@@ -1,14 +1,17 @@
+import { stopOnClose } from '../preferences'
 import { pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
-import type { Entry, Presentation } from '../../sdk'
+import { stopInstance, type Entry, type Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
-import { activatePopup, emulatorPopupFeatures, usesNativeWindows } from '../windows'
+import { activatePopup, usesNativeWindows } from '../host'
+import { emulatorPopupFeatures } from '../windows'
 
 type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation>
 type Popup = {popup:Window,attempt?:{token:string,online:boolean,deadline:number}}
 type OpenOptions = {online:boolean,ready:boolean,onReadyFocus?:()=>void}
 
 export function useEmulatorWindows(notify:(key:string)=>void) {
+  const closing=new WeakSet<Window>()
   const popups=shallowReactive(new Map<string,Popup>())
 
   // A WindowProxy survives navigation, including changes to the instance hash.
@@ -31,7 +34,11 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     if(record?.attempt) popups.set(id,{popup:record.popup})
   }
   function close(id:string) {
-    owned(id)?.popup.close()
+    const popup=owned(id)?.popup
+    if(popup) {
+      closing.add(popup)
+      popup.close()
+    }
     popups.delete(id)
   }
   function poll() {
@@ -43,7 +50,21 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     }
   }
   function accept(event:MessageEvent):LaunchResult|undefined {
-    if(event.origin!==location.origin || event.data?.type!=='casio-launch-result') return
+    if(event.origin!==location.origin) return
+    if(event.data?.type==='emu-leaving' && stopOnClose.value && !usesNativeWindows()) {
+      // pagehide also fires on reload. Only the opener can confirm a real close.
+      const {id}=event.data
+      const popup=event.source as Window|null
+      if(!popup || closing.has(popup) || !/^\d+$/.test(id))return
+      window.setTimeout(()=>{
+        const current=popups.get(id)
+        if(!popup.closed || (current && current.popup!==popup))return
+        popups.delete(id)
+        void stopInstance(id).catch(()=>notify('Web.StopFailed'))
+      },150)
+      return
+    }
+    if(event.data?.type!=='casio-launch-result')return
     const {id,token,ready}=event.data
     const record=owned(id)
     const attempt=record?.attempt

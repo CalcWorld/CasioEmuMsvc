@@ -131,12 +131,17 @@ try {
       await page.locator('.dock-picker select').first().selectOption('right')
       await page.waitForFunction(()=>document.querySelectorAll('.dock-picker').length===2)
       await panel.waitFor()
-      const language=manager.locator('header select')
+      const settings=manager.locator('nav button').last()
+      const pluginTab=manager.locator('nav button').nth(-2)
+      await settings.click()
+      const language=manager.locator('.settings select')
       const languages=await language.locator('option').evaluateAll(options=>options.map(o=>o.value))
       for(const id of languages){
         const dict=example.locales[id]
         assert.ok(dict?.name && dict.description && dict.register && dict.samples && dict['settings.hex'],id)
+        await settings.click()
         await language.selectOption(id)
+        await pluginTab.click()
         await page.getByRole('tab',{name:dict.name,exact:true}).waitFor()
         await manager.locator('.plugin-manager article').getByText(dict.name,{exact:true}).waitFor()
         await manager.getByText(dict.description,{exact:true}).waitFor()
@@ -153,7 +158,9 @@ try {
         assert.ok(await original.evaluate(el=>el.isConnected))
         assert.equal(actions.filter(a=>a.action==='open').length,1)
       }
+      await settings.click()
       await language.selectOption('en_US')
+      await pluginTab.click()
     }
     await page.close()
   }

@@ -1,0 +1,30 @@
+import { computed, shallowRef } from 'vue'
+
+// Store each preference separately so concurrent windows cannot overwrite unrelated changes.
+export function preference<T extends string|number|boolean>(name:string,parse:(raw:string|null)=>T) {
+  const key='casioemu.'+name
+  function read() {
+    try { return parse(localStorage.getItem(key)) }
+    catch { return parse(null) }
+  }
+  const current=shallowRef<T>(read())
+  window.addEventListener('storage',event=>{
+    if (event.key===key || event.key===null) current.value=read()
+  })
+  return computed({
+    get:()=>current.value,
+    set:(value:T)=>{
+      current.value=parse(String(value))
+      try { localStorage.setItem(key,String(current.value)) }
+      catch { /* Keep the current window usable when persistence is blocked. */ }
+    }
+  })
+}
+
+export const checkUpdates=preference('checkUpdates',raw=>raw!=='false')
+export const stopOnClose=preference('stopOnClose',raw=>raw==='true')
+export const floatingPanel=preference('debug.floating',raw=>raw!=='false')
+export const buzzerVolume=preference('buzzerVolume',raw=>{
+  const n=Number(raw)
+  return raw?.trim() && Number.isInteger(n) && n>=0 && n<=100 ? n : 100
+})

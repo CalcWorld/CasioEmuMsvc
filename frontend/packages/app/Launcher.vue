@@ -2,7 +2,8 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { modelPanelUrl, type Entry } from '../sdk'
 import { position } from '../renderer'
-import { languages, locale, setLocale, t } from './i18n'
+import { t } from './i18n'
+import SettingsPage from './SettingsPage.vue'
 import { consumeSamePageResult, type LaunchResult } from './launch'
 import PluginManager from './PluginManager.vue'
 import StartupNotices from './StartupNotices.vue'
@@ -28,6 +29,7 @@ const {pendingPackage,password,managementStatus,managementBusy,choosePackage,can
   exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify)
 
 const filter=ref<LauncherTab>('all')
+const browsing=computed(()=>filter.value!=='plugins' && filter.value!=='settings')
 const online=computed(()=>filter.value==='online')
 const localFilters=ref(emptyFilters())
 const currentFilters=computed(()=>online.value?onlineFilters.value:localFilters.value)
@@ -48,7 +50,7 @@ const filters=computed(()=>{
     ['all',t('Web.LocalModels'),models.value.length]
   ]
   if(onlineEnabled.value) tabs.push(['online',t('Web.OnlineModels'),null])
-  tabs.push(['plugins',t('Web.Plugins'),null])
+  tabs.push(['plugins',t('Web.Plugins'),null],['settings',t('Web.Settings'),null])
   return tabs
 })
 const visible=computed(()=>filterLocalModels(models.value,localFilters.value,filter.value,recent.value,
@@ -57,7 +59,7 @@ watch(onlineEnabled,enabled=>{if(!enabled && online.value) filter.value='all'},{
 function selectTab(tab:LauncherTab) {
   filter.value=tab
   if(tab==='online') void onlineAction('refresh')
-  else if(tab!=='plugins') void refresh()
+  else if(browsing.value) void refresh()
 }
 
 const toast = ref<{key:string,id:number,success:boolean,status?:number}>()
@@ -119,18 +121,15 @@ onUnmounted(()=>{
 
 <template>
   <main v-show="!editing" class="launcher">
-    <header><strong><img :src="icon" width="34" height="34" alt="">CasioEmu</strong>
-      <select :value="locale" :aria-label="t('Ui.ChangeLang')" @change="setLocale(($event.target as HTMLSelectElement).value)">
-        <option v-for="lang in languages" :key="lang.id" :lang="lang.id.replace('_','-')" :value="lang.id">{{ lang.name }}</option>
-      </select>
-    </header>
+    <header><strong><img :src="icon" width="34" height="34" alt="">CasioEmu</strong></header>
     <section class="library">
       <div class="heading">
         <h1>
-          <span :class="{hidden:filter==='plugins'}">{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</span>
+          <span :class="{hidden:!browsing}">{{ t('StartupUI.ChooseModelHint').replace(/\s*[:：]$/, '') }}</span>
+          <span :class="{hidden:filter!=='settings'}">{{ t('Web.Settings') }}</span>
           <span :class="{hidden:filter!=='plugins'}">{{ t('Web.Plugins') }}</span>
         </h1>
-        <div v-if="filter!=='plugins' && (!online || signedIn)" class="launcher-search">
+        <div v-if="browsing && (!online || signedIn)" class="launcher-search">
           <div class="launcher-filters">
             <select v-model="currentFilters.family" :aria-label="t('Web.HardwareFamily')">
               <option value="">{{ t('Web.AllFamilies') }}</option>
@@ -152,7 +151,8 @@ onUnmounted(()=>{
         </div>
         <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       </div>
-      <PluginManager v-if="filter==='plugins'" @notify="notify"/>
+      <SettingsPage v-if="filter==='settings'"/>
+      <PluginManager v-else-if="filter==='plugins'" @notify="notify"/>
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
@@ -273,7 +273,7 @@ onUnmounted(()=>{
 }
 .operation-toast.success { color: #10594d; background: #edf8f4; border-color: #9dbfb4; }
 .operation-toast button { min-width: 36px; padding: 3px; flex: none; font-size: 20px; line-height: 1; }
-.launcher header select, .launcher-search > label { border-radius: 4px; }
+.launcher-search > label { border-radius: 4px; }
 .launcher nav small { border-radius: 3px; }
 .cards > article { border-radius: 6px; }
 .photo, .photo span, .photo img { border-radius: 0; }

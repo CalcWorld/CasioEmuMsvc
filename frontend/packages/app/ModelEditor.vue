@@ -5,6 +5,7 @@ import { normalizeBinding } from '../sdk/input'
 import { bindingName, kikoHex, loadEditorModel, ModelEditError, saveEditorModel, type EditorModel } from '../sdk/modelEditor'
 import EditorRect from './EditorRect.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
+import { guardDesktopClose } from './host'
 import { t } from './i18n'
 
 const props=defineProps<{id:string,running:boolean}>()
@@ -100,16 +101,15 @@ function confirmProceed() {
     saved.value=false
   }
 }
-function beforeDesktopClose(event:Event) {
+const removeCloseGuard=guardDesktopClose(()=>{
   if (saving.value || (dirty.value && !window.confirm(t('Web.Editor.DiscardHint')))) {
-    event.preventDefault()
-    return
+    return false
   }
   // Closing may hide the launcher while an emulator is still open.
   if (dirty.value && original.value) setData(original.value)
-}
-onMounted(()=>window.addEventListener('emu-before-close',beforeDesktopClose))
-onBeforeUnmount(()=>window.removeEventListener('emu-before-close',beforeDesktopClose))
+  return true
+})
+onBeforeUnmount(removeCloseGuard)
 function beforeUnload(event:BeforeUnloadEvent) {
   if (!dirty.value) return
   event.preventDefault()
