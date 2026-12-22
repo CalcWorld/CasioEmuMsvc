@@ -209,7 +209,19 @@ struct Desktop : WindowManager<HWND,Window> {
         return std::make_shared<Bridge>(*backend,[ui=tasks](Task task){ui->schedule(std::move(task));},
             [weak=std::weak_ptr(w)](std::string value) {
                 if (auto win=weak.lock();win && win->view) win->view->PostWebMessageAsJson(wide(value).c_str());
-            }, [hwnd=w->hwnd](const std::string& url) { return external(hwnd,wide(url)); });
+            }, [hwnd=w->hwnd](const std::string& url) { return external(hwnd,wide(url)); },
+            [this,weak=std::weak_ptr(w)](unsigned id,size_t size)->std::shared_ptr<unsigned char> {
+                auto win=weak.lock();
+                ComPtr<ICoreWebView2Environment12> env;
+                ComPtr<ICoreWebView2_17> view;
+                ComPtr<ICoreWebView2SharedBuffer> buffer;
+                BYTE* data=nullptr;
+                if (!win || FAILED(environment.As(&env)) || FAILED(win->view.As(&view)) ||
+                    FAILED(env->CreateSharedBuffer(size,&buffer)) || FAILED(buffer->get_Buffer(&data)) ||
+                    FAILED(view->PostSharedBufferToScript(buffer.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+                                                          std::to_wstring(id).c_str()))) return {};
+                return {data,[buffer](BYTE*){buffer->Close();}};
+            });
     }
 
     HRESULT attach(const std::shared_ptr<Window>& w,ICoreWebView2Controller* controller) {

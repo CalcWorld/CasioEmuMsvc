@@ -27,9 +27,15 @@ std::string fromBase64(std::string_view text,size_t max) {
     if (text.size()%4 || text.size()>(max+2)/3*4) throw std::invalid_argument("Invalid payload");
     std::string out;
     out.reserve(text.size()/4*3);
+    static constexpr auto lookup=[] {
+        std::array<unsigned char,256> table{};
+        table.fill(255);
+        for (unsigned char i=0;i<alphabet.size();++i) table[alphabet[i]]=i;
+        return table;
+    }();
     auto get=[](char c) {
-        auto n=alphabet.find(c);
-        if (n==alphabet.npos) throw std::invalid_argument("Invalid payload");
+        auto n=lookup[static_cast<unsigned char>(c)];
+        if (n==255) throw std::invalid_argument("Invalid payload");
         return static_cast<unsigned>(n);
     };
     for (size_t i=0;i<text.size();i+=4) {
@@ -240,11 +246,16 @@ void Bridge::pump() {
     if (!packet) return;
     if (packet->empty()) {detach(true);return;}
     credit=false;
-    emit({{"type","packet"},{"id",channel},{"payload",toBase64(*packet)}});
+    if (mapped && shared && packet->size()<=server::wire::maxPacketBytes) {
+        std::copy(packet->begin(),packet->end(),shared.get());
+        emit({{"type","packet"},{"id",channel},{"length",packet->size()}});
+    } else emit({{"type","packet"},{"id",channel},{"payload",toBase64(*packet)}});
 }
 void Bridge::detach(bool notify) {
     if (session.disconnect) session.disconnect();
     session={};
+    mapped=false;
+    shared.reset();
     credit=false;
     if (notify) emit({{"type","closed"},{"id",channel}});
     channel=0;
@@ -300,10 +311,12 @@ void Bridge::message(std::string_view json) {
             if (instanceId(target))
                 session=backend.connect(std::move(target),[weak=weak_from_this()]{if (auto active=weak.lock()) active->schedulePump();});
             if (!session.next) {detach(true);return;}
+            if (share && msg.value("shared",false)) shared=share(channel,server::wire::maxPacketBytes);
             emit({{"type","opened"},{"id",channel}});
             credit=true;
             schedulePump();
         } else if (type=="close" && id==channel) detach(false);
+        else if (type=="mapped" && id==channel && shared) mapped=true;
         else if (type=="credit" && id==channel) {credit=true;schedulePump();}
         else if (type=="send" && id==channel && session.message) {
             auto packet=fromBase64(msg.at("payload").get_ref<const std::string&>(),server::wire::maxPacketBytes);

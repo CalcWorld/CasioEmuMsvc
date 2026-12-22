@@ -1,13 +1,12 @@
 #pragma once
 #include "LocalModels.hpp"
-#include "Plugins.hpp"
+#include "PluginListeners.hpp"
 #include "InstanceManager.hpp"
 #include "PanelResource.hpp"
 #include "FrontendAssets.hpp"
 #include "Ext/3rd_licenses.h"
 #include "git_info.h"
 #include <regex>
-#include <future>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "OnlineModels.hpp"
 #include "StartupUi/UpdateChecker.h"
@@ -31,20 +30,10 @@ class HttpRoutes {
 	LocalModels& local;
 	InstanceManager& instances;
 	const std::string localHost, localhostAlias;
-	Plugins plugins;
+	PluginListeners& plugins;
 	const unsigned generation;
     const unsigned mainPort;
     const bool desktopMode;
-    struct PluginListener {
-        std::atomic<bool> stopping{false};
-        std::thread thread;
-        ~PluginListener() {
-            stopping=true;
-            if (thread.joinable()) thread.join();
-        }
-    };
-    std::mutex listenerMutex;
-    std::map<std::string,std::unique_ptr<PluginListener>> listeners;
 	const bool modelTransfer;
 
 	void pluginRoutes() {
@@ -54,22 +43,19 @@ class HttpRoutes {
 			reply(res,items);
 		});
 		route("PUT","/api/plugins/([A-Za-z0-9_-]+)",[this](const Request& req,Response& res) {
-			res.status=req.body.size()<=16384 && plugins.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;
+			res.status=req.body.size()<=16384 && plugins.modules.save(req.parameter,Json::parse(req.body,nullptr,false))?204:400;
 		});
         route("POST","/api/plugins/([A-Za-z0-9_-]+)/restart",[this](const Request& req,Response& res) {
-            std::lock_guard lock(listenerMutex);
-            // Stop accepting on the old listener, and let its in-flight ABI
-            // invocations finish before reloading this particular module.
-            listeners.erase(req.parameter);
-            if (!plugins.reloadService(req.parameter)) { res.status=400;return; }
-            res.status=startListener(req.parameter)?204:503;
+            res.status=plugins.reload(req.parameter);
         });
     }
 
-    Response pluginEndpoint(const Request& req,const std::string& endpoint,unsigned port) {
+public:
+    Response pluginEndpoint(const Request& req,unsigned port) {
+        const auto endpoint=req.path.starts_with('/') ? req.path.substr(1) : std::string{};
         Response res;
         res.set_header("Cache-Control","no-store");
-        if (!plugins.endpoint(endpoint,port)) {res.status=404;return res;}
+        if (endpoint.empty() || !plugins.modules.endpoint(endpoint,port)) {res.status=404;return res;}
         if (req.method=="GET" || req.method=="HEAD") {
             res.status=405;
             res.set_header("Allow","POST");
@@ -82,7 +68,7 @@ class HttpRoutes {
             // client on this listener (not for traffic arriving via a proxy).
             const bool includeOnline=directHost(req,port) &&
                 (!req.headers.contains("origin") || req.get_header_value("Origin")=="http://"+req.get_header_value("Host"));
-            auto result=plugins.post(endpoint,port,req.body,[this,includeOnline](const auto& method,const auto& args,const CE_Stream* io){
+            auto result=plugins.modules.post(endpoint,port,req.body,[this,includeOnline](const auto& method,const auto& args,const CE_Stream* io){
                 return instances.pluginRequest(method,args,io,includeOnline);
             });
             res.status=result.at("status");
@@ -91,49 +77,7 @@ class HttpRoutes {
         return res;
     }
 
-    bool startListener(const std::string& id) {
-        for (auto endpoint:plugins.endpoints()) {
-            if (endpoint.id!=id || !endpoint.port) continue;
-            if (!desktopMode && endpoint.port==mainPort) {
-                plugins.listenerFailure(id,"Plugin port is already used by the main service: "+std::to_string(endpoint.port));
-                return false;
-            }
-            auto listener=std::make_unique<PluginListener>();
-            auto* running=listener.get();
-            std::promise<std::string> started;
-            auto ready=started.get_future();
-            try {
-                running->thread=std::thread([this,running,endpoint,started=std::move(started)]() mutable {
-                bool bound=false;
-                try {
-                    net::Service service;
-                    service.port=endpoint.port;
-                    service.httpBodyLimit=65536;
-                    service.http=[this,&endpoint](const Request& req) {
-                        if (req.path=="/"+endpoint.path) return pluginEndpoint(req,endpoint.path,endpoint.port);
-                        Response result; result.status=404; return result;
-                    };
-                    service.onListen=[&] {bound=true;started.set_value({});};
-                    service.run(running->stopping);
-                } catch (const std::exception& e) {
-                    if (!bound) started.set_value(e.what());
-                } catch (...) {
-                    if (!bound) started.set_value("Plugin listener failed");
-                }
-                });
-            } catch (const std::exception& e) {
-                plugins.listenerFailure(id,e.what());
-                return false;
-            }
-            auto error=ready.get();
-            if (!error.empty()) {
-                plugins.listenerFailure(id,std::move(error));
-                return false;
-            }
-            listeners[id]=std::move(listener);
-        }
-        return true;
-    }
+private:
 #ifdef CASIOEMU_SERVER_ONLINE
 	OnlineModels online;
 	UpdateChecker updateChecker;
@@ -364,10 +308,10 @@ class HttpRoutes {
 	}
 
 public:
-	HttpRoutes(LocalModels& models,InstanceManager& manager,unsigned port,unsigned generation,bool modelTransfer,bool desktop)
+	HttpRoutes(LocalModels& models,InstanceManager& manager,PluginListeners& listeners,unsigned port,unsigned generation,bool modelTransfer,bool desktop)
 		: catalog(manager.catalog), local(models), instances(manager),
 		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),
-		  plugins(manager.executable,"service",[this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),generation(generation),mainPort(port),desktopMode(desktop),modelTransfer(modelTransfer)
+		  plugins(listeners),generation(generation),mainPort(port),desktopMode(desktop),modelTransfer(modelTransfer)
 #ifdef CASIOEMU_SERVER_ONLINE
 		  ,online(manager,localHost,desktop)
 #endif
@@ -384,16 +328,6 @@ public:
 #else
         return false;
 #endif
-    }
-
-    void startListeners() {
-        std::lock_guard lock(listenerMutex);
-        plugins.startService();
-        for (const auto& endpoint:plugins.endpoints()) startListener(endpoint.id);
-    }
-    void stopListeners() {
-        std::lock_guard lock(listenerMutex);
-        listeners.clear();
     }
 
 	net::Session connect(const Request& req,net::Wake wake) {
@@ -430,9 +364,9 @@ public:
 				if(res.status>=400) emptyError(req,res);
 				return res;
 			}
-            if (!desktopMode && !req.desktop && req.path.starts_with('/') && req.path.size()>1) {
+            if (!desktopMode && !req.desktop && req.path.size()>1 && req.path.find('/',1)==std::string::npos) {
                 auto endpoint=req.path.substr(1);
-                if (plugins.endpoint(endpoint,0)) return pluginEndpoint(req,endpoint,0);
+                if (plugins.modules.endpoint(endpoint,mainPort)) return pluginEndpoint(req,mainPort);
             }
 			res.status=404;
 			if(method=="GET" && !req.path.starts_with("/api/")) staticFile(req,res);

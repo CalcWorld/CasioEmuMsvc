@@ -79,6 +79,21 @@ try{
   const id=await emu.evaluate(()=>new URLSearchParams(location.hash.slice(2)).get('id'))
   assert.ok(id)
   assert.ok(await emu.evaluate(()=>window.opener?.location.origin===location.origin))
+  if(await emu.evaluate(()=>typeof window.chrome.webview.releaseBuffer==='function')){
+    await emu.evaluate(()=>new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('No shared packet')),5000)
+      const host=window.chrome.webview
+      function check({data}){
+        if(data.type!=='packet'||!data.length||data.payload)return
+        clearTimeout(timer)
+        host.removeEventListener('message',check)
+        resolve()
+      }
+      host.addEventListener('message',check)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }))
+    console.log('PASS shared packet transport')
+  }
   console.log('PASS model launch, LCD and opener',await emu.title())
   const home=pages.find(root)
   const emuTitle=await emu.title()
@@ -153,7 +168,7 @@ try{
     await reopened.waitForFunction(()=>localStorage.getItem('casioemu.stopOnClose')==='true')
     await delay(200)
     native(await reopened.title(),'close')
-    await until(async()=>!(await list(launcherPage)).some(i=>i.id===id),'stop worker')
+    await until(async()=>!(await list(settingsHome)).some(i=>i.id===id),'stop worker')
   } finally {
     await toggle.setChecked(previous)
     await settingsHome.locator('nav button').nth(1).click()

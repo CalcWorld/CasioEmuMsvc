@@ -45,12 +45,16 @@ struct AppRuntime::State {
     Catalog catalog;
     LocalModels local;
     InstanceManager instances;
+    PluginListeners listeners;
     HttpRoutes routes;
     std::jthread firmware;
 
     State(const RuntimeConfig& options,const char* executable,unsigned generation)
         : local(catalog,options.models), instances{catalog,executable,{options.instanceLimit}},
-          routes(local,instances,options.port,generation,options.modelTransfer,options.desktop) {
+          listeners(executable,options.desktop?0:options.port,
+                    [this](const auto& req,unsigned port){return routes.pluginEndpoint(req,port);},
+                    [this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),
+          routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop) {
         if (fs::is_directory(options.models)) local.scan(true);
         if (options.model) catalog.add(*options.model,true,true);
         routes.configure(options.webroot);
@@ -58,7 +62,7 @@ struct AppRuntime::State {
     }
     ~State() {
         firmware.request_stop();
-        routes.stopListeners();
+        listeners.stop();
         catalog.stopAll();
     }
 };
@@ -82,7 +86,7 @@ Selection AppRuntime::selected(bool launch) {
 
 size_t AppRuntime::modelCount() const { return state->catalog.list()["models"].size(); }
 
-void AppRuntime::startListeners() { state->routes.startListeners(); }
+void AppRuntime::startListeners() { state->listeners.start(); }
 void AppRuntime::cancelAuthorization() { state->routes.cancelAuthorization(); }
 bool AppRuntime::canOpenVerification(std::string_view url) { return state->routes.canOpenVerification(url); }
 

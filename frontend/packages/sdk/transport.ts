@@ -1,9 +1,11 @@
-type Bridge = { send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
+type SharedEvent={additionalData:number,getBuffer():ArrayBuffer}
+type Bridge = { shared?:boolean, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
 export function nativeBridge(target?:Window):Bridge|undefined {
   if(!target && typeof window==='undefined')return
   target??=window
   type View = Window & {
-    chrome?:{webview?:{postMessage(message:string):void,addEventListener(type:'message',receive:(e:{data:unknown})=>void):void}}
+    chrome?:{webview?:{postMessage(message:string):void,addEventListener(type:'message',receive:(e:{data:unknown})=>void):void,
+      addEventListener(type:'sharedbufferreceived',receive:(e:SharedEvent)=>void):void,releaseBuffer?(data:ArrayBuffer):void}}
   }
   const view=target as View
   const url=new URL(target.location.href==='about:blank'?target.document.baseURI:target.location.href)
@@ -11,7 +13,16 @@ export function nativeBridge(target?:Window):Bridge|undefined {
   // host independently enforces source/frame checks for each invocation.
   if (url.origin==='https://casioemu.invalid' && view.chrome?.webview) {
     const host=view.chrome.webview
-    return {send:message=>host.postMessage(message),listen:receive=>host.addEventListener('message',e=>receive(e.data))}
+    return {send:message=>host.postMessage(message),shared:!!host.releaseBuffer,listen(receive){
+      host.addEventListener('message',e=>receive(e.data))
+      if(host.releaseBuffer)host.addEventListener('sharedbufferreceived',event=>{
+        const data=event.getBuffer()
+        const accept=receivers.get(event.additionalData)
+        const release=()=>host.releaseBuffer!(data)
+        if(accept)accept({type:'mapping',id:event.additionalData,data,release})
+        else release()
+      })
+    }}
   }
   if (url.protocol==='casioemu:' && url.hostname==='app')
     return {send:message=>target.document.dispatchEvent(new CustomEvent('casio-native-request',{detail:message}))}
@@ -22,7 +33,8 @@ const block = 48*1024
 const headers = ['content-type','x-casioemu-package-name','x-casioemu-package-password']
 let token=0
 const nextId=()=>token=(token+1)>>>0
-const receivers=new Map<number,(msg:Message)=>void>()
+type Mapping={type:'mapping',id:number,data:ArrayBuffer,release:()=>void}
+const receivers=new Map<number,(msg:Message|Mapping)=>void>()
 let listening=false
 
 function attach() {
@@ -42,7 +54,12 @@ function encoded(data:Uint8Array) {
   for(let i=0;i<data.length;i+=0x4000)text+=String.fromCharCode(...data.subarray(i,i+0x4000))
   return btoa(text)
 }
-const decoded=(text:string)=>Uint8Array.from(atob(text),c=>c.charCodeAt(0))
+function decoded(text:string) {
+  const bytes=atob(text)
+  const result=new Uint8Array(bytes.length)
+  for(let i=0;i<bytes.length;i++)result[i]=bytes.charCodeAt(i)
+  return result
+}
 const send=(msg:object)=>nativeBridge()!.send(JSON.stringify(msg))
 
 async function nativeRequest(create:(id:number,length:number)=>object,body?:BodyInit|null,signal?:AbortSignal|null) {
@@ -65,6 +82,7 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
     const timer=setTimeout(abort,120000)
     signal?.addEventListener('abort',abort,{once:true})
     receivers.set(id,msg=>{
+      if('release' in msg)return msg.release()
       try {
         if(msg.type==='ack' && offset<bytes.length){
           const end=Math.min(offset+block,bytes.length)
@@ -128,7 +146,8 @@ export interface BinaryConnection {
 }
 
 export function openConnection(instance:string):BinaryConnection {
-  if(!nativeBridge()){
+  const bridge=nativeBridge()
+  if(!bridge){
     const ws=new WebSocket(/^wss?:\/\//.test(instance)?instance:location.origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(instance))
     ws.binaryType='arraybuffer'
     return ws as unknown as BinaryConnection
@@ -136,28 +155,42 @@ export function openConnection(instance:string):BinaryConnection {
   attach()
   const id=nextId()
   let ready=0
+  let mapping:Mapping|undefined
+  function dispose(){
+    ready=3
+    receivers.delete(id)
+    mapping?.release()
+    mapping=undefined
+  }
   const connection:BinaryConnection={
     onmessage:null,onclose:null,
     get readyState(){return ready},
     send(data){if(ready===1)send({type:'send',id,payload:encoded(data)})},
     close(){
-      ready=3
-      receivers.delete(id)
+      dispose()
       send({type:'close',id})
     }
   }
   receivers.set(id,msg=>{
-    if(msg.type==='opened')ready=1
+    if('release' in msg){
+      mapping?.release()
+      mapping=msg
+      send({type:'mapped',id})
+    } else if(msg.type==='opened')ready=1
     else if(msg.type==='packet' && ready===1){
-      try {connection.onmessage?.({data:decoded(msg.payload).buffer})}
+      try {
+        // MessagePack binary fields may outlive this callback. Copy before
+        // returning the credit that lets the host overwrite the shared slot.
+        const data=msg.length && mapping ? mapping.data.slice(0,msg.length) : decoded(msg.payload).buffer
+        connection.onmessage?.({data})
+      }
       finally {if(ready===1)send({type:'credit',id})}
     } else if(msg.type==='closed'){
-      ready=3
-      receivers.delete(id)
+      dispose()
       connection.onclose?.()
     }
   })
-  send({type:'open',id,instance})
+  send({type:'open',id,instance,shared:bridge.shared})
   return connection
 }
 

@@ -6,6 +6,7 @@ webroot. The test supplies no real firmware, credentials or external traffic.
 import argparse
 import json
 import socket
+import sys
 import subprocess
 import tempfile
 import time
@@ -42,14 +43,13 @@ def run(executable, webroot):
         make_models(root / "models")
         config = root / "config/plugins/MCP.json"
         config.parent.mkdir(parents=True)
-        # Legacy deployment contains no listener setting.
-        config.write_text('{"enabled":true,"settings":{"readOnly":true}}')
         with reserve() as occupied, reserve() as available, reserve() as service:
             old_port = service.getsockname()[1]
             new_port = available.getsockname()[1]
             busy_port = occupied.getsockname()[1]
             main = f"http://127.0.0.1:{old_port}"
             separate = f"http://127.0.0.1:{new_port}"
+            config.write_text(json.dumps({"enabled":True,"settings":{"readOnly":True,"listenPort":old_port}}))
             service.close()
             available.close()
             argv = [executable, "headless=1", f"port={old_port}"]
@@ -84,6 +84,17 @@ def run(executable, webroot):
                     })[0] == 204
                     return request(main,plugin+"/restart","POST")[0]
 
+                def mcp():
+                    return next(p for p in request(main,"/api/plugins")[1] if p["id"]=="MCP")
+                assert mcp()["activePort"] == old_port
+                assert mcp()["schema"]["listenPort"]["default"] == 8796
+                for port in (0,-1,65536,1.5):
+                    assert request(main,plugin,"PUT",{
+                        "enabled":True,"settings":{"readOnly":True,"listenPort":port}
+                    })[0] == 400
+                assert configure(busy_port) == 503
+                assert mcp()["activePort"] == old_port and "pause" not in tools(main)
+                assert configure(new_port) == 204
                 assert configure(new_port) == 204
                 assert request(main,"/mcp")[0] == 404
                 assert "pause" not in tools(separate)
@@ -94,12 +105,20 @@ def run(executable, webroot):
                 status, installed = request(main,"/api/plugins")
                 assert status == 200
                 item = next(p for p in installed if p["id"] == "MCP")
-                assert "listen" in item["failure"].lower() and not item["running"]
+                assert "listen" in item["failure"].lower() and item["running"] and item["pending"]
+                assert item["activePort"] == new_port and "pause" not in tools(separate)
+                assert configure(old_port) == 204 and "pause" not in tools(main)
+                assert "failure" not in mcp() and not mcp()["pending"]
                 with socket.socket() as check:
                     check.settimeout(1)
                     assert check.connect_ex(("127.0.0.1",new_port)) != 0, "Previous listener survived plugin reload"
-                assert configure(0) == 204 and "pause" not in tools(main)
-                assert configure(0,False) == 204 and request(main,"/mcp")[0] == 404
+                assert configure(old_port,False) == 204 and request(main,"/mcp")[0] == 404
+                assert configure(busy_port) == 503
+                assert not mcp()["running"] and "activePort" not in mcp()
+                occupied.close()
+                assert request(main,plugin+"/restart","POST")[0] == 204
+                assert mcp()["activePort"] == busy_port and mcp()["running"]
+                assert configure(old_port,False) == 204
                 assert request(main,"/api/service")[1] == generation
                 _, current = request(main,"/api/instances")
                 assert any(i["id"]==id and i["state"]=="running" for i in current["instances"]),current
@@ -108,7 +127,7 @@ def run(executable, webroot):
             finally:
                 process.terminate()
                 process.wait(timeout=15)
-                assert process.returncode == 0
+                assert process.returncode == (1 if sys.platform == "win32" else 0)
 
 
 def callback_test(harness):

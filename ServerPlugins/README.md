@@ -14,7 +14,7 @@ cmake --install build-server-plugins --config Release --prefix /path/to/server
 
 每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和设置字段。描述与按钮可使用本地化键或纯文本。
 
-启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务重启时加载一次 service 插件，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
+启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务启动时加载 service 插件，配置变更后可单独重载，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
 
 ### 设置升级与校验
 
@@ -59,7 +59,7 @@ min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 
 
 - `init` 收到设置对象，返回可选的 `{"tab":{"renderer":"divkit","title":"name"}}`。正常卸载时调用 `shutdown`。
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。可用 `host.request("card")` 读取插件安装目录下的 card.json，或自行生成文档。详见下文。
-- 服务插件可声明单段 endpoint，接受 HTTP POST。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
+- 服务插件可声明单段 `endpoint`，接受 HTTP POST。提供端点时，必须用 `listener.portSetting` 指定监听端口设置键，取值范围为 1～65535 的整数。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
 
@@ -188,9 +188,13 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 ## MCP
 
-在启动页启用 MCP，然后确认重载该插件；重载不会停止正在运行的模拟器。独立监听端口缺省或为 `0` 时，`headless=1` 沿用已有 HTTP 服务的 `/mcp`（如 `http://127.0.0.1:8796/mcp`），桌面 WebView 不监听。设置正数端口后，仅在 `127.0.0.1:<端口>/mcp` 独立提供端点，不重复注册到主服务。端口占用会在插件卡上报错。部署时由代理负责认证和 [MCP 要求的 Origin 校验](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#security-warning)。支持无会话 JSON 响应、initialize、通知、ping、tools/list、tools/call。不提供 SSE 流、resources 或 prompts。
+在启动页启用 MCP，然后确认重载插件。默认地址为 `http://127.0.0.1:8796/mcp`，可在插件设置中修改端口。
 
-插件默认关闭，首次启用默认只读。取消只读并重启服务后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
+- 桌面模式下 MCP 单独监听 `127.0.0.1`。
+- Headless 模式下，端口相同时使用主服务的 `/mcp`，同时沿用主服务的监听地址。主服务若监听 `0.0.0.0`，MCP 也会对外开放。端口不同时 MCP 仅在本机独立端口提供服务。
+- 修改端口后重载插件，运行中的机型不受影响。新端口绑定失败时保留当前监听和插件配置，已保存的修改处于待重试状态。插件列表的 `activePort` 表示实际使用的端口。旧配置缺少端口或设置为 0 时使用默认值 8796。
+
+插件默认关闭，首次启用默认只读。取消只读并重载插件后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 
 1. 调用 `list_instances`。仅一个实例时可省略 instanceId，多个时必须传列表中的字符串 id。没有实例时可用 `list_models` 选取本地机型并用 `launch` 传入 modelId，或在启动页手动启动。
 2. 通过 `get_status` 和 `get_capabilities` 确认暂停状态、架构和地址空间。内存读写使用空间名和绝对地址。`write_memory` 提交 value 或 bytes 二选一，批量写入失败可能已有部分单元生效。`read_code` 和 `write_code` 用字节地址，前者返回 16 位指令字，后者按低字节在前写入。反汇编按机型 unit 寻址。

@@ -22,7 +22,6 @@ class Plugins {
     std::mutex configLock;
     mutable std::shared_mutex moduleLock;
     std::string scope;
-    bool serviceLoaded=false;
     void load(const std::string& id,const J& item,DebugEventBus* events);
     std::map<std::string, std::unique_ptr<Module>> loaded;
     J scan() const;
@@ -37,11 +36,7 @@ public:
     J tabs() const;
     J sample(const std::string& id, const std::string& key, uint64_t now);
     J action(const std::string& id, const J& input);
-    struct Endpoint { std::string id,path; unsigned port; };
-    std::vector<Endpoint> endpoints() const;
-    void startService();
-    bool reloadService(const std::string& id);
-    void listenerFailure(const std::string& id,std::string message);
+    bool reloadService(const std::string& id,const std::function<void(unsigned)>& prepare);
     bool endpoint(const std::string& path,unsigned port) const;
     J post(const std::string& endpoint,unsigned port,const std::string& body,const Request& handler);
 };

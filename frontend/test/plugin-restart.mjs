@@ -1,4 +1,4 @@
-// This test restarts the whole service. Use a dedicated server with both plugins enabled.
+// This test reloads the service plugin. Use a dedicated server with both plugins enabled.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 const {chromium}=createRequire(import.meta.url)('playwright')
@@ -56,15 +56,15 @@ try {
   assert.equal((await running()).length,2)
   await card('MCP').locator('.pending').click()
   await restart()
-  assert.equal((await get('/api/service')).generation,generation+1)
-  assert.equal((await running()).length,0)
+  assert.equal((await get('/api/service')).generation,generation)
+  assert.deepEqual((await running()).map(i=>i.id).sort(),[...ids].sort())
   assert.equal((await fetch(url+'/mcp',{method:'POST',body:'{}'})).status,404)
   await toggle('MCP')
   await restart()
-  assert.equal((await get('/api/service')).generation,generation+2)
+  assert.equal((await get('/api/service')).generation,generation)
   assert.deepEqual(await get('/api/plugins'),initial)
   assert.deepEqual(errors,[])
-  console.log('PASS restart later, two service restarts, unload/reload and worker shutdown')
+  console.log('PASS restart later, plugin unload/reload and worker retention')
 } finally {
   await browser.close()
   for(const id of ids)await fetch(url+'/api/instances/'+id,{method:'DELETE'})

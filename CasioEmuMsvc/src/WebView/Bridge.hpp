@@ -43,12 +43,18 @@ public:
     using Schedule=std::function<void(Task)>;
     using Send=std::function<void(std::string)>;
     using External=std::function<bool(const std::string&)>;
+    // The host owns the mapping. The client gets a read-only view and
+    // acknowledges each packet before this slot can be reused.
+    using Share=std::function<std::shared_ptr<unsigned char>(unsigned,size_t)>;
     using Resource=std::function<void(net::Response)>;
 private:
     Backend& backend;
     Schedule schedule;
     Send send;
     External openExternal;
+    Share share;
+    std::shared_ptr<unsigned char> shared;
+    bool mapped=false;
     static constexpr size_t block=48*1024;
     static constexpr size_t maxInflight=8;
     struct Upload {
@@ -76,8 +82,8 @@ private:
     void detach(bool notify);
     void request(unsigned id,const Json& msg);
 public:
-    Bridge(Backend& native,Schedule schedule,Send send,External open)
-        : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)) {}
+    Bridge(Backend& native,Schedule schedule,Send send,External open,Share share={})
+        : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)),share(std::move(share)) {}
     ~Bridge();
     void message(std::string_view json);
     void resource(std::string uri,Resource receive);

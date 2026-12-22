@@ -70,7 +70,7 @@ export type PluginSetting = {
 }
 export type ServerPlugin = PluginTranslations & {
   id:string,version:string,author:string,description:string,scope:'service'|'instance',
-  enabled:boolean,settings:Record<string,boolean|string|number>,schema:Record<string,PluginSetting>,running?:boolean,pending?:boolean,error?:string,failure?:string
+  enabled:boolean,settings:Record<string,boolean|string|number>,schema:Record<string,PluginSetting>,endpoint?:string,activePort?:number,running?:boolean,pending?:boolean,error?:string,failure?:string
 }
 export type DebugTools = {
   plugins:PluginTab[],plugin:PluginView,

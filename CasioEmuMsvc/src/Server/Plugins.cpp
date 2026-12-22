@@ -14,6 +14,11 @@ namespace casioemu::server {
 namespace fs = std::filesystem;
 using J = nlohmann::json;
 
+static unsigned listenerPort(const J& item) {
+    if (!item.contains("listener")) return 0;
+    return item.at("settings").at(item.at("listener").at("portSetting").get<std::string>());
+}
+
 struct Plugins::Module {
     // A host operation such as raise_interrupt can synchronously emit an event.
     std::recursive_mutex lock;
@@ -21,10 +26,6 @@ struct Plugins::Module {
     std::vector<DebugConnection> hooks;
     bool dispatching=false;
     J manifest, tab, lastSample;
-    unsigned port() const {
-        if (!manifest.contains("listener")) return 0;
-        return manifest.at("settings").at(manifest.at("listener").at("portSetting").get<std::string>());
-    }
     std::string lastKey;
     uint32_t interval=0;
     uint64_t nextTick=0;
@@ -224,6 +225,8 @@ J Plugins::scan() const {
             if (item.contains("endpoint") && (item.at("scope")!="service" ||
                 !std::regex_match(item.at("endpoint").get<std::string>(),identifier)))
                 throw std::runtime_error("Invalid endpoint");
+            if (item.contains("endpoint") && !item.contains("listener"))
+                throw std::runtime_error("Missing listener declaration");
             if (item.contains("listener")) {
                 const auto& listener=item.at("listener");
                 if (!item.contains("endpoint") || !listener.is_object() || listener.size()!=1)
@@ -231,7 +234,7 @@ J Plugins::scan() const {
                 const auto key=listener.at("portSetting").get<std::string>();
                 const auto& field=item.at("schema").at(key);
                 if (field.at("type")!="integer" || !field.contains("min") || !field.contains("max") ||
-                    field.at("min").get<int64_t>()<0 || field.at("max").get<int64_t>()>65535)
+                    field.at("min")<1 || field.at("max")>65535)
                     throw std::runtime_error("Invalid listener port setting");
             }
             auto path = configFile(id);
@@ -277,37 +280,22 @@ void Plugins::load(const std::string& id,const J& item,DebugEventBus* events) {
     }
 }
 
-void Plugins::startService() {
-    if (scope!="service") return;
-    std::lock_guard config(configLock);
-    if (serviceLoaded) return;
-    std::unique_lock guard(moduleLock);
-    auto items=scan();
-    for (auto& [id,item]:items.items())
-        if (!item.contains("error") && item.at("scope")==scope && item.at("enabled").get<bool>())
-            load(id,item,nullptr);
-    serviceLoaded=true;
-}
-
-bool Plugins::reloadService(const std::string& id) {
+bool Plugins::reloadService(const std::string& id,const std::function<void(unsigned)>& prepare) {
     if (scope!="service") return false;
     std::lock_guard config(configLock);
     const auto items=scan();
     if (!items.contains(id) || items.at(id).contains("error") || items.at(id).at("scope")!="service")
         return false;
+    const auto& item=items.at(id);
+    const bool enabled=item.at("enabled");
+    // Binding can fail. Do it before touching the live module, against the
+    // same settings snapshot that will be passed to its initialization.
+    prepare(enabled ? listenerPort(item) : 0);
     std::unique_lock guard(moduleLock);
-    // The write lock drains current post calls before a module's shutdown.
-    // In particular, never initialize two handles to the same dynamic library.
     loaded.erase(id);
     failures.erase(id);
-    const auto& item=items.at(id);
-    if (item.at("enabled").get<bool>()) load(id,item,nullptr);
+    if (enabled) load(id,item,nullptr);
     return !failures.contains(id);
-}
-
-void Plugins::listenerFailure(const std::string& id,std::string message) {
-    std::lock_guard guard(configLock);
-    failures[id]=std::move(message);
 }
 
 Plugins::~Plugins() = default;
@@ -322,6 +310,8 @@ J Plugins::list() {
             const auto it = loaded.find(id);
             bool running = it!=loaded.end() && !failures.contains(id);
             bool pending = running ? it->second->manifest!=item : item.at("enabled").get<bool>();
+            if (running && it->second->manifest.contains("listener"))
+                item["activePort"]=listenerPort(it->second->manifest);
             item["running"] = running;
             item["pending"] = pending;
             if (failures.contains(id)) item["failure"] = failures.at(id);
@@ -417,26 +407,17 @@ J Plugins::action(const std::string& id, const J& input) {
     }
 }
 
-std::vector<Plugins::Endpoint> Plugins::endpoints() const {
-    std::shared_lock guard(moduleLock);
-    std::vector<Endpoint> paths;
-    for (auto& [id,module] : loaded)
-        if (module->manifest.contains("endpoint"))
-            paths.push_back({id,module->manifest.at("endpoint").get<std::string>(),module->port()});
-    return paths;
-}
-
 bool Plugins::endpoint(const std::string& path,unsigned port) const {
     std::shared_lock guard(moduleLock);
     for (const auto& [_,module] : loaded)
-        if (module->manifest.value("endpoint","")==path && module->port()==port) return true;
+        if (module->manifest.value("endpoint","")==path && listenerPort(module->manifest)==port) return true;
     return false;
 }
 
 J Plugins::post(const std::string& endpoint,unsigned port,const std::string& body,const Request& handler) {
     std::shared_lock guard(moduleLock);
     for (auto& [_,module] : loaded)
-        if (module->manifest.value("endpoint","")==endpoint && module->port()==port)
+        if (module->manifest.value("endpoint","")==endpoint && listenerPort(module->manifest)==port)
             return module->call("post",body,&handler);
     return {{"status",404}};
 }

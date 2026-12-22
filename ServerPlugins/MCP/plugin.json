@@ -10,37 +10,44 @@
   "description": "Model Context Protocol · POST /mcp",
   "settings": {
     "readOnly": true,
-    "listenPort": {"type": "integer", "default": 0, "min": 0, "max": 65535}
+    "listenPort": {"type": "integer", "default": 8796, "min": 1, "max": 65535}
   },
   "locales": {
     "zh_CN": {
       "settings.readOnly": "只读",
-      "settings.listenPort": "独立监听端口（0：沿用服务）"
+      "settings.listenPort": "监听端口"
     },
     "en_US": {
       "settings.readOnly": "Read only",
-      "settings.listenPort": "Dedicated port (0: use the HTTP service)"
+      "settings.listenPort": "Listening port"
     },
     "de_DE": {
-      "settings.readOnly": "Schreibgeschützt"
+      "settings.readOnly": "Schreibgeschützt",
+      "settings.listenPort": "Überwachungsport"
     },
     "es_ES": {
-      "settings.readOnly": "Solo lectura"
+      "settings.readOnly": "Solo lectura",
+      "settings.listenPort": "Puerto de escucha"
     },
     "fr_FR": {
-      "settings.readOnly": "Lecture seule"
+      "settings.readOnly": "Lecture seule",
+      "settings.listenPort": "Port d’écoute"
     },
     "ja_JP": {
-      "settings.readOnly": "読み取り専用"
+      "settings.readOnly": "読み取り専用",
+      "settings.listenPort": "待ち受けポート"
     },
     "ko_KR": {
-      "settings.readOnly": "읽기 전용"
+      "settings.readOnly": "읽기 전용",
+      "settings.listenPort": "수신 포트"
     },
     "ru_RU": {
-      "settings.readOnly": "Только чтение"
+      "settings.readOnly": "Только чтение",
+      "settings.listenPort": "Порт прослушивания"
     },
     "vi_VN": {
-      "settings.readOnly": "Chỉ đọc"
+      "settings.readOnly": "Chỉ đọc",
+      "settings.listenPort": "Cổng lắng nghe"
     }
   }
 }

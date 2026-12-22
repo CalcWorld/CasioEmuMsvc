@@ -12,7 +12,8 @@ assert.ok(example?.enabled && mcp && !mcp.failure)
 assert.equal((await fetch(url+'/api/plugins/MCP',{method:'PUT',body:'{}'})).status,400)
 assert.equal((await fetch(url+'/api/plugins/MCP',{method:'PUT',
   headers:{Origin:url},body:'{"enabled":true,"settings":{"readOnly":"no"}}'})).status,400)
-const post=async(method,params={},id=1)=>fetch(url+'/mcp',{method:'POST',
+const endpoint=mcp.activePort ? 'http://127.0.0.1:'+mcp.activePort+'/mcp' : url+'/mcp'
+const post=async(method,params={},id=1)=>fetch(endpoint,{method:'POST',
   headers:{Origin:'https://emu.example','X-Forwarded-Proto':'https','X-Forwarded-For':'192.0.2.1','content-type':'application/json',accept:'application/json, text/event-stream'},
   body:JSON.stringify({jsonrpc:'2.0',id:id??undefined,method,params})})
 async function rpc(method,params){
@@ -166,7 +167,7 @@ try {
   }
   assert.deepEqual(errors,[])
   if(mcp.running){
-    assert.equal((await fetch(url+'/mcp')).status,405)
+    assert.equal((await fetch(endpoint)).status,405)
     assert.ok((await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'test',version:'1'},capabilities:{}})).capabilities.tools)
     assert.equal((await post('notifications/initialized',{},null)).status,202)
     const {tools}=await rpc('tools/list')

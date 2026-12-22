@@ -62,8 +62,8 @@ async function restart(){
   busy.value=true
   try {
     if(selected.value?.scope==='service'){
-      await restartServicePlugin(selected.value.id)
-      items.value=await listPlugins()
+      try { await restartServicePlugin(selected.value.id) }
+      finally { items.value=await listPlugins() }
       const item=items.value.find(p=>p.id===selected.value?.id)
       if(!item||item.failure||item.error||item.pending)throw Error()
     } else {
@@ -95,6 +95,7 @@ async function restart(){
             :title="t('Web.PluginRestart')" @click="ask(item)">↻</button>
           <small v-if="!item.error">v{{item.version}} · {{item.author}} · {{t(item.scope==='instance'?'Web.InstancePlugin':'Web.ServicePlugin')}}</small>
           <p v-if="item.description">{{pluginText(item,item.description)}}</p>
+          <small v-if="item.activePort">:{{ item.activePort }}/{{ item.endpoint }}</small>
           <p v-if="item.error||item.failure" role="alert">{{item.error||item.failure}}</p>
         </div>
         <div v-if="!item.error" class="card-actions">

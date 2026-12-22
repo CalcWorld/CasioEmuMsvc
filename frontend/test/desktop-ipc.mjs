@@ -132,14 +132,14 @@ try{
   await launcher.locator('input[type=file][accept=".package"]').setInputFiles({name:'ipc-roundtrip.package',mimeType:'application/octet-stream',buffer:await readFile(packagePath)})
   await launcher.locator('.operation-toast.success').waitFor()
 
-  // A desktop with enabled legacy MCP has no listener until that plugin
-  // declares a positive port. Reload it without replacing the live worker.
+  // MCP cannot bind its default port. Recover on a free port without replacing the worker.
   const reserve=createServer()
   await new Promise((resolve,reject)=>reserve.listen(0,'127.0.0.1',resolve).once('error',reject))
   const port=reserve.address().port
   await new Promise(resolve=>reserve.close(resolve))
   await launcher.locator('nav').getByText('Plugins',{exact:true}).click()
   const plugin=launcher.locator('[data-plugin="MCP"]')
+  await plugin.getByRole('alert').waitFor()
   await plugin.getByRole('button',{name:'Settings',exact:true}).click()
   await launcher.locator('dialog[aria-labelledby="plugin-settings-title"] input[type=number]').fill(String(port))
   await launcher.locator('dialog[aria-labelledby="plugin-settings-title"] button.primary').click()
