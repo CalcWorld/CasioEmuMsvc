@@ -1,5 +1,8 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
+#include <optional>
+#include <utility>
 #include <map>
 #include <memory>
 #include <string>
@@ -46,6 +49,38 @@ struct WindowTarget {
     bool operator==(const WindowTarget&) const = default;
 };
 
+enum class CloseReason { Requested, Failure, Shutdown };
+enum class CloseAction { None, StopInstance, ShowLauncher };
+
+struct WindowState {
+    using Clock=std::chrono::steady_clock;
+    WindowTarget target;
+    bool stopOnClose=false;
+    std::optional<Clock::time_point> lastRecovery;
+
+    explicit WindowState(WindowTarget target={WindowKind::Child}) : target(std::move(target)) {}
+
+    bool retryRenderer(Clock::time_point now=Clock::now()) {
+        if (target.kind==WindowKind::Child ||
+            (lastRecovery && now-*lastRecovery<=std::chrono::seconds(10))) return false;
+        lastRecovery=now;
+        return true;
+    }
+
+    bool setClosePreference(std::string_view command) {
+        if (command=="emu-stop-on-close") stopOnClose=true;
+        else if (command=="emu-keep-on-close") stopOnClose=false;
+        else return false;
+        return true;
+    }
+};
+
+inline bool applicationPath(std::string_view path) {
+    path=path.substr(0,path.find_first_of("?#"));
+    return path=="/" || path=="/index.html" || path=="/emu" || path=="/emu/" ||
+        path=="/debugger" || path=="/debugger/";
+}
+
 template<class Handle, class Window>
 struct WindowManager {
     using Ptr=std::shared_ptr<Window>;
@@ -61,6 +96,13 @@ struct WindowManager {
         return std::any_of(windows.begin(),windows.end(),[](const auto& item) {
             return item.second->target.kind==WindowKind::Emulator;
         });
+    }
+    // Evaluate after removing the window. A failed view never owns the worker.
+    CloseAction afterClose(const WindowState& window,CloseReason reason) const {
+        if (reason==CloseReason::Shutdown || window.target.kind!=WindowKind::Emulator)
+            return CloseAction::None;
+        if (reason==CloseReason::Requested && window.stopOnClose) return CloseAction::StopInstance;
+        return hasEmulator()?CloseAction::None:CloseAction::ShowLauncher;
     }
     std::vector<Ptr> childrenOf(Handle parent) const {
         std::vector<Ptr> children;

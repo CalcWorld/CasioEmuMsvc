@@ -25,7 +25,7 @@ try {
   assert.equal((await launch(id)).status,204)
   if(onlineModels && (await json('online/status')).signedIn) {
     await limited(await fetch(base+'/api/online/launch',{method:'POST',body:'quota-probe',
-      headers:{Origin:base}}))
+      headers:{Origin:base,'X-CasioEmu-Local-Manager':'1'}}))
     console.log('PASS local worker consumes online capacity')
   }
   assert.equal((await stop(id)).status,204)

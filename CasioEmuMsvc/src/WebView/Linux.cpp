@@ -5,7 +5,6 @@
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
-#include <chrono>
 
 namespace {
 using namespace casioemu::desktop;
@@ -43,17 +42,15 @@ void event(WebKitWebView* view,const char* type,const std::string& json) {
 }
 
 struct Desktop;
-struct Window : std::enable_shared_from_this<Window> {
+struct Window : WindowState, std::enable_shared_from_this<Window> {
     Desktop& owner;
     GtkWidget* hwnd=nullptr;
     GtkWidget* parent=nullptr;
     WebKitWebView* view=nullptr;
-    WindowTarget target;
     std::string binding;
-    bool checkingClose=false,stopOnClose=false;
-    std::chrono::steady_clock::time_point recovery{};
+    bool checkingClose=false;
     std::shared_ptr<Bridge> bridge;
-    Window(Desktop& owner,WindowTarget target) : owner(owner),target(std::move(target)) {}
+    Window(Desktop& owner,WindowTarget target) : WindowState(std::move(target)),owner(owner) {}
 };
 
 struct Desktop : WindowManager<GtkWidget*,Window> {
@@ -62,7 +59,6 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     WebKitWebContext* context=nullptr;
     WebKitUserContentManager* manager=nullptr;
     uint64_t nextBinding=0;
-    bool stopping=false;
 
     Desktop(const std::map<std::string,std::string>& args,const char* exe)
         : backend(args,exe),selected(backend.selected()) {
@@ -89,8 +85,7 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     }
 
     ~Desktop() {
-        stopping=true;
-        while (!windows.empty()) close(windows.begin()->second);
+        while (!windows.empty()) close(windows.begin()->second,CloseReason::Shutdown);
         g_signal_handlers_disconnect_by_data(context,this);
         g_signal_handlers_disconnect_by_data(manager,this);
         g_object_unref(manager);
@@ -206,15 +201,11 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         const std::string_view cmd(text),uri=value(webkit_web_view_get_uri(w.view));
         if (cmd=="emu-activate" && (application(uri) || (w.target.kind==WindowKind::Child && uri=="about:blank")))
             activate(w.hwnd);
-        else if (application(uri)) {
-            if (cmd=="emu-stop-on-close") w.stopOnClose=true;
-            else if (cmd=="emu-keep-on-close") w.stopOnClose=false;
-            else if (cmd.starts_with("emu-launch-report:") && w.target.kind==WindowKind::Emulator) {
-                auto report=Json::parse(cmd.substr(std::string_view("emu-launch-report:").size()),nullptr,false);
-                if (!report.is_object() || !report.contains("id") || report.at("id")!=w.target.instance) return;
+        else if (application(uri) && w.bridge) {
+            dispatchMessage(w,*w.bridge,cmd,[&](const std::string& report) {
                 if (auto launcher=w.owner.findTarget({WindowKind::Launcher});launcher && launcher->view)
-                    event(launcher->view,"casio-launch-result",report.dump());
-            } else if (w.bridge) w.bridge->message(cmd);
+                    event(launcher->view,"casio-launch-result",report);
+            });
         }
     }
 
@@ -262,11 +253,8 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     }
     static void failed(WebKitWebView* view,WebKitWebProcessTerminationReason,gpointer data) {
         auto& w=*static_cast<Window*>(data);
-        auto now=std::chrono::steady_clock::now();
-        if (w.target.kind!=WindowKind::Child && now-w.recovery>std::chrono::seconds(10)) {
-            w.recovery=now;
-            webkit_web_view_reload(view);
-        } else w.owner.close(w.shared_from_this());
+        if (w.retryRenderer()) webkit_web_view_reload(view);
+        else w.owner.close(w.shared_from_this(),CloseReason::Failure);
     }
     static GtkWidget* popup(WebKitWebView*,WebKitNavigationAction* action,gpointer data) {
         auto& w=*static_cast<Window*>(data);
@@ -313,20 +301,19 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         if (w->target.kind==WindowKind::Launcher && hasEmulator()) {
             backend.cancelAuthorization();
             gtk_widget_hide(w->hwnd);
-        } else close(w,true);
+        } else close(w,CloseReason::Requested);
     }
-    void close(std::shared_ptr<Window> w,bool requested=false) {
+    void close(std::shared_ptr<Window> w,CloseReason reason) {
         if (!windows.erase(w->hwnd)) return;
         if (w->target.kind==WindowKind::Launcher) backend.cancelAuthorization();
-        if (w->target.kind==WindowKind::Emulator) {
-            if ((!requested || w->stopOnClose) && !stopping) backend.stop(w->target.instance);
-            else if (!hasEmulator() && !stopping) {
-                if (auto home=findTarget({WindowKind::Launcher});home) {
-                    if (!gtk_widget_get_visible(home->hwnd)) activate(home->hwnd);
-                } else open({}, {WindowKind::Launcher});
-            }
+        const auto action=afterClose(*w,reason);
+        if (action==CloseAction::StopInstance) backend.stop(w->target.instance);
+        else if (action==CloseAction::ShowLauncher) {
+            if (auto home=findTarget({WindowKind::Launcher});home) {
+                if (!gtk_widget_get_visible(home->hwnd)) activate(home->hwnd);
+            } else open({}, {WindowKind::Launcher});
         }
-        for (auto& child:childrenOf(w->hwnd)) close(child);
+        for (auto& child:childrenOf(w->hwnd)) close(child,reason);
         w->bridge->close();
         g_signal_handlers_disconnect_by_data(w->view,w.get());
         g_signal_handlers_disconnect_by_data(w->hwnd,w.get());

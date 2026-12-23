@@ -1,5 +1,6 @@
 #pragma once
 #include "Bridge.hpp"
+#include "WindowManager.hpp"
 #include <charconv>
 #include <string_view>
 
@@ -35,6 +36,21 @@ document.addEventListener('casio-native-read',async event=>{
 });
 )JS";
 
+// WebKit's opaque origins need the host to forward launch results to the launcher.
+template<class Report>
+void dispatchMessage(WindowState& window,Bridge& bridge,std::string_view cmd,Report report) {
+    if (window.setClosePreference(cmd)) return;
+    constexpr std::string_view prefix="emu-launch-report:";
+    if (!cmd.starts_with(prefix)) {
+        bridge.message(cmd);
+        return;
+    }
+    if (window.target.kind!=WindowKind::Emulator) return;
+    auto result=Json::parse(cmd.substr(prefix.size()),nullptr,false);
+    if (result.is_object() && result.contains("id") && result.at("id")==window.target.instance)
+        report(result.dump());
+}
+
 inline net::Response packetResponse(const Bridge* bridge,std::string_view channel) {
     net::Response result;
     result.set_header("Cache-Control","no-store");
@@ -56,11 +72,7 @@ inline bool local(std::string_view uri) {
     return uri.size()>origin.size() && uri.starts_with(origin) && uri[origin.size()]=='/';
 }
 inline bool application(std::string_view uri) {
-    if (!local(uri)) return false;
-    auto path=uri.substr(origin.size());
-    path=path.substr(0,path.find_first_of("?#"));
-    return path=="/" || path=="/index.html" || path=="/emu" || path=="/emu/" ||
-        path=="/debugger" || path=="/debugger/";
+    return local(uri) && applicationPath(uri.substr(origin.size()));
 }
 
 }

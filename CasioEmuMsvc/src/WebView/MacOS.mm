@@ -28,14 +28,13 @@ void event(WKWebView* view,NSString* name,const std::string& json) {
         name,text(Json(json).dump(-1,' ',true))];
     [view evaluateJavaScript:script completionHandler:nil];
 }
-struct MacWindow {
+struct MacWindow : WindowState {
     NSWindow* window=nil;
     WKWebView* view=nil;
     void* parent=nullptr;
-    WindowTarget target{};
     std::shared_ptr<Bridge> bridge;
-    bool stopOnClose=false,checking=false;
-    NSTimeInterval recovered=0;
+    bool checking=false;
+    CloseReason reason=CloseReason::Failure;
 };
 using MacWindowPtr=std::shared_ptr<MacWindow>;
 void* key(NSWindow* window) { return (__bridge void*)window; }
@@ -188,7 +187,10 @@ void menus() {
     if (!quitting && w->target.kind==WindowKind::Launcher && manager.hasEmulator()) {
         backend->cancelAuthorization();
         [w->window orderOut:nil];
-    } else [w->window close];
+    } else {
+        w->reason=CloseReason::Requested;
+        [w->window close];
+    }
 }
 - (BOOL)windowShouldClose:(NSWindow*)sender {
     auto w=[self find:sender];
@@ -223,9 +225,12 @@ void menus() {
     w->view.UIDelegate=nil;
     for (auto child:manager.childrenOf(key(window))) [child->window close];
     if (w->target.kind==WindowKind::Launcher) backend->cancelAuthorization();
-    if (!quitting && w->target.kind==WindowKind::Emulator) {
-        if (w->stopOnClose) backend->stop(w->target.instance);
-        else if (!manager.hasEmulator()) [self open:WindowTarget{WindowKind::Launcher} parent:nil configuration:nil features:nil];
+    const auto action=manager.afterClose(*w,quitting?CloseReason::Shutdown:w->reason);
+    if (action==CloseAction::StopInstance) backend->stop(w->target.instance);
+    else if (action==CloseAction::ShowLauncher) {
+        auto launcher=manager.findTarget({WindowKind::Launcher});
+        if (!launcher) [self open:WindowTarget{WindowKind::Launcher} parent:nil configuration:nil features:nil];
+        else if (!launcher->window.visible && !launcher->window.miniaturized) [self show:launcher->window];
     }
     auto home=manager.findTarget({WindowKind::Launcher});
     if (--closingDepth==0 && !quitting && (manager.windows.empty() ||
@@ -292,13 +297,9 @@ void menus() {
     if (cmd=="emu-activate" && (appPage(source) ||
         (w->target.kind==WindowKind::Child && [source.absoluteString isEqual:@"about:blank"]))) [self show:w->window];
     else if (appPage(source)) {
-        if (cmd=="emu-stop-on-close") w->stopOnClose=true;
-        else if (cmd=="emu-keep-on-close") w->stopOnClose=false;
-        else if (cmd.starts_with("emu-launch-report:") && w->target.kind==WindowKind::Emulator) {
-            auto report=Json::parse(cmd.substr(sizeof("emu-launch-report:")-1),nullptr,false);
-            if (!report.is_object() || !report.contains("id") || report.at("id")!=w->target.instance) return;
-            if (auto home=manager.findTarget({WindowKind::Launcher})) event(home->view,@"casio-launch-result",report.dump());
-        } else w->bridge->message(cmd);
+        webkit::dispatchMessage(*w,*w->bridge,cmd,[self](const std::string& report) {
+            if (auto home=self->manager.findTarget({WindowKind::Launcher})) event(home->view,@"casio-launch-result",report);
+        });
     }
 }
 - (WKWebView*)webView:(WKWebView*)view createWebViewWithConfiguration:(WKWebViewConfiguration*)config
@@ -339,11 +340,8 @@ void menus() {
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
     auto w=[self find:view.window];
     if (!w) return;
-    auto now=NSDate.timeIntervalSinceReferenceDate;
-    if (w->target.kind!=WindowKind::Child && now-w->recovered>10) {
-        w->recovered=now;
-        [view reload];
-    } else [view.window close];
+    if (w->retryRenderer()) [view reload];
+    else [view.window close];
 }
 - (void)webView:(WKWebView*)view runOpenPanelWithParameters:(WKOpenPanelParameters*)params
     initiatedByFrame:(WKFrameInfo*)frame completionHandler:(void (^)(NSArray<NSURL*>*))done {

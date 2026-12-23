@@ -21,7 +21,7 @@ namespace fs = std::filesystem;
 constexpr wchar_t windowClass[] = L"CasioEmu.WebView";
 constexpr UINT taskMessage = WM_APP+1;
 constexpr std::wstring_view appOrigin=L"https://casioemu.invalid";
-constexpr UINT closeMessage = WM_APP+3, browserFailedMessage = WM_APP+4;
+constexpr UINT closeMessage = WM_APP+3, browserFailedMessage = WM_APP+4, rendererFailedMessage = WM_APP+5;
 
 struct Text {
     LPWSTR value = nullptr;
@@ -73,13 +73,10 @@ struct UiTasks {
     }
 };
 
-struct Window {
+struct Window : WindowState {
     HWND hwnd{};
     HWND parent{};
-    WindowTarget target{WindowKind::Child};
     bool checkingClose=false;
-    bool stopOnClose=false;
-    ULONGLONG lastRecovery=0;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     std::shared_ptr<Bridge> bridge;
@@ -95,7 +92,6 @@ struct Desktop : WindowManager<HWND,Window> {
     casioemu::server::Selection selected;
     ComPtr<ICoreWebView2Environment> environment;
     const std::wstring origin{appOrigin};
-    bool stopping=false;
     int result = 0;
 
     static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
@@ -137,7 +133,10 @@ struct Desktop : WindowManager<HWND,Window> {
                 self->backend->cancelAuthorization();
                 ShowWindow(hwnd,SW_HIDE);
             }
-            else self->close(w,true);
+            else self->close(w,CloseReason::Requested);
+            return 0;
+        case rendererFailedMessage:
+            self->close(w,CloseReason::Failure);
             return 0;
         case browserFailedMessage:
             if (!self->result) {
@@ -165,29 +164,23 @@ struct Desktop : WindowManager<HWND,Window> {
         return DefWindowProcW(hwnd,msg,wp,lp);
     }
 
-    void close(std::shared_ptr<Window> w,bool requested=false) {
+    void close(std::shared_ptr<Window> w,CloseReason reason) {
         if (!windows.erase(w->hwnd)) return;
-        if (w->target.kind==WindowKind::Emulator) {
-            if (!requested || w->stopOnClose) stopInstance(w->target);
-            else if (!hasEmulator() && !stopping) {
-                // Keep the desktop service reachable even after a direct model launch.
-                auto home=findTarget({WindowKind::Launcher});
-                if (!home) open(nullptr,{WindowKind::Launcher});
-                else if (!IsWindowVisible(home->hwnd)) activate(home->hwnd);
-            }
+        const auto action=afterClose(*w,reason);
+        if (action==CloseAction::StopInstance) backend->stop(w->target.instance);
+        else if (action==CloseAction::ShowLauncher) {
+            auto home=findTarget({WindowKind::Launcher});
+            if (!home) open(nullptr,{WindowKind::Launcher});
+            else if (!IsWindowVisible(home->hwnd)) activate(home->hwnd);
         }
         if (w->target.kind==WindowKind::Launcher && backend) backend->cancelAuthorization();
-        for (auto& child:childrenOf(w->hwnd)) close(child);
+        for (auto& child:childrenOf(w->hwnd)) close(child,reason);
         if (w->bridge) w->bridge->close();
         if (w->controller) w->controller->Close();
         DestroyWindow(w->hwnd);
         auto launcher=findTarget({WindowKind::Launcher});
         if (windows.empty() || (windows.size()==1 && launcher && launcher->view && !IsWindowVisible(launcher->hwnd)))
             PostQuitMessage(0);
-    }
-
-    void stopInstance(const WindowTarget& target) {
-        if (backend && !stopping) backend->stop(target.instance);
     }
 
     static void activate(HWND handle) {
@@ -200,10 +193,7 @@ struct Desktop : WindowManager<HWND,Window> {
     }
     bool application(std::wstring_view url) const {
         if (!local(url)) return false;
-        auto path=url.substr(origin.size());
-        path=path.substr(0,path.find_first_of(L"?#"));
-        return path==L"/" || path==L"/index.html" || path==L"/emu" || path==L"/emu/" ||
-            path==L"/debugger" || path==L"/debugger/";
+        return applicationPath(utf8(url.substr(origin.size())));
     }
 
     static bool external(HWND hwnd,const std::wstring& url) {
@@ -262,12 +252,8 @@ struct Desktop : WindowManager<HWND,Window> {
                 COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                 if (FAILED(args->get_ProcessFailedKind(&kind))) return S_OK;
                 if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
-                    auto now=GetTickCount64();
-                    if (win->target.kind!=WindowKind::Child && (!win->lastRecovery || now-win->lastRecovery>10000)) {
-                        win->lastRecovery=now;
-                        if (SUCCEEDED(view->Reload())) return S_OK;
-                    }
-                    PostMessageW(win->hwnd,WM_CLOSE,0,0);
+                    if (win->retryRenderer() && SUCCEEDED(view->Reload())) return S_OK;
+                    PostMessageW(win->hwnd,rendererFailedMessage,0,0);
                 } else if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
                     PostMessageW(win->hwnd,browserFailedMessage,0,0);
                 return S_OK;
@@ -311,9 +297,8 @@ struct Desktop : WindowManager<HWND,Window> {
                 if (message==L"emu-activate" && (application(url) ||
                     (win->target.kind==WindowKind::Child && url==L"about:blank"))) activate(win->hwnd);
                 else if (application(url)) {
-                    if (message==L"emu-stop-on-close") win->stopOnClose=true;
-                    else if (message==L"emu-keep-on-close") win->stopOnClose=false;
-                    else win->bridge->message(utf8(message));
+                    auto cmd=utf8(message);
+                    if (!win->setClosePreference(cmd)) win->bridge->message(cmd);
                 }
                 return S_OK;
             }).Get(),&token);
@@ -353,7 +338,6 @@ struct Desktop : WindowManager<HWND,Window> {
                 }
                 ComPtr<ICoreWebView2Deferral> deferred;
                 if (FAILED(args->GetDeferral(&deferred))) {
-                    if (target.kind==WindowKind::Emulator) stopInstance(target);
                     return E_FAIL;
                 }
                 open(hwnd,target,args,deferred);
@@ -390,7 +374,6 @@ struct Desktop : WindowManager<HWND,Window> {
         auto hwnd=w->hwnd=CreateWindowExW(0,windowClass,L"CasioEmu",WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,nullptr,nullptr,GetModuleHandleW(nullptr),this);
         if (!hwnd) {
-            if (target.kind==WindowKind::Emulator) stopInstance(target);
             if (deferred) deferred->Complete();
             if (!request) PostQuitMessage(1);
             return;
@@ -454,7 +437,7 @@ struct Desktop : WindowManager<HWND,Window> {
                 if (controller) controller->Close();
             } else if (FAILED(status)) {
                 if (!request) result=1;
-                close(w);
+                close(w,CloseReason::Failure);
                 error(L"WebView2 window creation failed ("+std::to_wstring(status)+L").");
             } else {
                 activate(w->hwnd);
@@ -506,8 +489,7 @@ struct Desktop : WindowManager<HWND,Window> {
             DispatchMessageW(&msg);
         }
         if (msg.message==WM_QUIT && msg.wParam) result=1;
-        stopping=true;
-        while (!windows.empty()) close(windows.begin()->second);
+        while (!windows.empty()) close(windows.begin()->second,CloseReason::Shutdown);
         backend.reset();
         { std::lock_guard lock(tasks->mutex);tasks->closed=true;tasks->tasks.clear(); }
         if (result && !environment) error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");

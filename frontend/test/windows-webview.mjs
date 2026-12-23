@@ -36,7 +36,14 @@ async function attach(match) {
   browser=await chromium.connectOverCDP(process.env.WEBVIEW_CDP)
   const context=browser.contexts()[0]
   context.setDefaultTimeout(8000)
-  return context.pages()
+  const pages=context.pages()
+  const home=pages.find(p=>p.url()===base+'/')
+  if(home){
+    // A cached or remote update can arrive after the initial notices.
+    const notice=home.locator('dialog.startup-dialog[open]')
+    await home.addLocatorHandler(notice,()=>notice.evaluate(dialog=>dialog.close()),{noWaitAfter:true})
+  }
+  return pages
 }
 async function until(check,label) {
   for(let n=0;n<100;n++){
@@ -103,10 +110,8 @@ try{
   })
   assert.deepEqual(statuses,[404,503,503])
   console.log('PASS IPC quota, busy authorization and desktop restart exclusion')
-  const model=page=>page.locator('article').filter({has:page.locator('.folder').getByText(folder,{exact:true})})
+  const model=(page,name=folder)=>page.locator('article').filter({has:page.locator('.folder').getByText(name,{exact:true})})
   await launcher.locator('.folder').first().waitFor()
-  for(let i=0;i<2 && await launcher.locator('dialog[open]').count();i++)
-    await launcher.keyboard.press('Escape')
   const card=model(launcher)
   await card.waitFor()
   assert.equal(await card.locator('.stop').count(),0,'Use an idle model')
@@ -224,7 +229,35 @@ try{
   await pages.find(p=>p.url().startsWith(base+'/emu/')).evaluate(()=>window.close())
   await until(async()=> (await targets()).filter(t=>t.type==='page').length===1,'close child windows')
   assert.ok((await list(launcherPage)).some(i=>i.id===id&&i.state==='running'))
-  await model(launcherPage).locator('.primary').click()
+  const second=process.argv[3]
+  if(second){
+    assert.notEqual(second,folder)
+    const emulator=t=>t.url.startsWith(base+'/emu/')
+    const instance=url=>url.startsWith(base+'/emu/') ? new URLSearchParams(new URL(url).hash.slice(2)).get('id') : null
+    await model(launcherPage,second).locator('.primary').click()
+    pages=await attach(emulator)
+    const other=pages.find(p=>instance(p.url()))
+    await other.locator('.lcd').waitFor()
+    const otherId=instance(other.url())
+    assert.ok(otherId && otherId!==id)
+    for(let cycle=0;cycle<3;cycle++){
+      await model(pages.find(root)).locator('.primary').click()
+      pages=await attach(t=>instance(t.url)===id)
+      const first=pages.find(p=>instance(p.url())===id)
+      await first.locator('.lcd').waitFor()
+      assert.equal((await targets()).filter(emulator).length,2)
+      await first.evaluate(()=>window.close())
+      await until(async()=> (await targets()).filter(emulator).length===1,'close one emulator')
+      assert.equal(instance((await targets()).find(emulator).url),otherId)
+      const running=(await list(pages.find(root))).filter(i=>i.state==='running').map(i=>i.id)
+      assert.deepEqual(running.sort(),[id,otherId].sort())
+    }
+    await model(pages.find(root),second).locator('.stop').click()
+    await until(async()=>!(await targets()).some(emulator),'stop second emulator')
+    await until(async()=>!(await list(pages.find(root))).some(i=>i.id===otherId),'stop second worker')
+    console.log('PASS two instances, three reopen cycles and independent stop')
+  }
+  await model(pages.find(root)).locator('.primary').click()
   pages=await attach(p=>p.url.startsWith(base+'/emu/'))
   const reopened=pages.find(p=>p.url().startsWith(base+'/emu/'))
   await reopened.locator('.lcd').waitFor()

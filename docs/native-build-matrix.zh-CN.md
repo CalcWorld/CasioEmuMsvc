@@ -47,6 +47,12 @@ git -C CasioEmuMsvc/third_party/uWebSockets submodule update --init uSockets
 - Linux Ninja 桌面构建使用 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`。运行 `python3 CasioEmuMsvc/tests/desktop_render_smoke.py BUILD`，从原目标单独链接探针，在 SDL 离屏窗口中验证皮肤和 ImGui 实际绘制及按键，不更改发布程序。
 - Windows 和 WASM 按各自工具链构建。Linux 离屏测试不能替代 Windows 原生运行、Android 触摸或 WASM 运行回归。
 
+## 桌面窗口生命周期回归
+
+`CasioEmuMsvc/tests/window_lifecycle.cpp` 可用 C++20 单独编译运行，覆盖渲染进程重试间隔、主动关闭、异常关闭和退出应用的处理规则。测试使用断言，编译时请勿定义 `NDEBUG`。
+
+Windows 端启动空闲的 WebView2 启动器并开启远程调试，将 `WEBVIEW_CDP` 设为该调试地址。安装 Playwright 后，运行 `node frontend/test/windows-webview.mjs "<机型目录名 A>" "<机型目录名 B>"`。第二个机型可选，指定时会同时启动两个不同的机型，反复关闭和重开第一个窗口，再验证两个实例能独立停止。
+
 ## WebKit 桌面回归
 
 在现有 Linux 和 macOS 构建任务中，正式插件安装后运行 `CasioEmuMsvc/tests/webkit_smoke.py`。脚本从构建目录的 `CasioEmuMsvc/frontend/dist` 复制前端到临时目录，注入测试脚本并生成测试固件。回环 HTTP 仅用于接收测试进度，机型启动、按键和 LCD 仍走真实桌面 IPC。测试检查启动器、面板、按下和释放时的 LCD 变化、独立调试器以及关窗停止实例。
