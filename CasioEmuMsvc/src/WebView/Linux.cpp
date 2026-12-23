@@ -5,6 +5,7 @@
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
 #include <chrono>
+#include <cstring>
 
 namespace {
 using namespace casioemu::desktop;
@@ -17,6 +18,17 @@ document.addEventListener('casio-native-request',event=>{
     if ((location.protocol==='casioemu:' && location.hostname==='app') ||
         (location.href==='about:blank' && message==='emu-activate'))
         window.webkit.messageHandlers.casio.postMessage(message);
+});
+// Keep the native handler inside the isolated top-frame world. Only the
+// current document's outstanding packet can be read.
+document.addEventListener('casio-native-read',async event=>{
+    if (location.protocol!=='casioemu:' || location.hostname!=='app') return;
+    const id=Number(event.detail);
+    if (!Number.isSafeInteger(id)) return;
+    let bytes;
+    try {bytes=await window.webkit.messageHandlers.casioPacket.postMessage(id)} catch {}
+    const data=bytes instanceof ArrayBuffer ? bytes : null;
+    window.postMessage({type:'casio-native-packet',id,data},'*',data?[data]:[]);
 });
 )JS";
 
@@ -161,6 +173,27 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
             } else webkit_download_cancel(item);
         } else webkit_download_cancel(item);
         g_object_unref(dialog);
+        return TRUE;
+    }
+
+    static gboolean readPacket(WebKitUserContentManager*,JSCValue* value,WebKitScriptMessageReply* reply,gpointer data) {
+        auto& w=*static_cast<Window*>(data);
+        if (!w.bridge || !application(value(webkit_web_view_get_uri(w.view))) || !jsc_value_is_number(value))
+            return FALSE;
+        const auto id=jsc_value_to_double(value);
+        if (!(id>0 && id<=UINT32_MAX) || static_cast<unsigned>(id)!=id) return FALSE;
+        auto packet=w.bridge->binaryPacket(static_cast<unsigned>(id));
+        if (!packet) return FALSE;
+        // JSC owns the writable copy. The original may be shared by clients.
+        auto* bytes=g_malloc(packet->size());
+        std::memcpy(bytes,packet->data(),packet->size());
+        auto* buffer=jsc_value_new_array_buffer(jsc_value_get_context(value),bytes,packet->size(),g_free,bytes);
+        if (!buffer) {
+            g_free(bytes);
+            return FALSE;
+        }
+        webkit_script_message_reply_return_value(reply,buffer);
+        g_object_unref(buffer);
         return TRUE;
     }
 
@@ -335,6 +368,8 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         w->manager=manager;
         g_signal_connect(manager,"script-message-received::casio",G_CALLBACK(message),w.get());
         webkit_user_content_manager_register_script_message_handler_in_world(manager,"casio",world);
+        g_signal_connect(manager,"script-message-with-reply-received::casioPacket",G_CALLBACK(readPacket),w.get());
+        webkit_user_content_manager_register_script_message_handler_with_reply(manager,"casioPacket",world);
         g_object_unref(manager);
         windows[w->hwnd]=w;
         w->bridge=makeBridge(w);

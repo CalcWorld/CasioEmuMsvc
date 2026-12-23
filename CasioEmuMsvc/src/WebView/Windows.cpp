@@ -408,13 +408,19 @@ struct Desktop : WindowManager<HWND,Window> {
         LONG cy=std::min(borderY+pixels(std::clamp(height,100u,16384u)),work.bottom-work.top);
         LONG x=positioned?pixels(left):work.left+(work.right-work.left-cx)/2;
         LONG y=positioned?pixels(top):work.top+(work.bottom-work.top-cy)/2;
-        if (target.kind==WindowKind::Emulator) {
-            // Fill the work area vertically. Only the panel aspect ratio matters here.
+        // Browser popup sizes reserve toolbar space. Fill the work area for
+        // side-by-side native windows, keeping stacked debugger placement.
+        RECT owner{};
+        const bool stacked=target.kind==WindowKind::Debugger && positioned && opener &&
+            GetWindowRect(opener,&owner) && (y>=owner.bottom || y+cy<=owner.top);
+        if (target.kind==WindowKind::Emulator || (target.kind==WindowKind::Debugger && !stacked)) {
+            y=work.top;
             cy=work.bottom-work.top;
+        }
+        if (target.kind==WindowKind::Emulator) {
             if (width && height && cy>borderY)
                 cx=std::min(borderX+MulDiv(cy-borderY,width,height),work.right-work.left);
             x=work.left;
-            y=work.top;
             // Use the first available column; a closed window leaves its slot free.
             for (;;) {
                 LONG next=x;

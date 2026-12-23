@@ -52,6 +52,8 @@ private:
     Share share;
     std::shared_ptr<unsigned char> shared;
     bool mapped=false;
+    bool binary=false;
+    net::Packet pendingPacket; // Retain until credit so a failed read can retry as Base64.
     static constexpr size_t block=48*1024;
     static constexpr size_t maxInflight=8;
     struct Upload {
@@ -82,6 +84,7 @@ public:
     Bridge(Backend& native,Schedule schedule,Send send,External open,Share share={})
         : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)),share(std::move(share)) {}
     ~Bridge();
+    net::Packet binaryPacket(unsigned id) const { return id==channel ? pendingPacket : nullptr; }
     void message(std::string_view json);
     void resource(std::string uri,Resource receive);
     void close();

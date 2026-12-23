@@ -5,7 +5,7 @@
 |配置|结果|
 |---|---|
 |默认 `CASIOEMU_BUILD_DESKTOP=ON`、`CASIOEMU_BUILD_SERVER=ON`|Windows/Linux 继续使用一个兼容程序。不带参数打开桌面，`headless=1` 启动服务，服务用同一程序启动工作进程|
-|Windows MSVC 或具备 WebKitGTK 4.1 的 Linux 桌面，同时启用原生服务|默认打开 [本地 WebView](../frontend/README.md#windows-桌面窗口)，使用 IPC、不启动 HTTP/WS；`imgui=1` 仍可打开原界面。可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。默认嵌入前端资源|
+|Windows MSVC 或具备 WebKitGTK 4.1 的 Linux 桌面，同时启用原生服务|默认打开 [本地 WebView](../frontend/README.md#windows-桌面窗口)，使用 IPC、不启动 HTTP/WS；`imgui=1` 仍可打开原界面。可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。启用 Linux WebView 时必须具备 pkg-config、GTK 3 和 WebKitGTK 4.1（≥2.40）的开发依赖。默认嵌入前端资源|
 |`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|

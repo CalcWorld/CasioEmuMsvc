@@ -221,12 +221,17 @@ void Bridge::pump() {
     if (mapped && shared && packet->size()<=server::wire::maxPacketBytes) {
         std::copy(packet->begin(),packet->end(),shared.get());
         emit({{"type","packet"},{"id",channel},{"length",packet->size()}});
+    } else if (binary) {
+        pendingPacket=std::move(packet);
+        emit({{"type","packet"},{"id",channel},{"binary",true},{"length",pendingPacket->size()}});
     } else emit({{"type","packet"},{"id",channel},{"payload",toBase64(*packet)}});
 }
 void Bridge::detach(bool notify) {
     if (session.disconnect) session.disconnect();
     session={};
     mapped=false;
+    binary=false;
+    pendingPacket.reset();
     shared.reset();
     credit=false;
     if (notify) emit({{"type","closed"},{"id",channel}});
@@ -291,12 +296,21 @@ void Bridge::message(std::string_view json) {
                 session=backend.connect(std::move(target),[weak=weak_from_this()]{if (auto active=weak.lock()) active->schedulePump();});
             if (!session.next) {detach(true);return;}
             if (share && msg.value("shared",false)) shared=share(channel,server::wire::maxPacketBytes);
+            binary=msg.value("binary",false);
             emit({{"type","opened"},{"id",channel}});
             credit=true;
             schedulePump();
         } else if (type=="close" && id==channel) detach(false);
         else if (type=="mapped" && id==channel && shared) mapped=true;
-        else if (type=="credit" && id==channel) {credit=true;schedulePump();}
+        else if (type=="credit" && id==channel) {
+            pendingPacket.reset();
+            credit=true;
+            schedulePump();
+        } else if (type=="fallback" && id==channel && pendingPacket) {
+            binary=false;
+            auto packet=std::move(pendingPacket);
+            emit({{"type","packet"},{"id",channel},{"payload",toBase64(*packet)}});
+        }
         else if (type=="send" && id==channel && session.message) {
             auto packet=fromBase64(msg.at("payload").get_ref<const std::string&>(),server::wire::maxPacketBytes);
             if (!session.message(packet)) detach(true);

@@ -14,6 +14,13 @@ import ctypes as c,sys
 u=c.windll.user32
 h=u.FindWindowW("CasioEmu.WebView",sys.argv[1])
 assert h
+if sys.argv[2]=="height":
+    from ctypes.wintypes import RECT
+    u.SetProcessDpiAwarenessContext(c.c_void_p(-4))
+    r=RECT()
+    assert u.GetWindowRect(h,c.byref(r))
+    print(r.bottom-r.top)
+    sys.exit()
 if sys.argv[2]=="minimize": u.ShowWindow(h,6)
 if sys.argv[2]=="close": u.PostMessageW(h,16,0,0)
 print(u.IsIconic(h))
@@ -128,6 +135,32 @@ try{
   }
   console.log('PASS model launch, LCD and opener',await emu.title())
   const home=pages.find(root)
+  // Use the launcher's idle stream to exercise the generic native retry path.
+  const retry=await home.evaluate(instance=>new Promise((resolve,reject)=>{
+    const host=window.chrome.webview,id=0xfe000020
+    const send=(type,extra={})=>host.postMessage(JSON.stringify({type,id,...extra}))
+    const timer=setTimeout(()=>reject(Error('No packet retry')),5000)
+    let length=0
+    function receive({data}){
+      if(data.id!==id || data.type!=='packet')return
+      if(data.binary && !length){
+        length=data.length
+        send('fallback')
+        return
+      }
+      clearTimeout(timer)
+      host.removeEventListener('message',receive)
+      send('close')
+      resolve({length,payload:data.payload})
+    }
+    host.addEventListener('message',receive)
+    send('open',{instance,binary:true})
+  }),id)
+  const bytes=Buffer.from(retry.payload,'base64')
+  assert.ok(retry.length>0 && bytes.length===retry.length)
+  const {decode}=await import('@msgpack/msgpack')
+  assert.equal(decode(bytes)[0],'model')
+  console.log('PASS native binary fallback preserves the model packet')
   const emuTitle=await emu.title()
   assert.equal(native(emuTitle,'minimize'),1)
   await model(home).locator('.primary').click()
@@ -158,6 +191,9 @@ try{
   const debug=pages.find(p=>p.url().startsWith(base+'/debugger/'))
   await debug.locator('#tab-hardware').click()
   const debugTitle=await debug.title()
+  const height=native(debugTitle,'height')
+  assert.equal(height,native(emuTitle,'height'),'Debugger and emulator should fill the same work area')
+  console.log('PASS matching native window heights',height)
   assert.equal(native(debugTitle,'minimize'),1)
   const host=pages.find(p=>p.url().startsWith(base+'/emu/'))
   await host.mouse.click(5,5,{button:'right'})

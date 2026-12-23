@@ -1,5 +1,5 @@
 type SharedEvent={additionalData:number,getBuffer():ArrayBuffer}
-type Bridge = { shared?:boolean, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
+type Bridge = { shared?:boolean, readPacket?:(id:number)=>Promise<ArrayBuffer|null>, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
 export function nativeBridge(target?:Window):Bridge|undefined {
   if(!target && typeof window==='undefined')return
   target??=window
@@ -25,10 +25,33 @@ export function nativeBridge(target?:Window):Bridge|undefined {
     }}
   }
   if (url.protocol==='casioemu:' && url.hostname==='app')
-    return {send:message=>target.document.dispatchEvent(new CustomEvent('casio-native-request',{detail:message}))}
+    return {
+      send:message=>target.document.dispatchEvent(new CustomEvent('casio-native-request',{detail:message})),
+      readPacket:id=>readWebKitPacket(target,id)
+    }
 }
 
-type Message = {type:string,id:number,status:number,length:number,payload:string,headers?:HeadersInit}
+// WebKit's isolated world relays a transferable buffer back to this document.
+// A missing or incompatible relay must not stall the channel.
+function readWebKitPacket(view:Window,id:number):Promise<ArrayBuffer|null> {
+  return new Promise(resolve=>{
+    const timer=view.setTimeout(()=>finish(null),2000)
+    function finish(data:ArrayBuffer|null){
+      view.clearTimeout(timer)
+      view.removeEventListener('message',receive)
+      resolve(data)
+    }
+    function receive(event:MessageEvent){
+      const msg=event.data
+      if(event.source===view && msg?.type==='casio-native-packet' && msg.id===id)
+        finish(msg.data instanceof ArrayBuffer ? msg.data : null)
+    }
+    view.addEventListener('message',receive)
+    view.document.dispatchEvent(new CustomEvent('casio-native-read',{detail:String(id)}))
+  })
+}
+
+type Message = {type:string,id:number,status:number,length:number,binary?:boolean,payload:string,headers?:HeadersInit}
 const block = 48*1024
 const headers = ['content-type','x-casioemu-package-name','x-casioemu-package-password']
 let token=0
@@ -171,17 +194,26 @@ export function openConnection(instance:string):BinaryConnection {
       send({type:'close',id})
     }
   }
-  receivers.set(id,msg=>{
+  receivers.set(id,async msg=>{
     if('release' in msg){
       mapping?.release()
       mapping=msg
       send({type:'mapped',id})
     } else if(msg.type==='opened')ready=1
     else if(msg.type==='packet' && ready===1){
+      let packet:ArrayBuffer|null|undefined
+      if(msg.binary){
+        packet=await bridge.readPacket?.(id).catch(()=>null)
+        if(ready!==1)return
+        if(!packet || packet.byteLength!==msg.length){
+          send({type:'fallback',id})
+          return
+        }
+      }
       try {
         // MessagePack binary fields may outlive this callback. Copy before
         // returning the credit that lets the host overwrite the shared slot.
-        const data=msg.length && mapping ? mapping.data.slice(0,msg.length) : decoded(msg.payload).buffer
+        const data=packet ?? (msg.length && mapping ? mapping.data.slice(0,msg.length) : decoded(msg.payload).buffer)
         connection.onmessage?.({data})
       }
       finally {if(ready===1)send({type:'credit',id})}
@@ -190,7 +222,7 @@ export function openConnection(instance:string):BinaryConnection {
       connection.onclose?.()
     }
   })
-  send({type:'open',id,instance,shared:bridge.shared})
+  send({type:'open',id,instance,shared:bridge.shared,binary:!!bridge.readPacket})
   return connection
 }
 
