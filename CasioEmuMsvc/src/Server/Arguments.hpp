@@ -7,6 +7,7 @@ namespace casioemu::server {
 	inline constexpr unsigned defaultPort = 8796;
 }
 int RunWindowsWebView(std::map<std::string,std::string> args, const char* executable);
+int RunMacWebView(std::map<std::string,std::string> args, const char* executable);
 int RunLinuxWebView(std::map<std::string,std::string> args, const char* executable);
 int RunWebServer(const std::map<std::string, std::string>& args, const char* executable);
 

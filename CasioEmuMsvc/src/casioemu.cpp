@@ -202,10 +202,12 @@ int main(int argc, char* argv[]) {
 		return 2;
 #endif
 	}
-#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX) || defined(CASIOEMU_WEBVIEW_MACOS)
 	if (!argv_map.contains("imgui") || argv_map.at("imgui") == "0") {
 #ifdef CASIOEMU_WEBVIEW_WINDOWS
 		return RunWindowsWebView(std::move(argv_map), argv[0]);
+#elif defined(CASIOEMU_WEBVIEW_MACOS)
+		return RunMacWebView(std::move(argv_map), argv[0]);
 #else
 		return RunLinuxWebView(std::move(argv_map), argv[0]);
 #endif

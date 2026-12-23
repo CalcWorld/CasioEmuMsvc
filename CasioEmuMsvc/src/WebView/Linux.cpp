@@ -1,6 +1,7 @@
 #include "../Server/Arguments.hpp"
 #include "Bridge.hpp"
 #include "WindowManager.hpp"
+#include "WebKitHost.hpp"
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
@@ -9,41 +10,8 @@
 
 namespace {
 using namespace casioemu::desktop;
-constexpr std::string_view origin="casioemu://app";
-constexpr const char* world="CasioEmu";
-constexpr const char* relay=R"JS(
-document.addEventListener('casio-native-request',event=>{
-    const message=event.detail;
-    if (typeof message!=='string') return;
-    if ((location.protocol==='casioemu:' && location.hostname==='app') ||
-        (location.href==='about:blank' && message==='emu-activate'))
-        window.webkit.messageHandlers.casio.postMessage(message);
-});
-// Keep the native handler inside the isolated top-frame world. Only the
-// current document's outstanding packet can be read.
-document.addEventListener('casio-native-read',async event=>{
-    if (location.protocol!=='casioemu:' || location.hostname!=='app') return;
-    const id=Number(event.detail);
-    if (!Number.isSafeInteger(id)) return;
-    let bytes;
-    try {bytes=await window.webkit.messageHandlers.casioPacket.postMessage(id)} catch {}
-    const data=bytes instanceof ArrayBuffer ? bytes : null;
-    window.postMessage({type:'casio-native-packet',id,data},'*',data?[data]:[]);
-});
-)JS";
-
+using namespace casioemu::desktop::webkit;
 std::string_view value(const char* s) { return s?std::string_view(s):std::string_view(); }
-
-bool local(std::string_view uri) {
-    return uri.size()>origin.size() && uri.starts_with(origin) && uri[origin.size()]=='/';
-}
-bool application(std::string_view uri) {
-    if (!local(uri)) return false;
-    auto path=uri.substr(origin.size());
-    path=path.substr(0,path.find_first_of("?#"));
-    return path=="/" || path=="/index.html" || path=="/emu" || path=="/emu/" ||
-        path=="/debugger" || path=="/debugger/";
-}
 
 void onUi(Task task) {
     // A WebKit/GTK callback is never invoked from a native worker or pipe thread.
@@ -140,6 +108,7 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
                 webkit_uri_scheme_response_set_content_type(reply,ct->second.c_str());
             auto* headers=soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
             for (const auto& [key,val]:res.headers) soup_message_headers_append(headers,key.c_str(),val.c_str());
+            soup_message_headers_append(headers,"Access-Control-Allow-Origin","*");
             webkit_uri_scheme_response_set_http_headers(reply,headers);
             webkit_uri_scheme_request_finish_with_response(request,reply);
             g_object_unref(reply);
@@ -365,6 +334,8 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
             w->view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"related-view",opener->view,"user-content-manager",manager,nullptr));
         else
             w->view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"web-context",context,"user-content-manager",manager,nullptr));
+        // The launcher opens a window after the asynchronous launch response.
+        webkit_settings_set_javascript_can_open_windows_automatically(webkit_web_view_get_settings(w->view),TRUE);
         w->manager=manager;
         g_signal_connect(manager,"script-message-received::casio",G_CALLBACK(message),w.get());
         webkit_user_content_manager_register_script_message_handler_in_world(manager,"casio",world);

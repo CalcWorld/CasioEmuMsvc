@@ -24,9 +24,13 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
     }})
   t.after(()=>{delete globalThis.window})
   // Exercise the actual isolated-world relay with a stand-in for WebKit's native reply.
-  const source=readFileSync(new URL('../../CasioEmuMsvc/src/WebView/Linux.cpp',import.meta.url),'utf8')
+  const source=readFileSync(new URL('../../CasioEmuMsvc/src/WebView/WebKitHost.hpp',import.meta.url),'utf8')
   const relay=source.split('R"JS(')[1].split(')JS"')[0]
-  new Function('window','document','location',relay)(view,document,location)
+  const fetchPacket=async url=>{
+    assert.equal(url,'casioemu://app/_packet/'+id)
+    return new Response(Uint8Array.of(8,9,10))
+  }
+  new Function('window','document','location','fetch',relay)(view,document,location,fetchPacket)
   const connection=openConnection('123')
   connection.onmessage=({data})=>received.push([...new Uint8Array(data)])
   let {id,binary}=sent[0]
@@ -66,4 +70,16 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
   third.close()
   await tick()
   assert.equal(sent.at(-1).type,'close','no credit after disconnect')
+
+  // WKWebView has the same relay and a local URL scheme instead of casioPacket.
+  delete handlers.casioPacket
+  const mac=openConnection('126')
+  mac.onmessage=connection.onmessage
+  id=sent.at(-1).id
+  emit({type:'opened'})
+  emit(packet)
+  await tick()
+  assert.deepEqual(received.at(-1),[8,9,10])
+  assert.equal(sent.at(-1).type,'credit')
+  mac.close()
 })

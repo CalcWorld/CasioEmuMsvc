@@ -8,7 +8,7 @@
 
 | 启动示例 | 行为 |
 | --- | --- |
-| `CasioEmuMsvc.exe` | Windows 与安装 WebKitGTK 4.1 的 Linux 默认桌面构建打开 WebView；其他构建使用 ImGui |
+| `CasioEmuMsvc.exe` | Windows MSVC、Linux 和 macOS 默认桌面构建打开 WebView。关闭 WebView 构建选项后使用 ImGui |
 | `CasioEmuMsvc.exe imgui=1` | 打开 ImGui 桌面窗口 |
 | `CasioEmuMsvc.exe headless=1 port=8796 model=<路径>` | 直接运行指定机型，提供 HTTP 和 WebSocket 服务 |
 | `CasioEmuMsvc.exe headless=1` | 在 8796 端口启动服务，等待客户端选机 |
@@ -70,7 +70,7 @@
 
 ## 连接与状态
 
-每条浏览器 WebSocket 或桌面 IPC 实例连接绑定一个实例，使用 MessagePack 并自动推送完整帧。桌面端将管理请求和实例数据分开传输。管理请求的大包分块传输。实例数据由前端逐包确认。WebView2 优先使用只读共享缓冲区，WebKitGTK 通过脚本消息读取当前包的 `ArrayBuffer`。宿主保留未确认的二进制包，读取失败或长度不符时用 Base64 重发当前包，本次连接后续也使用 Base64。前端发给宿主的命令和管理请求体仍使用 Base64。
+每条浏览器 WebSocket 或桌面 IPC 实例连接绑定一个实例，使用 MessagePack 并自动推送完整帧。桌面端将管理请求和实例数据分开传输。管理请求的大包分块传输。实例数据由前端逐包确认。WebView2 优先使用只读共享缓冲区，WebKitGTK 通过脚本消息读取当前包的 `ArrayBuffer`，WKWebView 通过当前窗口的 `casioemu://app/_packet/<channel>` 读取同一通道尚未确认的包。宿主保留未确认的二进制包，读取失败或长度不符时用 Base64 重发当前包，本次连接后续也使用 Base64。前端发给宿主的命令和管理请求体仍使用 Base64。
 
 CPU 调试按请求编号返回快照，读写和单步由原生模拟线程执行。可见的调试面板订阅寄存器、内存视窗、栈帧等数据。服务端按指定频率检查变化，写入与单步后立即复核。调试器通过 caps 查询支持的内存空间和工具，在可见页按需读取，根据各自的数据源刷新。代码、ROM 和 Flash 共享位置信息，快照树和编译器各自独立跟踪变化。断点、锁定和跟踪独立于前端生命周期。
 

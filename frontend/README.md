@@ -18,11 +18,11 @@ try {
 }
 ```
 
-### Windows 桌面窗口
+### 桌面窗口
 
-Windows MSVC 的 WebView2 以及装有 WebKitGTK 4.1 开发包构建的 Linux 桌面均默认打开 HTML 启动器；可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。macOS 和未编入 WebView 的桌面构建仍使用 ImGui。
+Windows MSVC、Linux 和 macOS 的默认桌面构建使用 HTML 启动器。可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。未编入 WebView 的桌面构建使用 ImGui。
 
-桌面窗口使用进程内资源和 IPC，无需启动 HTTP/WS 主服务。Windows WebView2 支持共享缓冲区时通过只读映射接收实例数据。Linux WebKitGTK 通过脚本消息返回 ArrayBuffer。无法使用相应能力时回退到 Base64。各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。启用 [MCP](../ServerPlugins/README.md#mcp) 后默认监听 `127.0.0.1:8796`。Headless 模式下同端口复用主服务的地址与端口，不同端口仅在本机独立监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。退出整个应用时实例一并结束。
+桌面窗口使用进程内资源和 IPC，无需启动 HTTP/WS 主服务。Windows WebView2 支持共享缓冲区时通过只读映射接收实例数据。Linux WebKitGTK 通过脚本消息返回 ArrayBuffer，macOS WKWebView 通过窗口内的自定义 URL 读取当前数据包。无法使用相应能力时回退到 Base64。各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。启用 [MCP](../ServerPlugins/README.md#mcp) 后默认监听 `127.0.0.1:8796`。Headless 模式下同端口复用主服务的地址与端口，不同端口仅在本机独立监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。退出整个应用时实例一并结束。
 
 浏览器和桌面 WebView 共用启动器的「系统设置」。语言、启动时检查更新、蜂鸣器音量和「关闭模拟器窗口时停止实例」保存在当前客户端的本地存储中。同源窗口之间会同步偏好。浏览器中自动停止需要保留打开模拟器弹窗的启动器页面。浮动和停靠模式直接在内嵌调试面板切换。音量设为 0 即可静音，模拟器内的蜂鸣器状态仍会正常推进。
 
@@ -30,11 +30,13 @@ Windows MSVC 的 WebView2 以及装有 WebKitGTK 4.1 开发包构建的 Linux �
 
 桌面窗口身份和父子关系由 [WindowManager.hpp](../CasioEmuMsvc/src/WebView/WindowManager.hpp) 管理。宿主适配器负责创建原生窗口、处理弹窗及恢复最小化窗口。前端通过 [host.ts](packages/app/host.ts) 请求激活目标窗口。关闭启动器前，宿主向页面派发可取消的 `emu-before-close` 事件，页面可调用 `preventDefault()` 保留窗口。
 
+macOS 使用系统的 AppKit 和 WKWebView，WebView 宿主要求 macOS 11.3 或更高版本。WebView 和 ImGui 都以应用包的 `Contents/MacOS/` 为工作目录，默认读取其中的 `models/`。WebView 可用 `models=/path/to/models` 指定其他机型目录。
+
 Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebView2 Runtime。Linux 使用 GTK 3 和 WebKitGTK 4.1（≥2.40；Debian/Ubuntu 构建包为 `libwebkit2gtk-4.1-dev`，运行包为 `libwebkit2gtk-4.1-0`）。启用 Linux WebView 时，缺少 pkg-config、GTK 3 或符合版本要求的 WebKitGTK 开发包会导致 CMake 配置失败。可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主；纯服务不需要这些桌面库。
 
 ### 独立服务
 
-默认使用内嵌网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可跳过 Node.js 和前端构建，此时独立服务只提供 API 和 WebSocket，WebView2 需要显式指定网页目录。
+默认使用内嵌网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可跳过 Node.js 和前端构建，此时独立服务只提供 API 和 WebSocket，桌面 WebView 需要显式指定网页目录。
 
 开发时可在仓库根目录执行 `npm.cmd --prefix frontend run build` 生成 `frontend/dist`。如未安装依赖，先执行 `npm.cmd --prefix frontend ci`。启动桌面或服务时传入 `webroot=<该目录的绝对路径>`，后续重新构建网页并刷新即可，无需重新链接 EXE。显式目录完全替代内嵌资源，缺少文件时返回 404。
 
