@@ -49,7 +49,10 @@ git -C CasioEmuMsvc/third_party/uWebSockets submodule update --init uSockets
 
 ## WebKit 桌面回归
 
-在现有 Linux 和 macOS 构建任务中，正式插件安装后运行 `CasioEmuMsvc/tests/webkit_smoke.py`。脚本从构建目录的 `CasioEmuMsvc/frontend/dist` 复制前端到临时目录，注入测试脚本并生成测试固件。回环 HTTP 仅用于接收测试进度，机型启动、按键和 LCD 仍走真实桌面 IPC。测试检查启动器、面板、按下和释放时的 LCD 变化、独立调试器以及关窗停止实例，并记录实际使用的传输方式。
+在现有 Linux 和 macOS 构建任务中，正式插件安装后运行 `CasioEmuMsvc/tests/webkit_smoke.py`。脚本从构建目录的 `CasioEmuMsvc/frontend/dist` 复制前端到临时目录，注入测试脚本并生成测试固件。回环 HTTP 仅用于接收测试进度，机型启动、按键和 LCD 仍走真实桌面 IPC。测试检查启动器、面板、按下和释放时的 LCD 变化、独立调试器以及关窗停止实例。
+
+- Linux 要求模拟器窗口至少收到 3 个二进制包，调试器窗口至少收到 1 个。测试核对每个包的类型和长度，发现无效包或回退到 Base64 时判定失败。
+- macOS 记录模拟器窗口使用的传输方式，允许回退到 Base64。
 
 ```sh
 # Linux，需 Xvfb、xauth 和 dbus-run-session
