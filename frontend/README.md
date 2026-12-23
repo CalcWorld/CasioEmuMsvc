@@ -40,6 +40,8 @@ Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebVi
 
 ### 独立服务
 
+桌面 WebView 在 Debug 构建中启用网页检查器，Release 构建中关闭（macOS 13.3 起可显式设置）。Windows Release 还关闭 WebView2 的刷新、打印、另存为等浏览器快捷键。文本编辑、机型按键绑定和模拟器调试器保持可用。独立浏览器的快捷键由浏览器自行管理。
+
 默认使用内嵌网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可跳过 Node.js 和前端构建，此时独立服务只提供 API 和 WebSocket，桌面 WebView 需要显式指定网页目录。
 
 开发时可在仓库根目录执行 `npm.cmd --prefix frontend run build` 生成 `frontend/dist`。如未安装依赖，先执行 `npm.cmd --prefix frontend ci`。启动桌面或服务时传入 `webroot=<该目录的绝对路径>`，后续重新构建网页并刷新即可，无需重新链接 EXE。显式目录完全替代内嵌资源，缺少文件时返回 404。

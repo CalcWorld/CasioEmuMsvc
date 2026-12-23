@@ -230,6 +230,14 @@ struct Desktop : WindowManager<HWND,Window> {
         if (SUCCEEDED(w->view->get_Settings(&settings))) {
             settings->put_IsStatusBarEnabled(FALSE);
             settings->put_IsZoomControlEnabled(FALSE);
+            settings->put_AreDevToolsEnabled(enableWebInspector);
+            // WebView2 groups F12 with reload, print and save. Editing shortcuts
+            // and page key events remain available when accelerators are off.
+            ComPtr<ICoreWebView2Settings3> shortcuts;
+            if (SUCCEEDED(settings.As(&shortcuts)))
+                shortcuts->put_AreBrowserAcceleratorKeysEnabled(enableWebInspector);
+            ComPtr<ICoreWebView2Settings5> gestures;
+            if (SUCCEEDED(settings.As(&gestures))) gestures->put_IsPinchZoomEnabled(FALSE);
         }
         EventRegistrationToken token{};
         auto hwnd=w->hwnd;

@@ -10,6 +10,13 @@
 #include <vector>
 
 namespace casioemu::desktop {
+// Applies to the embedded browser only, independent of the emulator debugger.
+#ifdef NDEBUG
+inline constexpr bool enableWebInspector=false;
+#else
+inline constexpr bool enableWebInspector=true;
+#endif
+
 enum class WindowKind { Launcher, Emulator, Debugger, Child };
 
 // Identity belongs to the window, not to its current document or history entry.

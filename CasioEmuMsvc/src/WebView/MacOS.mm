@@ -176,6 +176,8 @@ void menus() {
     manager.windows.emplace(key(window),w);
     window.delegate=self;
     WKWebView* view=[[CEWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
+    if (@available(macOS 13.3,*)) view.inspectable=enableWebInspector;
+    view.allowsMagnification=NO;
     w->view=view;
     view.UIDelegate=self;
     view.navigationDelegate=self;

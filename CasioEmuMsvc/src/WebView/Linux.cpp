@@ -365,7 +365,9 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         else
             w->view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"web-context",context,"user-content-manager",manager,nullptr));
         // The launcher opens a window after the asynchronous launch response.
-        webkit_settings_set_javascript_can_open_windows_automatically(webkit_web_view_get_settings(w->view),TRUE);
+        auto* settings=webkit_web_view_get_settings(w->view);
+        webkit_settings_set_javascript_can_open_windows_automatically(settings,TRUE);
+        webkit_settings_set_enable_developer_extras(settings,enableWebInspector);
         windows[w->hwnd]=w;
         w->bridge=makeBridge(w);
         gtk_window_set_title(GTK_WINDOW(w->hwnd),"CasioEmu");
