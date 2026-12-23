@@ -66,6 +66,14 @@ endif()
 
 # A server-only configure does not discover or build graphics libraries.
 if(CASIOEMU_BUILD_DESKTOP)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CASIOEMU_WEB AND NOT CASIOEMU_CORE_WEB)
+        # Apple desktop dependencies also contain .mm sources. Enable their
+        # compile and archive rules in the common parent before adding targets.
+        enable_language(OBJCXX)
+        # Crashpad's Objective-C++ sources use C++17 (e.g. std::string_view).
+        set(CMAKE_OBJCXX_STANDARD 17)
+        set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    endif()
     set(SDL_TEST OFF CACHE BOOL "Disable building the SDL_test library" FORCE)
     add_subdirectory(SDL)
     set(SDL2IMAGE_AVIF OFF CACHE BOOL "Disable AVIF" FORCE)
