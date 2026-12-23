@@ -1,11 +1,14 @@
 """Drive the actual GTK or Cocoa desktop executable using synthetic firmware."""
 import argparse
 import base64
+from contextlib import contextmanager
+import errno
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -13,6 +16,88 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from native_server_smoke import make_browser_model, make_models
+
+def live_group_members(group):
+    # A reaped host can leave WebKit subprocesses alive. Zombies cannot
+    # write anything and may await reaping by the runner's init process.
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return []
+    rows = subprocess.check_output(["ps", "-axo", "pid=,pgid=,stat="], text=True, timeout=3)
+    members = []
+    for line in rows.splitlines():
+        if not line.strip():
+            continue
+        pid, pgid, state = line.split()
+        if int(pgid) == group and not state.startswith(("Z", "X")):
+            members.append(int(pid))
+    return members
+
+
+def wait_for_group(process, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        exited = process.poll() is not None
+        if exited and not live_group_members(process.pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def signal_group(process, sig):
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        pass
+
+
+def stop_group(process, term_timeout=5, kill_timeout=5):
+    # On failure, terminate our entire isolated session group even when
+    # its leader has already exited. Never signal the CI runner's group.
+    try:
+        if wait_for_group(process, 0):
+            return
+        for sig, timeout in ((signal.SIGTERM, term_timeout), (signal.SIGKILL, kill_timeout)):
+            signal_group(process, sig)
+            if wait_for_group(process, timeout):
+                return
+        raise RuntimeError(f"Test process group did not stop: {live_group_members(process.pid)}")
+    except Exception:
+        # Failure of the process-table diagnostic must not leave the
+        # test app running or be mistaken for successful teardown.
+        signal_group(process, signal.SIGKILL)
+        process.wait(timeout=kill_timeout)
+        raise
+
+
+def cleanup_profile(directory, timeout=5):
+    # WebKit services (e.g. Cocoa's separate XPC processes) can finish
+    # profile writes asynchronously. Retry only a raced directory removal;
+    # propagate other errors and any persistent failure.
+    deadline = time.monotonic() + timeout
+    warned = False
+    while True:
+        try:
+            directory.cleanup()
+            return
+        except OSError as error:
+            if error.errno != errno.ENOTEMPTY or time.monotonic() >= deadline:
+                raise
+            if not warned:
+                print("Waiting for a late WebKit profile update during cleanup", file=sys.stderr, flush=True)
+                warned = True
+            time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+
+
+@contextmanager
+def temporary_profile():
+    directory = tempfile.TemporaryDirectory(prefix="casioemu-webkit-")
+    try:
+        yield directory.name
+    finally:
+        cleanup_profile(directory)
 
 
 def run(exe, dist, logs):
@@ -43,7 +128,7 @@ def run(exe, dist, logs):
         def log_message(self, *args):
             pass
 
-    with tempfile.TemporaryDirectory() as directory, HTTPServer(("127.0.0.1", 0), Report) as server:
+    with temporary_profile() as directory, HTTPServer(("127.0.0.1", 0), Report) as server:
         root = Path(directory)
         # Exercise the default model path without modifying the signed build artifact.
         models = root / "models"
@@ -68,10 +153,12 @@ def run(exe, dist, logs):
         index.write_text(html.replace("<head>", "<head><script>" + script + "</script>", 1), encoding="utf-8")
         server.timeout = 0.25
         env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root),
-                   XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"))
+                   XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"),
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
         with (logs / "host.log").open("wb") as log:
             process = subprocess.Popen([exe, f"webroot={web}"],
-                                       cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT)
+                                       cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
             try:
                 deadline = time.monotonic() + 75
                 required = {"launcher", "lcd", "debugger", "stopped"}
@@ -84,22 +171,28 @@ def run(exe, dist, logs):
                     for path in ("/emu/", "/debugger/"):
                         if not any(step.startswith(f"binary {path} ") for step in seen):
                             raise RuntimeError(f"{path} did not report real binary packets")
-                print("PASS launcher, native IPC, LCD key down/up, debugger and worker stop")
+                # The page now closes the launcher after the worker has
+                # stopped. Let the native host and WebKit flush and exit.
+                status = process.wait(timeout=15)
+                if status != 0:
+                    raise RuntimeError(f"Desktop host did not exit cleanly: {status}")
+                if not wait_for_group(process, 5):
+                    raise RuntimeError(f"WebKit helpers still running: {live_group_members(process.pid)}")
             except Exception:
                 image = str(logs / "desktop.png")
                 cmd = ["screencapture", "-x", image] if sys.platform == "darwin" else ["import", "-window", "root", image]
                 if os.environ.get("GITHUB_ACTIONS") == "true" and shutil.which(cmd[0]):
-                    subprocess.run(cmd, timeout=10, check=False)
+                    try:
+                        subprocess.run(cmd, timeout=10, check=False)
+                    except (OSError, subprocess.TimeoutExpired) as error:
+                        print(f"Cannot capture failure screenshot: {error}", file=sys.stderr)
                 print((logs / "host.log").read_text(encoding="utf-8", errors="replace")[-4000:])
                 raise
             finally:
-                if process.poll() is None:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
+                stop_group(process)
+    # Do not announce success before the app and profile have been cleaned up.
+    print("PASS launcher, native IPC, LCD key down/up, debugger and worker stop")
+    print("PASS graceful host/helper shutdown and temporary profile cleanup")
 
 
 if __name__ == "__main__":

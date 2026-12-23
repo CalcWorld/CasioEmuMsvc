@@ -22,7 +22,7 @@
   window.addEventListener('unhandledrejection',e=>void fail(e.reason))
   try{localStorage.setItem('casioemu.checkUpdates','false')}catch{}
   const pendingLengths=new Map()
-  let binaryPackets=0, binaryBytes=0, base64Packets=0, invalidBinary=false
+  let binaryPackets=0, binaryBytes=0, base64Packets=0, invalidBinary=''
   window.addEventListener('casio-native',({detail})=>{
     if(detail?.type!=='packet')return
     if(detail.binary)pendingLengths.set(detail.id,detail.length)
@@ -33,7 +33,8 @@
     const {id,data}=e.data
     const length=pendingLengths.get(id)
     pendingLengths.delete(id)
-    if(!(data instanceof ArrayBuffer) || !length || data.byteLength!==length)invalidBinary=true
+    if(!(data instanceof ArrayBuffer) || !length || data.byteLength!==length)
+      invalidBinary ||= `channel ${id}, expected ${length??'unannounced'}, received ${data instanceof ArrayBuffer ? data.byteLength : Object.prototype.toString.call(data)}`
     else{
       binaryPackets++
       binaryBytes+=length
@@ -45,7 +46,7 @@
       return
     }
     await wait(()=>binaryPackets>=minimum || base64Packets || invalidBinary,'native binary packets')
-    if(base64Packets || invalidBinary)throw Error('binary packet replaced by Base64 or invalid')
+    if(base64Packets || invalidBinary)throw Error(`binary packet replaced by Base64 or invalid (fallbacks: ${base64Packets}, first invalid: ${invalidBinary||'none'})`)
     await report('binary '+location.pathname+' '+binaryPackets+' packets '+binaryBytes+' bytes')
   }
   const find=selector=>document.querySelector(selector)
@@ -61,6 +62,7 @@
       await wait(running,'running instance')
       await wait(()=>!running(),'stop on window close')
       await report('stopped')
+      window.close()
     }else if(location.pathname==='/emu/'){
       const lcd=await wait(()=>!find('.connection-message') && find('.machine img')?.naturalWidth && find('.lcd'),'panel and LCD')
       const pixels=()=>lcd.toDataURL()

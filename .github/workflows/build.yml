@@ -195,6 +195,7 @@ jobs:
       run: |
         sudo apt-get install -y xvfb xauth dbus-x11 imagemagick
         node --experimental-strip-types --test frontend/test/packet-transport.mjs
+        python3 -u CasioEmuMsvc/tests/webkit_smoke_teardown_test.py
         xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- python3 -u CasioEmuMsvc/tests/webkit_smoke.py \
           build/CasioEmuMsvc/CasioEmuMsvc build/CasioEmuMsvc/frontend/dist
 
@@ -238,6 +239,7 @@ jobs:
       id: cocoa-smoke
       run: |
         node --experimental-strip-types --test frontend/test/packet-transport.mjs
+        python3 -u CasioEmuMsvc/tests/webkit_smoke_teardown_test.py
         python3 -u CasioEmuMsvc/tests/webkit_smoke.py \
           build/CasioEmuMsvc/CasioEmuMsvc.app/Contents/MacOS/CasioEmuMsvc build/CasioEmuMsvc/frontend/dist
 
