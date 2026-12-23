@@ -67,12 +67,10 @@ endif()
 # A server-only configure does not discover or build graphics libraries.
 if(CASIOEMU_BUILD_DESKTOP)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT CASIOEMU_WEB AND NOT CASIOEMU_CORE_WEB)
-        # Apple desktop dependencies also contain .mm sources. Enable their
-        # compile and archive rules in the common parent before adding targets.
-        enable_language(OBJCXX)
-        # Crashpad's Objective-C++ sources use C++17 (e.g. std::string_view).
-        set(CMAKE_OBJCXX_STANDARD 17)
-        set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+        # Enable both languages before desktop dependencies: with OBJCXX
+        # alone, CMake treats SDL's .m files as Objective-C++ even though
+        # SDL explicitly compiles them as Objective-C.
+        enable_language(OBJC OBJCXX)
     endif()
     set(SDL_TEST OFF CACHE BOOL "Disable building the SDL_test library" FORCE)
     add_subdirectory(SDL)
@@ -87,6 +85,15 @@ if(CASIOEMU_BUILD_DESKTOP)
         if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
             # The executable's regular link cannot consume the dependency's ThinLTO archive.
             set_property(TARGET discord-rpc PROPERTY INTERPROCEDURAL_OPTIMIZATION_RELEASE FALSE)
+        elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            # The pinned dependency also links the correctly spelled AppKit.
+            # Drop only its malformed duplicate, including on static consumers.
+            set(_bad_discord_appkit "-framework AppKit, -mmacosx-version-min=10.10")
+            foreach(_property IN ITEMS LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+                get_property(_links TARGET discord-rpc PROPERTY ${_property})
+                list(REMOVE_ITEM _links "${_bad_discord_appkit}" "$<LINK_ONLY:${_bad_discord_appkit}>")
+                set_property(TARGET discord-rpc PROPERTY ${_property} "${_links}")
+            endforeach()
         endif()
     endif()
 endif()

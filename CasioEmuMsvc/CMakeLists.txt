@@ -207,7 +207,16 @@ if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     set(SENTRY_BUILD_RUNTIMESTATIC ${BUILD_EXECUTABLE} CACHE BOOL "Static runtime for Sentry (MSVC /MT)" FORCE)
     set(SENTRY_BUILD_TESTS OFF CACHE BOOL "Disable Sentry tests" FORCE)
     set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "Disable Sentry examples" FORCE)
-    add_subdirectory(${CMAKE_SOURCE_DIR}/sentry-native sentry-native-build)
+    function(add_casioemu_sentry)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_OBJCXX_COMPILER_LOADED)
+            # Crashpad uses C++17 in its .mm sources; do not set a standard
+            # for other dependencies or replace the application's C++20.
+            set(CMAKE_OBJCXX_STANDARD 17)
+            set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+        endif()
+        add_subdirectory("${CMAKE_SOURCE_DIR}/sentry-native" sentry-native-build)
+    endfunction()
+    add_casioemu_sentry()
 endif()
 
 # Collect project include directories into a variable; will be applied to the target only (not globally)
