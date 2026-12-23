@@ -71,6 +71,9 @@ bool instanceId(std::string_view id) {
 net::Request asset(std::string uri) {
     net::Request req;
     req.method="GET";
+    // WebKit custom-scheme loaders can retain the document fragment.
+    // Like HTTP, serve the resource using only its path and real query.
+    if (auto hash=uri.find('#');hash!=uri.npos) uri.resize(hash);
     auto query=uri.find('?');
     req.path=uri.substr(0,query);
     if (query!=uri.npos && uri.substr(query+1,2)=="v=") req.version=uri.substr(query+3);

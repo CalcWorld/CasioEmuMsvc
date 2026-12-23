@@ -63,8 +63,9 @@ def run(exe, dist, logs):
         script = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
         index = web / "index.html"
         html = index.read_text(encoding="utf-8")
-        index.write_text(html.replace("<head>", "<head><script>" + script.replace("__REPORT_URL__", endpoint) +
-                                       "</script>", 1), encoding="utf-8")
+        require_binary = sys.platform.startswith("linux")
+        script = script.replace("__REPORT_URL__", endpoint).replace("__REQUIRE_BINARY__", "yes" if require_binary else "no")
+        index.write_text(html.replace("<head>", "<head><script>" + script + "</script>", 1), encoding="utf-8")
         server.timeout = 0.25
         env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root),
                    XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"))
@@ -79,6 +80,10 @@ def run(exe, dist, logs):
                             step.startswith("error ") for step in seen):
                         raise RuntimeError(f"exit={process.poll()}, missing={required - seen}, received={seen}")
                     server.handle_request()
+                if require_binary:
+                    for path in ("/emu/", "/debugger/"):
+                        if not any(step.startswith(f"binary {path} ") for step in seen):
+                            raise RuntimeError(f"{path} did not report real binary packets")
                 print("PASS launcher, native IPC, LCD key down/up, debugger and worker stop")
             except Exception:
                 image = str(logs / "desktop.png")

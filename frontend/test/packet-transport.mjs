@@ -8,29 +8,26 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
   const view=new EventTarget(), document=new EventTarget()
   const location=new URL('casioemu://app/emu/')
   const sent=[], received=[]
-  let bytes
-  const handlers={
-    casio:{postMessage:value=>sent.push(JSON.parse(value))},
-    casioPacket:{postMessage:id=>{
-      assert.equal(id,sent.findLast(m=>m.type==='open').id)
-      if(!bytes)throw Error('No buffer')
-      return bytes
-    }}
-  }
+  let bytes, transferred
+  const binding='17'
+  const realm={casioNativeBinding:Promise.resolve(binding)}
+  const handlers={casio:{postMessage:value=>sent.push(JSON.parse(value))}}
   globalThis.window=Object.assign(view,{location,document,setTimeout,clearTimeout,
     webkit:{messageHandlers:handlers},
     postMessage(data,origin,transfer){
       view.dispatchEvent(Object.assign(new Event('message'),{source:view,data:structuredClone(data,{transfer})}))
     }})
   t.after(()=>{delete globalThis.window})
-  // Exercise the actual isolated-world relay with a stand-in for WebKit's native reply.
+  // Exercise the actual isolated-world relay through each host's virtual scheme.
   const source=readFileSync(new URL('../../CasioEmuMsvc/src/WebView/WebKitHost.hpp',import.meta.url),'utf8')
   const relay=source.split('R"JS(')[1].split(')JS"')[0]
-  const fetchPacket=async url=>{
-    assert.equal(url,'casioemu://app/_packet/'+id)
-    return new Response(Uint8Array.of(8,9,10))
+  const fetchPacket=async (url,options)=>{
+    assert.equal(url,'casioemu://app/_packet/'+id+(realm.casioNativeBinding?'?view='+binding:''))
+    assert.equal(options.cache,'no-store')
+    const response=new Response(bytes,{status:bytes?200:404})
+    return {ok:response.ok,arrayBuffer:async()=>transferred=await response.arrayBuffer()}
   }
-  new Function('window','document','location','fetch',relay)(view,document,location,fetchPacket)
+  new Function('globalThis','window','document','location','fetch',relay)(realm,view,document,location,fetchPacket)
   const connection=openConnection('123')
   connection.onmessage=({data})=>received.push([...new Uint8Array(data)])
   let {id,binary}=sent[0]
@@ -42,7 +39,7 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
   emit(packet)
   await tick()
   assert.deepEqual(received,[[0,128,255]])
-  assert.equal(bytes.byteLength,0)
+  assert.equal(transferred.byteLength,0)
   assert.equal(sent.at(-1).type,'credit')
   bytes=null
   emit(packet)
@@ -71,12 +68,13 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
   await tick()
   assert.equal(sent.at(-1).type,'close','no credit after disconnect')
 
-  // WKWebView has the same relay and a local URL scheme instead of casioPacket.
-  delete handlers.casioPacket
+  // Cocoa already associates the request with its own WKWebView and uses no GTK document binding.
+  delete realm.casioNativeBinding
   const mac=openConnection('126')
   mac.onmessage=connection.onmessage
   id=sent.at(-1).id
   emit({type:'opened'})
+  bytes=Uint8Array.of(8,9,10).buffer
   emit(packet)
   await tick()
   assert.deepEqual(received.at(-1),[8,9,10])

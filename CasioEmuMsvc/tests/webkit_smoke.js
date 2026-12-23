@@ -2,6 +2,7 @@
 // A loopback image reports checkpoints. All app operations use real native IPC.
 (()=>{
   const endpoint='__REPORT_URL__'
+  const requireBinary='__REQUIRE_BINARY__'==='yes'
   const report=step=>new Promise(resolve=>{
     const img=new Image()
     img.onload=img.onerror=()=>resolve(img.naturalWidth===1)
@@ -20,10 +21,33 @@
   window.addEventListener('error',e=>{if(e.message)void fail(e.message)})
   window.addEventListener('unhandledrejection',e=>void fail(e.reason))
   try{localStorage.setItem('casioemu.checkUpdates','false')}catch{}
-  let binary=false
-  window.addEventListener('message',e=>{
-    if(e.source===window && e.data?.type==='casio-native-packet' && e.data.data?.byteLength)binary=true
+  const pendingLengths=new Map()
+  let binaryPackets=0, binaryBytes=0, base64Packets=0, invalidBinary=false
+  window.addEventListener('casio-native',({detail})=>{
+    if(detail?.type!=='packet')return
+    if(detail.binary)pendingLengths.set(detail.id,detail.length)
+    else if(typeof detail.payload==='string')base64Packets++
   })
+  window.addEventListener('message',e=>{
+    if(e.source!==window || e.data?.type!=='casio-native-packet')return
+    const {id,data}=e.data
+    const length=pendingLengths.get(id)
+    pendingLengths.delete(id)
+    if(!(data instanceof ArrayBuffer) || !length || data.byteLength!==length)invalidBinary=true
+    else{
+      binaryPackets++
+      binaryBytes+=length
+    }
+  })
+  async function checkBinary(minimum){
+    if(!requireBinary){
+      if(location.pathname==='/emu/')await report(binaryPackets?'binary':'base64')
+      return
+    }
+    await wait(()=>binaryPackets>=minimum || base64Packets || invalidBinary,'native binary packets')
+    if(base64Packets || invalidBinary)throw Error('binary packet replaced by Base64 or invalid')
+    await report('binary '+location.pathname+' '+binaryPackets+' packets '+binaryBytes+' bytes')
+  }
   const find=selector=>document.querySelector(selector)
   async function run(){
     await report('loaded '+location.pathname)
@@ -48,7 +72,7 @@
       const held=pixels()
       key('keyup')
       await wait(()=>pixels()!==held,'key up changed LCD')
-      await report(binary?'binary':'base64')
+      await checkBinary(3)
       await report('lcd')
       find('.workspace').dispatchEvent(new MouseEvent('contextmenu',{clientX:5,clientY:5,bubbles:true}))
       const button=await wait(()=>find('.menu button:last-child'),'debugger menu')
@@ -61,6 +85,7 @@
       const tab=await wait(()=>find('#tab-hardware'),'hardware tab')
       tab.click()
       await wait(()=>find('#panel-hardware button'),'hardware panel')
+      await checkBinary(1)
       await report('debugger')
     }
   }

@@ -2,7 +2,6 @@
 #include "Bridge.hpp"
 #include "WebKitHost.hpp"
 #include "WindowManager.hpp"
-#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -276,17 +275,10 @@ void menus() {
         [self->requests removeObject:task];
         [task didFinish];
     };
-    if (path.starts_with("/_packet/")) {
-        unsigned channel=0;
-        auto end=path.data()+path.size();
-        auto parsed=std::from_chars(path.data()+9,end,channel);
-        auto packet=w->bridge->binaryPacket(channel);
-        casioemu::net::Response res;
-        res.set_header("Cache-Control","no-store");
-        if (!appPage(view.URL) || parsed.ec!=std::errc{} || parsed.ptr!=end || !packet) res.status=404;
-        else res.set_content(*packet,"application/octet-stream");
-        finish(std::move(res));
-    } else w->bridge->resource(std::move(path),std::move(finish));
+    if (path.starts_with(webkit::packetPrefix))
+        finish(webkit::packetResponse(appPage(view.URL)?w->bridge.get():nullptr,
+            std::string_view(path).substr(webkit::packetPrefix.size())));
+    else w->bridge->resource(std::move(path),std::move(finish));
 }
 - (void)webView:(WKWebView*)view stopURLSchemeTask:(id<WKURLSchemeTask>)task {
     [requests removeObject:task];

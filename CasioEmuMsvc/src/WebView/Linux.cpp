@@ -6,12 +6,24 @@
 #include <webkit2/webkit2.h>
 #include <libsoup/soup.h>
 #include <chrono>
-#include <cstring>
 
 namespace {
 using namespace casioemu::desktop;
 using namespace casioemu::desktop::webkit;
 std::string_view value(const char* s) { return s?std::string_view(s):std::string_view(); }
+
+// GTK related views inherit the opener's content manager. Bind messages to
+// the actual document in the private script world before sending any IPC.
+constexpr const char* routeScript=R"JS(
+(() => {
+    let provide;
+    const binding = new Promise(resolve => { provide = resolve; });
+    globalThis.casioNativeBinding = binding;
+    globalThis.casioNativeBindView = provide;
+    if (globalThis.casioNativeView) provide(globalThis.casioNativeView);
+    globalThis.casioNativeRoute = async payload => (await binding) + '\n' + payload;
+})();
+)JS";
 
 void onUi(Task task) {
     // A WebKit/GTK callback is never invoked from a native worker or pipe thread.
@@ -36,8 +48,8 @@ struct Window : std::enable_shared_from_this<Window> {
     GtkWidget* hwnd=nullptr;
     GtkWidget* parent=nullptr;
     WebKitWebView* view=nullptr;
-    WebKitUserContentManager* manager=nullptr;
     WindowTarget target;
+    std::string binding;
     bool checkingClose=false,stopOnClose=false;
     std::chrono::steady_clock::time_point recovery{};
     std::shared_ptr<Bridge> bridge;
@@ -48,6 +60,8 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     Backend backend;
     casioemu::server::Selection selected;
     WebKitWebContext* context=nullptr;
+    WebKitUserContentManager* manager=nullptr;
+    uint64_t nextBinding=0;
     bool stopping=false;
 
     Desktop(const std::map<std::string,std::string>& args,const char* exe)
@@ -63,12 +77,23 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         webkit_security_manager_register_uri_scheme_as_cors_enabled(security,"casioemu");
         webkit_web_context_register_uri_scheme(context,"casioemu",resource,this,nullptr);
         g_signal_connect(context,"download-started",G_CALLBACK(download),this);
+        manager=webkit_user_content_manager_new();
+        const char* allowed[]={"casioemu://app/*","about:blank",nullptr};
+        const auto scripts=std::string(routeScript)+relay;
+        auto* script=webkit_user_script_new_for_world(scripts.c_str(),WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,world,allowed,nullptr);
+        webkit_user_content_manager_add_script(manager,script);
+        webkit_user_script_unref(script);
+        g_signal_connect(manager,"script-message-received::casio",G_CALLBACK(message),this);
+        webkit_user_content_manager_register_script_message_handler_in_world(manager,"casio",world);
     }
 
     ~Desktop() {
         stopping=true;
         while (!windows.empty()) close(windows.begin()->second);
         g_signal_handlers_disconnect_by_data(context,this);
+        g_signal_handlers_disconnect_by_data(manager,this);
+        g_object_unref(manager);
         g_object_unref(context);
     }
 
@@ -113,13 +138,24 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
             webkit_uri_scheme_request_finish_with_response(request,reply);
             g_object_unref(reply);
         };
-        if (it!=self.windows.end() && local(uri) && it->second->bridge &&
-            (value(webkit_uri_scheme_request_get_http_method(request))=="GET" ||
-             value(webkit_uri_scheme_request_get_http_method(request))=="HEAD")) {
-            it->second->bridge->resource(std::string(uri.substr(origin.size())),std::move(send));
-        } else {
+        const auto method=value(webkit_uri_scheme_request_get_http_method(request));
+        if (it==self.windows.end() || !local(uri) || !it->second->bridge || (method!="GET" && method!="HEAD")) {
             casioemu::net::Response res;res.status=404;send(std::move(res));
+            return;
         }
+        const auto& w=*it->second;
+        const auto path=uri.substr(origin.size());
+        if (path.starts_with(packetPrefix)) {
+            const auto packet=path.substr(packetPrefix.size());
+            const auto query=packet.find('?');
+            const auto params=query==packet.npos?std::string_view():packet.substr(query+1);
+            // WebKit supplies the originating view; the private binding also
+            // rejects an outstanding request from its previous document.
+            const bool sameDocument=method=="GET" && !w.binding.empty() &&
+                application(value(webkit_web_view_get_uri(view))) &&
+                params.starts_with("view=") && params.substr(5)==w.binding;
+            send(packetResponse(sameDocument?w.bridge.get():nullptr,packet.substr(0,query)));
+        } else w.bridge->resource(std::string(path),std::move(send));
     }
 
     static void download(WebKitWebContext*,WebKitDownload* item,gpointer) {
@@ -145,34 +181,28 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         return TRUE;
     }
 
-    static gboolean readPacket(WebKitUserContentManager*,JSCValue* jsValue,WebKitScriptMessageReply* reply,gpointer data) {
-        auto& w=*static_cast<Window*>(data);
-        if (!w.bridge || !application(value(webkit_web_view_get_uri(w.view))) || !jsc_value_is_number(jsValue))
-            return FALSE;
-        const auto id=jsc_value_to_double(jsValue);
-        if (!(id>0 && id<=UINT32_MAX) || static_cast<unsigned>(id)!=id) return FALSE;
-        auto packet=w.bridge->binaryPacket(static_cast<unsigned>(id));
-        if (!packet) return FALSE;
-        // JSC owns the writable copy. The original may be shared by clients.
-        auto* bytes=g_malloc(packet->size());
-        std::memcpy(bytes,packet->data(),packet->size());
-        auto* buffer=jsc_value_new_array_buffer(jsc_value_get_context(jsValue),bytes,packet->size(),g_free,bytes);
-        if (!buffer) {
-            g_free(bytes);
-            return FALSE;
-        }
-        webkit_script_message_reply_return_value(reply,buffer);
-        g_object_unref(buffer);
-        return TRUE;
+    std::pair<std::shared_ptr<Window>,std::string> routed(JSCValue* payload) {
+        if (!jsc_value_is_string(payload)) return {};
+        std::unique_ptr<char,decltype(&g_free)> text(jsc_value_to_string(payload),g_free);
+        const auto wire=value(text.get());
+        const auto separator=wire.find('\n');
+        if (!separator || separator==wire.npos) return {};
+        for (const auto& [_,w]:windows)
+            if (w->binding==wire.substr(0,separator)) return {w,std::string(wire.substr(separator+1))};
+        return {};
+    }
+
+    static void bindDocument(Window& w) {
+        if (w.binding.empty()) w.binding=std::to_string(++w.owner.nextBinding);
+        const auto script="globalThis.casioNativeView="+Json(w.binding).dump()+
+            "; globalThis.casioNativeBindView?.(globalThis.casioNativeView);";
+        webkit_web_view_evaluate_javascript(w.view,script.c_str(),script.size(),world,nullptr,nullptr,nullptr,nullptr);
     }
 
     static void message(WebKitUserContentManager*,WebKitJavascriptResult* result,gpointer data) {
-        auto& w=*static_cast<Window*>(data);
-        auto payload=webkit_javascript_result_get_js_value(result);
-        if (!jsc_value_is_string(payload)) return;
-        auto* text=jsc_value_to_string(payload);
-        if (!text) return;
-        std::unique_ptr<char,decltype(&g_free)> owned(text,g_free);
+        auto [source,text]=static_cast<Desktop*>(data)->routed(webkit_javascript_result_get_js_value(result));
+        if (!source) return;
+        auto& w=*source;
         const std::string_view cmd(text),uri=value(webkit_web_view_get_uri(w.view));
         if (cmd=="emu-activate" && (application(uri) || (w.target.kind==WindowKind::Child && uri=="about:blank")))
             activate(w.hwnd);
@@ -210,9 +240,10 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     static void loading(WebKitWebView*,WebKitLoadEvent event,gpointer data) {
         auto& w=*static_cast<Window*>(data);
         if (event==WEBKIT_LOAD_STARTED) {
+            w.binding.clear();
             if (w.bridge) w.bridge->close();
             w.bridge=w.owner.makeBridge(w.shared_from_this());
-        }
+        } else if (event==WEBKIT_LOAD_COMMITTED) bindDocument(w);
     }
     static void titled(WebKitWebView* view,GParamSpec*,gpointer data) {
         if (const auto* title=webkit_web_view_get_title(view);title && *title)
@@ -220,6 +251,8 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     }
     static void shown(WebKitWebView* view,gpointer data) {
         auto& w=*static_cast<Window*>(data);
+        if (w.target.kind==WindowKind::Child && w.binding.empty() &&
+            value(webkit_web_view_get_uri(view))=="about:blank") bindDocument(w);
         auto* properties=webkit_web_view_get_window_properties(view);
         GdkRectangle rect{};
         webkit_window_properties_get_geometry(properties,&rect);
@@ -295,7 +328,6 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         }
         for (auto& child:childrenOf(w->hwnd)) close(child);
         w->bridge->close();
-        g_signal_handlers_disconnect_by_data(w->manager,w.get());
         g_signal_handlers_disconnect_by_data(w->view,w.get());
         g_signal_handlers_disconnect_by_data(w->hwnd,w.get());
         gtk_widget_destroy(w->hwnd);
@@ -324,24 +356,12 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         auto w=std::make_shared<Window>(*this,std::move(target));
         w->hwnd=gtk_window_new(GTK_WINDOW_TOPLEVEL);
         w->parent=w->target.followsOpener()&&opener?opener->hwnd:nullptr;
-        auto* manager=webkit_user_content_manager_new();
-        const char* allowed[]={"casioemu://app/*","about:blank",nullptr};
-        auto* script=webkit_user_script_new_for_world(relay,WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
-            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,world,allowed,nullptr);
-        webkit_user_content_manager_add_script(manager,script);
-        webkit_user_script_unref(script);
         if (opener)
             w->view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"related-view",opener->view,"user-content-manager",manager,nullptr));
         else
             w->view=WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW,"web-context",context,"user-content-manager",manager,nullptr));
         // The launcher opens a window after the asynchronous launch response.
         webkit_settings_set_javascript_can_open_windows_automatically(webkit_web_view_get_settings(w->view),TRUE);
-        w->manager=manager;
-        g_signal_connect(manager,"script-message-received::casio",G_CALLBACK(message),w.get());
-        webkit_user_content_manager_register_script_message_handler_in_world(manager,"casio",world);
-        g_signal_connect(manager,"script-message-with-reply-received::casioPacket",G_CALLBACK(readPacket),w.get());
-        webkit_user_content_manager_register_script_message_handler_with_reply(manager,"casioPacket",world);
-        g_object_unref(manager);
         windows[w->hwnd]=w;
         w->bridge=makeBridge(w);
         gtk_window_set_title(GTK_WINDOW(w->hwnd),"CasioEmu");
