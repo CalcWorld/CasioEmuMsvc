@@ -136,6 +136,26 @@ try {
       const pluginTab=manager.locator('nav button').nth(-2)
       await settings.click()
       const language=manager.locator('.settings select[name=language]')
+      const theme=manager.locator('.settings select[name=theme]')
+      for(const mode of ['dark','light']){
+        await theme.selectOption(mode)
+        await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode)
+        await page.waitForFunction(()=>{
+          // DivKit paints the selected value in a label over the native select.
+          const label=document.querySelector('#panel-plugin-ExamplePlugin select')?.previousElementSibling
+          if(!label)return false
+          const probe=document.createElement('span')
+          probe.style.color='var(--text)'
+          document.body.append(probe)
+          const match=getComputedStyle(probe).color===getComputedStyle(label).color
+          probe.remove()
+          return match
+        })
+        assert.equal(await select.inputValue(),reg)
+        assert.ok(await original.evaluate(el=>el.isConnected))
+        assert.equal(actions.filter(a=>a.action==='open').length,1)
+      }
+      await theme.selectOption('system')
       const languages=await language.locator('option').evaluateAll(options=>options.map(o=>o.value))
       for(const id of languages){
         const dict=example.locales[id]

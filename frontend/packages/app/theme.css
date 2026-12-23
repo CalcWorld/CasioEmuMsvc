@@ -19,6 +19,8 @@
   --accent: #126e60;
   --accent-soft: #37756c;
   --primary: #126e60;
+  --on-primary: #ffffff;
+  --danger-fill: #a73624;
   --primary-hover: #0b5d51;
   --success-bg: #d8f2e7;
   --success-line: #93cdb4;

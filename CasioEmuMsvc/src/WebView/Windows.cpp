@@ -241,7 +241,28 @@ struct Desktop : WindowManager<HWND,Window> {
                     BOOL editable=FALSE;
                     if (SUCCEEDED(args->get_ContextMenuTarget(&target)) && target)
                         target->get_IsEditable(&editable);
-                    return args->put_Handled(!editable);
+                    ComPtr<ICoreWebView2ContextMenuItemCollection> items;
+                    UINT32 count=0;
+                    if (!editable || FAILED(args->get_MenuItems(&items)) || !items ||
+                        FAILED(items->get_Count(&count))) return args->put_Handled(TRUE);
+                    // Names are invariant across WebView2 UI languages.
+                    bool kept=false;
+                    while (count) {
+                        ComPtr<ICoreWebView2ContextMenuItem> item;
+                        Text name;
+                        --count;
+                        if (SUCCEEDED(items->GetValueAtIndex(count,&item)) && item &&
+                            SUCCEEDED(item->get_Name(&name.value))) {
+                            auto key=name.str();
+                            if (key==L"undo" || key==L"redo" || key==L"cut" || key==L"copy" ||
+                                key==L"paste" || key==L"delete" || key==L"selectAll") {
+                                kept=true;
+                                continue;
+                            }
+                        }
+                        if (FAILED(items->RemoveValueAtIndex(count))) return args->put_Handled(TRUE);
+                    }
+                    return args->put_Handled(!kept);
                 }).Get(),&token);
         } else if (settings) settings->put_AreDefaultContextMenusEnabled(FALSE);
         w->view->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>(

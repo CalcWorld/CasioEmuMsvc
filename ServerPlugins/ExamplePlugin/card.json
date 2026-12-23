@@ -1,33 +1,15 @@
 {
   "templates": {
     "register_picker": {
-      "type": "select",
+      "type": "emu_select",
       "options": [{ "value": "PC", "text": "PC" }],
       "value_variable": "reg",
-      "accessibility": { "description": "@{labelReg}" },
-      "paddings": { "left": 12, "right": 12, "top": 9, "bottom": 9 },
-      "font_size": 15,
-      "text_color": "@{emu_dark ? '#E5EFEC' : '#183833'}",
-      "border": { "corner_radius": 3, "stroke": { "color": "@{emu_dark ? '#465D57' : '#BCD4CE'}", "width": 1 } }
-    },
-    "caption": {
-      "type": "text",
-      "font_size": 13,
-      "text_color": "@{emu_dark ? '#A6BCB6' : '#526C68'}"
-    },
-    "command": {
-      "type": "text",
-      "font_size": 14,
-      "font_weight": "medium",
-      "text_alignment_horizontal": "center",
-      "paddings": { "top": 10, "bottom": 10, "left": 6, "right": 6 },
-      "border": { "corner_radius": 3 }
+      "accessibility": { "description": "@{labelReg}" }
     }
   },
   "card": {
     "log_id": "register_sampler",
     "variables": [
-      { "name": "emu_dark", "type": "boolean", "value": false },
       { "name": "emu_visible", "type": "boolean", "value": false },
       { "name": "source", "type": "string", "value": "PC" },
       { "name": "output", "type": "string", "value": "" },
@@ -56,31 +38,26 @@
     "states": [{
       "state_id": 0,
       "div": {
-        "type": "container",
-        "orientation": "vertical",
+        "type": "emu_panel",
         "width": { "type": "match_parent", "max_size": { "value": 420 } },
-        "background": [{ "type": "solid", "color": "@{emu_dark ? '#1C2624' : '#FFFFFF'}" }],
-        "border": { "corner_radius": 5, "stroke": { "color": "@{emu_dark ? '#354642' : '#D5E3DF'}", "width": 1 } },
-        "paddings": { "left": 16, "right": 16, "top": 14, "bottom": 16 },
         "items": [
           {
             "type": "container", "orientation": "horizontal",
             "items": [
-              { "type": "caption", "text": "@{labelReg}" },
-              { "type": "caption", "text": "@{arch}", "text_alignment_horizontal": "right" }
+              { "type": "emu_caption", "text": "@{labelReg}" },
+              { "type": "emu_caption", "text": "@{arch}", "text_alignment_horizontal": "right" }
             ]
           },
           { "type": "register_picker", "margins": { "top": 8 } },
           {
-            "type": "text", "text": "@{reg} = @{reading}",
-            "font_size": 22, "font_weight": "medium", "text_color": "@{emu_dark ? '#E5EFEC' : '#163D37'}",
+            "type": "emu_title", "text": "@{reg} = @{reading}",
             "margins": { "top": 16, "bottom": 8 }
           },
           {
             "type": "container", "orientation": "horizontal",
             "items": [
-              { "type": "caption", "text": "@{labelSamples}" },
-              { "type": "caption", "text": "@{samples}", "text_alignment_horizontal": "right" }
+              { "type": "emu_caption", "text": "@{labelSamples}" },
+              { "type": "emu_caption", "text": "@{samples}", "text_alignment_horizontal": "right" }
             ]
           },
           {
@@ -88,19 +65,17 @@
             "margins": { "top": 18 },
             "items": [
               {
-                "type": "command", "text": "@{labelSample}", "text_color": "#FFFFFF",
-                "background": [{ "type": "solid", "color": "#176D61" }],
+                "type": "emu_primary_button", "text": "@{labelSample}",
                 "action": { "log_id": "sample", "url": "emu://action/sample", "payload": { "reg": "@{reg}" } }
               },
               {
-                "type": "command", "text": "@{labelReset}", "text_color": "@{emu_dark ? '#C3D9D3' : '#204D46'}",
+                "type": "emu_button", "text": "@{labelReset}",
                 "margins": { "left": 10 },
-                "background": [{ "type": "solid", "color": "@{emu_dark ? '#2B3C38' : '#E6F1EE'}" }],
                 "action": { "log_id": "reset", "url": "emu://action/reset", "payload": { "reg": "@{reg}" } }
               }
             ]
           },
-          { "type": "caption", "text": "@{labelList}", "margins": { "top": 20, "bottom": 8 } },
+          { "type": "emu_caption", "text": "@{labelList}", "margins": { "top": 20, "bottom": 8 } },
           {
             "type": "custom", "custom_type": "emu.code-editor",
             "height": { "type": "fixed", "value": 104 },
@@ -109,7 +84,7 @@
             }
           },
           {
-            "type": "caption", "text": "@{labelInvalid}", "text_color": "@{emu_dark ? '#FFAA98' : '#AC351F'}",
+            "type": "emu_error", "text": "@{labelInvalid}",
             "visibility": "@{invalid ? 'visible' : 'gone'}", "margins": { "top": 6 }
           },
           {
@@ -117,15 +92,13 @@
             "margins": { "top": 10, "bottom": 14 },
             "items": [
               {
-                "type": "command", "text": "@{watching ? labelStop : labelWatch}",
-                "text_color": "#FFFFFF",
-                "background": [{ "type": "solid", "color": "@{watching ? '#A73624' : '#176D61'}" }],
+                "type": "emu_primary_button", "text": "@{watching ? labelStop : labelWatch}",
+                "background": [{ "type": "solid", "color": "@{watching ? emu_color_danger_fill : emu_color_primary}" }],
                 "action": { "log_id": "monitor", "url": "emu://action/@{watching ? 'stop' : 'watch'}", "payload": { "source": "@{source}" } }
               },
               {
-                "type": "command", "text": "@{labelClear}", "text_color": "@{emu_dark ? '#C3D9D3' : '#204D46'}",
+                "type": "emu_button", "text": "@{labelClear}",
                 "margins": { "left": 10 },
-                "background": [{ "type": "solid", "color": "@{emu_dark ? '#2B3C38' : '#E6F1EE'}" }],
                 "action": { "log_id": "clear", "typed": {
                   "type": "set_variable", "variable_name": "output", "value": { "type": "string", "value": "" }
                 }}

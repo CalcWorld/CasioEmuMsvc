@@ -65,17 +65,20 @@ NSRect frameFor(const WindowTarget& target,NSWindow* parent,WKWindowFeatures* fe
     }
     return r;
 }
-void menus() {
-    NSMenu* bar=[NSMenu new];
-    NSMenu* app=[[NSMenu alloc] initWithTitle:@"CasioEmu"];
-    [app addItemWithTitle:@"Quit CasioEmu" action:@selector(terminate:) keyEquivalent:@"q"];
-    NSMenu* edit=[[NSMenu alloc] initWithTitle:@"Edit"];
+void addEditCommands(NSMenu* edit) {
     [edit addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
     [edit addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"Z"];
     [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
     [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+}
+void menus() {
+    NSMenu* bar=[NSMenu new];
+    NSMenu* app=[[NSMenu alloc] initWithTitle:@"CasioEmu"];
+    [app addItemWithTitle:@"Quit CasioEmu" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu* edit=[[NSMenu alloc] initWithTitle:@"Edit"];
+    addEditCommands(edit);
     NSMenu* window=[[NSMenu alloc] initWithTitle:@"Window"];
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [window addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
@@ -95,9 +98,11 @@ void menus() {
 - (void)willOpenMenu:(NSMenu*)menu withEvent:(NSEvent*)event {
     [super willOpenMenu:menu withEvent:event];
     // AppKit supplies the proposed menu rather than an editable hit-test flag.
+    BOOL editable=NO;
     for (NSMenuItem* item in menu.itemArray)
-        if (item.action==@selector(paste:) || [item.identifier hasSuffix:@"Paste"]) return;
+        if (item.action==@selector(paste:) || [item.identifier hasSuffix:@"Paste"]) { editable=YES; break; }
     [menu removeAllItems];
+    if (editable) addEditCommands(menu);
 }
 @end
 

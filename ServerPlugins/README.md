@@ -135,9 +135,22 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 ## DivKit 调试器标签页
 
-卡片可在 `card.variables` 中声明布尔变量 `emu_dark`，默认值为 `false`。前端会在卡片加载和外观切换时同步实际使用的深色模式，卡片可用 `@{emu_dark ? '#E5EFEC' : '#1C302F'}` 设置文字颜色。无需重新加载插件。
+宿主在渲染前合并 [公共 DivKit 模板](../frontend/packages/sdk/divkit.json)。插件直接引用模板即可跟随系统设置中的外观，无需声明主题变量、监听切换或重新加载卡片。
 
-参考 [卡片](ExamplePlugin/card.json)、[原生回调](ExamplePlugin/plugin.cpp) 和 [DivKit 文档](https://divkit.tech/docs/en/)。`server_plugin` 会将源码目录中的 card.json 与插件一起安装。新增文件后重新配置 CMake。ExamplePlugin 在 init 时读取卡片，修改部署目录中的卡片后重启实例即可生效。标准 JSON 可以在 DivKit Playground 预览；预览使用变量默认值，模拟器动作由宿主处理。
+```json
+{
+  "type": "emu_primary_button",
+  "text": "@{run}",
+  "action": { "log_id": "run", "url": "emu://action/run" }
+}
+```
+
+- `emu_panel`、`emu_select` 提供面板和下拉框。下拉框仍由插件提供选项和绑定变量。
+- `emu_title`、`emu_text`、`emu_caption`、`emu_error` 分别用于标题、正文、辅助说明和错误。
+- `emu_button`、`emu_primary_button`、`emu_danger_button` 分别用于普通、主要和危险操作。
+- 自定义元素可使用 `@{emu_color_text}` 等颜色。可用后缀为 `text`、`muted`、`secondary`、`accent`、`surface`、`control`、`border`、`outline`、`primary`、`on_primary`、`danger`（文字）和 `danger_fill`（填充）。特殊需求可读取布尔值 `emu_dark`。宿主负责初始赋值与更新，插件不要声明或写入这些保留名称。
+
+参考 [卡片](ExamplePlugin/card.json)、[原生回调](ExamplePlugin/plugin.cpp) 和 [DivKit 文档](https://divkit.tech/docs/en/)。`server_plugin` 会将源码目录中的 card.json 与插件一起安装。新增文件后重新配置 CMake。ExamplePlugin 在 init 时读取卡片，修改部署目录中的卡片后重启实例即可生效。在其他客户端或 DivKit Playground 预览时，需先合并公共模板并提供上述变量。模拟器动作由宿主处理。
 
 1. 插件在 init 声明 renderer 和 title。客户端取到标签信息后，首次打开才加载 DivKit 并发送 `{"action":"open","values":{}}`。插件返回 document（含 card 和可选 templates 的标准 DivKit JSON）、可选 variables（初始值）和 strings（变量名到翻译键）。变量须预先在 `card.variables` 中声明类型和默认值。示例插件在下发前按 CPU 架构替换模板中的寄存器选项。
 2. 用 DivKit 的 action.url 指定 `emu://action/动作名`，动作名使用英文字母、数字、下划线、点或连字符，保留 open 用于初始化。payload 显式传递需要的参数。例如以下动作让插件读取当前选中的寄存器。

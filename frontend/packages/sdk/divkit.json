@@ -1,0 +1,41 @@
+{
+  "emu_text": {
+    "type": "text", "font_size": 14, "text_color": "@{emu_color_text}"
+  },
+  "emu_caption": {
+    "type": "emu_text", "font_size": 13, "text_color": "@{emu_color_muted}"
+  },
+  "emu_title": {
+    "type": "emu_text", "font_size": 22, "font_weight": "medium"
+  },
+  "emu_error": {
+    "type": "emu_caption", "text_color": "@{emu_color_danger}"
+  },
+  "emu_panel": {
+    "type": "container", "orientation": "vertical",
+    "background": [{ "type": "solid", "color": "@{emu_color_surface}" }],
+    "border": { "corner_radius": 5, "stroke": { "color": "@{emu_color_border}", "width": 1 } },
+    "paddings": { "left": 16, "right": 16, "top": 14, "bottom": 16 }
+  },
+  "emu_select": {
+    "type": "select",
+    "paddings": { "left": 12, "right": 12, "top": 9, "bottom": 9 },
+    "font_size": 15, "text_color": "@{emu_color_text}",
+    "border": { "corner_radius": 3, "stroke": { "color": "@{emu_color_outline}", "width": 1 } }
+  },
+  "emu_button": {
+    "type": "emu_text", "font_weight": "medium", "text_alignment_horizontal": "center",
+    "text_color": "@{emu_color_secondary}",
+    "background": [{ "type": "solid", "color": "@{emu_color_control}" }],
+    "paddings": { "top": 10, "bottom": 10, "left": 6, "right": 6 },
+    "border": { "corner_radius": 3 }
+  },
+  "emu_primary_button": {
+    "type": "emu_button", "text_color": "@{emu_color_on_primary}",
+    "background": [{ "type": "solid", "color": "@{emu_color_primary}" }]
+  },
+  "emu_danger_button": {
+    "type": "emu_button", "text_color": "@{emu_color_on_primary}",
+    "background": [{ "type": "solid", "color": "@{emu_color_danger_fill}" }]
+  }
+}

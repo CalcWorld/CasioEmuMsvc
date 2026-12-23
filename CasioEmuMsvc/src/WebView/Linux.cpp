@@ -209,8 +209,22 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         }
     }
 
-    static gboolean contextMenu(WebKitWebView*,WebKitContextMenu*,GdkEvent*,WebKitHitTestResult* hit,gpointer) {
-        return !webkit_hit_test_result_context_is_editable(hit);
+    static gboolean contextMenu(WebKitWebView*,WebKitContextMenu* menu,GdkEvent*,WebKitHitTestResult* hit,gpointer) {
+        if (!webkit_hit_test_result_context_is_editable(hit)) return TRUE;
+        for (auto i=webkit_context_menu_get_n_items(menu);i>0;--i) {
+            auto* item=webkit_context_menu_get_item_at_position(menu,i-1);
+            switch (webkit_context_menu_item_get_stock_action(item)) {
+            case WEBKIT_CONTEXT_MENU_ACTION_CUT:
+            case WEBKIT_CONTEXT_MENU_ACTION_COPY:
+            case WEBKIT_CONTEXT_MENU_ACTION_PASTE:
+            case WEBKIT_CONTEXT_MENU_ACTION_DELETE:
+            case WEBKIT_CONTEXT_MENU_ACTION_SELECT_ALL:
+                break;
+            default:
+                webkit_context_menu_remove(menu,item);
+            }
+        }
+        return webkit_context_menu_get_n_items(menu)==0;
     }
     static gboolean navigation(WebKitWebView*,WebKitPolicyDecision* decision,WebKitPolicyDecisionType kind,gpointer data) {
         auto& w=*static_cast<Window*>(data);
