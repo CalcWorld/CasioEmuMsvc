@@ -145,18 +145,18 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         return TRUE;
     }
 
-    static gboolean readPacket(WebKitUserContentManager*,JSCValue* value,WebKitScriptMessageReply* reply,gpointer data) {
+    static gboolean readPacket(WebKitUserContentManager*,JSCValue* jsValue,WebKitScriptMessageReply* reply,gpointer data) {
         auto& w=*static_cast<Window*>(data);
-        if (!w.bridge || !application(value(webkit_web_view_get_uri(w.view))) || !jsc_value_is_number(value))
+        if (!w.bridge || !application(value(webkit_web_view_get_uri(w.view))) || !jsc_value_is_number(jsValue))
             return FALSE;
-        const auto id=jsc_value_to_double(value);
+        const auto id=jsc_value_to_double(jsValue);
         if (!(id>0 && id<=UINT32_MAX) || static_cast<unsigned>(id)!=id) return FALSE;
         auto packet=w.bridge->binaryPacket(static_cast<unsigned>(id));
         if (!packet) return FALSE;
         // JSC owns the writable copy. The original may be shared by clients.
         auto* bytes=g_malloc(packet->size());
         std::memcpy(bytes,packet->data(),packet->size());
-        auto* buffer=jsc_value_new_array_buffer(jsc_value_get_context(value),bytes,packet->size(),g_free,bytes);
+        auto* buffer=jsc_value_new_array_buffer(jsc_value_get_context(jsValue),bytes,packet->size(),g_free,bytes);
         if (!buffer) {
             g_free(bytes);
             return FALSE;
