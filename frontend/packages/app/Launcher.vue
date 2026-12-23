@@ -157,7 +157,7 @@ onUnmounted(()=>{
         </div>
         <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       </div>
-      <SettingsPage v-if="filter==='settings'"/>
+      <SettingsPage v-if="filter==='settings'" @error="notify"/>
       <PluginManager v-else-if="filter==='plugins'" @notify="notify"/>
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">

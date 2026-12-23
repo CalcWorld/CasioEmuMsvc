@@ -215,6 +215,16 @@ private:
 	}
 
 	void instanceRoutes() {
+		route("GET","/api/settings/lcd",[this](const Request&,Response& res) {
+			reply(res,instances.slots.displaySettings());
+		});
+		route("PUT","/api/settings/lcd",[this](const Request& req,Response& res) {
+			if (req.body.size()>256) { res.status=413; return; }
+			auto value=Json::parse(req.body,nullptr,false);
+			if (!validLcdSettings(value)) { res.status=400; return; }
+			instances.slots.saveDisplaySettings(value);
+			res.status=204;
+		});
 		route("GET","/api/service",[this](const Request&,Response& res) {
 			reply(res,{{"generation",generation}});
 		});

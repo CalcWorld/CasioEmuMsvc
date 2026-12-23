@@ -1,5 +1,4 @@
 #include "Theme.h"
-#include "Peripheral/OrdinaryLcdHistory.hpp"
 #include "FileDialog.hpp"
 #ifndef CASIOEMU_CORE_WEB
 #include "SysDialog.h"
@@ -47,22 +46,6 @@ public:
 			tm.SetLightMode();
 		}
 
-#ifndef __ANDROID__
-		ImGui::SameLine();
-		bool low_performance = settings.lowPerformanceMode;
-		if (ImGui::Checkbox("Ui.LowPerformanceMode"_lc, &low_performance)) {
-			{
-				casioemu::ordinary_lcd_history::UntrackedChange change;
-				settings.lowPerformanceMode = low_performance;
-			}
-			tm.SaveSettings();
-		}
-		if (ImGui::IsItemHovered()) {
-			ImGui::BeginTooltip();
-			ImGui::TextUnformatted("Ui.LowPerformanceTooltip"_lc);
-			ImGui::EndTooltip();
-		}
-#endif
 #ifdef __ANDROID__
 		ImGui::Checkbox("Ui.DisableVibration"_lc, &setting_DisableVibration);
 #endif

@@ -15,6 +15,7 @@
 | POST `/api/instances/{id}/restart` | 使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
 | GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。可从 failure 获得实例加载及后台错误 |
 | PUT `/api/plugins/{id}` | JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
+| GET / PUT `/api/settings/lcd` | GET 返回 `{"ghosting":true,"fps":60}` 形式的当前配置。PUT 提交完整配置，ghosting 为布尔值，fps 为 15、30、60、90、120 或 144。持久化并排队通知所有实例后返回 204，参数不合法返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
 | GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
@@ -88,7 +89,7 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 - icons 中每项为 [src,dest,svg,name] 或 null。优先使用独立 SVG，缺失时从面板图按 src 裁剪，均绘于 dest。
 - pixels 为行优先的亮度字节，status 对应 icons 数组，均为 bin，每点 0 至 255，0 为透明。held 为原生端当前施加的按键码，resetId 在显式复位时递增。
 - revision 为实例级调试版本，旧服务缺少该字段时按 0 处理。执行控制、调试写入、断点配置及核心停止会使版本递增并触发帧。可以合并中间帧，收到新版本时重新获取当前页数据。命中记录由核心保留。
-- LCD 和状态栏按 60 Hz 采样，按键、复位和调试版本变化时提前采样。画面无变化且无输入或调试事件时不发送。暂停后允许 500 ms 的屏幕响应时间。慢连接允许跳帧，重连后用新的机型描述和完整帧恢复。
+- LCD 和状态栏按服务端配置采样（默认 60 Hz），按键、复位、LCD 设置和调试版本变化时提前采样。画面无变化且无输入或调试事件时不发送。暂停后允许 500 ms 的屏幕响应时间。慢连接允许跳帧，重连后用新的机型描述和完整帧恢复。
 
 | 客户端消息 | 作用 |
 | --- | --- |

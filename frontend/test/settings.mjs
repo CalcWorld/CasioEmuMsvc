@@ -25,6 +25,44 @@ try {
   await open()
   assert.equal(updates,1)
   assert.equal(await theme.inputValue(),'system')
+  const endpoint=base+'/api/settings/lcd'
+  const getDisplay=async()=> (await fetch(endpoint)).json()
+  const putDisplay=value=>fetch(endpoint,{method:'PUT',body:JSON.stringify(value)})
+  const initial=await getDisplay()
+  const ghost=settings.locator('[name=lcdGhosting]')
+  const fps=settings.locator('[name=lcdFps]')
+  const ready=()=>settings.locator('[name=lcdFps]:enabled').waitFor()
+  const change=async action=>{
+    const saved=page.waitForResponse(r=>r.url()===endpoint&&r.request().method()==='PUT')
+    await action()
+    assert.equal((await saved).status(),204)
+    await ready()
+  }
+  await ready()
+  assert.equal(await ghost.isChecked(),initial.ghosting)
+  assert.equal(await fps.inputValue(),String(initial.fps))
+  for(const bad of [{fps:0},{...initial,fps:60.5},{...initial,fps:145},{...initial,ghosting:1}]){
+    assert.equal((await putDisplay(bad)).status,400)
+  }
+  assert.deepEqual(await getDisplay(),initial)
+  try {
+    await change(()=>ghost.click())
+    const rate=initial.fps===15?144:15
+    await change(()=>fps.selectOption(String(rate)))
+    assert.deepEqual(await getDisplay(),{fps:rate,ghosting:!initial.ghosting})
+    await page.locator('nav button').nth(1).click()
+    await page.locator('nav button').last().click()
+    await ready()
+    assert.equal(await ghost.isChecked(),!initial.ghosting)
+    assert.equal(await fps.inputValue(),String(rate))
+    await page.route('**/api/settings/lcd',r=>r.fulfill({status:500,json:{error:'internal'}}),{times:1})
+    await ghost.click()
+    await page.locator('.operation-toast [role=alert]').waitFor()
+    assert.equal(await ghost.isChecked(),!initial.ghosting)
+  } finally {
+    assert.equal((await putDisplay(initial)).status,204)
+  }
+  console.log('PASS LCD settings, input validation, persistence and rollback')
   for(const colorScheme of ['dark','light']){
     await page.emulateMedia({colorScheme})
     await scheme(page,colorScheme)
@@ -50,7 +88,8 @@ try {
   await scheme(page,'light')
   await theme.selectOption('system')
   await scheme(page,'dark')
-  assert.equal(await settings.locator('select').count(),2)
+  await ready()
+  assert.equal(await settings.locator('select').count(),3)
   await page.setViewportSize({width:360,height:740})
   for(const id of await language.locator('option').evaluateAll(list=>list.map(o=>o.value))){
     await language.selectOption(id)

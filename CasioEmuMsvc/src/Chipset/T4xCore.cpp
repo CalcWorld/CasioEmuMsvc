@@ -51,9 +51,12 @@ namespace casioemu {
 		const std::lock_guard lock(mutex);
 		return {state.lcd, state.reg[LcdControlRegister], state.reg[LcdContrastRegister], state.elapsed_us, display_generation, DisplayTimeNs()};
 	}
-	void T4xCore::EnableDisplayHistory() {
+	void T4xCore::SetDisplayHistoryEnabled(bool enabled) {
 		const std::lock_guard lock(mutex);
-		display_history_enabled = true; CaptureDisplay();
+		if (display_history_enabled == enabled) return;
+		display_history_enabled = enabled;
+		display_history.clear();
+		if (enabled) CaptureDisplay();
 	}
 	void T4xCore::CaptureDisplay() {
 		if (!display_history_enabled) return;

@@ -279,13 +279,6 @@ namespace casioemu {
             const double elapsed_ms = last_response_tick == std::chrono::steady_clock::time_point{} ? 0.0 :
                 std::chrono::duration<double, std::milli>(now - last_response_tick).count();
             last_response_tick = now;
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-            const bool low_performance = LowPerformance(emulator.headless);
-#else
-            constexpr bool low_performance = false;
-#endif
-            const bool temporal = lcd_platform::kNativeTemporalSupport && !low_performance;
-            const float ratio = lcd_platform::LegacyBlendRatio(0.0f, low_performance);
             const auto config = lcd_response::ForHardware(HW_SOLARII);
             const double rise = lcd_response::GainForElapsed(elapsed_ms, config.rise_half_life_ms);
             const double fall = lcd_response::GainForElapsed(elapsed_ms, config.fall_half_life_ms);
@@ -295,8 +288,7 @@ namespace casioemu {
                 const bool enabled = (data[bit.offset] & (1 << bit.bit)) != 0;
                 const double target = display_enabled ? CalculateSolarIIStatusAlpha(enabled) : 0;
                 auto& alpha = response_alpha[i];
-                alpha = temporal ? lcd_response::BlendWithGains(alpha, target, rise, fall) :
-                    alpha * ratio + target * (1 - ratio);
+                alpha = lcd_platform::ghosting ? lcd_response::BlendWithGains(alpha, target, rise, fall) : target;
                 status_alpha[i] = static_cast<uint8_t>(std::clamp(std::lround(alpha), 0L, 255L));
             }
         }

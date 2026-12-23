@@ -1,6 +1,29 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { getLcdSettings, setLcdSettings, lcdFrameRates, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
+
+const emit=defineEmits<{error:[key:string]}>()
+const lcd=ref<LcdSettings>()
+let saved:LcdSettings|undefined
+const busy=ref(false)
+async function syncLcd(next?:LcdSettings) {
+  if(busy.value)return
+  busy.value=true
+  try {
+    if(next)await setLcdSettings(next)
+    saved=next??await getLcdSettings()
+  } catch {
+    emit('error','Web.LcdSettingsFailed')
+  } finally {
+    lcd.value=saved && {...saved}
+    busy.value=false
+  }
+}
+function refresh(){void syncLcd()}
+onMounted(()=>{refresh();window.addEventListener('focus',refresh)})
+onUnmounted(()=>window.removeEventListener('focus',refresh))
 </script>
 
 <template>
@@ -23,6 +46,18 @@ import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
       {{ t('Web.CheckUpdates') }}
       <input type="checkbox" role="switch" v-model="checkUpdates">
     </label>
+    <template v-if="lcd">
+      <label>
+        {{ t('Web.LcdGhosting') }}
+        <input name="lcdGhosting" type="checkbox" role="switch" v-model="lcd.ghosting" :disabled="busy" @change="syncLcd(lcd)">
+      </label>
+      <label>
+        {{ t('Web.LcdFps') }}
+        <select name="lcdFps" v-model="lcd.fps" :disabled="busy" @change="syncLcd(lcd)">
+          <option v-for="rate in lcdFrameRates" :key="rate" :value="rate">{{ rate }} FPS</option>
+        </select>
+      </label>
+    </template>
     <label>
       {{ t('Web.BuzzerVolume') }}
       <span>

@@ -4,6 +4,8 @@
 #include "CoreProcess.hpp"
 #include "Models/ModelLibrary.hpp"
 #include <random>
+#include <fstream>
+#include "Peripheral/LcdPlatform.hpp"
 #include <thread>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "StartupUi/OnlineModelPackage.h"
@@ -20,6 +22,22 @@ inline Json panelMetadata(const ModelInfo& model, const std::string& revision) {
 		{"face",wire::rect(face.dest)},{"board",!model.board_path.empty()},{"panelRevision",revision}};
 }
 
+inline bool validLcdSettings(const Json& value) {
+	if (!value.is_object() || value.size()!=2 || !value.contains("ghosting") ||
+		!value.at("ghosting").is_boolean() || !value.contains("fps") || !value.at("fps").is_number_integer()) return false;
+	const auto& fps=value.at("fps");
+	return fps==15 || fps==30 || fps==60 || fps==90 || fps==120 || fps==144;
+}
+
+inline Json readLcdSettings() {
+	std::ifstream file("config/lcd.json");
+	if (file) {
+		auto value=Json::parse(file,nullptr,false);
+		if (validLcdSettings(value)) return value;
+	}
+	return {{"ghosting",lcd_platform::kDefaultGhosting},{"fps",60}};
+}
+
 // Tracks live workers, including those removed from the catalog during logout.
 // Reuse is decided under the entry lock before reserving a new slot.
 struct InstanceSlots {
@@ -27,8 +45,29 @@ struct InstanceSlots {
 	std::mutex mutex;
 	std::vector<std::weak_ptr<Instance>> workers;
 
+	Json lcd=readLcdSettings();
+
+	Json displaySettings() {
+		std::lock_guard lock(mutex);
+		return lcd;
+	}
+
+	void saveDisplaySettings(const Json& value) {
+		std::lock_guard lock(mutex);
+		fs::create_directories("config");
+		std::ofstream file("config/lcd.json.tmp");
+		file.exceptions(std::ios::failbit|std::ios::badbit);
+		file << value.dump();
+		file.close();
+		fs::rename("config/lcd.json.tmp","config/lcd.json");
+		lcd=value;
+		for (auto& ref:workers) if (auto worker=ref.lock()) {
+			std::lock_guard state(worker->mutex);
+			worker->forward({wire::lcdSettings,lcd});
+		}
+	}
+
 	void check(const std::shared_ptr<Instance>& reserve={}) {
-		if (!limit) return;
 		std::lock_guard lock(mutex);
 		std::erase_if(workers,[](const auto& ref) {
 			auto worker=ref.lock();
@@ -36,8 +75,13 @@ struct InstanceSlots {
 			std::lock_guard state(worker->mutex);
 			return worker->exited;
 		});
-		if (workers.size()>=limit) throw ServiceError(Failure::conflict,"instance-limit");
-		if (reserve) workers.push_back(reserve);
+		if (limit && workers.size()>=limit) throw ServiceError(Failure::conflict,"instance-limit");
+		if (reserve) {
+			// Queue the initial settings before publishing the worker. Later edits
+			// follow on the same FIFO, even during model loading.
+			reserve->forward({wire::lcdSettings,lcd});
+			workers.push_back(reserve);
+		}
 	}
 };
 

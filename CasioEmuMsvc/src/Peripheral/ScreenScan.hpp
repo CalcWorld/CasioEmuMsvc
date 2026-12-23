@@ -16,7 +16,7 @@ namespace screen_scan {
 
 // Native desktop CW/CWII uses the independent scan-report model.
 // Web/Emscripten and Android intentionally remain on the legacy path.
-inline constexpr bool kEnableIndependentScanReport = lcd_platform::kNativeTemporalSupport;
+inline constexpr bool kEnableIndependentScanReport = lcd_platform::kNativeHistory;
 
 using Gate = screen_gate::Gate;
 

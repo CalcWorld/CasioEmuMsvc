@@ -1,3 +1,4 @@
+#include "Peripheral/LcdPlatform.hpp"
 #include "Platform/Clock.hpp"
 #include <unordered_map>
 #include "API/DebugHardware.hpp"
@@ -992,7 +993,6 @@ void WebDebuggerQueueDownload(const char* path, const char* name) {
 			std::filesystem::create_directories(model_dir);
 			g_emulator = std::make_unique<casioemu::Emulator>(model, false, true, model_dir);
 			m_emu = g_emulator.get();
-			low_perf_ext = true;
 			RefreshScreenProvider();
 			ResetClock();
 			return 0;
@@ -1075,7 +1075,6 @@ int casioemu_core_init_sim_rom(const uint8_t* rom, int len, int is_sample_rom, i
 		std::filesystem::create_directories(model_dir);
 		g_emulator = std::make_unique<casioemu::Emulator>(model, false, true, model_dir);
 		m_emu = g_emulator.get();
-		low_perf_ext = true;
 		RefreshScreenProvider();
 		ResetClock();
 		return 0;
@@ -1204,6 +1203,11 @@ int casioemu_core_set_display_color(int r, int g, int b) {
 	g_display_r = static_cast<uint8_t>(std::clamp(r, 0, 255));
 	g_display_g = static_cast<uint8_t>(std::clamp(g, 0, 255));
 	g_display_b = static_cast<uint8_t>(std::clamp(b, 0, 255));
+	return 0;
+}
+
+int casioemu_core_set_lcd_ghosting(int enabled) {
+	casioemu::lcd_platform::ghosting = enabled != 0;
 	return 0;
 }
 

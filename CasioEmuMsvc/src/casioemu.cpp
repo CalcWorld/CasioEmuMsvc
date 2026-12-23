@@ -298,8 +298,6 @@ int main(int argc, char* argv[]) {
 #endif
 
 	bool no_dbg = !argv_map["no_dbg"].empty();
-	desktopLowPerformance = [] { return ThemeManager::Instance().Settings().lowPerformanceMode; };
-	low_perf_ext = !argv_map["low_perf_ext"].empty();
 	std::filesystem::path resourceRoot;
 #ifdef __ANDROID__
 	if (const char* storage = SDL_AndroidGetExternalStoragePath()) resourceRoot = storage;
@@ -362,10 +360,7 @@ int main(int argc, char* argv[]) {
 #ifdef __ANDROID__
 			SDL_Delay(40);
 #else
-			if (ThemeManager::Instance().Settings().lowPerformanceMode || low_perf_ext)
-				SDL_Delay(24);
-			else
-				SDL_Delay(1);
+			SDL_Delay(1);
 #endif
 		}
 	});

@@ -53,7 +53,7 @@ namespace casioemu {
 		State Snapshot() const;
 		DisplayState ReadDisplay() const;
 		struct DisplayHistory { std::vector<DisplayState> changes; DisplayState current; };
-		void EnableDisplayHistory();
+		void SetDisplayHistoryEnabled(bool enabled);
 		DisplayHistory ConsumeDisplayHistory();
 		uint16_t ProgramCounter() const;
 		void Restore(const State& state);

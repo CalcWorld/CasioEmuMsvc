@@ -248,11 +248,7 @@ namespace casioemu {
 				hardware_id == HW_TI_MATH_PRINT)) {
 				return false;
 			}
-#if defined(CASIOEMU_CORE_WEB) || defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-			return false;
-#else
-			return !LowPerformance(emulator.headless);
-#endif
+			return lcd_platform::ghosting;
 		}
 
 		LcdResponseTick BeginLcdResponseTick() {
@@ -287,11 +283,7 @@ namespace casioemu {
 			if constexpr (!IsEpsFamily(hardware_id)) {
 				return {};
 			}
-#if defined(CASIOEMU_CORE_WEB) || defined(__EMSCRIPTEN__) || defined(__ANDROID__)
-			eps_lcd_response_active = false;
-			return {};
-#else
-			if (LowPerformance(emulator.headless)) {
+			if (!lcd_platform::ghosting) {
 				eps_lcd_response_active = false;
 				return {};
 			}
@@ -314,16 +306,14 @@ namespace casioemu {
 			return {true,
 				lcd_response::GainForElapsed(elapsed_ms, config.rise_half_life_ms),
 				lcd_response::GainForElapsed(elapsed_ms, config.fall_half_life_ms)};
-#endif
 		}
 
 		void ApplyLcdAlpha(
 			size_t index,
 			float target,
-			float ratio,
 			const LcdResponseTick& response) {
 			if (!response.enabled) {
-				screen_ink_alpha[index] = screen_ink_alpha[index] * ratio + target * (1 - ratio);
+				screen_ink_alpha[index] = target;
 				return;
 			}
 
@@ -336,15 +326,9 @@ namespace casioemu {
 		void ApplyLcdAlphaDecay(
 			size_t first,
 			size_t last,
-			float ratio,
 			const LcdResponseTick& response) {
-			if (!response.enabled) {
-				for (size_t i = first; i < last; ++i)
-					screen_ink_alpha[i] *= ratio;
-				return;
-			}
 			for (size_t i = first; i < last; ++i)
-				ApplyLcdAlpha(i, 0.0f, ratio, response);
+				ApplyLcdAlpha(i, 0.0f, response);
 		}
 
 		void SetupIndependentScanRegions() {
@@ -371,7 +355,7 @@ namespace casioemu {
 
 		// Called with Screen held. CPU producers only take History -> Scan;
 		// neither target evaluation nor replay holds their mutation lock.
-		// -1: legacy fallback, 0: pending cutoff, 1: complete publication.
+		// -1: sample current state, 0: pending cutoff, 1: complete publication.
 		int TemporalTick() {
 			if constexpr (!kCaptureLcdHistory) {
 				return -1;
@@ -389,7 +373,7 @@ namespace casioemu {
 				}
 				if (now < temporal_retry_after) return -1;
 				const auto fail = [&]() {
-					// Legacy tick does not consume history. Stop recording until
+					// Sampled tick does not consume history. Stop recording until
 					// recovery establishes a new baseline and resets the queue.
 					lcd_history.InvalidateEpoch();
 					temporal_valid = false;
@@ -764,22 +748,10 @@ namespace casioemu {
 			lcd_response_reset_requested.store(true, std::memory_order_release);
 		}
 		void tick() {
-			float ratio = 0;
-			if constexpr (hardware_id == HW_FX_5800P || hardware_id == HW_ES_PLUS)
-				ratio = 1 - 1e-4;
-			else
-				ratio = 1 - 5e-4;
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-			const bool low_performance = LowPerformance(emulator.headless);
-#else
-			constexpr bool low_performance = false;
-#endif
-			ratio = lcd_platform::LegacyBlendRatio(ratio, low_performance);
 			const auto lcd_response = BeginLcdResponseTick();
 			if constexpr (hardware_id == HW_TI_MATH_PRINT) {
-				ratio = lcd_platform::LegacyBlendRatio(0.0f, low_performance);
 				if (!ti_enabled) {
-					ApplyLcdAlphaDecay(0, 65 * 192, ratio, lcd_response);
+					ApplyLcdAlphaDecay(0, 65 * 192, lcd_response);
 					return;
 				}
 				const auto levels = ti_lcd::CalculateTargetLevels(ti_contrast, screen_residual_enabled, screen_residual_alpha_scale);
@@ -794,19 +766,18 @@ namespace casioemu {
 						int mask = (1 << subIndx);
 						bool on = (screen_buffer[bIndx] & mask) != 0;
 						ApplyLcdAlpha((iy * 192 + 192) + ix,
-							on ? ink_alpha_on : ink_alpha_off, ratio, lcd_response);
+							on ? ink_alpha_on : ink_alpha_off, lcd_response);
 					}
 				}
 				for (int ix = 1; ix != SPR_MAX; ++ix) {
 					const auto& indicator = sprite_bitmap[ix];
 					const bool on = ((ti_sv_status >> (indicator.offset * 8)) & indicator.mask) != 0;
-					ApplyLcdAlpha(ix - 1, on ? ink_alpha_on : ink_alpha_off, ratio, lcd_response);
+					ApplyLcdAlpha(ix - 1, on ? ink_alpha_on : ink_alpha_off, lcd_response);
 				}
 
 				return;
 			}
 			else if constexpr (IsEpsFamily(hardware_id)) {
-				ratio = lcd_platform::LegacyBlendRatio(0.0f, low_performance);
 				bool eps_residual_enabled;
 				float eps_residual_alpha_scale;
 				EpsLcdResponseTick eps_response;
@@ -825,7 +796,6 @@ namespace casioemu {
 					eps_temporal_state,
 					eps_residual_enabled,
 					eps_residual_alpha_scale,
-					ratio,
 					eps_response};
 				UpdateEpsScreen(eps_context);
 				return;
@@ -920,10 +890,10 @@ namespace casioemu {
 					const float target = ordinary_lcd::EvaluatePixel<hardware_id == HW_CLASSWIZ_II>(
 						source, screen_buffer, screen_buffer1, screen_scan_alpha,
 						visual_refresh_rate >= visual_flashing_threshold);
-					ApplyLcdAlpha(index, target, ratio, lcd_response);
+					ApplyLcdAlpha(index, target, lcd_response);
 				},
 				[&](size_t begin, size_t end) {
-					ApplyLcdAlphaDecay(begin, end, ratio, lcd_response);
+					ApplyLcdAlphaDecay(begin, end, lcd_response);
 				},
 				[&](ordinary_lcd::TargetLevels levels) {
 					status_ink_alpha_on = levels.ink_alpha_on;
@@ -1188,7 +1158,7 @@ namespace casioemu {
 						break;
 					temporal_status = TemporalTick();
 					if (temporal_status < 0) {
-						// Settings writers use UntrackedChange. Keep the legacy
+						// Settings writers use UntrackedChange. Keep the sampled
 						// renderer on the same synchronization contract.
 						auto settings_lock = ordinary_lcd_history::UntrackedChange::LockSettings();
 						tick();
@@ -1200,24 +1170,9 @@ namespace casioemu {
 						continue;
 					}
 				}
-			if constexpr (IsEpsFamily(hardware_id) || hardware_id == HW_TI_MATH_PRINT) {
-				casioemu::platform::SleepMs(10);
-				}
-#ifdef __ANDROID__
-				else {
-					casioemu::platform::SleepMs(10);
-				}
-#elif !defined(__EMSCRIPTEN__)
-				else {
-					bool low_performance;
-					{
-						auto settings_lock = ordinary_lcd_history::UntrackedChange::LockSettings();
-						low_performance = LowPerformance(emulator.headless);
-					}
-					if (low_performance)
-						casioemu::platform::SleepMs(10);
-				}
-#endif
+				// Sample without spinning when replay is disabled or recovering.
+				constexpr bool slow = !lcd_platform::kNativeHistory || IsEpsFamily(hardware_id) || hardware_id == HW_TI_MATH_PRINT;
+				casioemu::platform::SleepMs(slow ? 10 : 2);
 			}
 		});
 #endif

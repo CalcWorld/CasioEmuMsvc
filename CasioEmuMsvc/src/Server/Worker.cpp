@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Worker.hpp"
+#include "Peripheral/OrdinaryLcdHistory.hpp"
 #include "Plugins.hpp"
 #include "Platform/Clock.hpp"
 #include "WorkerPipe.hpp"
@@ -80,6 +81,12 @@ struct Worker {
 	int run(const char* executable) {
 		std::string path, error;
 		if (!link.read(path)) return 1;
+		std::string initial;
+		if (!link.read(initial,256)) return 1;
+		const auto settings=Json::from_msgpack(initial);
+		if (settings.at(0)!=wire::lcdSettings) return 1;
+		auto fps=settings.at(1).at("fps").get<unsigned>();
+		lcd_platform::ghosting=settings.at(1).at("ghosting").get<bool>();
 		ModelInfo model{};
 		std::shared_ptr<ModelResourceStore> resources;
 #ifdef CASIOEMU_SERVER_ONLINE
@@ -169,6 +176,17 @@ struct Worker {
 			bool changed = version!=core.tools.version();
 			while (!pending.empty()) {
 				const auto& c = pending.front();
+				if (c[0]==wire::lcdSettings) {
+					fps=c[1].at("fps").get<unsigned>();
+					const bool ghosting=c[1].at("ghosting");
+					if (ghosting!=lcd_platform::ghosting) {
+						ordinary_lcd_history::UntrackedChange change;
+						lcd_platform::ghosting=ghosting;
+					}
+					changed=true;
+					pending.pop_front();
+					continue;
+				}
 				if (c[0]==wire::subscribe || c[0]==wire::unsubscribe || c[0]==wire::detach) {
 					if(c[0]==wire::detach) core.devices.detach(c.back().get<uint64_t>());
 					subscriptions.configure(c);
@@ -227,7 +245,7 @@ struct Worker {
 				if (!link.send(packet.data(),packet.size())) break;
 			}
 			core.tools.finishBatch();
-			const auto tick = now*60/1000;
+			const auto tick = uint64_t(now)*fps/1000;
 			// LCD response can still settle after a pause or single step.
 			if (changed) settleUntil=now+500;
 			if (!seq || changed || (tick!=lcdTick && (!core.paused() || now<settleUntil))) {

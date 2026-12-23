@@ -184,12 +184,10 @@ int casioemu_web_start(const char* model_path_raw) {
 		g_argv = std::make_unique<std::map<std::string, std::string>>();
 		(*g_argv)["model"] = model_path.string();
 		(*g_argv)["no_dbg"] = "1";
-		(*g_argv)["low_perf_ext"] = "1";
 
 		g_emulator = std::make_unique<casioemu::Emulator>(*g_argv);
 		g_frontend = std::make_unique<casioemu::DesktopFrontend>(*g_emulator);
 		m_emu = g_emulator.get();
-		low_perf_ext = true;
 		g_last_cpu_tick = SDL_GetTicks64();
 		g_last_emu_tick = g_last_cpu_tick;
 

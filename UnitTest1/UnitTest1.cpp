@@ -5,7 +5,6 @@
 #include "MMU.hpp"
 
 
-bool low_perf_ext = false;
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 

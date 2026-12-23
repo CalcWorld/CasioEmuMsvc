@@ -26,7 +26,6 @@
 	CFG_STR(language, 30, "en_US")\
 	CFG_VAR(float, scale, THEME_DEFAULT_SCALE)\
 	CFG_STR(injectionFilePath, 256, THEME_DEFAULT_INJECTION_FILE_PATH)\
-	CFG_VAR(bool, lowPerformanceMode, false)\
 	CFG_VAR(bool, enableAutoTint, false)\
 	CFG_VAR(ImVec4, seedColor, ImVec4(0.5f, 0.5f, 0.5f, 1.0f))\
 	CFG_VAR(bool, enableDiscordRPC, true)\
@@ -162,7 +161,7 @@ struct ThemeSettings {
 			char language[30];
 			float scale;
 			char injectionFilePath[256];
-			bool lowPerformanceMode;
+			bool unusedPowerSaving; // Preserve the old binary layout.
 			bool enableAutoTint;
 			ImVec4 seedColor;
 			bool enableDiscordRPC;
@@ -182,7 +181,6 @@ struct ThemeSettings {
 				strncpy(language, legacy.language, sizeof(language)); language[sizeof(language)-1] = '\0';
 				scale = legacy.scale;
 				strncpy(injectionFilePath, legacy.injectionFilePath, sizeof(injectionFilePath)); injectionFilePath[sizeof(injectionFilePath)-1] = '\0';
-				lowPerformanceMode = legacy.lowPerformanceMode;
 				enableAutoTint = legacy.enableAutoTint;
 				seedColor = legacy.seedColor;
 				enableDiscordRPC = legacy.enableDiscordRPC;
@@ -200,7 +198,6 @@ struct ThemeSettings {
 			strncpy(language, legacy.language, sizeof(language)); language[sizeof(language)-1] = '\0';
 			scale = legacy.scale;
 			strncpy(injectionFilePath, legacy.injectionFilePath, sizeof(injectionFilePath)); injectionFilePath[sizeof(injectionFilePath)-1] = '\0';
-			lowPerformanceMode = legacy.lowPerformanceMode;
 			enableAutoTint = legacy.enableAutoTint;
 			seedColor = legacy.seedColor;
 			enableDiscordRPC = legacy.enableDiscordRPC;

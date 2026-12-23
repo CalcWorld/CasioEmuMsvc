@@ -35,7 +35,7 @@ namespace casioemu {
 	public:
 		explicit TiMultiViewScreen(Emulator& emulator) : Peripheral(emulator) { clock_type = CLOCK_STOPPED; }
 		void Initialise() override {
-			if constexpr (lcd_platform::kNativeTemporalSupport) emulator.chipset.t4x->EnableDisplayHistory();
+			if constexpr (lcd_platform::kNativeHistory) emulator.chipset.t4x->SetDisplayHistoryEnabled(lcd_platform::ghosting);
 			const auto& indicators = emulator.ModelDefinition.status_indicators;
 			if (indicators.empty() || indicators.size() > (T4xCore::LcdBytes - T4xCore::BodyBytes) * 8)
 				throw std::runtime_error("Invalid MultiView status indicator count.");
@@ -97,24 +97,17 @@ namespace casioemu {
 		}
 		void UpdateAlphaLocked() {
 			auto settings_lock = ordinary_lcd_history::UntrackedChange::LockSettings();
+			if constexpr (lcd_platform::kNativeHistory)
+				emulator.chipset.t4x->SetDisplayHistoryEnabled(lcd_platform::ghosting);
 			const auto history = emulator.chipset.t4x->ConsumeDisplayHistory();
 			if (generation != history.current.generation) {
 				alpha.fill(0); target.fill(0);
 				last_ns = history.changes.empty() ? history.current.steady_ns : history.changes.front().steady_ns;
 				generation = history.current.generation;
 			}
-			bool temporal = lcd_platform::kNativeTemporalSupport;
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-			const bool low_performance = LowPerformance(emulator.headless);
-			temporal = temporal && !low_performance;
-#else
-			constexpr bool low_performance = false;
-#endif
-			if (!temporal) {
+			if (!lcd_platform::ghosting) {
 				SetTargets(history.current);
-				const float ratio = lcd_platform::LegacyBlendRatio(0.0f, low_performance);
-				for (size_t i = 0; i < alpha.size(); ++i)
-					alpha[i] = alpha[i] * ratio + target[i] * (1 - ratio);
+				alpha = target;
 				last_ns = history.current.steady_ns;
 				return;
 			}

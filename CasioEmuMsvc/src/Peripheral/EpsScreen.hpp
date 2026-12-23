@@ -58,7 +58,6 @@ struct EpsScreenContext {
 	EpsScreenTemporalState& temporal_state;
 	bool residual_enabled = false;
 	float residual_alpha_scale = 1.0f;
-	float transition_ratio = 0.0f;
 	EpsLcdResponseTick response;
 };
 

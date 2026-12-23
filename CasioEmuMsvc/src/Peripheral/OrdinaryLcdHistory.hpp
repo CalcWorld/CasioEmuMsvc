@@ -13,7 +13,7 @@
 namespace casioemu::ordinary_lcd_history {
 
 // Recording is only needed on platforms that run temporal replay.
-inline constexpr bool kEnabled = lcd_platform::kNativeTemporalSupport;
+inline constexpr bool kEnabled = lcd_platform::kNativeHistory;
 
 inline constexpr size_t kCapacity = 4096;
 inline constexpr size_t kBatchCapacity = 256;

@@ -2,21 +2,17 @@
 
 namespace casioemu::lcd_platform {
 
-#if !defined(CASIOEMU_CORE_WEB) && !defined(__EMSCRIPTEN__) && !defined(__ANDROID__)
-inline constexpr bool kNativeTemporalSupport = true;
+// History capture and scan reporting need native support. Time-based pixel
+// response also works from samples alone, including the single-threaded web core.
+#if defined(CASIOEMU_CORE_WEB) || defined(__EMSCRIPTEN__) || defined(__ANDROID__)
+inline constexpr bool kNativeHistory = false;
+inline constexpr bool kDefaultGhosting = false;
 #else
-inline constexpr bool kNativeTemporalSupport = false;
+inline constexpr bool kNativeHistory = true;
+inline constexpr bool kDefaultGhosting = true;
 #endif
 
-// CASIO's fallback when the time-based response is unavailable.
-constexpr float LegacyBlendRatio(float normal_ratio, bool low_performance = false) {
-#if defined(CASIOEMU_CORE_WEB) || defined(__EMSCRIPTEN__)
-	return 0.0f;
-#elif defined(__ANDROID__)
-	return 0.80f;
-#else
-	return low_performance ? 0.80f : normal_ratio;
-#endif
-}
+// One core per process. Native workers change this under the LCD settings lock.
+inline bool ghosting = kDefaultGhosting;
 
 } // namespace casioemu::lcd_platform

@@ -302,10 +302,9 @@ bool ReplayHistory(
 float BlendAlpha(
 	float alpha,
 	float target,
-	float transition_ratio,
 	const EpsLcdResponseTick& response) {
 	if (!response.enabled)
-		return alpha * transition_ratio + target * (1 - transition_ratio);
+		return target;
 	return static_cast<float>(lcd_response::BlendWithGains(
 		static_cast<double>(alpha), static_cast<double>(target),
 		response.rise_gain, response.fall_gain));
@@ -316,7 +315,6 @@ void UpdateStatusAlpha(
 	const DecodedFrame& decoded,
 	const std::vector<StatusIndicatorInfo>& status_indicators,
 	std::array<float, 66 * 192>& alpha_buffer,
-	float transition_ratio,
 	float ink_alpha_on,
 	float ink_alpha_off,
 	const EpsLcdResponseTick& response) {
@@ -326,7 +324,7 @@ void UpdateStatusAlpha(
 			(decoded.status[indicator.byte_offset] & (1u << indicator.bit)) != 0;
 		auto& alpha = alpha_buffer[ix];
 		alpha = BlendAlpha(alpha, on ? ink_alpha_on : ink_alpha_off,
-			transition_ratio, response);
+			response);
 	}
 }
 
@@ -335,7 +333,6 @@ void UpdateDotMatrixAlpha(
 	int width,
 	int height,
 	std::array<float, 66 * 192>& alpha_buffer,
-	float transition_ratio,
 	float ink_alpha_on,
 	float ink_alpha_off,
 	const EpsLcdResponseTick& response) {
@@ -344,7 +341,7 @@ void UpdateDotMatrixAlpha(
 			const bool on = pixels[y * width + x] != 0;
 			auto& alpha = alpha_buffer[(y + 1) * 192 + x];
 			alpha = BlendAlpha(alpha, on ? ink_alpha_on : ink_alpha_off,
-				transition_ratio, response);
+				response);
 		}
 	}
 }
@@ -367,8 +364,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 	else {
 		context.temporal_state.Reset();
 	}
-
-	const float transition_ratio = context.transition_ratio;
 	if (context.hardware_id == HW_EPS6009) {
 		std::array<uint8_t, 0x88> lcd{};
 		Eps6800LcdControl control{};
@@ -389,7 +384,7 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 				(lcd[indicator.byte_offset] & (1u << indicator.bit)) != 0;
 			auto& alpha = context.eps_screen_ink_alpha[ix];
 			alpha = BlendAlpha(alpha, on ? ink_alpha_on : ink_alpha_off,
-				transition_ratio, context.response);
+				context.response);
 		}
 		return;
 	}
@@ -414,7 +409,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			static_cast<int>(EPS6800_LCD_WIDTH),
 			static_cast<int>(EPS6800_LCD_PIXEL_HEIGHT),
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);
@@ -422,7 +416,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			decoded,
 			context.status_indicators,
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);
@@ -449,7 +442,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			static_cast<int>(EPS6800_W192_LCD_WIDTH),
 			static_cast<int>(EPS6800_W192_LCD_HEIGHT),
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);
@@ -457,7 +449,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			decoded,
 			context.status_indicators,
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);
@@ -484,7 +475,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			static_cast<int>(EPS9500_LCD_WIDTH),
 			static_cast<int>(EPS9500_LCD_HEIGHT),
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);
@@ -492,7 +482,6 @@ void UpdateEpsScreen(EpsScreenContext& context) {
 			decoded,
 			context.status_indicators,
 			context.eps_screen_ink_alpha,
-			transition_ratio,
 			ink_alpha_on,
 			ink_alpha_off,
 			context.response);

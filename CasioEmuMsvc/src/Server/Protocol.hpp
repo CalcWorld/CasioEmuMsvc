@@ -24,6 +24,7 @@ inline constexpr char subscribe[] = "subscribe";
 inline constexpr char unsubscribe[] = "unsubscribe";
 inline constexpr char detach[] = "detach";
 inline constexpr char stop[] = "stop";
+inline constexpr char lcdSettings[] = "lcd-settings"; // Private worker command.
 
 // Private worker link: normal messages start with a MessagePack array header.
 // Prefix directed replies with a channel, stripped before browser delivery.
