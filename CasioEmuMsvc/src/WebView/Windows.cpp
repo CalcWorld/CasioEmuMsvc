@@ -233,6 +233,17 @@ struct Desktop : WindowManager<HWND,Window> {
         }
         EventRegistrationToken token{};
         auto hwnd=w->hwnd;
+        ComPtr<ICoreWebView2_11> menus;
+        if (SUCCEEDED(w->view.As(&menus))) {
+            menus->add_ContextMenuRequested(Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+                [](ICoreWebView2*,ICoreWebView2ContextMenuRequestedEventArgs* args) -> HRESULT {
+                    ComPtr<ICoreWebView2ContextMenuTarget> target;
+                    BOOL editable=FALSE;
+                    if (SUCCEEDED(args->get_ContextMenuTarget(&target)) && target)
+                        target->get_IsEditable(&editable);
+                    return args->put_Handled(!editable);
+                }).Get(),&token);
+        } else if (settings) settings->put_AreDefaultContextMenusEnabled(FALSE);
         w->view->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>(
             [hwnd](ICoreWebView2* view,IUnknown*) -> HRESULT {
                 Text text;

@@ -48,7 +48,7 @@ class PluginCommand extends PluginElement {
     input.placeholder='>>>'
     input.autocomplete='off'
     input.spellcheck=false
-    input.style.cssText='box-sizing:border-box;width:100%;height:100%;border:1px solid #bcd4ce;border-radius:3px;padding:0 10px;font:14px Consolas,monospace;color:#183833'
+    input.style.cssText='box-sizing:border-box;width:100%;height:100%;border:1px solid var(--outline);border-radius:3px;padding:0 10px;font:14px Consolas,monospace;color:var(--text);background:var(--field)'
     this.root.replaceChildren(input)
     this.label(context,input)
     const variable=context.variables.get(this.dataset.variable!)!

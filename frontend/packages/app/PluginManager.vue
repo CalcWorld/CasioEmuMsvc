@@ -149,18 +149,18 @@ async function restart(){
 article {display:flex;flex-direction:column;border-radius:8px}
 .summary {padding:16px;flex:1;overflow-wrap:anywhere}
 b {font-size:17px}
-small {display:block;margin-top:4px;color:#637773}
+small {display:block;margin-top:4px;color:var(--caption)}
 .summary p {margin:12px 0 0}
 .toggle {margin-left:auto}
-.pending {margin-left:6px;color:#926000;font-size:18px;line-height:1}
+.pending {margin-left:6px;color:var(--warning);font-size:18px;line-height:1}
 label {width:100%;gap:8px;cursor:pointer;padding:8px 0;border:0;color:inherit}
 .field {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;cursor:default;white-space:normal}
-.field input,.field select {width:100%;min-width:0;height:36px;border:1px solid #bcd4ce;border-radius:4px;background:white;color:inherit;padding:0 8px}
-input[type=checkbox] {width:16px;height:16px;accent-color:#126e60}
-input:focus-visible {outline:2px solid #126e60;outline-offset:2px}
+.field input,.field select {width:100%;min-width:0;height:36px;border:1px solid var(--outline);border-radius:4px;background:var(--surface);color:inherit;padding:0 8px}
+input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent)}
+input:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
 footer {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
 .spinner {width:1em;height:1em;margin-right:6px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin {to {transform:rotate(360deg)}}
 ul {max-height:30vh;overflow:auto;padding-left:20px}
-[role=alert] {color:#9c351a;white-space:pre-line}
+[role=alert] {color:var(--danger);white-space:pre-line}
 </style>

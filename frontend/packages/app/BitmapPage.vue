@@ -91,7 +91,7 @@ watchEffect(()=>{
 </template>
 <style scoped>
 canvas {image-rendering:pixelated;display:block;max-width:none}
-span {position:absolute;color:#53736e;font:12px/18px monospace}
+span {position:absolute;color:var(--muted);font:12px/18px monospace}
 .tools .sliders label {display:grid;grid-template-columns:minmax(0,max-content) minmax(60px,1fr) 5em;flex:1 1 260px;min-width:0}
 .tools .sliders label input[type=range] {width:100%;max-width:none;min-width:0;margin:0}
 .tools .bar label input[type=number] {width:9em}

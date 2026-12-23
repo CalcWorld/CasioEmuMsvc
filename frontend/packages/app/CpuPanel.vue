@@ -250,18 +250,18 @@ function finish(event:Event, [name,current,mask]:Register) {
 .dock-host {position:relative;flex:1;min-height:0;overflow:hidden;isolation:isolate}
 .tab-strip,.dock-slot,.dock-divider,.dock-preview {position:absolute;box-sizing:border-box}
 .tab-strip {align-items:stretch;z-index:1}
-.tab-strip.current {background:#e7f2ef}
+.tab-strip.current {background:var(--hover)}
 .debug-tabs {min-width:0;overflow-y:hidden}
 .debug-tabs button {user-select:none}
-.debug .dock-picker {padding:0;color:#42645e}
-.tab-picker:hover,.tab-picker:focus-within {background:#d6eae4}
+.debug .dock-picker {padding:0;color:var(--secondary)}
+.tab-picker:hover,.tab-picker:focus-within {background:var(--selected)}
 .dock-slot {display:flex;flex-direction:column;padding-top:v-bind("stripHeight+'px'");overflow:hidden}
-.dock-divider {background:#dbe7e3;touch-action:none;z-index:2}
+.dock-divider {background:var(--line);touch-action:none;z-index:2}
 .dock-divider.x {cursor:col-resize}
 .dock-divider.y {cursor:row-resize}
-.dock-divider::after {content:"";position:absolute;background:#85a49c;border-radius:2px}
+.dock-divider::after {content:"";position:absolute;background:var(--rail);border-radius:2px}
 .dock-divider.x::after {inset:calc(50% - 16px) 2px}
 .dock-divider.y::after {inset:2px calc(50% - 16px)}
-.dock-divider:is(:hover,:active)::after {background:#116d61}
-.dock-preview {pointer-events:none;z-index:4;box-shadow:inset 0 0 0 2px #116d61;background:#239c852b}
+.dock-divider:is(:hover,:active)::after {background:var(--primary)}
+.dock-preview {pointer-events:none;z-index:4;box-shadow:inset 0 0 0 2px var(--accent);background:#239c852b}
 </style>

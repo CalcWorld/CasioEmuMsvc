@@ -1,3 +1,5 @@
+import { watch } from 'vue'
+import { darkMode } from './preferences'
 import { render, createGlobalVariablesController, createVariable, type DivJson, type Variable } from '@divkitframework/divkit/client'
 import '@divkitframework/divkit/dist/client.css'
 import { customComponents } from './pluginComponents'
@@ -26,6 +28,8 @@ export function mountCard(target:HTMLElement,id:string,document:unknown,initial:
     },
     onError({error}){console.warn('DivKit '+id,error.message,error.additional)}
   })
+  const theme:Variable|undefined=controller.getVariable('emu_dark')
+  const unwatch=theme?.getType()==='boolean' ? watch(darkMode,value=>theme.setValue(value),{immediate:true}) : undefined
   return {
     update(values:Values){
       for(const [name,value] of Object.entries(values)){
@@ -37,6 +41,6 @@ export function mountCard(target:HTMLElement,id:string,document:unknown,initial:
     visibility(visible:boolean){
       if(controller.getVariable('emu_visible'))this.update({emu_visible:visible})
     },
-    destroy(){instance.$destroy()}
+    destroy(){unwatch?.();instance.$destroy()}
   }
 }

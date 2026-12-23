@@ -135,7 +135,7 @@ try {
       const settings=manager.locator('nav button').last()
       const pluginTab=manager.locator('nav button').nth(-2)
       await settings.click()
-      const language=manager.locator('.settings select')
+      const language=manager.locator('.settings select[name=language]')
       const languages=await language.locator('option').evaluateAll(options=>options.map(o=>o.value))
       for(const id of languages){
         const dict=example.locales[id]

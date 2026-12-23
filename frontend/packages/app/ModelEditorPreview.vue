@@ -152,11 +152,11 @@ function selectKey(event:KeyboardEvent,i:number) {
 </template>
 
 <style scoped>
-.editor-preview { background:#fff; border:1px solid #dde5e2; border-radius:6px; min-width:0; overflow:hidden; }
-.preview-title { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:56px; padding:9px 15px; border-bottom:1px solid #e3ebe8; }
+.editor-preview { background:var(--surface); border:1px solid var(--line); border-radius:6px; min-width:0; overflow:hidden; }
+.preview-title { display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:56px; padding:9px 15px; border-bottom:1px solid var(--control); }
 .preview-title h2 { font-size:14px; margin:0; }
 .preview-title .zoom { min-height:32px; padding:4px 9px; }
-.preview-window { background:#eef3f1; display:grid; justify-items:center; align-items:center; padding:14px; min-height:130px; max-height:max(270px,calc(100dvh - 248px)); overflow:auto; }
+.preview-window { background:var(--subtle); display:grid; justify-items:center; align-items:center; padding:14px; min-height:130px; max-height:max(270px,calc(100dvh - 248px)); overflow:auto; }
 .preview-machine { position:relative; isolation:isolate; overflow:hidden; max-width:100%; flex-shrink:0; align-self:start; }
 .preview-machine>* { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .preview-machine img { object-fit:fill; }
@@ -172,8 +172,8 @@ function selectKey(event:KeyboardEvent,i:number) {
 .movable:active { cursor:grabbing; }
 .resize-handle { fill:transparent; pointer-events:all; cursor:nwse-resize; touch-action:none; }
 .resize-grip { fill:#00725f; stroke:white; stroke-width:1.5; pointer-events:none; }
-.preview-hint,.preview-error { margin:0; padding:12px 15px; color:#526e68; font-size:13px; }
-.preview-error { color:#923f33; }
+.preview-hint,.preview-error { margin:0; padding:12px 15px; color:var(--muted); font-size:13px; }
+.preview-error { color:var(--danger); }
 @media(max-width:740px){
   .editor-preview { display:grid; grid-template-columns:1fr; }
   .preview-title { min-height:44px; padding:5px 10px; }

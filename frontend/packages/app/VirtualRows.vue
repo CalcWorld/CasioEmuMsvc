@@ -96,8 +96,8 @@ function pan(e:TouchEvent){
 .virtual-window {position:absolute;inset:0 14px 0 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:none}
 .virtual-window::-webkit-scrollbar {display:none}
 .virtual-rows {width:max-content;min-width:100%}
-.virtual-rail {position:absolute;inset:0 0 0 auto;width:14px;touch-action:none;background:#eef4f2;cursor:pointer}
-.virtual-rail div {margin:0 2px;border-radius:8px;background:#9ab8b0;cursor:grab}
-.virtual-rail:hover div,.virtual-rail:active div {background:#538c80}
+.virtual-rail {position:absolute;inset:0 0 0 auto;width:14px;touch-action:none;background:var(--subtle);cursor:pointer}
+.virtual-rail div {margin:0 2px;border-radius:8px;background:var(--rail);cursor:grab}
+.virtual-rail:hover div,.virtual-rail:active div {background:var(--rail-hover)}
 .virtual-rail:active div {cursor:grabbing}
 </style>

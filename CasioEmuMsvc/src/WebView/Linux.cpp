@@ -209,6 +209,9 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         }
     }
 
+    static gboolean contextMenu(WebKitWebView*,WebKitContextMenu*,GdkEvent*,WebKitHitTestResult* hit,gpointer) {
+        return !webkit_hit_test_result_context_is_editable(hit);
+    }
     static gboolean navigation(WebKitWebView*,WebKitPolicyDecision* decision,WebKitPolicyDecisionType kind,gpointer data) {
         auto& w=*static_cast<Window*>(data);
         if (kind==WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
@@ -359,6 +362,7 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         g_signal_connect(w->view,"create",G_CALLBACK(popup),w.get());
         g_signal_connect(w->view,"ready-to-show",G_CALLBACK(shown),w.get());
         g_signal_connect(w->view,"notify::title",G_CALLBACK(titled),w.get());
+        g_signal_connect(w->view,"context-menu",G_CALLBACK(contextMenu),w.get());
         g_signal_connect(w->view,"decide-policy",G_CALLBACK(navigation),w.get());
         g_signal_connect(w->view,"load-changed",G_CALLBACK(loading),w.get());
         g_signal_connect(w->view,"web-process-terminated",G_CALLBACK(failed),w.get());

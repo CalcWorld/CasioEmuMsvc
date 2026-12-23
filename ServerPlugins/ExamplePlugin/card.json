@@ -7,13 +7,13 @@
       "accessibility": { "description": "@{labelReg}" },
       "paddings": { "left": 12, "right": 12, "top": 9, "bottom": 9 },
       "font_size": 15,
-      "text_color": "#183833",
-      "border": { "corner_radius": 3, "stroke": { "color": "#BCD4CE", "width": 1 } }
+      "text_color": "@{emu_dark ? '#E5EFEC' : '#183833'}",
+      "border": { "corner_radius": 3, "stroke": { "color": "@{emu_dark ? '#465D57' : '#BCD4CE'}", "width": 1 } }
     },
     "caption": {
       "type": "text",
       "font_size": 13,
-      "text_color": "#526C68"
+      "text_color": "@{emu_dark ? '#A6BCB6' : '#526C68'}"
     },
     "command": {
       "type": "text",
@@ -27,6 +27,7 @@
   "card": {
     "log_id": "register_sampler",
     "variables": [
+      { "name": "emu_dark", "type": "boolean", "value": false },
       { "name": "emu_visible", "type": "boolean", "value": false },
       { "name": "source", "type": "string", "value": "PC" },
       { "name": "output", "type": "string", "value": "" },
@@ -58,8 +59,8 @@
         "type": "container",
         "orientation": "vertical",
         "width": { "type": "match_parent", "max_size": { "value": 420 } },
-        "background": [{ "type": "solid", "color": "#FFFFFF" }],
-        "border": { "corner_radius": 5, "stroke": { "color": "#D5E3DF", "width": 1 } },
+        "background": [{ "type": "solid", "color": "@{emu_dark ? '#1C2624' : '#FFFFFF'}" }],
+        "border": { "corner_radius": 5, "stroke": { "color": "@{emu_dark ? '#354642' : '#D5E3DF'}", "width": 1 } },
         "paddings": { "left": 16, "right": 16, "top": 14, "bottom": 16 },
         "items": [
           {
@@ -72,7 +73,7 @@
           { "type": "register_picker", "margins": { "top": 8 } },
           {
             "type": "text", "text": "@{reg} = @{reading}",
-            "font_size": 22, "font_weight": "medium", "text_color": "#163D37",
+            "font_size": 22, "font_weight": "medium", "text_color": "@{emu_dark ? '#E5EFEC' : '#163D37'}",
             "margins": { "top": 16, "bottom": 8 }
           },
           {
@@ -92,9 +93,9 @@
                 "action": { "log_id": "sample", "url": "emu://action/sample", "payload": { "reg": "@{reg}" } }
               },
               {
-                "type": "command", "text": "@{labelReset}", "text_color": "#204D46",
+                "type": "command", "text": "@{labelReset}", "text_color": "@{emu_dark ? '#C3D9D3' : '#204D46'}",
                 "margins": { "left": 10 },
-                "background": [{ "type": "solid", "color": "#E6F1EE" }],
+                "background": [{ "type": "solid", "color": "@{emu_dark ? '#2B3C38' : '#E6F1EE'}" }],
                 "action": { "log_id": "reset", "url": "emu://action/reset", "payload": { "reg": "@{reg}" } }
               }
             ]
@@ -108,7 +109,7 @@
             }
           },
           {
-            "type": "caption", "text": "@{labelInvalid}", "text_color": "#AC351F",
+            "type": "caption", "text": "@{labelInvalid}", "text_color": "@{emu_dark ? '#FFAA98' : '#AC351F'}",
             "visibility": "@{invalid ? 'visible' : 'gone'}", "margins": { "top": 6 }
           },
           {
@@ -122,9 +123,9 @@
                 "action": { "log_id": "monitor", "url": "emu://action/@{watching ? 'stop' : 'watch'}", "payload": { "source": "@{source}" } }
               },
               {
-                "type": "command", "text": "@{labelClear}", "text_color": "#204D46",
+                "type": "command", "text": "@{labelClear}", "text_color": "@{emu_dark ? '#C3D9D3' : '#204D46'}",
                 "margins": { "left": 10 },
-                "background": [{ "type": "solid", "color": "#E6F1EE" }],
+                "background": [{ "type": "solid", "color": "@{emu_dark ? '#2B3C38' : '#E6F1EE'}" }],
                 "action": { "log_id": "clear", "typed": {
                   "type": "set_variable", "variable_name": "output", "value": { "type": "string", "value": "" }
                 }}

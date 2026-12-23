@@ -21,8 +21,8 @@ function update(i:number,e:Event) {
 </template>
 <style scoped>
 .coordinates { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; border:0; padding:0; margin:0; min-width:0; }
-.coordinates legend { padding:0; margin:0 0 8px; color:#38514d; font-weight:600; }
-.coordinates label { display:block; width:auto; padding:0; background:none; border:0; color:#596c69; font-size:13px; }
-.coordinates input { width:100%; display:block; margin-top:4px; padding:8px 9px; min-height:42px; border:1px solid #d5dfdc; border-radius:4px; background:#fff; color:#1c302f; font:14px ui-monospace,monospace; }
-.coordinates input:focus-visible { outline:2px solid #12796b; outline-offset:1px; }
+.coordinates legend { padding:0; margin:0 0 8px; color:var(--secondary); font-weight:600; }
+.coordinates label { display:block; width:auto; padding:0; background:none; border:0; color:var(--muted); font-size:13px; }
+.coordinates input { width:100%; display:block; margin-top:4px; padding:8px 9px; min-height:42px; border:1px solid var(--outline); border-radius:4px; background:var(--surface); color:var(--text); font:14px ui-monospace,monospace; }
+.coordinates input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 </style>

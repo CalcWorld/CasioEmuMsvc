@@ -21,6 +21,12 @@ export function preference<T extends string|number|boolean>(name:string,parse:(r
   })
 }
 
+export const theme=preference('theme',raw=>raw==='light'||raw==='dark'?raw:'system' as const)
+const systemDark=window.matchMedia('(prefers-color-scheme: dark)')
+const prefersDark=shallowRef(systemDark.matches)
+systemDark.addEventListener('change',event=>{prefersDark.value=event.matches})
+export const darkMode=computed(()=>theme.value==='system'?prefersDark.value:theme.value==='dark')
+
 export const checkUpdates=preference('checkUpdates',raw=>raw!=='false')
 export const stopOnClose=preference('stopOnClose',raw=>raw==='true')
 export const floatingPanel=preference('debug.floating',raw=>raw!=='false')

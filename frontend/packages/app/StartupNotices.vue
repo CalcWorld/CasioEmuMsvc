@@ -120,15 +120,15 @@ onUnmounted(()=>abort.abort())
 </template>
 
 <style scoped>
-.launcher-footer { margin-top:auto; padding:16px; justify-content:center; border-top:1px solid #dde5e2; gap:14px; }
-.launcher-footer :is(button,a) { display:inline-flex; align-items:center; gap:6px; color:#126e60; padding:5px; }
+.launcher-footer { margin-top:auto; padding:16px; justify-content:center; border-top:1px solid var(--line); gap:14px; }
+.launcher-footer :is(button,a) { display:inline-flex; align-items:center; gap:6px; color:var(--accent); padding:5px; }
 .launcher-footer :is(button,a):hover { text-decoration:underline; }
-.launcher-footer :is(button,a):focus-visible { outline:2px solid #12796b; outline-offset:2px; }
+.launcher-footer :is(button,a):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .repo-link svg { flex:none; }
-.startup-dialog { width:min(92vw,700px); max-height:90dvh; color:#1c302f; border:1px solid #cfdfd9; border-radius:6px; padding:18px; background:#fff; box-shadow:0 12px 38px #12241e33; }
+.startup-dialog { width:min(92vw,700px); max-height:90dvh; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:18px; background:var(--surface); box-shadow:0 12px 38px #12241e33; }
 .startup-dialog::backdrop { background:#17312c70; }
 h2 { margin:0 0 12px; }
-pre { overflow:auto; max-height:min(58dvh,520px); white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.45; background:#f5f8f7; border:1px solid #dde5e2; padding:10px; margin:0 0 12px; }
+pre { overflow:auto; max-height:min(58dvh,520px); white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; line-height:1.45; background:var(--field); border:1px solid var(--line); padding:10px; margin:0 0 12px; }
 footer { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:8px; }
 .skip { width:auto; margin-right:auto; padding:4px; border:0; color:inherit; }
 .skip input { width:auto; }

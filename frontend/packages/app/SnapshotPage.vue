@@ -168,17 +168,17 @@ function importFile(){
 </section>
 </template>
 <style scoped>
-.actions {inset:auto;margin:0;border:1px solid #d3e2df;border-radius:8px;padding:5px;box-shadow:0 5px 24px #183f3726;background:white}
-.tools .actions button {display:block;text-align:left;width:100%;background:white}
-.tools .actions .delete {color:#b1382b}
+.actions {inset:auto;margin:0;border:1px solid var(--line);border-radius:8px;padding:5px;box-shadow:0 5px 24px #183f3726;background:var(--surface)}
+.tools .actions button {display:block;text-align:left;width:100%;background:var(--surface)}
+.tools .actions .delete {color:var(--danger)}
 .split {display:flex;gap:12px;flex-wrap:wrap}
 .tree {flex:1 1 155px;max-height:52vh;overflow:auto;scrollbar-gutter:stable}
 .detail {flex:2 1 280px;min-width:0}
 .row {display:flex;align-items:center}
 .tree button {background:none;text-align:left;overflow-wrap:anywhere;min-width:0;flex:1}
-.tree button[aria-pressed=true] {background:#d5ece6;color:#125e52}
+.tree button[aria-pressed=true] {background:var(--selected);color:var(--accent)}
 .tree .fold {flex:0 0 23px;text-align:center;padding:4px}
 canvas {max-width:100%;max-height:30vh;image-rendering:pixelated;margin-bottom:10px}
-.tools button.delete {color:#b1382b;background:#fff0ea}
-time,small {color:#536f68}
+.tools button.delete {color:var(--danger);background:var(--danger-bg)}
+time,small {color:var(--muted)}
 </style>

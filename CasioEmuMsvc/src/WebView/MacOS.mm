@@ -89,6 +89,18 @@ void menus() {
 }
 }
 
+@interface CEWebView : WKWebView
+@end
+@implementation CEWebView
+- (void)willOpenMenu:(NSMenu*)menu withEvent:(NSEvent*)event {
+    [super willOpenMenu:menu withEvent:event];
+    // AppKit supplies the proposed menu rather than an editable hit-test flag.
+    for (NSMenuItem* item in menu.itemArray)
+        if (item.action==@selector(paste:) || [item.identifier hasSuffix:@"Paste"]) return;
+    [menu removeAllItems];
+}
+@end
+
 @interface CEWebHost : NSObject <NSApplicationDelegate,NSWindowDelegate,WKUIDelegate,WKNavigationDelegate,
     WKURLSchemeHandler,WKScriptMessageHandler,WKDownloadDelegate> {
 @public
@@ -158,7 +170,7 @@ void menus() {
     w->window=window;
     manager.windows.emplace(key(window),w);
     window.delegate=self;
-    WKWebView* view=[[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
+    WKWebView* view=[[CEWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
     w->view=view;
     view.UIDelegate=self;
     view.navigationDelegate=self;

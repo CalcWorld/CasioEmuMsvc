@@ -47,7 +47,7 @@ try {
     await page.keyboard.press('Escape')
     await dialog.waitFor({state:'hidden'})
     await page.locator('nav button').last().click()
-    await page.locator('.settings select').selectOption(id)
+    await page.locator('.settings select[name=language]').selectOption(id)
     await page.reload()
     await dialog.getByRole('checkbox',{name:messages['CopyrightWatermark.HideToday']}).waitFor()
     await button('CopyrightWatermark.ViewLicenses').click()

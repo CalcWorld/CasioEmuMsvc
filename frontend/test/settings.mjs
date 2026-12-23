@@ -11,6 +11,10 @@ try {
   await ctx.route('**/api/startup/update',route=>{updates++;return route.fulfill({status:204})})
   const page=await ctx.newPage()
   const settings=page.locator('.settings')
+  const language=settings.locator('select[name=language]')
+  const theme=settings.locator('select[name=theme]')
+  const scheme=async (target,expected)=>target.waitForFunction(value=>
+    getComputedStyle(document.documentElement).colorScheme===value,expected)
   async function open(){
     await page.goto(base+'/')
     await page.locator('dialog[open]').waitFor()
@@ -20,28 +24,44 @@ try {
   }
   await open()
   assert.equal(updates,1)
+  assert.equal(await theme.inputValue(),'system')
+  for(const colorScheme of ['dark','light']){
+    await page.emulateMedia({colorScheme})
+    await scheme(page,colorScheme)
+  }
+  await theme.selectOption('dark')
+  await scheme(page,'dark')
+  assert.equal(await settings.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(28, 38, 36)')
+  assert.ok(await settings.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))))
   await settings.getByRole('switch').first().uncheck()
   await settings.getByRole('slider').press('Home')
   assert.equal(await settings.getByRole('switch').last().isChecked(),false)
-  await settings.locator('select').first().selectOption('zh_CN')
+  await language.selectOption('zh_CN')
   assert.equal(await page.locator('header select').count(),0)
   await open()
   assert.equal(updates,1)
   assert.equal((await page.locator('nav .chosen').textContent()).trim(),'系统设置')
   assert.equal(await settings.getByRole('switch').first().isChecked(),false)
   assert.equal(await settings.getByRole('slider').inputValue(),'0')
-  assert.equal(await settings.locator('select').count(),1)
+  assert.equal(await theme.inputValue(),'dark')
+  await scheme(page,'dark')
+  await page.emulateMedia({colorScheme:'dark'})
+  await theme.selectOption('light')
+  await scheme(page,'light')
+  await theme.selectOption('system')
+  await scheme(page,'dark')
+  assert.equal(await settings.locator('select').count(),2)
   await page.setViewportSize({width:360,height:740})
-  for(const id of await settings.locator('option').evaluateAll(list=>list.map(o=>o.value))){
-    await settings.locator('select').selectOption(id)
-    assert.equal(await settings.locator('select').first().inputValue(),id)
+  for(const id of await language.locator('option').evaluateAll(list=>list.map(o=>o.value))){
+    await language.selectOption(id)
+    assert.equal(await language.inputValue(),id)
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id)
   }
   await settings.getByRole('switch').first().check()
   await open()
   assert.equal(updates,2)
   if(process.argv[2]){
-    await settings.locator('select').selectOption('en_US')
+    await language.selectOption('en_US')
     await page.locator('nav button').nth(1).click()
     const card=page.locator('article').filter({has:page.locator('.folder').getByText(process.argv[2],{exact:true})})
     assert.equal(await card.locator('.stop').count(),0)
@@ -55,6 +75,13 @@ try {
     }
     try {
       const first=await enter()
+      await page.locator('nav button').last().click()
+      for(const value of ['dark','light']){
+        await theme.selectOption(value)
+        await scheme(first,value)
+      }
+      await page.locator('nav button').nth(1).click()
+      console.log('PASS theme overrides, system changes, persistence and live window sync')
       await first.mouse.click(5,5,{button:'right'})
       await first.locator('.menu button').nth(1).click()
       await first.locator('.debug-bar').getByRole('button',{name:'Dock',exact:true}).click()

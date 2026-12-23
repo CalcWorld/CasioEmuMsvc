@@ -10,6 +10,7 @@
   "card": {
     "log_id": "python",
     "variables": [
+      { "name": "emu_dark", "type": "boolean", "value": false },
       { "name": "source", "type": "string", "value": "import emulator\nprint(hex(emulator.read_register('PC')))" },
       { "name": "output", "type": "string", "value": "" },
       { "name": "command", "type": "string", "value": "" },
@@ -52,9 +53,9 @@
                 "action": { "log_id": "stop", "url": "emu://action/stop" }
               },
               {
-                "type": "button", "text": "@{clear}", "text_color": "#204D46",
+                "type": "button", "text": "@{clear}", "text_color": "@{emu_dark ? '#C3D9D3' : '#204D46'}",
                 "margins": { "left": 10 },
-                "background": [{ "type": "solid", "color": "#E6F1EE" }],
+                "background": [{ "type": "solid", "color": "@{emu_dark ? '#2B3C38' : '#E6F1EE'}" }],
                 "action": { "log_id": "clear", "url": "emu://action/clear" }
               }
             ]

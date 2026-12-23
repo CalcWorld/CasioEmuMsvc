@@ -113,8 +113,8 @@ function line(row:number){
 .detail>span:first-child {min-width:6ch}
 .summary button,.detail button {padding:2px 6px;line-height:19px}
 .summary .open {flex:1;text-align:left;background:none}
-.summary .open strong {display:inline-block;min-width:8ch;color:#116d61}
-.summary:has(button):hover {background:#eff6f4}
-.selected {background:#def1eb}
+.summary .open strong {display:inline-block;min-width:8ch;color:var(--accent)}
+.summary:has(button):hover {background:var(--subtle)}
+.selected {background:var(--selected)}
 pre {max-height:22vh}
 </style>

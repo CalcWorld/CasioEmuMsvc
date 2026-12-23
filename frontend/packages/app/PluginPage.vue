@@ -115,6 +115,6 @@ onBeforeUnmount(dispose)
 
 <style scoped>
 section {position:relative}
-[role=alert] {color:#9c351a;overflow-wrap:anywhere}
-.plugin-toast {position:absolute;top:8px;right:8px;max-width:calc(100% - 16px);z-index:2;padding:8px 12px;background:#fff0eb;border:1px solid #f1c4b7;border-radius:4px}
+[role=alert] {color:var(--danger);overflow-wrap:anywhere}
+.plugin-toast {position:absolute;top:8px;right:8px;max-width:calc(100% - 16px);z-index:2;padding:8px 12px;background:var(--danger-bg);border:1px solid var(--danger-line);border-radius:4px}
 </style>

@@ -1,14 +1,22 @@
 <script setup lang="ts">
 import { t, languages, locale } from './i18n'
-import { buzzerVolume, checkUpdates, stopOnClose } from './preferences'
+import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
 </script>
 
 <template>
   <section class="settings" :aria-label="t('Web.Settings')">
     <label>
       {{ t('Ui.ChangeLang') }}
-      <select v-model="locale">
+      <select name="language" v-model="locale">
         <option v-for="lang in languages" :key="lang.id" :lang="lang.id.replace('_','-')" :value="lang.id">{{ lang.name }}</option>
+      </select>
+    </label>
+    <label>
+      {{ t('Web.Theme') }}
+      <select name="theme" v-model="theme">
+        <option value="system">{{ t('Web.ThemeSystem') }}</option>
+        <option value="light">{{ t('Web.ThemeLight') }}</option>
+        <option value="dark">{{ t('Web.ThemeDark') }}</option>
       </select>
     </label>
     <label>
@@ -30,20 +38,20 @@ import { buzzerVolume, checkUpdates, stopOnClose } from './preferences'
 </template>
 
 <style scoped>
-.settings { background:white; border:1px solid #dde5e2; border-radius:6px; padding:0 18px; }
+.settings { background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:0 18px; }
 label { justify-content:space-between; flex-wrap:wrap; gap:10px; width:100%; min-height:64px;
   border:0; border-radius:0; padding:12px 0; color:inherit; }
-label + label { border-top:1px solid #edf1ef; }
+label + label { border-top:1px solid var(--divider); }
 select, span { width:min(100%,220px); }
-select { font:inherit; color:#30534e; background:#f5f8f7; padding:7px 10px;
-  border:1px solid #d5dfdc; border-radius:4px; min-height:38px; cursor:pointer; }
+select { font:inherit; color:var(--secondary); background:var(--field); padding:7px 10px;
+  border:1px solid var(--outline); border-radius:4px; min-height:38px; cursor:pointer; }
 span { display:flex; align-items:center; gap:10px; }
 output { min-width:5ch; text-align:right; font-variant-numeric:tabular-nums; }
-input { accent-color:#126e60; margin:0; cursor:pointer; }
+input { accent-color:var(--accent); margin:0; cursor:pointer; }
 input[type=checkbox] { appearance:none; width:40px; height:22px; background:#82918f; border-radius:14px; padding:3px; }
 input[type=checkbox]::before { content:''; display:block; width:16px; height:16px; border-radius:50%; background:white; }
-input:checked { background:#126e60; }
+input:checked { background:var(--primary); }
 input:checked::before { margin-left:auto; }
-:is(input,select):focus-visible { outline:2px solid #12796b; outline-offset:3px; }
+:is(input,select):focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 @media(max-width:520px) { select, span { width:100%; } }
 </style>

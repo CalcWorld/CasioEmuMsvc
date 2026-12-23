@@ -135,6 +135,8 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 ## DivKit 调试器标签页
 
+卡片可在 `card.variables` 中声明布尔变量 `emu_dark`，默认值为 `false`。前端会在卡片加载和外观切换时同步实际使用的深色模式，卡片可用 `@{emu_dark ? '#E5EFEC' : '#1C302F'}` 设置文字颜色。无需重新加载插件。
+
 参考 [卡片](ExamplePlugin/card.json)、[原生回调](ExamplePlugin/plugin.cpp) 和 [DivKit 文档](https://divkit.tech/docs/en/)。`server_plugin` 会将源码目录中的 card.json 与插件一起安装。新增文件后重新配置 CMake。ExamplePlugin 在 init 时读取卡片，修改部署目录中的卡片后重启实例即可生效。标准 JSON 可以在 DivKit Playground 预览；预览使用变量默认值，模拟器动作由宿主处理。
 
 1. 插件在 init 声明 renderer 和 title。客户端取到标签信息后，首次打开才加载 DivKit 并发送 `{"action":"open","values":{}}`。插件返回 document（含 card 和可选 templates 的标准 DivKit JSON）、可选 variables（初始值）和 strings（变量名到翻译键）。变量须预先在 `card.variables` 中声明类型和默认值。示例插件在下发前按 CPU 架构替换模板中的寄存器选项。
