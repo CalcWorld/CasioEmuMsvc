@@ -96,8 +96,8 @@ function listenBuzzer(){
   if(!transportReachable() || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
   unsubscribeBuzzer=client.subscribe('buzzer',60,[],tone=>buzzer.play(tone),()=>buzzer.silence())
 }
-function unlockAudio(){
-  if(!audioReady && !props.debug && model.value?.buzzer)buzzer.unlock(running=>{
+function unlockAudio(e:Event){
+  if(e.isTrusted && !audioReady && !props.debug && model.value?.buzzer)buzzer.unlock(running=>{
     audioReady=running
     if(running)listenBuzzer()
     else stopBuzzer()
@@ -107,7 +107,10 @@ client.onModel = m => {
   connection.value++
   m.panelUrl=panelPath.value
   model.value = m
-  listenBuzzer()
+  if(!props.debug && m.buzzer){
+    buzzer.prepare()
+    listenBuzzer()
+  } else stopBuzzer()
   lookup = shortcuts(m.keys)
   nextTick(loadFace)
 }

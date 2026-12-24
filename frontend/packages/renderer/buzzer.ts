@@ -13,23 +13,53 @@ export class BuzzerPlayer {
     if(this.output)this.output.gain.value=this.volume
   }
 
-  unlock(resumed:(running:boolean)=>void) {
-    if(typeof AudioContext==='undefined')return
+  // Creating even a silent gain graph can block the first input event while
+  // the audio device starts. Prepare it before the keypad becomes interactive.
+  // Leave resume and the subscription to the user's actual input gesture.
+  prepare() {
+    if(this.context?.state==='closed'){
+      this.restore?.(false)
+      this.close()
+    }
+    if(this.context || typeof AudioContext==='undefined')return
+    let pending:AudioContext|undefined
     try {
-      if(!this.context){
-        const ctx=this.context=new AudioContext()
-        this.output=ctx.createGain()
-        this.output.gain.value=this.volume
-        this.output.connect(ctx.destination)
-        ctx.onstatechange=()=>{
-          if(ctx.state!=='running')this.silence()
-          this.restore?.(ctx.state==='running')
-        }
-      }
+      const ctx=pending=new AudioContext()
+      const output=ctx.createGain()
+      output.gain.value=this.volume
+      output.connect(ctx.destination)
+      ctx.onstatechange=()=>this.stateChanged(ctx)
+      // Do not retain a partially initialized graph if setup fails.
+      this.context=ctx
+      this.output=output
+    } catch {
+      if(pending)this.closeContext(pending)
+    }
+  }
+
+  private stateChanged(ctx:AudioContext) {
+    if(this.context!==ctx)return
+    if(ctx.state!=='running')this.silence()
+    this.restore?.(ctx.state==='running')
+  }
+
+  unlock(resumed:(running:boolean)=>void) {
+    try {
+      // Some engines may reject preparation before a gesture. Retry here.
+      this.prepare()
+      const ctx=this.context
+      if(!ctx)return
       this.restore=resumed
-      if(this.context.state==='running')resumed(true)
-      else void this.context.resume().catch(()=>{})
+      if(ctx.state==='running')resumed(true)
+      else void ctx.resume().then(()=>this.stateChanged(ctx)).catch(()=>{})
     } catch { /* A blocked audio device must not prevent keyboard input. */ }
+  }
+
+  private closeContext(ctx:AudioContext) {
+    ctx.onstatechange=null
+    try {
+      if(ctx.state!=='closed')void ctx.close().catch(()=>{})
+    } catch { /* Closing an unavailable audio device is best effort. */ }
   }
 
   play([rate,period,high,tempo,audible,remaining]:Buzzer) {
@@ -60,11 +90,9 @@ export class BuzzerPlayer {
   close() {
     this.restore=undefined
     this.silence()
-    if(this.context){
-      this.context.onstatechange=null
-      void this.context.close().catch(()=>{})
-      this.output=undefined
-      this.context=undefined
-    }
+    const ctx=this.context
+    this.context=undefined
+    this.output=undefined
+    if(ctx)this.closeContext(ctx)
   }
 }

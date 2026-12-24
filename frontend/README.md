@@ -131,7 +131,7 @@ Rop Compiler 页提供源码编译、十六进制输出、诊断、数据库文�
 以下脚本从仓库根目录调用。先设置 `$env:EMU_URL = "http://127.0.0.1:8796"`。协议测试核对原生与 SDK 的消息名、大小限制和真实 HTTP 错误响应。
 
 ```powershell
-node --experimental-strip-types --test frontend/test/input.mjs frontend/test/protocol.mjs
+node --experimental-strip-types --test frontend/test/input.mjs frontend/test/protocol.mjs frontend/test/buzzer.mjs
 node frontend/test/debug.mjs 'fx-991CN X_emu' 'fx-5800p'
 node frontend/test/smoke.mjs 'fx-991CN X_emu' 'fx-999CN' 'fx-570ES' 'ti30xpro-multiview'
 ```
