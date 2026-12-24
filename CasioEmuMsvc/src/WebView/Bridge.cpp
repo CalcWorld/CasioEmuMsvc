@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Bridge.hpp"
+#include "../Server/Protocol.hpp"
 #include <array>
 #include <algorithm>
 #include <csignal>

@@ -1,14 +1,26 @@
 #pragma once
 #include "../Server/AppRuntime.hpp"
-#include "../Server/Protocol.hpp"
-#include <deque>
-#include <set>
-#include <mutex>
-#include <thread>
+#include "../../third_party/nlohmann/json.hpp"
+#include <atomic>
 #include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace casioemu::desktop {
-using server::Json;
+// The host uses JSON but does not need the model/wire definitions. Keeping
+// Protocol.hpp out of this header avoids leaking the legacy global Rect into
+// platform SDKs (notably AppKit's MacTypes.h).
+using Json=nlohmann::json;
 using Task=std::function<void()>;
 
 class Backend {
