@@ -140,7 +140,9 @@ try {
     assert.ok(await button('Launch').isDisabled())
     const expected=await page.evaluate(()=>{
       const h=screen.availHeight
-      return 'popup,width='+Math.min(screen.availWidth,Math.round(h*750/1270))+',height='+h+',left='+(screen.availLeft??0)+',top='+(screen.availTop??0)
+      const frame=outerHeight-innerHeight
+      const content=frame>0 && frame<h ? h-frame : h
+      return 'popup,width='+Math.min(screen.availWidth,Math.round(content*750/1270))+',height='+h+',left='+(screen.availLeft??0)+',top='+(screen.availTop??0)
     })
     assert.equal(await page.evaluate(()=>window.openCalls[0].features),expected)
     await local.close()

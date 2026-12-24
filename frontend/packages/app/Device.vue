@@ -62,6 +62,18 @@ const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? st
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
+// Browser chrome takes up part of the work area. Fit once, before the first panel paint.
+if (launchAttempt && window.opener && !usesNativeWindows()) {
+  let fitted=false
+  watchEffect(()=>{
+    if(fitted || !layout.value) return
+    fitted=true
+    const delta=Math.min(Math.round(innerHeight*ratio.value)-innerWidth,Math.max(0,screen.availWidth-outerWidth))
+    if(Math.abs(delta)>3) {
+      try { window.resizeBy(delta,0) } catch { /* Some browsers disallow popup resizing. */ }
+    }
+  })
+}
 const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 function render() {
   if (!frame.value || !model.value || !lcd.value) return
