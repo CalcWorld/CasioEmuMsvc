@@ -26,9 +26,9 @@ test('floating panel stays reachable after rotation and unfolding',()=>{
   assert.equal(fitPanel(folded,320,480,false).top,0)
 })
 
-test('emulator popup uses the full work area height and caps width at the screen edge',()=>{
-  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1463,availHeight:875},94),'popup,width=461,height=875,left=0,top=0')
-  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1920,availHeight:1080}),'popup,width=638,height=1080,left=0,top=0')
-  assert.equal(emulatorPopupFeatures({width:200,height:100},{availWidth:375,availHeight:900}),'popup,width=375,height=900,left=0,top=0')
-  assert.equal(emulatorPopupFeatures({width:1230,height:1930},{availWidth:1463,availHeight:875,availTop:40}),'popup,width=558,height=875,left=0,top=40')
+test('emulator popup keeps the skin ratio within height and width limits',()=>{
+  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1463,availHeight:875},true),'popup,width=517,height=875,left=0,top=0')
+  assert.equal(emulatorPopupFeatures({width:750,height:1270},{availWidth:1920,availHeight:1080}),'popup,width=526,height=890,left=0,top=0')
+  assert.equal(emulatorPopupFeatures({width:200,height:100},{availWidth:375,availHeight:900}),'popup,width=374,height=187,left=0,top=0')
+  assert.equal(emulatorPopupFeatures({width:80,height:144},{availWidth:375,availHeight:190}),'popup,width=56,height=100,left=0,top=0')
 })

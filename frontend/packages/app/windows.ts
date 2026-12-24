@@ -28,12 +28,11 @@ export function fitPanel(rect:Rect, width:number, height:number, folded:boolean)
     top:clamp(rect.top,0,height-(folded ? 40 : h)) }
 }
 
-export function emulatorPopupFeatures(model:{width:number,height:number},screen:{availWidth:number,availHeight:number,availLeft?:number,availTop?:number},frameHeight=0) {
+export function emulatorPopupFeatures(model:{width:number,height:number},screen:{availWidth:number,availHeight:number,availLeft?:number,availTop?:number},native=false) {
   const ratio=model.width/model.height
-  const height=screen.availHeight
-  // Keep the full height request. Only estimate the space available to the panel.
-  const contentHeight=frameHeight>0 && frameHeight<height ? height-frameHeight : height
-  const width=Math.min(screen.availWidth,Math.round(contentHeight*ratio))
+  const height=native ? screen.availHeight
+    : Math.max(100,Math.min(890,screen.availHeight-100,Math.floor(screen.availWidth/ratio)))
+  const width=native ? Math.min(screen.availWidth,Math.round(height*ratio)) : Math.round(height*ratio)
   return 'popup,width='+width+',height='+height+
     ',left='+(screen.availLeft??0)+',top='+(screen.availTop??0)
 }
