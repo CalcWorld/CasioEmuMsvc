@@ -17,9 +17,9 @@ export function useEditorNavigation(isDirty:()=>boolean|undefined) {
     else params.delete('edit')
     return pageUrl(location.pathname,params)
   }
-  function showEditor(id:string,event:MouseEvent) {
+  function showEditor(id:string,trigger:HTMLElement) {
     editorScroll=window.scrollY
-    editorTrigger=event.currentTarget as HTMLElement
+    editorTrigger=trigger
     history.pushState({casioLocalEditor:true,editorScroll},'',editorUrl(id))
     editing.value=id
     void nextTick(()=>window.scrollTo(0,0))

@@ -589,64 +589,9 @@ inline std::string sanitize_path(const std::string& input) {
 	}
 	return result;
 }
-#ifdef _WIN32
-static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
-	// Get the desktop path
-	wchar_t desktopPath[MAX_PATH];
-	if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, 0, desktopPath))) {
-		std::cerr << "[Shortcut] Failed to get desktop path\n";
-		return false;
-	}
-
-	// Get the executable path
-	wchar_t exePath[MAX_PATH];
-	GetModuleFileNameW(NULL, exePath, MAX_PATH);
-
-	// Get the working directory (exe directory)
-	std::filesystem::path exe_dir = std::filesystem::path(exePath).parent_path();
-
-	// Build the argument: the model path (absolute)
-	std::filesystem::path abs_model = std::filesystem::absolute(model_path);
-	std::wstring arguments = L"\"" + abs_model.wstring() + L"\"";
-
-	// Build shortcut file path
-	std::wstring sanitized_name(shortcut_name.begin(), shortcut_name.end());
-	std::wstring lnkPath = std::wstring(desktopPath) + L"\\" + sanitized_name + L".lnk";
-
-	IShellLinkW* psl = nullptr;
-	HRESULT hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_IShellLinkW, (void**)&psl);
-	if (FAILED(hr)) {
-		std::cerr << "[Shortcut] CoCreateInstance failed\n";
-		return false;
-	}
-
-	psl->SetPath(exePath);
-	psl->SetArguments(arguments.c_str());
-	psl->SetWorkingDirectory(exe_dir.wstring().c_str());
-	psl->SetDescription(L"CasioEmu Model Shortcut");
-
-	// Set custom icon if provided
-	if (!icon_path_str.empty()) {
-		std::filesystem::path icon_abs = std::filesystem::absolute(icon_path_str);
-		if (std::filesystem::exists(icon_abs)) {
-			psl->SetIconLocation(icon_abs.wstring().c_str(), 0);
-		}
-	}
-
-	IPersistFile* ppf = nullptr;
-	hr = psl->QueryInterface(IID_IPersistFile, (void**)&ppf);
-	if (SUCCEEDED(hr)) {
-		hr = ppf->Save(lnkPath.c_str(), TRUE);
-		ppf->Release();
-	}
-	psl->Release();
-
-	if (FAILED(hr)) {
-		std::cerr << "[Shortcut] Failed to save shortcut\n";
-		return false;
-	}
-	return true;
-}
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+#include "../Desktop/ModelShortcut.hpp"
+using casioemu::desktop::CreateDesktopShortcut;
 #elif defined(__ANDROID__)
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
 	JNIEnv* env = nullptr;
@@ -689,67 +634,6 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 	env->DeleteLocalRef(jModelPath);
 	env->DeleteLocalRef(gameClass);
 	env->DeleteLocalRef(activity);
-	return true;
-}
-#elif defined(__linux__)
-static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
-	// Get the desktop directory
-	std::filesystem::path desktop_dir;
-	const char* xdg_desktop = std::getenv("XDG_DESKTOP_DIR");
-	if (xdg_desktop) {
-		desktop_dir = xdg_desktop;
-	}
-	else {
-		const char* home = std::getenv("HOME");
-		if (!home) {
-			std::cerr << "[Shortcut] HOME environment variable not set\n";
-			return false;
-		}
-		desktop_dir = std::filesystem::path(home) / "Desktop";
-	}
-
-	if (!std::filesystem::exists(desktop_dir)) {
-		std::filesystem::create_directories(desktop_dir);
-	}
-
-	// Get executable path
-	std::filesystem::path exe_path = std::filesystem::canonical("/proc/self/exe");
-	std::filesystem::path abs_model = std::filesystem::absolute(model_path);
-
-	std::string sanitized = shortcut_name;
-	for (auto& c : sanitized) {
-		if (c == '/' || c == '\\')
-			c = '_';
-	}
-
-	std::filesystem::path shortcut_file = desktop_dir / (sanitized + ".desktop");
-
-	std::ofstream ofs(shortcut_file);
-	if (!ofs) {
-		std::cerr << "[Shortcut] Failed to create .desktop file\n";
-		return false;
-	}
-
-	ofs << "[Desktop Entry]\n";
-	ofs << "Type=Application\n";
-	ofs << "Name=" << shortcut_name << "\n";
-	ofs << "Exec=\"" << exe_path.string() << "\" \"" << abs_model.string() << "\"\n";
-	ofs << "Path=" << exe_path.parent_path().string() << "\n";
-	if (!icon_path_str.empty()) {
-		std::filesystem::path icon_abs = std::filesystem::absolute(icon_path_str);
-		if (std::filesystem::exists(icon_abs)) {
-			ofs << "Icon=" << icon_abs.string() << "\n";
-		}
-	}
-	ofs << "Terminal=false\n";
-	ofs << "Categories=Game;Emulator;\n";
-	ofs.close();
-
-	// Make executable
-	std::filesystem::permissions(shortcut_file,
-		std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec | std::filesystem::perms::others_exec,
-		std::filesystem::perm_options::add);
-
 	return true;
 }
 #elif defined(__APPLE__)

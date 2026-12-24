@@ -33,7 +33,10 @@ try {
   await page.getByRole('button',{name:'Rescan models'}).waitFor()
   const card=page.locator('article').filter({has:page.locator('.folder').getByText(original.folder,{exact:true})})
   await card.waitFor()
-  const openExport=()=>card.getByRole('button',{name:'Export',exact:true}).click()
+  async function openExport() {
+    await card.locator('.model-options').click()
+    await card.getByRole('button',{name:'Export',exact:true}).click()
+  }
   const dialog=page.locator('.export-dialog')
   const field=dialog.getByLabel('Package password (optional)')
   await openExport()

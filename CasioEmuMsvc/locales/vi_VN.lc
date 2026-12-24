@@ -38,6 +38,7 @@ StartupUI.RomSum=Kiểm tra
 StartupUI.RomType=Loại
 StartupUI.ExportRomPackage=Mã hóa và xuất
 StartupUI.Launch=Khởi chạy
+Web.RevealFailed=Không thể mở thư mục mẫu máy
 StartupUI.Reveal=Mở trong Explorer
 StartupUI.Edit=Sửa
 StartupUI.Export=Xuất...

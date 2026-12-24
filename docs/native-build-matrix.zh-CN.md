@@ -9,7 +9,8 @@
 |`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|
-|Android、现有两种 Emscripten 目标|不编原生服务。保留 WASM 键盘 C ABI，由适配器映射到机型键码|
+|Android|构建原生共享库，使用 SDLActivity 和 ImGui，不编原生服务。参见 [Android WebView 评估](android-webview.zh-CN.md)|
+|现有两种 Emscripten 目标|不编原生服务。保留 WASM 键盘 C ABI，由适配器映射到机型键码|
 
 启用原生服务时，CMake 默认使用 Node.js 22.12+ 和 npm 构建并嵌入网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可取消此依赖，运行时仍可显式指定 `webroot`。
 
@@ -55,7 +56,7 @@ Windows 端启动空闲的 WebView2 启动器并开启远程调试，将 `WEBVIE
 
 ## WebKit 桌面回归
 
-在现有 Linux 和 macOS 构建任务中，正式插件安装后运行 `CasioEmuMsvc/tests/webkit_smoke.py`。脚本从构建目录的 `CasioEmuMsvc/frontend/dist` 复制前端到临时目录，注入测试脚本并生成测试固件。回环 HTTP 仅用于接收测试进度，机型启动、按键和 LCD 仍走真实桌面 IPC。测试检查启动器、面板、按下和释放时的 LCD 变化、独立调试器以及关窗停止实例。
+在现有 Linux 和 macOS 构建任务中，正式插件安装后运行 `CasioEmuMsvc/tests/webkit_smoke.py`。脚本从构建目录的 `CasioEmuMsvc/frontend/dist` 复制前端到临时目录，注入测试脚本并生成测试固件。回环 HTTP 仅用于接收测试进度，机型启动、按键和 LCD 仍走真实桌面 IPC。测试在临时配置中关闭拖影并设置 30 FPS，核对启动器设置页，再检查面板、按下时 LCD 变化、松键后画面恢复原状、独立调试器以及关窗停止实例。
 
 - Linux 要求模拟器窗口至少收到 3 个二进制包，调试器窗口至少收到 1 个。测试核对每个包的类型和长度，发现无效包或回退到 Base64 时判定失败。
 - macOS 记录模拟器窗口使用的传输方式，允许回退到 Base64。

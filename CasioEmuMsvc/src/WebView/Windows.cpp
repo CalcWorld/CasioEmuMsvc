@@ -376,6 +376,13 @@ struct Desktop : WindowManager<HWND,Window> {
                     activate(existing->hwnd);
                     return S_OK;
                 }
+                // The launcher has no opener contract. Use the same local navigation
+                // as startup, after the resource handler is attached, rather than
+                // adopting WebView2's pending target=_blank navigation.
+                if (target.kind==WindowKind::Launcher && url==origin+L"/") {
+                    open(nullptr,target);
+                    return S_OK;
+                }
                 ComPtr<ICoreWebView2Deferral> deferred;
                 if (FAILED(args->GetDeferral(&deferred))) {
                     return E_FAIL;

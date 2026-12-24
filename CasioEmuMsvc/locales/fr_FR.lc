@@ -37,6 +37,7 @@ StartupUI.RomSum=Somme de contrôle
 StartupUI.RomType=Type
 StartupUI.ExportRomPackage=Chiffrer et exporter
 StartupUI.Launch=Lancer
+Web.RevealFailed=Impossible d’ouvrir le dossier du modèle
 StartupUI.Reveal=Afficher dans l'Explorateur
 StartupUI.Edit=Modifier
 StartupUI.Export=Exporter...

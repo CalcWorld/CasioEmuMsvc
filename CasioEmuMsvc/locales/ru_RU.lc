@@ -37,6 +37,7 @@ StartupUI.RomSum=Контр. сумма
 StartupUI.RomType=Тип
 StartupUI.ExportRomPackage=Зашифровать и экспортировать
 StartupUI.Launch=Запустить
+Web.RevealFailed=Не удалось открыть папку модели
 StartupUI.Reveal=Показать в Проводнике
 StartupUI.Edit=Редактировать
 StartupUI.Export=Экспортировать...

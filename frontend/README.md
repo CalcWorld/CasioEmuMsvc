@@ -22,6 +22,8 @@ try {
 
 Windows MSVC、Linux 和 macOS 的默认桌面构建使用 HTML 启动器。可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。未编入 WebView 的桌面构建使用 ImGui。
 
+「本地机型」和「最近使用」的机型卡片通过「选项」菜单进入编辑和导出。Windows 和 Linux 桌面窗口还可以创建快捷方式，名称默认取自机型，可自行指定图标路径。同名快捷方式不会被覆盖。Windows 另支持在资源管理器中显示机型目录。普通浏览器不提供这些系统操作。
+
 桌面窗口使用进程内资源和 IPC，无需启动 HTTP/WS 主服务。Windows WebView2 支持共享缓冲区时通过只读映射接收实例数据。Linux WebKitGTK 和 macOS WKWebView 都通过进程内的 `casioemu://app/_packet/<channel>` 读取二进制数据包。二进制传输不可用时回退到 Base64。
 
 各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。启用 [MCP](../ServerPlugins/README.md#mcp) 后默认监听 `127.0.0.1:8796`。Headless 模式下同端口复用主服务的地址与端口，不同端口仅在本机独立监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。

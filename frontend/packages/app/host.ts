@@ -1,4 +1,4 @@
-import { nativeBridge, openNativeAuthorization } from '../sdk/transport'
+import { nativeBridge, openNativeAuthorization, request } from '../sdk/transport'
 
 // Only this adapter needs to know which desktop host provides native windows.
 function desktopHost(target:Window) {
@@ -49,4 +49,17 @@ export function reportHostLaunch(result:object) {
 }
 export function hostOwnsPopup(popup:Window) {
   return location.protocol==='casioemu:' && usesNativeWindows() && !popup.closed
+}
+
+const actionsPath='/api/desktop/actions'
+export async function desktopActions():Promise<string[]> {
+  if(!usesNativeWindows())return []
+  const response=await request(actionsPath)
+  return response.ok?response.json():[]
+}
+export async function modelAction(id:string,action:'shortcut'|'pick-icon'|'reveal',details?:{name:string,icon:string}) {
+  if(!usesNativeWindows())throw Error('No desktop host')
+  const response=await request(actionsPath,{method:'POST',body:JSON.stringify({id,action,...details})})
+  if(!response.ok)throw Error(action)
+  return response.text()
 }

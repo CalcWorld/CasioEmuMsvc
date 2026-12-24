@@ -26,6 +26,7 @@ public:
     AppRuntime(const RuntimeConfig&,const char* executable,unsigned generation);
     ~AppRuntime();
     Selection selected(bool launch);
+    std::filesystem::path localModelFolder(const std::string& id) const;
     size_t modelCount() const;
     void startListeners();
     void cancelAuthorization();

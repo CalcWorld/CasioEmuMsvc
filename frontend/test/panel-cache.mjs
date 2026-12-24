@@ -81,6 +81,7 @@ try {
       await popup.locator('.keypad').waitFor()
       assert.equal(await popup.locator('.machine img:first-child').getAttribute('src'),asset)
       await launcher.evaluate(()=>performance.clearResourceTimings())
+      await card.locator('.model-options').click()
       await card.locator('[data-editor-open]').click()
       await launcher.waitForURL(base+'/#?edit='+m.id)
       await launcher.locator('.editor-preview img[src="'+asset+'"]').waitFor({state:'attached'})

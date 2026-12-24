@@ -36,6 +36,7 @@ StartupUI.RomSum=校验和
 StartupUI.RomType=类型
 StartupUI.ExportRomPackage=加密并导出
 StartupUI.Launch=启动
+Web.RevealFailed=无法打开机型文件夹
 StartupUI.Reveal=在资源管理器中显示
 StartupUI.Edit=编辑
 StartupUI.Export=导出...

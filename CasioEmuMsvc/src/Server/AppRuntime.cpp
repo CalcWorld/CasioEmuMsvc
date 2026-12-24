@@ -84,6 +84,13 @@ Selection AppRuntime::selected(bool launch) {
     return result;
 }
 
+std::filesystem::path AppRuntime::localModelFolder(const std::string& id) const {
+    auto entry=state->catalog.find(id);
+    if (!entry || id.empty()) return {};
+    std::lock_guard lock(entry->mutex);
+    return entry->folder;
+}
+
 size_t AppRuntime::modelCount() const { return state->catalog.list()["models"].size(); }
 
 void AppRuntime::startListeners() { state->listeners.start(); }

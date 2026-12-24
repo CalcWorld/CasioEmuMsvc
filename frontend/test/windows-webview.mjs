@@ -5,7 +5,7 @@ import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base='https://casioemu.invalid'
-const folder=process.argv[2]
+const [folder,second]=process.argv.slice(2).filter(arg=>arg!=='--direct')
 assert.ok(folder && process.env.WEBVIEW_CDP,'Specify WEBVIEW_CDP and a local model folder')
 // Address exactly the test host's HWND by title and class, never the foreground app.
 function native(title,action) {
@@ -31,11 +31,14 @@ let browser
 // knows about them. Reattach after creation to pick up each WebView2 page.
 const targets=async()=> (await fetch(process.env.WEBVIEW_CDP+'/json/list')).json()
 async function attach(match) {
-  await until(async()=> (await targets()).some(match),'missing WebView2 target')
+  const target=await until(async()=> (await targets()).find(match),'missing WebView2 target')
   await browser?.close()
   browser=await chromium.connectOverCDP(process.env.WEBVIEW_CDP)
   const context=browser.contexts()[0]
   context.setDefaultTimeout(8000)
+  // WebView2 can publish the destination before CDP sees the first commit.
+  if(target.url===base+'/')
+    await until(()=>context.pages().some(p=>p.url()===base+'/'),'launcher commit')
   const pages=context.pages()
   const home=pages.find(p=>p.url()===base+'/')
   if(home){
@@ -76,7 +79,30 @@ const list=page=>page.evaluate(id=>new Promise((resolve,reject)=>{
 }),++requestId)
 try{
   const root=p=>p.url()===base+'/'
+  // With an explicit model argument the launcher is created on first use.
+  const direct=t=>t.url.startsWith(base+'/emu/')
+  const testDirect=process.argv.includes('--direct')
+  if(testDirect){
+    const device=(await attach(direct)).find(p=>p.url().startsWith(base+'/emu/'))
+    await device.locator('.keypad').waitFor()
+    assert.equal((await targets()).some(t=>t.url===base+'/'),false)
+    await device.mouse.click(5,5,{button:'right'})
+    await device.locator('.menu a').click()
+  }
   const launcher=(await attach(p=>p.url===base+'/')).find(root)
+  if(testDirect){
+    const running=launcher.locator('.cards article').filter({has:launcher.locator('.folder').getByText(folder,{exact:true})})
+    await running.locator('.stop').waitFor()
+    const session=await launcher.context().newCDPSession(launcher)
+    const {entries,currentIndex}=await session.send('Page.getNavigationHistory')
+    await session.detach()
+    assert.notEqual(entries[currentIndex].transitionType,'link','launcher must use host navigation')
+    assert.equal(await launcher.evaluate(()=>window.opener===null),true)
+    assert.equal((await list(launcher)).length,1)
+    await running.locator('.stop').click()
+    await until(async()=>!(await targets()).some(direct)&&!(await list(launcher)).length,'stop direct model')
+    console.log('PASS direct launch, first model-list navigation and instance reuse')
+  }
   assert.deepEqual(await list(launcher),[],'Use an idle test service')
   const statuses=await launcher.evaluate(async()=>{
     const host=window.chrome.webview
@@ -114,6 +140,17 @@ try{
   await launcher.locator('.folder').first().waitFor()
   const card=model(launcher)
   await card.waitFor()
+  await card.locator('.model-options').click()
+  await card.locator('[data-shortcut]').click()
+  const shortcut=launcher.locator('.shortcut-dialog[open]')
+  const name=shortcut.locator('[name=shortcutName]')
+  assert.equal(await name.inputValue(),await card.locator('.info b').innerText())
+  await name.fill('../invalid')
+  await shortcut.locator('[type=submit]').click()
+  await shortcut.locator('[role=alert]').waitFor()
+  await launcher.keyboard.press('Escape')
+  await shortcut.waitFor({state:'hidden'})
+  console.log('PASS native shortcut options and invalid name rejection')
   assert.equal(await card.locator('.stop').count(),0,'Use an idle model')
   await card.locator('.primary').click()
   let pages=await attach(p=>p.url.startsWith(base+'/emu/'))
@@ -170,6 +207,7 @@ try{
   assert.equal(native(emuTitle,'minimize'),1)
   await model(home).locator('.primary').click()
   await until(()=>!native(emuTitle,'check'),'restore minimized emulator')
+  await model(home).locator('.model-options').click()
   await model(home).locator('[data-editor-open]').click()
   const field=home.locator('input:visible').first()
   await field.click()
@@ -229,7 +267,6 @@ try{
   await pages.find(p=>p.url().startsWith(base+'/emu/')).evaluate(()=>window.close())
   await until(async()=> (await targets()).filter(t=>t.type==='page').length===1,'close child windows')
   assert.ok((await list(launcherPage)).some(i=>i.id===id&&i.state==='running'))
-  const second=process.argv[3]
   if(second){
     assert.notEqual(second,folder)
     const emulator=t=>t.url.startsWith(base+'/emu/')

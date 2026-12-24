@@ -1,6 +1,6 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-浏览器和桌面 WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，桌面 WebView 通过 IPC 连接宿主。两种模式都由原生 C++ 工作进程执行模拟。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。
+浏览器和桌面 WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，桌面 WebView 通过 IPC 连接宿主。两种模式都由原生 C++ 工作进程执行模拟。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。Android 当前仍使用 SDLActivity 和 ImGui，接入方案见 [Android WebView 评估](android-webview.zh-CN.md)。
 
 ## 一个原生程序，多种启动方式
 

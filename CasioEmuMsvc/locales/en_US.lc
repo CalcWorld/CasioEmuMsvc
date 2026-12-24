@@ -37,6 +37,7 @@ StartupUI.RomSum=Checksum
 StartupUI.RomType=Type
 StartupUI.ExportRomPackage=Encrypt and Export
 StartupUI.Launch=Launch
+Web.RevealFailed=Could not open the model folder
 StartupUI.Reveal=Show in Explorer
 StartupUI.Edit=Edit
 StartupUI.Export=Export...

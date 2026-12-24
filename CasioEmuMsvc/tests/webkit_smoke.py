@@ -142,6 +142,10 @@ def run(exe, dist, logs):
             models = exe.parent / "models"
         make_models(models)
         make_browser_model(models)
+        # A fading key-down frame can otherwise masquerade as a key release.
+        config = models.parent / "config"
+        config.mkdir(exist_ok=True)
+        (config / "lcd.json").write_text('{"ghosting":false,"fps":30}', encoding="utf-8")
         web = root / "site"
         shutil.copytree(dist, web)
         endpoint = f"http://127.0.0.1:{server.server_port}{prefix}"

@@ -37,6 +37,7 @@ StartupUI.RomSum=Suma de verificación
 StartupUI.RomType=Tipo
 StartupUI.ExportRomPackage=Cifrar y exportar
 StartupUI.Launch=Iniciar
+Web.RevealFailed=No se pudo abrir la carpeta del modelo
 StartupUI.Reveal=Mostrar en el Explorador
 StartupUI.Edit=Editar
 StartupUI.Export=Exportar...

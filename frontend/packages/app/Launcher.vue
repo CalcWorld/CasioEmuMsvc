@@ -7,6 +7,8 @@ import SettingsPage from './SettingsPage.vue'
 import { consumeSamePageResult, type LaunchResult } from './launch'
 import PluginManager from './PluginManager.vue'
 import StartupNotices from './StartupNotices.vue'
+import ModelOptions from './launcher/ModelOptions.vue'
+import { desktopActions, modelAction } from './host'
 import ModelActions from './launcher/ModelActions.vue'
 import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
 import { useEmulatorWindows } from './launcher/useEmulatorWindows'
@@ -108,8 +110,39 @@ function pollLauncher() {
   remote.tick()
 }
 
+const actions=ref<string[]>([])
+const shortcutDialog=ref<HTMLDialogElement>()
+const shortcut=ref({id:'',name:'',icon:''})
+const shortcutBusy=ref(false)
+const shortcutError=ref(false)
+function openShortcut(model:Entry) {
+  shortcut.value={id:model.id,name:model.name.replace(/[\\/:*?"<>|]/g,'_').trim(),icon:''}
+  shortcutError.value=false
+  shortcutDialog.value?.showModal()
+}
+async function shortcutAction(action:'pick-icon'|'shortcut') {
+  if(shortcutBusy.value)return
+  shortcutBusy.value=true
+  shortcutError.value=false
+  try {
+    const {id,name,icon}=shortcut.value
+    const path=await modelAction(id,action,{name:name.trim(),icon:icon.trim()})
+    if(action==='pick-icon') {
+      if(path)shortcut.value.icon=path
+    } else {
+      shortcutDialog.value?.close()
+      notify('StartupUI.ShortcutCreated',true)
+    }
+  } catch { shortcutError.value=true }
+  finally { shortcutBusy.value=false }
+}
+function reveal(id:string) {
+  void modelAction(id,'reveal').catch(()=>notify('Web.RevealFailed'))
+}
+
 let refreshTimer:number
 onMounted(()=>{
+  void desktopActions().then(value=>actions.value=value).catch(()=>{})
   window.addEventListener('message',instanceReady)
   window.addEventListener('casio-launch-result',nativeInstanceReady)
   window.addEventListener('pageshow',restoreLauncher)
@@ -221,8 +254,8 @@ onUnmounted(()=>{
             </span>
           </div>
           <div class="card-actions">
-            <button v-if="modelTransferEnabled" class="tool-action" @click="openExport(m)">{{ t('Web.Export') }}</button>
-            <button class="tool-action" data-editor-open @click="showEditor(m.id,$event)">{{ t('StartupUI.Edit') }}</button>
+            <ModelOptions :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
+              @export="openExport(m)" @shortcut="openShortcut(m)" @reveal="reveal(m.id)"/>
             <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
               @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>
           </div>
@@ -230,7 +263,26 @@ onUnmounted(()=>{
       </section>
       </template>
     </section>
-    <dialog v-if="modelTransferEnabled" ref="exportDialog" class="export-dialog launcher-dialog" aria-labelledby="export-title"
+    <dialog v-if="actions.includes('shortcut')" ref="shortcutDialog" class="model-dialog launcher-dialog shortcut-dialog"
+      aria-labelledby="shortcut-title" @cancel="shortcutBusy && $event.preventDefault()">
+      <form @submit.prevent="shortcutAction('shortcut')">
+        <h2 id="shortcut-title">{{t('StartupUI.CreateShortcutTitle')}}</h2>
+        <label>{{t('StartupUI.ShortcutNameHint')}}
+          <input v-model="shortcut.name" name="shortcutName" autofocus required maxlength="240" :disabled="shortcutBusy">
+        </label>
+        <label for="shortcut-icon">{{t('StartupUI.ShortcutIconHint')}}</label>
+        <div class="icon-path">
+          <input id="shortcut-icon" v-model="shortcut.icon" :disabled="shortcutBusy" :placeholder="t('StartupUI.ShortcutIconOptional')">
+          <button type="button" class="tool-action" :aria-label="t('Files.Open')" :disabled="shortcutBusy" @click="shortcutAction('pick-icon')">…</button>
+        </div>
+        <p v-if="shortcutError" role="alert" class="warning">{{t('StartupUI.ShortcutFailed')}}</p>
+        <div>
+          <button type="button" class="tool-action" :disabled="shortcutBusy" @click="shortcutDialog?.close()">{{t('Button.Negative')}}</button>
+          <button type="submit" class="tool-action primary" :disabled="shortcutBusy||!shortcut.name.trim()">{{t('Button.Positive')}}</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog v-if="modelTransferEnabled" ref="exportDialog" class="model-dialog export-dialog launcher-dialog" aria-labelledby="export-title"
       @cancel="exporting && $event.preventDefault()" @close="clearExport">
       <form @submit.prevent="exportPackage">
         <h2 id="export-title">{{ t('Web.Export') }}</h2>
@@ -326,10 +378,13 @@ onUnmounted(()=>{
 .package-form input { flex: 0 1 190px; }
 .package-name { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .package-status { flex: 1 1 100%; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
-.export-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: var(--secondary); }
-.export-dialog input { display: block; padding: 9px 10px; border: 1px solid var(--outline); border-radius: 4px; margin-top: 6px; }
-.export-dialog input:focus { outline: 2px solid var(--accent); }
-.export-dialog form > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.model-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: var(--secondary); }
+.model-dialog input { display: block; padding: 9px 10px; border: 1px solid var(--outline); border-radius: 4px; margin-top: 6px; }
+.model-dialog input:focus { outline: 2px solid var(--accent); }
+.model-dialog form > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.shortcut-dialog label[for] { margin-bottom:6px; }
+.shortcut-dialog .icon-path { margin-bottom:20px; flex-wrap:nowrap; }
+.shortcut-dialog .icon-path input { margin:0; min-width:0; flex:1; }
 .online-address { gap: 8px; }
 .online-address input { flex: 0 1 320px; min-width: 0; background: var(--surface); }
 .online-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,340px),1fr)); gap: 14px; }

@@ -37,6 +37,7 @@ StartupUI.RomSum=Prüfsumme
 StartupUI.RomType=Typ
 StartupUI.ExportRomPackage=Verschlüsseln und Exportieren
 StartupUI.Launch=Starten
+Web.RevealFailed=Modellordner konnte nicht geöffnet werden
 StartupUI.Reveal=Im Explorer anzeigen
 StartupUI.Edit=Bearbeiten
 StartupUI.Export=Exportieren...

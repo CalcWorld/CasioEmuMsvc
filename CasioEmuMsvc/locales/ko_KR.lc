@@ -37,6 +37,7 @@ StartupUI.RomSum=체크섬
 StartupUI.RomType=유형
 StartupUI.ExportRomPackage=암호화 및 내보내기
 StartupUI.Launch=실행
+Web.RevealFailed=모델 폴더를 열 수 없습니다
 StartupUI.Reveal=탐색기에 표시
 StartupUI.Edit=편집
 StartupUI.Export=내보내기...

@@ -36,6 +36,7 @@ StartupUI.RomSum=チェックサム
 StartupUI.RomType=タイプ
 StartupUI.ExportRomPackage=暗号化してエクスポート
 StartupUI.Launch=起動
+Web.RevealFailed=機種のフォルダーを開けませんでした
 StartupUI.Reveal=エクスプローラーで表示
 StartupUI.Edit=編集
 StartupUI.Export=エクスポート...

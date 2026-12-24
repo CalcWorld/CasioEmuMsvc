@@ -53,9 +53,15 @@
   async function run(){
     await report('loaded '+location.pathname)
     if(location.pathname==='/'){
-      const card=await wait(()=>[...document.querySelectorAll('article')].find(el=>
-        el.querySelector('.folder')?.textContent.trim()==='fixture-browser'),'fixture card')
+      const fixture=()=>[...document.querySelectorAll('article')].find(el=>
+        el.querySelector('.folder')?.textContent.trim()==='fixture-browser')
+      await wait(fixture,'fixture card')
       for(const dlg of document.querySelectorAll('dialog[open]'))dlg.close()
+      find('nav button:last-child').click()
+      const fps=await wait(()=>find('.settings [name=lcdFps]:enabled'),'LCD settings')
+      if(fps.value!=='30'||find('.settings [name=lcdGhosting]').checked)throw Error('wrong LCD preferences')
+      find('nav button:nth-child(2)').click()
+      const card=await wait(fixture,'return to local models')
       await report('launcher')
       card.querySelector('.primary').click()
       const running=()=>find('article .stop')
@@ -71,9 +77,8 @@
       const initial=pixels()
       key('keydown')
       await wait(()=>pixels()!==initial,'key down changed LCD')
-      const held=pixels()
       key('keyup')
-      await wait(()=>pixels()!==held,'key up changed LCD')
+      await wait(()=>pixels()===initial,'key up restored LCD')
       await checkBinary(3)
       await report('lcd')
       find('.workspace').dispatchEvent(new MouseEvent('contextmenu',{clientX:5,clientY:5,bubbles:true}))

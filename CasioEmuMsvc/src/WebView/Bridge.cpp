@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Bridge.hpp"
+#include "../Desktop/ModelShortcut.hpp"
 #include "../Server/Protocol.hpp"
 #include <array>
 #include <algorithm>
@@ -127,7 +128,42 @@ void Backend::enqueueControl(Task job) {
     available.notify_one();
 }
 server::Selection Backend::selected() { return runtime.selected(true); }
-net::Response Backend::request(net::Request req) { return runtime.desktopRequest(std::move(req)); }
+net::Response Backend::request(net::Request req) {
+    // Only IPC can invoke desktop actions. Resolve the launch target from the catalog.
+    if (req.path=="/api/desktop/actions" && req.method=="GET") {
+        Json actions=Json::array();
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+        actions.push_back("shortcut");
+#ifdef CASIOEMU_WEBVIEW_WINDOWS
+        actions.push_back("reveal");
+#endif
+#endif
+        net::Response reply;
+        reply.set_content(actions.dump(),"application/json");
+        return reply;
+    }
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+    if (req.method=="POST" && req.path=="/api/desktop/actions") {
+        auto data=Json::parse(req.body,nullptr,false);
+        if (!data.is_object() || !data["id"].is_string() || !data["action"].is_string())
+            return error(400,"invalid");
+        auto folder=runtime.localModelFolder(data["id"].get<std::string>());
+        if (folder.empty()) return error(404,"not-found");
+        net::Response reply;
+        if (data["action"]=="pick-icon") {
+            reply.set_content(PickShortcutIcon(),"text/plain");
+            return reply;
+        }
+#ifdef CASIOEMU_WEBVIEW_WINDOWS
+        if (data["action"]=="reveal") return RevealModel(folder) ? reply : error(500,"open-failed");
+#endif
+        if (data["action"]!="shortcut" || !data["name"].is_string() || !data["icon"].is_string())
+            return error(400,"invalid");
+        return CreateDesktopShortcut(folder,data["name"],data["icon"]) ? reply : error(400,"shortcut-failed");
+    }
+#endif
+    return runtime.desktopRequest(std::move(req));
+}
 net::Response Backend::resource(net::Request req) { return runtime.desktopResource(std::move(req)); }
 net::Session Backend::connect(std::string id,net::Wake wake) {
     return runtime.desktopConnect(std::move(id),std::move(wake));

@@ -140,6 +140,7 @@ try {
   console.log('PASS Vue launcher, real WebSocket first frame and keyboard → guest ROM → visible LCD dot')
 
   const oldThumbnail=await card.locator('img').getAttribute('src')
+  await card.locator('.model-options').click()
   await card.locator('[data-editor-open]').click()
   await launcher.getByRole('textbox',{name:'Name',exact:true}).fill('Saved browser fixture')
   await launcher.getByRole('textbox',{name:'Interface Texture Path',exact:true}).fill('updated.svg')
