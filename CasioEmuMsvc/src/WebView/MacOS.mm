@@ -29,6 +29,31 @@ void event(WKWebView* view,NSString* name,const std::string& json) {
         name,text(Json(json).dump(-1,' ',true))];
     [view evaluateJavaScript:script completionHandler:nil];
 }
+void chooseNativeFile(NSWindow* window,bool save,const std::string& name,NativeFileChosen chosen) {
+    if(!window){chosen({});return;}
+    NSSavePanel* panel=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];
+    if(!panel){chosen({{},true});return;}
+    panel.allowedFileTypes=save&&name.ends_with(".txt")?@[@"txt"]:@[@"package"];
+    if(save)panel.nameFieldStringValue=text(name);
+    else {
+        NSOpenPanel* open=(NSOpenPanel*)panel;
+        open.canChooseFiles=YES;
+        open.canChooseDirectories=NO;
+        open.allowsMultipleSelection=NO;
+    }
+    [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response){
+        NativeFileChoice result;
+        if(response==NSModalResponseOK){
+            NSURL* url=panel.URL;
+            try {
+                const char* selected=url.fileSystemRepresentation;
+                if(url.isFileURL&&selected)result.file=nativePathFile(fs::path(selected),save);
+                else result.failed=true;
+            }catch(...){result.failed=true;}
+        }
+        try{chosen(std::move(result));}catch(...){}
+    }];
+}
 struct MacWindow : WindowState {
     NSWindow* window=nil;
     WKWebView* view=nil;
@@ -135,7 +160,12 @@ void menus() {
     if (w->bridge) w->bridge->close();
     w->bridge=std::make_shared<Bridge>(*backend,onUi,[weak=std::weak_ptr(w)](std::string data){
         if (auto win=weak.lock()) event(win->view,@"casio-native",data);
-    },[](const std::string& url){return external([NSURL URLWithString:text(url)]);});
+    },[](const std::string& url){return external([NSURL URLWithString:text(url)]);},
+       Bridge::Share{},[weak=std::weak_ptr(w)](bool save,std::string name,NativeFileChosen chosen){
+        auto active=weak.lock();
+        if(!active){chosen({});return;}
+        chooseNativeFile(active->window,save,name,std::move(chosen));
+    });
 }
 - (WKWebView*)open:(WindowTarget)target parent:(NSWindow*)parent configuration:(WKWebViewConfiguration*)config features:(WKWindowFeatures*)features {
     if (auto existing=manager.findTarget(target)) {

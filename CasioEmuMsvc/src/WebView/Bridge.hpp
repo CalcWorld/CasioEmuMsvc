@@ -1,5 +1,6 @@
 #pragma once
 #include "../Server/AppRuntime.hpp"
+#include "NativeFiles.hpp"
 #include "../../third_party/nlohmann/json.hpp"
 #include <atomic>
 #include <condition_variable>
@@ -43,6 +44,7 @@ public:
     void stop(std::string id);
     void cancelAuthorization();
     bool canOpenVerification(std::string_view url);
+    bool modelTransferEnabled() const {return runtime.modelTransferEnabled();}
 #ifdef __ANDROID__
     std::string shortcutModel(const std::filesystem::path& folder);
     void setForeground(bool active);
@@ -67,6 +69,7 @@ private:
     Send send;
     External openExternal;
     Share share;
+    NativeFilePicker picker;
     std::shared_ptr<unsigned char> shared;
     bool mapped=false;
     bool binary=false;
@@ -88,6 +91,22 @@ private:
     std::map<unsigned,Upload> uploads;
     std::map<unsigned,Download> downloads;
     std::set<unsigned> pending;
+    struct FileJob {
+        enum class Kind {Pick,Import,Export};
+        Kind kind;
+        std::atomic<bool> cancelled{false},started{false};
+        std::shared_ptr<NativeFile> file;
+        std::string token;
+        explicit FileJob(Kind kind):kind(kind){}
+        void cancel(){cancelled=true;try{if(file&&file->cancel)file->cancel();}catch(...){}}
+    };
+    struct SelectedPackage {
+        std::string name;
+        std::shared_ptr<const std::string> bytes;
+        std::shared_ptr<FileJob> importing;
+    };
+    std::map<std::string,SelectedPackage> packages;
+    std::map<unsigned,std::shared_ptr<FileJob>> fileJobs;
     net::Session session;
     unsigned channel=0;
     bool credit=false;
@@ -101,9 +120,17 @@ private:
     void schedulePump();
     void detach(bool notify);
     void request(unsigned id,const Json& msg);
+    void pickPackage(unsigned id);
+    void importSelectedPackage(unsigned id,const Json& msg);
+    void exportSelectedFile(unsigned id,const Json& msg);
+    void chooseFile(unsigned id,bool save,std::string name,NativeFileChosen completion);
+    bool currentFileJob(unsigned id,const std::shared_ptr<FileJob>& job) const;
+    void finishFile(unsigned id,const std::shared_ptr<FileJob>& job,net::Response result);
+    void cancelFile(unsigned id);
+
 public:
-    Bridge(Backend& native,Schedule schedule,Send send,External open,Share share={})
-        : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)),share(std::move(share)) {}
+    Bridge(Backend& native,Schedule schedule,Send send,External open,Share share={},NativeFilePicker picker={})
+        : backend(native),schedule(std::move(schedule)),send(std::move(send)),openExternal(std::move(open)),share(std::move(share)),picker(std::move(picker)) {}
     ~Bridge();
     net::Packet binaryPacket(unsigned id) const { return id==channel ? pendingPacket : nullptr; }
     void message(std::string_view json);

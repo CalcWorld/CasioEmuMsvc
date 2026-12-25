@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, type LcdSettings } from '../sdk/protocol'
+import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
 import { singleWindowHost } from '../sdk/transport'
@@ -8,6 +8,8 @@ import { download } from '../renderer/capture'
 import { usesNativeWindows, openLogDirectory } from './host'
 
 const emit=defineEmits<{error:[key:string]}>()
+const props=withDefaults(defineProps<{nativeFiles?:boolean,filePickerReady?:boolean}>(),{nativeFiles:false,filePickerReady:true})
+const lifetime=new AbortController()
 const lcd=ref<LcdSettings>()
 let saved:LcdSettings|undefined
 const busy=ref(false)
@@ -23,8 +25,9 @@ async function downloadLogs() {
   if(exporting.value)return
   exporting.value=true
   try {
-    await download(await exportDiagnostics(),'CasioEmu-diagnostics.txt')
-  } catch { emit('error','Web.LogExportFailed') }
+    if(props.nativeFiles)await saveNativeDiagnostics(lifetime.signal)
+    else await download(await exportDiagnostics(),'CasioEmu-diagnostics.txt')
+  } catch { if(!lifetime.signal.aborted)emit('error','Web.LogExportFailed') }
   finally { exporting.value=false }
 }
 async function syncLcd(next?:LcdSettings) {
@@ -42,7 +45,7 @@ async function syncLcd(next?:LcdSettings) {
 }
 function refresh(){void syncLcd()}
 onMounted(()=>{refresh();window.addEventListener('focus',refresh)})
-onUnmounted(()=>window.removeEventListener('focus',refresh))
+onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
 </script>
 
 <template>
@@ -92,7 +95,7 @@ onUnmounted(()=>window.removeEventListener('focus',refresh))
       <span>{{ t('Web.Diagnostics') }}</span>
       <div>
         <button v-if="native" name="openLogs" class="tool-action" :disabled="opening" @click="openLogs">{{t('Web.OpenLogDirectory')}}</button>
-        <button name="exportLogs" class="tool-action" :disabled="exporting" @click="downloadLogs">{{t('Web.ExportDiagnostics')}}</button>
+        <button name="exportLogs" class="tool-action" :disabled="exporting||!props.filePickerReady" @click="downloadLogs">{{t('Web.ExportDiagnostics')}}</button>
       </div>
     </div>
   </section>

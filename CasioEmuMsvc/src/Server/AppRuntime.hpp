@@ -28,6 +28,7 @@ public:
     Selection selected(bool launch);
     std::filesystem::path localModelFolder(const std::string& id) const;
     size_t modelCount() const;
+    bool modelTransferEnabled() const;
     void startListeners();
 #ifdef __ANDROID__
     std::string shortcutModel(const std::filesystem::path& folder);

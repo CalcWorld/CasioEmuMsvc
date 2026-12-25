@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -53,6 +54,34 @@ std::wstring wide(std::string_view value) {
     std::wstring out(size,L'\0');
     MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),int(value.size()),out.data(),size);
     return out;
+}
+
+void chooseNativeFile(HWND owner,bool save,const std::string& name,NativeFileChosen chosen) {
+    ComPtr<IFileDialog> dialog;
+    const auto& cls=save?CLSID_FileSaveDialog:CLSID_FileOpenDialog;
+    if(FAILED(CoCreateInstance(cls,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(dialog.GetAddressOf())))){
+        chosen({{},true});return;
+    }
+    DWORD options=0;
+    if(FAILED(dialog->GetOptions(&options))||
+       FAILED(dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|
+            (save?FOS_OVERWRITEPROMPT:FOS_FILEMUSTEXIST)))){
+        chosen({{},true});return;
+    }
+    const bool textFile=save&&name.ends_with(".txt");
+    const wchar_t* pattern=textFile?L"*.txt":L"*.package";
+    const COMDLG_FILTERSPEC filter[]={{pattern,pattern}};
+    dialog->SetFileTypes(1,filter);
+    if(save){dialog->SetDefaultExtension(textFile?L"txt":L"package");dialog->SetFileName(wide(name).c_str());}
+    const auto hr=dialog->Show(owner);
+    if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED)){chosen({});return;}
+    if(FAILED(hr)){chosen({{},true});return;}
+    ComPtr<IShellItem> item;Text selected;
+    if(FAILED(dialog->GetResult(item.GetAddressOf()))||
+       FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&selected.value))||!selected.value){
+        chosen({{},true});return;
+    }
+    chosen({nativePathFile(fs::path(selected.value),save)});
 }
 
 struct UiTasks {
@@ -220,6 +249,10 @@ struct Desktop : WindowManager<HWND,Window> {
                     FAILED(view->PostSharedBufferToScript(buffer.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
                                                           std::to_wstring(id).c_str()))) return {};
                 return {data,[buffer](BYTE*){buffer->Close();}};
+            },[weak=std::weak_ptr(w)](bool save,std::string name,NativeFileChosen chosen){
+                auto win=weak.lock();
+                if(!win||!win->hwnd||!IsWindow(win->hwnd)){chosen({});return;}
+                chooseNativeFile(win->hwnd,save,name,std::move(chosen));
             });
     }
 

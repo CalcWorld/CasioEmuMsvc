@@ -162,4 +162,54 @@ test('an aborted upload never sends a late provider chunk',async()=>{
   assert.equal(sent.length,after)
 })
 
+test('native file operations send opaque metadata, not file uploads',async()=>{
+  const {module:m,sent,emit}=await environment()
+  const reply=(id,status,value)=>{
+    const data=value===undefined?Buffer.alloc(0):Buffer.from(JSON.stringify(value))
+    emit({type:'reply',id,status,length:data.length,headers:{'Content-Type':'application/json'}})
+    if(data.length){
+      assert.deepEqual(command(sent.at(-1)),{type:'pull',id})
+      emit({type:'chunk',id,payload:data.toString('base64')})
+    }
+  }
+  const pick=m.nativeFileRequest('file-pick')
+  const request=command(sent.at(-1)),id=request.id
+  assert.deepEqual(request,{type:'file-pick',id})
+  emit({type:'picking',id});emit({type:'processing',id})
+  const selected={token:'opaque-fixture',name:'test.package',size:9_117_428,encrypted:true}
+  reply(id,200,selected)
+  assert.deepEqual(await (await pick).json(),selected)
+  for(const [status,password] of [[422,'wrong'],[201,'fixture🐾']]){
+    const operation=m.nativeFileRequest('file-import',{token:selected.token,password})
+    const msg=command(sent.at(-1))
+    assert.deepEqual(msg,{token:selected.token,password,type:'file-import',id:msg.id})
+    reply(msg.id,status,status===422?{error:'password-invalid'}:undefined)
+    assert.equal((await operation).status,status)
+  }
+  const save=m.nativeFileRequest('file-export',{model:'fixture',name:'test.package',password:'fixture🐾'})
+  const msg=command(sent.at(-1))
+  assert.equal(msg.type,'file-export');assert.equal(msg.model,'fixture')
+  emit({type:'picking',id:msg.id});emit({type:'processing',id:msg.id})
+  reply(msg.id,200,{saved:true})
+  assert.deepEqual(await (await save).json(),{saved:true})
+  const noPick=m.nativeFileRequest('file-pick'),cancelId=command(sent.at(-1)).id
+  emit({type:'picking',id:cancelId});reply(cancelId,204)
+  assert.equal((await noPick).status,204)
+  const diagnostics=m.nativeFileRequest('file-export',{kind:'diagnostics'})
+  const diagnosticId=command(sent.at(-1)).id
+  reply(diagnosticId,200,{saved:true});assert.equal((await diagnostics).status,200)
+  assert.ok(sent.every(s=>s.length<1024&&!['upload','request'].includes(command(s).type)))
+})
+test('disposing native picker cancels pending operations and ignores late replies',async()=>{
+  const {module:m,sent,emit}=await environment(),abort=new AbortController()
+  const operation=m.nativeFileRequest('file-pick',{},abort.signal)
+  const {id}=command(sent.at(-1))
+  emit({type:'picking',id})
+  const rejected=assert.rejects(operation);abort.abort();await rejected
+  assert.deepEqual(command(sent.at(-1)),{type:'cancel',id})
+  const before=sent.length
+  emit({type:'processing',id});emit({type:'reply',id,status:200,length:5})
+  await tick()
+  assert.equal(sent.length,before)
+})
 test.after(()=>{delete globalThis.window})

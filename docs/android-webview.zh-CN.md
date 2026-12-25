@@ -22,7 +22,7 @@ NativeSession / 原生模拟核心
 - 单个模拟实例，返回启动器可继续进入或停止，停止完成后再启动另一机型。调试器内嵌同一页面。后台/失焦释放按键；后台暂停模拟、立即保存持久存储（RAM/PRAM/Flash），恢复时尊重进入后台前的暂停状态。普通停止等待核心正常退出并保存，不把超时当成正常完成。进程被系统强制杀死不保证最后一个尚未完成的写入。
 - 视图旋转/渲染进程重建不等同于停止模拟。旧的 `com.tele.u8emulator.Game` component、`model_path` 快捷方式参数以及 `u8emu://online-auth` 授权回跳仍使用原有应用入口；在线授权继续原有 Android HTTPS/设备凭据及 Keystore 实现，不需要额外 callback 端口。
 - 生产 APK 的 applicationId、签名配置、外部 app-specific files 目录保持原样。正常覆盖安装不应清除旧 `models`、RAM/Flash/快照或配置；请保留原签名并备份机型。独立 debug 包使用原有 `.debug` 后缀，数据目录与正式版不同。Debug 插件 APK 同样使用独立的发现 action，不会与正式 APK 的同名插件冲突。
-- 文件导入使用系统文档选择器；导出 .package、诊断日志、快照、截图和录屏使用 CREATE_DOCUMENT，按块写入选定的 content URI，不要求把 URI 转为实际路径。手机不提供桌面独立窗口/日志目录操作。
+- `.package` 导入使用系统 OPEN_DOCUMENT，原生后端从 SAF 文档描述符有界读取一次，并尊重 AssetFileDescriptor 的偏移与长度（非 seekable 文档也可读取）。页面只传选择编号和用户输入的密码，重试不重新读取或传送整包。`.package` 和诊断日志导出由原生端生成，通过 CREATE_DOCUMENT 直接写入；快照、截图和录屏等页面生成的数据仍使用现有分块保存。URI 不需要转为实际路径，也不会交给页面。手机不提供桌面独立窗口/日志目录操作。
 
 ## 构建与分发
 

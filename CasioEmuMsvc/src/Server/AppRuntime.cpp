@@ -47,6 +47,7 @@ struct AppRuntime::State {
     InstanceManager instances;
     PluginListeners listeners;
     HttpRoutes routes;
+    const bool modelTransfer;
     std::atomic<bool> firmwareStop=false;
     std::thread firmware;
 
@@ -55,7 +56,8 @@ struct AppRuntime::State {
           listeners(executable,options.desktop?0:options.port,
                     [this](const auto& req,unsigned port){return routes.pluginEndpoint(req,port);},
                     [this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),
-          routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop) {
+          routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop),
+          modelTransfer(options.modelTransfer) {
         if (fs::is_directory(options.models)) local.scan(true);
         if (options.model) catalog.add(*options.model,true,true);
         routes.configure(options.webroot);
@@ -72,6 +74,7 @@ struct AppRuntime::State {
 AppRuntime::AppRuntime(const RuntimeConfig& config,const char* executable,unsigned generation)
     : state(std::make_unique<State>(config,executable,generation)) {}
 AppRuntime::~AppRuntime()=default;
+bool AppRuntime::modelTransferEnabled() const {return state->modelTransfer;}
 
 Selection AppRuntime::selected(bool launch) {
     Selection result{state->catalog.selected};

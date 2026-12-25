@@ -49,6 +49,37 @@
     if(base64Packets || invalidBinary)throw Error(`binary packet replaced by Base64 or invalid (fallbacks: ${base64Packets}, first invalid: ${invalidBinary||'none'})`)
     await report('binary '+location.pathname+' '+binaryPackets+' packets '+binaryBytes+' bytes')
   }
+  // The real OS save panel is not automated by this cross-platform
+  // smoke. Check the advertised native-file capability and exercise the
+  // same diagnostic source route through native management IPC; the direct
+  // picker/save and Android document-provider round-trip have their own
+  // acceptance cases.
+  let nativeRequestId=0xffffff00
+  function nativeGet(path){
+    const id=++nativeRequestId
+    return new Promise((resolve,reject)=>{
+      let size=0,result='',timer
+      const send=msg=>document.dispatchEvent(new CustomEvent('casio-native-request',{detail:JSON.stringify({id,...msg})}))
+      const finish=(value,error)=>{clearTimeout(timer);window.removeEventListener('casio-native',receive);error?reject(error):resolve(value)}
+      const receive=({detail})=>{
+        if(detail?.id!==id)return
+        if(detail.type==='reply'){
+          if(detail.status!==200)return finish('',Error(path+' '+detail.status))
+          size=detail.length
+          if(!size)return finish('')
+          send({type:'pull'})
+        }else if(detail.type==='chunk'){
+          result+=atob(detail.payload)
+          if(result.length===size)finish(new TextDecoder().decode(Uint8Array.from(result,c=>c.charCodeAt(0))))
+          else if(result.length>size)finish('',Error('invalid diagnostic length'))
+          else send({type:'pull'})
+        }
+      }
+      window.addEventListener('casio-native',receive)
+      timer=setTimeout(()=>{send({type:'cancel'});finish('',Error('native management timeout'))},15000)
+      send({type:'request',method:'GET',path,length:0})
+    })
+  }
   const find=selector=>document.querySelector(selector)
   async function run(){
     await report('loaded '+location.pathname)
@@ -56,23 +87,18 @@
       const fixture=()=>[...document.querySelectorAll('article')].find(el=>
         el.querySelector('.folder')?.textContent.trim()==='fixture-browser')
       await wait(fixture,'fixture card')
+      await wait(()=>find('.license-link'),'startup metadata')
       for(const dlg of document.querySelectorAll('dialog[open]'))dlg.close()
       find('nav button:last-child').click()
       const fps=await wait(()=>find('.settings [name=lcdFps]:enabled'),'LCD settings')
       if(fps.value!=='30'||find('.settings [name=lcdGhosting]').checked)throw Error('wrong LCD preferences')
       if(!find('.settings [name=openLogs]'))throw Error('native-only log directory action')
-      // Exercise the actual settings button and native IPC binary download. The
-      // OS save panel is not opened by this headless smoke.
-      let diagnostic='',download=''
-      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click
-      URL.createObjectURL=function(blob){void blob.text().then(value=>diagnostic=value);return create.call(this,blob)}
-      HTMLAnchorElement.prototype.click=function(){if(this.download==='CasioEmu-diagnostics.txt')download=this.download;else click.call(this)}
-      try{
-        find('.settings [name=exportLogs]').click()
-        await wait(()=>diagnostic&&download,'diagnostic export')
-        if(!diagnostic.startsWith('CasioEmuMsvc diagnostics\nVersion: ')||!diagnostic.includes('Desktop started'))
-          throw Error('invalid native diagnostic snapshot')
-      }finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click}
+      const actions=JSON.parse(await nativeGet('/api/desktop/actions'))
+      if(!actions.includes('native-files'))throw Error('native file picker capability')
+      await wait(()=>find('.settings [name=exportLogs]:enabled'),'diagnostic export action')
+      const diagnostic=await nativeGet('/api/settings/logs/export')
+      if(!diagnostic.startsWith('CasioEmuMsvc diagnostics\nVersion: ')||!diagnostic.includes('Desktop started'))
+        throw Error('invalid native diagnostic snapshot')
       if(requireBinary){
         find('.settings [name=openLogs]').click()
         await wait(()=>!find('.settings [name=openLogs]').disabled,'log directory request')
@@ -80,6 +106,7 @@
       await report('diagnostics')
       find('nav button:nth-child(2)').click()
       const card=await wait(fixture,'return to local models')
+      await wait(()=>find('button.package-picker:enabled'),'native package picker')
       await report('launcher')
       card.querySelector('.primary').click()
       const running=()=>find('article .stop')

@@ -6,6 +6,8 @@ ledger=$(mktemp)
 trap 'rm -f "$ledger"' EXIT
 c++ -std=c++20 -D__ANDROID__ -I CasioEmuMsvc/src CasioEmuMsvc/tests/android_foreground_ledger.cpp -pthread -o "$ledger"
 "$ledger"
+c++ -std=c++20 -I CasioEmuMsvc/src CasioEmuMsvc/tests/native_files_smoke.cpp -o "$ledger"
+"$ledger"
 rm -f "$ledger"
 trap - EXIT
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"

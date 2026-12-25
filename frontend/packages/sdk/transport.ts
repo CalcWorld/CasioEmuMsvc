@@ -148,14 +148,19 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
     }
     const abort=()=>{
       finish()
-      send({type:'cancel',id})
+      try{send({type:'cancel',id})}catch{}
       reject(signal?.reason??Error('Native request interrupted'))
     }
-    const timer=setTimeout(abort,120000)
+    let timer=setTimeout(abort,120000)
+    const arm=()=>{clearTimeout(timer);timer=setTimeout(abort,120000)}
     signal?.addEventListener('abort',abort,{once:true})
     receivers.set(id,async msg=>{
       if('release' in msg)return msg.release()
       try {
+        // An OS picker can legitimately remain open indefinitely. The
+        // bounded operation timeout resumes once actual file work begins.
+        if(msg.type==='picking'){clearTimeout(timer);return}
+        if(msg.type==='processing'){arm();return}
         if(msg.type==='ack' && offset<input.size){
           if(uploading)return
           if(!offset && mobile && msg.chunkSize===mobileUploadBlock)uploadBlock=mobileUploadBlock
@@ -200,6 +205,13 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
     try {send(create(id,input.size))}
     catch(error) {finish();reject(error)}
   })
+}
+
+// Native file dialogs keep the selected file in the host. Only small
+// metadata/opaque tokens travel through the ordinary JSON management bridge.
+export function nativeFileRequest(type:'file-pick'|'file-import'|'file-release'|'file-export',fields:object={},signal?:AbortSignal):Promise<Response>{
+  if(!nativeBridge())return Promise.reject(Error('Native file picker unavailable'))
+  return nativeRequest(id=>({...fields,type,id}),undefined,signal)
 }
 
 // Android SAF exports use the same bounded IPC chunk size as management

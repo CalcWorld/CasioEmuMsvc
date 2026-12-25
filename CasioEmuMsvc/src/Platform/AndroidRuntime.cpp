@@ -12,6 +12,10 @@
 #include <mutex>
 #include <thread>
 #include <unistd.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/stat.h>
 
 namespace casioemu::android {
 namespace {
@@ -75,6 +79,155 @@ bool external(const std::string& url) {
     return !exception(env)&&ok;
 }
 
+// Java owns the original provider descriptor. Hold its object for the
+// duration of this background call and borrow the raw fd; never detach the
+// original ParcelFileDescriptor or lose reliable provider close errors.
+void releaseNativeFile(uint64_t token) {
+    if(!token)return;
+    auto env=Env();if(!env)return;
+    auto fn=method(env,"releaseNativeFile","(J)V");
+    if(fn)env->CallStaticVoidMethod(gameClass,fn,jlong(token));
+    exception(env);
+}
+class BorrowedDocument {
+    JNIEnv* env=Env();
+    jobject document=nullptr;
+    jmethodID finishMethod=nullptr;
+public:
+    int fd=-1;
+    int64_t offset=0,length=-1;
+    BorrowedDocument(uint64_t token,bool save) {
+        auto fn=env?method(env,"openNativeFile","(JZ)Lcom/tele/u8emulator/Game$NativeDocument;"):nullptr;
+        if(!fn)throw std::runtime_error("Selected file unavailable");
+        document=env->CallStaticObjectMethod(gameClass,fn,jlong(token),jboolean(save));
+        if(exception(env)||!document)throw std::runtime_error("Selected file unavailable");
+        auto cls=env->GetObjectClass(document);
+        if(cls) {
+            finishMethod=env->GetMethodID(cls,"finish","(Z)Z");
+            if(!exception(env)){
+                auto fdField=env->GetFieldID(cls,"fd","I");
+                auto offField=env->GetFieldID(cls,"offset","J");
+                auto lenField=env->GetFieldID(cls,"length","J");
+                if(!exception(env)&&fdField&&offField&&lenField){
+                    fd=env->GetIntField(document,fdField);
+                    offset=env->GetLongField(document,offField);
+                    length=env->GetLongField(document,lenField);
+                }
+            }
+            env->DeleteLocalRef(cls);
+        }
+        if(exception(env)||fd<0||offset<0||length<-1||!finishMethod){
+            close(false);throw std::runtime_error("Invalid selected file descriptor");
+        }
+    }
+    BorrowedDocument(const BorrowedDocument&)=delete;
+    ~BorrowedDocument(){close(false);}
+    bool close(bool success) noexcept {
+        if(!document)return true;
+        bool ok=finishMethod&&env->CallBooleanMethod(document,finishMethod,jboolean(success))==JNI_TRUE;
+        if(exception(env))ok=false;
+        env->DeleteLocalRef(document);document=nullptr;return ok;
+    }
+};
+void configureDocumentStream(const BorrowedDocument& document) {
+    // The selected provider may return a pipe/socket instead of a seekable
+    // regular file. A regular AFD range starts at an absolute offset,
+    // including zero; pipes/sockets at offset zero remain nonseekable.
+    struct stat64 info{};
+    if(fstat64(document.fd,&info)!=0)throw std::runtime_error("Cannot inspect selected file");
+    if((document.offset||S_ISREG(info.st_mode))&&
+       lseek64(document.fd,static_cast<off64_t>(document.offset),SEEK_SET)!=document.offset)
+        throw std::runtime_error("Cannot seek selected file");
+    if(S_ISFIFO(info.st_mode)||S_ISSOCK(info.st_mode)){
+        const auto flags=fcntl(document.fd,F_GETFL);
+        if(flags<0||fcntl(document.fd,F_SETFL,flags|O_NONBLOCK)<0)
+            throw std::runtime_error("Cannot configure selected file stream");
+    }
+}
+void waitDocument(int fd,short events,const std::atomic<bool>& cancelled) {
+    for(;;){
+        desktop::requireFileActive(cancelled);
+        pollfd item{fd,events,0};
+        auto result=poll(&item,1,100);
+        if(result<0&&errno==EINTR)continue;
+        if(result<0||(item.revents&POLLNVAL))throw std::runtime_error("Selected file stream failed");
+        if(result>0)return; // EOF/HUP/error is handled by the following read/write
+    }
+}
+std::string readDocument(uint64_t token,size_t limit,const std::atomic<bool>& cancelled) {
+    desktop::requireFileActive(cancelled);
+    BorrowedDocument document(token,false);
+    configureDocumentStream(document);
+    if(document.length>=0&&static_cast<uint64_t>(document.length)>limit)throw desktop::FileTooLarge();
+    std::string result;
+    if(document.length>=0)result.reserve(static_cast<size_t>(document.length));
+    std::array<char,64*1024> block;
+    for(;;){
+        desktop::requireFileActive(cancelled);
+        const bool known=document.length>=0;
+        const auto left=known?static_cast<size_t>(document.length)-result.size():limit-result.size()+1;
+        if(!left)break; // Respect a declared sub-range, never read adjacent bytes.
+        const auto amount=(std::min)(block.size(),left);
+        auto n=::read(document.fd,block.data(),amount);
+        if(n<0){
+            if(errno==EINTR)continue;
+            if(errno==EAGAIN||errno==EWOULDBLOCK){waitDocument(document.fd,POLLIN,cancelled);continue;}
+            throw std::runtime_error("Cannot read selected file");
+        }
+        if(!n){
+            if(known&&result.size()!=static_cast<size_t>(document.length))
+                throw std::runtime_error("Incomplete selected file");
+            break;
+        }
+        if(static_cast<size_t>(n)>limit-result.size())throw desktop::FileTooLarge();
+        result.append(block.data(),static_cast<size_t>(n));
+    }
+    desktop::requireFileActive(cancelled);
+    if(!document.close(true))throw std::runtime_error("Selected document provider failed");
+    return result;
+}
+void writeDocument(uint64_t token,std::string_view bytes,const std::atomic<bool>& cancelled) {
+    desktop::requireFileActive(cancelled);
+    BorrowedDocument document(token,true);
+    // ACTION_CREATE_DOCUMENT targets a whole output URI. Never write
+    // beyond a provider-declared allocated sub-range.
+    if(document.length>=0&&static_cast<uint64_t>(document.length)<bytes.size())
+        throw std::runtime_error("Selected output range too small");
+    configureDocumentStream(document);
+    for(size_t offset=0;offset<bytes.size();){
+        desktop::requireFileActive(cancelled);
+        const auto amount=(std::min)(size_t(64*1024),bytes.size()-offset);
+        auto n=::write(document.fd,bytes.data()+offset,amount);
+        if(n<0){
+            if(errno==EINTR)continue;
+            if(errno==EAGAIN||errno==EWOULDBLOCK){waitDocument(document.fd,POLLOUT,cancelled);continue;}
+            throw std::runtime_error("Cannot write selected file");
+        }
+        if(!n)throw std::runtime_error("Cannot write selected file");
+        offset+=static_cast<size_t>(n);
+    }
+    desktop::requireFileActive(cancelled);
+    // Confirm no trailing bytes even for a provider that ignores truncate.
+    // A newly created whole regular file must contain exactly the generated
+    // package; do not attempt truncation on pipes or provider sub-ranges.
+    struct stat64 info{};
+    if(!document.offset&&document.length<0&&fstat64(document.fd,&info)==0&&S_ISREG(info.st_mode)&&
+       info.st_size>static_cast<off64_t>(bytes.size())&&ftruncate64(document.fd,static_cast<off64_t>(bytes.size()))!=0)
+        throw std::runtime_error("Cannot finish selected file");
+    if(!document.close(true))throw std::runtime_error("Selected document provider failed");
+}
+std::shared_ptr<desktop::NativeFile> selectedNativeFile(uint64_t token,std::string name) {
+    auto file=std::make_shared<desktop::NativeFile>();
+    // Install the release first so exceptions constructing the other
+    // callbacks don't leak the Java URI capability.
+    file->release=[token]{releaseNativeFile(token);};
+    file->cancel=file->release;
+    file->name=std::move(name);
+    file->read=[token](size_t limit,const std::atomic<bool>& cancelled){return readDocument(token,limit,cancelled);};
+    file->write=[token](std::string_view bytes,const std::atomic<bool>& cancelled){writeDocument(token,bytes,cancelled);};
+    return file;
+}
+
 class Host : public std::enable_shared_from_this<Host> {
     std::unique_ptr<logger::Session> diagnostics;
     std::string pseudoExecutable;
@@ -87,6 +240,8 @@ class Host : public std::enable_shared_from_this<Host> {
     bool stopping=false;
     long long document=0;
     std::shared_ptr<desktop::Bridge> bridge;
+    uint64_t nextPicker=0;
+    std::map<uint64_t,desktop::NativeFileChosen> pickers;
 public:
     Host(const std::filesystem::path& data,const std::filesystem::path& internal)
         : diagnostics(std::make_unique<logger::Session>(logger::Process::Desktop,std::map<std::string,std::string>{},internal)),
@@ -104,7 +259,7 @@ public:
                 catch (...) {}
             }
             if(bridge)bridge->close();
-            bridge.reset();
+            bridge.reset();pickers.clear();
         });
     }
     ~Host(){shutdown();}
@@ -127,11 +282,41 @@ public:
     void openDocument(long long id) {
         post([this,id] {
             if(bridge)bridge->close();
-            bridge.reset();document=id;
+            bridge.reset();pickers.clear();document=id;
             if(!id)return;
             bridge=std::make_shared<desktop::Bridge>(*backend,
                 [weak=weak_from_this()](desktop::Task task){if(auto self=weak.lock())self->post(std::move(task));},
-                [id](std::string data){deliver(id,data);},external);
+                [id](std::string data){deliver(id,data);},external,desktop::Bridge::Share{},
+                [weak=weak_from_this(),id](bool save,std::string name,desktop::NativeFileChosen chosen){
+                    if(auto self=weak.lock())self->chooseFile(id,save,std::move(name),std::move(chosen));
+                    else chosen({});
+                });
+        });
+    }
+    void chooseFile(long long id,bool save,std::string name,desktop::NativeFileChosen chosen) {
+        if(id!=document||!bridge){chosen({});return;}
+        const auto request=++nextPicker;
+        pickers.emplace(request,std::move(chosen));
+        auto env=Env();
+        auto fn=env?method(env,"chooseNativeFile","(JJZ[B)V"):nullptr;
+        if(fn){
+            auto suggested=bytes(env,name);
+            env->CallStaticVoidMethod(gameClass,fn,jlong(id),jlong(request),jboolean(save),suggested);
+            if(suggested)env->DeleteLocalRef(suggested);
+            if(!exception(env))return;
+        }
+        auto callback=std::move(pickers.at(request));pickers.erase(request);
+        callback({{},true});
+    }
+    void fileChosen(long long id,uint64_t request,desktop::NativeFileChoice choice) {
+        // Capture the retained capability, not a raw fd or path. If the
+        // host/doc no longer exists, destruction releases the Java token.
+        post([this,id,request,choice=std::move(choice)]() mutable {
+            if(id!=document||!bridge)return;
+            auto it=pickers.find(request);
+            if(it==pickers.end())return;
+            auto callback=std::move(it->second);pickers.erase(it);
+            callback(std::move(choice));
         });
     }
     void message(long long id,std::string text) {
@@ -285,6 +470,24 @@ extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeMessage)(JNIEnv* env,jclass,jlo
 }
 extern "C" JNIEXPORT void JNICALL GAME_JNI(nativePacket)(JNIEnv*,jclass,jlong id,jint channel,jint nonce) {
     if(auto value=currentHost())value->packet(id,static_cast<unsigned>(channel),static_cast<unsigned>(nonce));
+}
+extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeFileChosen)(JNIEnv* env,jclass,jlong id,jlong request,jlong token,jbyteArray name,jint status) {
+    desktop::NativeFileChoice choice;
+    try {
+        if(status==1&&token>0){
+            auto display=read(env,name);
+            if(exception(env))throw std::runtime_error("Invalid file name");
+            choice.file=selectedNativeFile(static_cast<uint64_t>(token),std::move(display));
+        }else {
+            if(token>0)releaseNativeFile(static_cast<uint64_t>(token));
+            choice.failed=status!=0;
+        }
+    }catch(...){
+        if(token>0)releaseNativeFile(static_cast<uint64_t>(token));
+        choice.failed=true;
+    }
+    if(auto value=currentHost())value->fileChosen(id,static_cast<uint64_t>(request),std::move(choice));
+    // A stale callback without a live host still releases the selected URI.
 }
 extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeForeground)(JNIEnv*,jclass,jboolean active) {
     if(auto value=currentHost())value->foreground(active);

@@ -1,4 +1,4 @@
-import { request } from './transport.ts'
+import { request, nativeFileRequest } from './transport.ts'
 // Native v1. Keep transport details out of the Vue components.
 export const wire = {
   version:1, slots:32, maxHz:60, maxPending:32,
@@ -173,15 +173,47 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch(url:string,options?:RequestInit) {
-  const res=await request(url,options)
+async function checkedResponse(res:Response) {
   if(res.ok) return res
   const error=await res.json().catch(()=>null)
   const fallback=res.status===404?'not-found':res.status===401?'expired':'request'
   throw new ApiError(res.status,error?.error??fallback,error?.field,error?.detail)
 }
 
-export async function importModel(file:File,password:string) {
+export async function apiFetch(url:string,options?:RequestInit) {
+  return checkedResponse(await request(url,options))
+}
+
+export type NativePackageSelection={kind:'native-package',token:string,name:string,size:number,encrypted:boolean}
+export type PackageSelection=File|NativePackageSelection
+export function isNativePackage(file:PackageSelection):file is NativePackageSelection {
+  return 'kind' in file && file.kind==='native-package'
+}
+export async function pickNativePackage(signal?:AbortSignal):Promise<NativePackageSelection|undefined>{
+  const res=await checkedResponse(await nativeFileRequest('file-pick',{},signal))
+  if(res.status===204)return
+  const value=await res.json()
+  if(typeof value.token!=='string'||typeof value.name!=='string'||
+      !Number.isSafeInteger(value.size)||value.size<0||typeof value.encrypted!=='boolean')
+    throw Error('Invalid native file selection')
+  return {...value,kind:'native-package'}
+}
+export async function discardNativePackage(file:PackageSelection){
+  if(isNativePackage(file))await checkedResponse(await nativeFileRequest('file-release',{token:file.token}))
+}
+export async function saveNativePackage(id:string,name:string,password:string,signal?:AbortSignal):Promise<boolean>{
+  const res=await checkedResponse(await nativeFileRequest('file-export',{model:id,name,password},signal))
+  return res.status!==204
+}
+export async function saveNativeDiagnostics(signal?:AbortSignal):Promise<boolean>{
+  const res=await checkedResponse(await nativeFileRequest('file-export',{kind:'diagnostics'},signal))
+  return res.status!==204
+}
+export async function importModel(file:PackageSelection,password:string,signal?:AbortSignal) {
+  if(isNativePackage(file)){
+    await checkedResponse(await nativeFileRequest('file-import',{token:file.token,password},signal))
+    return
+  }
   const headers:Record<string,string>={'Content-Type':'application/octet-stream',
     'X-CasioEmu-Package-Name':file.name.replace(/\.package$/i,'').replace(/[^A-Za-z0-9_-]/g,'_').slice(0,80)}
   if(password) headers['X-CasioEmu-Package-Password']=passwordHeader(password)

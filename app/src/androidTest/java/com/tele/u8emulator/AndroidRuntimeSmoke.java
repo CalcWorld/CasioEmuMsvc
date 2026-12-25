@@ -1,8 +1,11 @@
 package com.tele.u8emulator;
 
 import android.app.Instrumentation;
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.net.Uri;
 import android.content.pm.ActivityInfo;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
@@ -171,8 +174,62 @@ public class AndroidRuntimeSmoke {
             waitFocus(false); // actual OPEN_DOCUMENT chooser, no import on cancel
             shell("input keyevent 4");
             waitFocus(true);
-            waitJs("document.querySelector('.package-picker input[type=file]:not(:disabled)')");
+            waitJs("document.querySelector('button.package-picker:not(:disabled)')");
         }
+    }
+    private Instrumentation.ActivityMonitor fixturePicker(String action,String uri) throws Exception {
+        IntentFilter filter=new IntentFilter(action);
+        filter.addCategory(Intent.CATEGORY_OPENABLE);
+        filter.addDataType("*/*");
+        Intent data=new Intent().setData(Uri.parse(uri))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        return instrument.addMonitor(filter,new Instrumentation.ActivityResult(Activity.RESULT_OK,data),true);
+    }
+    private void submitPackagePassword(String password) throws Exception {
+        waitJs("document.querySelector('.package-form input[type=password]:not(:disabled)')");
+        eval("(()=>{const e=document.querySelector('.package-form input[type=password]');e.value="+JSONObject.quote(password)+";e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+        click(".package-form button.primary");
+    }
+    private void nativePackageRoundtrip() throws Exception {
+        // Only generated fixtures. The actual Android chooser is intercepted
+        // with a test provider result; production uses the same SAF URI/FD.
+        final String uri="content://com.tele.u8emulator.test.fixture";
+        final String password="fixture-only-🐱";
+        eval(card("fixture-browser")+".querySelector('.model-options').click()");
+        click(".model-menu button:nth-child(2)");
+        waitJs("document.querySelector('.export-dialog[open] input[type=password]')");
+        eval("(()=>{const e=document.querySelector('.export-dialog input[type=password]');e.value="+JSONObject.quote(password)+";e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+        Instrumentation.ActivityMonitor save=fixturePicker(Intent.ACTION_CREATE_DOCUMENT,uri+"/file");
+        try{
+            click(".export-dialog button[type=submit]");
+            waitJs("!document.querySelector('.export-dialog[open]')");
+            assertEquals(1,save.getHits());
+        }finally{instrument.removeMonitor(save);}
+        long bytes=0;
+        try(InputStream stream=target.getContentResolver().openInputStream(Uri.parse(uri+"/file"))){
+            assertNotNull(stream);byte[] block=new byte[8192];int read;
+            while((read=stream.read(block))!=-1)bytes+=read;
+        }
+        assertTrue("Actual generated package must be nonempty",bytes>400000);
+        File imported=new File(target.getExternalFilesDir(null),"models/native-roundtrip");
+        assertFalse(imported.exists());
+        Instrumentation.ActivityMonitor pick=fixturePicker(Intent.ACTION_OPEN_DOCUMENT,uri+"/pipe");
+        try{
+            click("button.package-picker");
+            waitJs("document.querySelector('.package-form input[type=password]:not(:disabled)')");
+            assertEquals(1,pick.getHits());
+            String prompt=eval("document.querySelector('.package-status').textContent");
+            submitPackagePassword("wrong-fixture-password");
+            waitJs("document.querySelector('.package-form input[type=password]:not(:disabled)')&&document.querySelector('.package-status')&&JSON.stringify(document.querySelector('.package-status').textContent)!=="+JSONObject.quote(prompt));
+            assertFalse("Wrong password must not create a model",imported.exists());
+            submitPackagePassword(password);
+            waitJs("!document.querySelector('.package-form')&&"+card("native-roundtrip"));
+            assertEquals("Retry must not reopen the picker",1,pick.getHits());
+        }finally{instrument.removeMonitor(pick);}
+        File original=new File(target.getExternalFilesDir(null),"models/fixture-browser");
+        for(String name:new String[]{"test.bin","face.svg"})
+            assertArrayEquals(java.nio.file.Files.readAllBytes(new File(original,name).toPath()),
+                              java.nio.file.Files.readAllBytes(new File(imported,name).toPath()));
     }
     private void rendererRecovery() throws Exception {
         AtomicReference<WebView> old=new AtomicReference<>();
@@ -254,8 +311,9 @@ public class AndroidRuntimeSmoke {
         activity=(Game)instrument.startActivitySync(intent);
         try {
             waitJs("location.origin==='https://appassets.androidplatform.net'&&"+card("fixture-browser"));
+            waitJs("document.querySelector('.license-link')"); // startup metadata/notice is asynchronous
             eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
-            mcp();safCancel();
+            mcp();safCancel();nativePackageRoundtrip();
             // A warm legacy auth intent with no pending login is harmless and
             // must not initiate a provider request.
             String callback=shell("am start -W -n "+gameComponent()+" -a android.intent.action.VIEW -d 'u8emu://online-auth?approval_grant=fixture'");

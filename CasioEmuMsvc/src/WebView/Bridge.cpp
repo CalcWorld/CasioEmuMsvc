@@ -225,13 +225,21 @@ void Bridge::submit(unsigned id,net::Request req) {
     auto weak=weak_from_this();
     auto post=schedule;
     auto& target=backend;
-    if (!backend.enqueue([weak,post,&target,id,req=std::move(req)]() mutable {
+    const bool fileCapability=bool(picker)&&req.method=="GET"&&req.path=="/api/desktop/actions";
+    if (!backend.enqueue([weak,post,&target,id,fileCapability,req=std::move(req)]() mutable {
         net::Response result;
         try {
             if (req.method=="GET" && req.path.substr(0,req.path.find('?')).ends_with("/panel"))
                 result=target.resource(asset(req.path));
             else result=target.request(std::move(req));
             if (result.file || !result.staticBody.empty()) result.body=responseBytes(result);
+            if(fileCapability&&result.status==200){
+                auto actions=Json::parse(result.body);
+                if(actions.is_array()){
+                    actions.push_back("native-files");
+                    result.set_content(actions.dump(),"application/json");
+                }
+            }
         } catch (...) {result=error(500,"internal");}
         post([weak,id,result=std::move(result)]() mutable {
             if (auto active=weak.lock()) active->response(id,std::move(result));
@@ -269,6 +277,229 @@ void Bridge::request(unsigned id,const Json& msg) {
         pending.insert(id);
         submit(id,std::move(req));
     }
+}
+
+bool Bridge::currentFileJob(unsigned id,const std::shared_ptr<FileJob>& job) const {
+    auto it=fileJobs.find(id);
+    return !closed&&pending.contains(id)&&it!=fileJobs.end()&&it->second==job;
+}
+void Bridge::finishFile(unsigned id,const std::shared_ptr<FileJob>& job,net::Response result) {
+    if(!currentFileJob(id,job))return;
+    fileJobs.erase(id);
+    response(id,std::move(result));
+}
+void Bridge::cancelFile(unsigned id) {
+    if(auto it=fileJobs.find(id);it!=fileJobs.end()){
+        auto job=it->second;
+        job->cancel();
+        if(job->kind==FileJob::Kind::Import&&!job->started.load()){
+            if(auto selected=packages.find(job->token);selected!=packages.end()&&selected->second.importing==job)
+                selected->second.importing.reset();
+        }
+        fileJobs.erase(it);
+    }
+}
+
+void Bridge::chooseFile(unsigned id,bool save,std::string name,NativeFileChosen completion) {
+    auto life=shared_from_this();
+    auto job=fileJobs.at(id);
+    if(!picker){finishFile(id,job,error(501,"file-picker-unavailable"));return;}
+    emit({{"type","picking"},{"id",id}});
+    auto weak=weak_from_this();
+    auto post=schedule;
+    auto done=std::make_shared<std::atomic<bool>>(false);
+    try {
+        // Even synchronous modal dialogs can re-enter window navigation.
+        // Keep this bridge alive, but check the original job after return.
+        picker(save,std::move(name),[weak,post,id,job,done,completion=std::move(completion)](NativeFileChoice choice) mutable {
+            if(done->exchange(true))return;
+            post([weak,id,job,completion=std::move(completion),choice=std::move(choice)]() mutable {
+                if(auto active=weak.lock();active&&active->currentFileJob(id,job))
+                    completion(std::move(choice));
+            });
+        });
+    }catch(...){if(!done->exchange(true))finishFile(id,job,error(503,"file-picker-failed"));}
+}
+
+void Bridge::pickPackage(unsigned id) {
+    pending.insert(id);
+    if(!backend.modelTransferEnabled()){response(id,error(403,"forbidden"));return;}
+    // One package selection per document, exactly as the launcher supports.
+    // Keep the previous one through a cancelled picker, replace it only on
+    // successful selection. Do not accumulate whole archive caches.
+    if(std::any_of(fileJobs.begin(),fileJobs.end(),[](const auto& item){return item.second->kind==FileJob::Kind::Pick||item.second->kind==FileJob::Kind::Import;}) ||
+       std::any_of(packages.begin(),packages.end(),[](const auto& item){return bool(item.second.importing);})){
+        response(id,error(503,"busy"));return;
+    }
+    auto job=std::make_shared<FileJob>(FileJob::Kind::Pick);
+    fileJobs.emplace(id,job);
+    chooseFile(id,false,{},[weak=weak_from_this(),id,job](NativeFileChoice selected) {
+        auto active=weak.lock();if(!active||!active->currentFileJob(id,job))return;
+        if(!selected.file){
+            net::Response reply;reply.status=204;
+            active->finishFile(id,job,selected.failed?error(503,"file-picker-failed"):std::move(reply));return;
+        }
+        if(!selected.file->read){active->finishFile(id,job,error(503,"file-open-failed"));return;}
+        job->file=std::move(selected.file);
+        active->emit({{"type","processing"},{"id",id}});
+        auto post=active->schedule;
+        if(!active->backend.enqueue([weak,post,id,job] {
+            std::shared_ptr<const std::string> body;
+            net::Response reply;
+            std::string name=job->file->name;
+            try {
+                const auto limit=net::requestBodyLimit("/api/local/import");
+                auto bytes=job->file->read(limit,job->cancelled);
+                if(bytes.size()>limit)throw FileTooLarge();
+                requireFileActive(job->cancelled);
+                body=std::make_shared<const std::string>(std::move(bytes));
+            }catch(const FileTooLarge&){reply=error(413,"payload-too-large");}
+            catch(const FileCancelled&){reply.status=204;}
+            catch(...){reply=error(503,"file-open-failed");}
+            post([weak,id,job,body=std::move(body),name=std::move(name),reply=std::move(reply)]() mutable {
+                auto self=weak.lock();
+                if(!self||!self->currentFileJob(id,job))return;
+                if(body){
+                    // Opaque globally unique handle, scoped to this document's
+                    // map. A wrong password never reopens the selected file.
+                    static std::atomic<uint64_t> sequence{0};
+                    const auto token=std::to_string(++sequence);
+                    const auto size=body->size();
+                    const bool encrypted=packagePasswordHint(*body);
+                    self->packages.clear();
+                    self->packages.emplace(token,SelectedPackage{packageStem(name),std::move(body),{}});
+                    reply.set_content(Json{{"token",token},{"name",name},{"size",size},{"encrypted",encrypted}}
+                        .dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+                }
+                self->finishFile(id,job,std::move(reply));
+            });
+        }))active->finishFile(id,job,error(503,"busy"));
+    });
+}
+
+void Bridge::importSelectedPackage(unsigned id,const Json& msg) {
+    pending.insert(id);
+    if(!backend.modelTransferEnabled()){response(id,error(403,"forbidden"));return;}
+    const auto token=msg.at("token").get<std::string>();
+    const auto password=msg.value("password",std::string{});
+    if(password.size()>2048){response(id,error(400,"invalid"));return;}
+    auto selected=packages.find(token);
+    if(selected==packages.end()){response(id,error(404,"file-not-found"));return;}
+    if(selected->second.importing){response(id,error(409,"busy"));return;}
+    auto job=std::make_shared<FileJob>(FileJob::Kind::Import);
+    job->token=token;selected->second.importing=job;fileJobs.emplace(id,job);
+    auto body=selected->second.bytes;
+    auto name=selected->second.name;
+    auto weak=weak_from_this();
+    auto post=schedule;
+    auto& target=backend;
+    emit({{"type","processing"},{"id",id}});
+    if(!backend.enqueue([weak,post,&target,id,token,job,body=std::move(body),name=std::move(name),password]() mutable {
+        net::Response result;
+        try {
+            // Same management route, size guard, credential handling and
+            // transactional importer as the ordinary browser HTTP request.
+            requireFileActive(job->cancelled);
+            net::Request req;
+            req.method="POST";req.path="/api/local/import";
+            req.headers.emplace("content-type","application/octet-stream");
+            req.headers.emplace("x-casioemu-package-name",std::move(name));
+            req.headers.emplace("x-casioemu-package-password",password);
+            req.body=*body;
+            job->started=true;
+            requireFileActive(job->cancelled);
+            result=target.request(std::move(req));
+        }catch(const FileCancelled&){result.status=204;}
+        catch(...){result=error(500,"internal");}
+        bool retry=false;
+        if(result.status==422){
+            auto detail=Json::parse(result.body,nullptr,false);
+            if(detail.is_object()){
+                auto code=detail.value("error",std::string{});
+                retry=code=="password-required"||code=="password-invalid";
+            }
+        }
+        post([weak,id,token,job,retry,result=std::move(result)]() mutable {
+            if(auto self=weak.lock();self&&!self->closed){
+                if(auto it=self->packages.find(token);it!=self->packages.end()&&it->second.importing==job){
+                    if(retry||result.status==204)it->second.importing.reset();
+                    else self->packages.erase(it);
+                }
+                self->finishFile(id,job,std::move(result));
+            }
+        });
+    })){
+        selected->second.importing.reset();
+        finishFile(id,job,error(503,"busy"));
+    }
+}
+
+void Bridge::exportSelectedFile(unsigned id,const Json& msg) {
+    pending.insert(id);
+    const auto kind=msg.value("kind",std::string("package"));
+    const bool diagnostics=kind=="diagnostics";
+    if(kind!="package"&&!diagnostics){response(id,error(400,"invalid"));return;}
+    if(!diagnostics&&!backend.modelTransferEnabled()){response(id,error(403,"forbidden"));return;}
+    if(!picker){response(id,error(501,"file-picker-unavailable"));return;}
+    auto model=diagnostics?std::string{}:msg.at("model").get<std::string>();
+    auto name=diagnostics?std::string("CasioEmu-diagnostics.txt"):suggestedFileName(msg.at("name").get<std::string>());
+    auto password=diagnostics?std::string{}:msg.value("password",std::string{});
+    if((!diagnostics&&!instanceId(model))||name.size()>1024||password.size()>2048){response(id,error(400,"invalid"));return;}
+    auto job=std::make_shared<FileJob>(FileJob::Kind::Export);
+    fileJobs.emplace(id,job);
+    auto weak=weak_from_this();
+    auto post=schedule;
+    auto& target=backend;
+    emit({{"type","processing"},{"id",id}});
+    // Generate the complete package before asking where to save it. Invalid
+    // exports never open/truncate a selected destination.
+    if(!backend.enqueue([weak,post,&target,id,job,diagnostics,model=std::move(model),name=std::move(name),password=std::move(password)]() mutable {
+        net::Response result;
+        try {
+            requireFileActive(job->cancelled);
+            net::Request req;
+            if(diagnostics){
+                req.method="GET";req.path="/api/settings/logs/export";
+            }else{
+                req.method="POST";req.path="/api/local/export/"+model;
+                req.headers.emplace("x-casioemu-package-password",std::move(password));
+            }
+            result=target.request(std::move(req));
+            if(result.status==200&&(result.file||!result.staticBody.empty())){
+                result.body=responseBytes(result);
+                result.file.reset();result.staticBody={};
+            }
+        }catch(const FileCancelled&){result.status=204;}
+        catch(...){result=error(500,"internal");}
+        post([weak,id,job,name=std::move(name),result=std::move(result)]() mutable {
+            auto self=weak.lock();
+            if(!self||!self->currentFileJob(id,job))return;
+            if(result.status!=200){self->finishFile(id,job,std::move(result));return;}
+            auto bytes=std::make_shared<const std::string>(std::move(result.body));
+            self->chooseFile(id,true,std::move(name),[weak,id,job,bytes=std::move(bytes)](NativeFileChoice selected) {
+                auto active=weak.lock();if(!active||!active->currentFileJob(id,job))return;
+                if(!selected.file){
+                    net::Response reply;reply.status=204;
+                    active->finishFile(id,job,selected.failed?error(503,"file-picker-failed"):std::move(reply));return;
+                }
+                if(!selected.file->write){active->finishFile(id,job,error(503,"file-write-failed"));return;}
+                job->file=std::move(selected.file);
+                active->emit({{"type","processing"},{"id",id}});
+                auto post=active->schedule;
+                if(!active->backend.enqueue([weak,post,id,job,bytes] {
+                    net::Response reply;
+                    try {
+                        job->file->write(*bytes,job->cancelled);
+                        reply.set_content(R"({"saved":true})","application/json");
+                    }catch(const FileCancelled&){reply.status=204;}
+                    catch(...){reply=error(503,"file-write-failed");}
+                    post([weak,id,job,reply=std::move(reply)]() mutable {
+                        if(auto self=weak.lock();self&&!self->closed)self->finishFile(id,job,std::move(reply));
+                    });
+                }))active->finishFile(id,job,error(503,"busy"));
+            });
+        });
+    }))finishFile(id,job,error(503,"busy"));
 }
 
 void Bridge::schedulePump() {
@@ -311,6 +542,9 @@ void Bridge::close() {
     detach(false);
     uploads.clear();
     downloads.clear();
+    for(auto& [_,job]:fileJobs)job->cancel();
+    fileJobs.clear();
+    packages.clear();
     pending.clear();
 }
 
@@ -322,14 +556,25 @@ void Bridge::message(std::string_view json) {
     const unsigned id=msg.at("id");
     const auto& type=msg.at("type");
     try {
-        if (type=="request" || type=="authorize") {
+        if (type=="request" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
             if (pending.contains(id) || uploads.contains(id) || downloads.contains(id)) return;
-            if (pending.size()+uploads.size()+downloads.size()>=maxInflight) {
+            if (type!="file-release" && pending.size()+uploads.size()+downloads.size()>=maxInflight) {
                 emit({{"type","reply"},{"id",id},{"status",503},{"length",0}});
                 return;
             }
         }
         if (type=="request") request(id,msg);
+        else if(type=="file-pick")pickPackage(id);
+        else if(type=="file-import")importSelectedPackage(id,msg);
+        else if(type=="file-export")exportSelectedFile(id,msg);
+        else if(type=="file-release"){
+            pending.insert(id);
+            if(auto it=packages.find(msg.at("token").get<std::string>());it!=packages.end()){
+                if(it->second.importing)it->second.importing->cancel();
+                packages.erase(it);
+            }
+            net::Response reply;reply.status=204;response(id,std::move(reply));
+        }
         else if (type=="upload") {
             auto it=uploads.find(id);
             if (it==uploads.end()) return;
@@ -355,6 +600,7 @@ void Bridge::message(std::string_view json) {
         } else if (type=="cancel") {
             uploads.erase(id);
             downloads.erase(id);
+            cancelFile(id);
             pending.erase(id);
         } else if (type=="open") {
             detach(false);
@@ -404,7 +650,8 @@ void Bridge::message(std::string_view json) {
         }
     } catch (...) {
         if (type=="open" || type=="send") detach(true);
-        else if (type=="request" || type=="upload" || type=="authorize") {
+        else if (type=="request" || type=="upload" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
+            cancelFile(id);
             uploads.erase(id);
             pending.insert(id);
             response(id,error(400,"invalid"));

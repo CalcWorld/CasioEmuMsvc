@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test APK only: serves a single synthetic package created by the
+             instrumentation, including a nonseekable read variant. -->
+        <provider android:name="com.tele.u8emulator.FixtureDocumentProvider"
+            android:authorities="com.tele.u8emulator.test.fixture"
+            android:exported="true" android:grantUriPermissions="true" />
+    </application>
+</manifest>

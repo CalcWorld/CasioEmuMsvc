@@ -16,6 +16,7 @@ import { useLocalModels } from './launcher/useLocalModels'
 import { useOnlineModels } from './launcher/useOnlineModels'
 import { useEditorNavigation } from './launcher/useEditorNavigation'
 import { usePackageManagement } from './launcher/usePackageManagement'
+import { nativeBridge } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
@@ -27,8 +28,10 @@ const remote=useOnlineModels(windows,notify)
 const {models,recent,onlineEnabled,modelTransferEnabled,loaded:catalogLoaded,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
   stopPending,enterOnline,stopOnline,onlineAction,pollOnline,canCancelAuthorization,cancelAuthorization}=remote
-const {pendingPackage,password,managementStatus,managementBusy,choosePackage,cancelPackage,importPackage,
-  exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify)
+const actions=ref<string[]>([])
+const filePickerReady=ref(!nativeBridge())
+const {pendingPackage,password,managementStatus,managementBusy,nativePicker,chooseNativePackage,choosePackage,cancelPackage,importPackage,
+  exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify,()=>actions.value.includes('native-files'))
 
 const filter=ref<LauncherTab>('all')
 const browsing=computed(()=>filter.value!=='plugins' && filter.value!=='settings')
@@ -110,7 +113,6 @@ function pollLauncher() {
   remote.tick()
 }
 
-const actions=ref<string[]>([])
 const shortcutDialog=ref<HTMLDialogElement>()
 const shortcut=ref({id:'',name:'',icon:''})
 const shortcutBusy=ref(false)
@@ -147,7 +149,7 @@ function mobileBack(event:Event) {
 }
 let refreshTimer:number
 onMounted(()=>{
-  void desktopActions().then(value=>actions.value=value).catch(()=>{})
+  void desktopActions().then(value=>actions.value=value).catch(()=>{}).finally(()=>filePickerReady.value=true)
   window.addEventListener('message',instanceReady)
   window.addEventListener('casio-launch-result',nativeInstanceReady)
   window.addEventListener('pageshow',restoreLauncher)
@@ -197,14 +199,16 @@ onUnmounted(()=>{
         </div>
         <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       </div>
-      <SettingsPage v-if="filter==='settings'" @error="notify"/>
+      <SettingsPage v-if="filter==='settings'" :native-files="nativePicker" :file-picker-ready="filePickerReady" @error="notify"/>
       <PluginManager v-else-if="filter==='plugins'" @notify="notify"/>
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
-          <label v-if="modelTransferEnabled" class="package-picker">
+          <button v-if="modelTransferEnabled && nativePicker" class="package-picker" type="button"
+            :disabled="managementBusy||!filePickerReady" @click="chooseNativePackage">{{ t('Web.Import') }}</button>
+          <label v-else-if="modelTransferEnabled" class="package-picker">
             <span>{{ t('Web.Import') }}</span>
-            <input type="file" accept=".package" :disabled="managementBusy" @change="choosePackage"/>
+            <input type="file" accept=".package" :disabled="managementBusy||!filePickerReady" @change="choosePackage"/>
           </label>
           <button class="tool-action" @click="rescan">{{ t('Web.RescanModels') }}</button>
         </div>
@@ -301,7 +305,7 @@ onUnmounted(()=>{
         </label>
         <div>
           <button class="tool-action" type="button" :disabled="exporting" @click="exportDialog?.close()">{{ t('Button.Negative') }}</button>
-          <button class="tool-action primary" type="submit" :disabled="exporting">{{ t(exportPassword?'StartupUI.ExportRomPackage':'Web.Export') }}</button>
+          <button class="tool-action primary" type="submit" :disabled="exporting||!filePickerReady">{{ t(exportPassword?'StartupUI.ExportRomPackage':'Web.Export') }}</button>
         </div>
       </form>
     </dialog>

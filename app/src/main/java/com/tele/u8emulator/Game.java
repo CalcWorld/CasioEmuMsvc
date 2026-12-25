@@ -8,12 +8,15 @@ import android.content.pm.PackageInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.content.res.Configuration;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
@@ -84,6 +87,7 @@ public class Game extends Activity {
     static native void nativeDocument(long id);
     static native void nativeMessage(long id,byte[] message);
     static native void nativePacket(long id,int channel,int nonce);
+    static native void nativeFileChosen(long document,long request,long token,byte[] name,int status);
     static native void nativeForeground(boolean active);
     static native void nativeApproval(byte[] grant);
     static native byte[] nativeShortcut(byte[] folder);
@@ -111,7 +115,10 @@ public class Game extends Activity {
     private CompletableFuture<String> iconChoice;
     private Download download;
     private static final AtomicInteger REQUESTS=new AtomicInteger(100);
-    private int chooserRequest=-1,iconRequest=-1,saveRequest=-1;
+    private int chooserRequest=-1,iconRequest=-1,saveRequest=-1,nativePickerRequest=-1;
+    private NativePicker nativePick;
+    private static final AtomicLong FILE_TOKENS=new AtomicLong();
+    private static final ConcurrentHashMap<Long,NativeSelection> NATIVE_SELECTIONS=new ConcurrentHashMap<>();
     private static int requestCode(){return REQUESTS.getAndUpdate(n->n>=60000?100:n+1);}
     public static byte[] checkUpdate(String url) {
         try {
@@ -488,6 +495,7 @@ public class Game extends Activity {
         proxy=null;cancelDownload(false);
         if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}
         if(iconChoice!=null){iconChoice.complete("");iconChoice=null;}
+        cancelNativeFiles();
         document=DOCUMENTS.incrementAndGet();
         nativeDocument(document);
     }
@@ -566,7 +574,7 @@ public class Game extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient(){
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params) {
-                if(chooserRequest!=-1){callback.onReceiveValue(null);return true;}
+                if(chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
                 chooser=callback;chooserRequest=requestCode();
                 Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -685,7 +693,7 @@ public class Game extends Activity {
         if(Build.VERSION.SDK_INT>=33&&backCallback!=null)Api33Back.unregister(this,backCallback);
         if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}
         if(iconChoice!=null){iconChoice.complete("");iconChoice=null;}
-        cancelDownload(false);
+        cancelDownload(false);cancelNativeFiles();
         if(web!=null){container.removeView(web);web.destroy();web=null;}
         if(current.get()==this) {
             nativeDocument(0);
@@ -710,7 +718,7 @@ public class Game extends Activity {
         Game game=current.get();if(game==null||game.destroyed)return new byte[0];
         CompletableFuture<String> result=new CompletableFuture<>();
         MAIN.post(()->{
-            if(game.destroyed || game.iconRequest!=-1){result.complete("");return;}
+            if(game.destroyed || game.iconRequest!=-1||game.nativePickerRequest!=-1||game.nativePick!=null){result.complete("");return;}
             game.iconChoice=result;game.iconRequest=requestCode();
             try {game.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
@@ -771,6 +779,154 @@ public class Game extends Activity {
     }
 
     private static final int CHUNK=48*1024;
+    // Direct native package I/O. The URI is never returned to the WebView.
+    // Keep the actual provider descriptor alive in Java during a *borrowed*
+    // native fd operation; no detach that would lose reliable close errors.
+    private static final class NativePicker {
+        final long document,request;
+        final boolean save;
+        final String suggested;
+        final CancellationSignal signal=new CancellationSignal();
+        NativePicker(long document,long request,boolean save,String suggested){
+            this.document=document;this.request=request;this.save=save;this.suggested=suggested;
+        }
+    }
+    private static final class NativeSelection {
+        final long document;
+        final Uri uri;
+        final boolean save;
+        final CancellationSignal signal;
+        NativeSelection(NativePicker picker,Uri uri){
+            document=picker.document;save=picker.save;signal=picker.signal;this.uri=uri;
+        }
+    }
+    static final class NativeDocument {
+        final int fd;
+        final long offset,length;
+        final ParcelFileDescriptor descriptor;
+        final AssetFileDescriptor asset;
+        final boolean save;
+        boolean closed=false;
+        NativeDocument(ParcelFileDescriptor descriptor,AssetFileDescriptor asset,boolean save){
+            this.descriptor=descriptor;this.asset=asset;this.save=save;
+            fd=descriptor.getFd();
+            offset=asset==null?0:asset.getStartOffset();
+            length=asset==null?-1:asset.getLength();
+        }
+        // Called once by the native background worker while the descriptor
+        // object is still alive. Do not close the borrowed fd in C++.
+        boolean finish(boolean success){
+            if(closed)return true;closed=true;
+            boolean ok=true;
+            try {
+                if(success&&!save&&descriptor.canDetectErrors())descriptor.checkError();
+                if(!success&&save)descriptor.closeWithError("File write failed");
+                else if(asset!=null)asset.close();
+                else descriptor.close();
+            }catch(Exception failure){
+                ok=false;
+                try{if(asset!=null)asset.close();else descriptor.close();}
+                catch(Exception ignored){}
+            }
+            return ok;
+        }
+    }
+    static void chooseNativeFile(long doc,long request,boolean save,byte[] name){
+        MAIN.post(()->{
+            Game game=current.get();
+            if(game==null||game.destroyed||game.document!=doc){nativeFileChosen(doc,request,0,new byte[0],0);return;}
+            if(game.nativePickerRequest!=-1||game.nativePick!=null||game.chooserRequest!=-1||
+                game.iconRequest!=-1||game.saveRequest!=-1||game.download!=null){
+                nativeFileChosen(doc,request,0,new byte[0],-1);return;
+            }
+            NativePicker picker=new NativePicker(doc,request,save,text(name));
+            game.nativePick=picker;game.nativePickerRequest=requestCode();
+            Intent intent=new Intent(save?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(save&&picker.suggested.endsWith(".txt")?"text/plain":save?"application/octet-stream":"*/*")
+                .addFlags(save?Intent.FLAG_GRANT_WRITE_URI_PERMISSION:Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if(save)intent.putExtra(Intent.EXTRA_TITLE,picker.suggested);
+            try{game.startActivityForResult(intent,game.nativePickerRequest);}
+            catch(Exception failure){
+                game.nativePickerRequest=-1;game.nativePick=null;
+                nativeFileChosen(doc,request,0,new byte[0],-1);
+            }
+        });
+    }
+    private static void cancelNativeSignal(CancellationSignal signal){
+        // Provider cancellation can perform Binder work; never delay a WebView
+        // navigation or Activity destruction on the UI thread.
+        CompletableFuture.runAsync(()->{try{signal.cancel();}catch(Exception ignored){}});
+    }
+    private void cancelNativeFiles(){
+        NativePicker picker=nativePick;nativePick=null;
+        if(picker!=null){
+            cancelNativeSignal(picker.signal);
+            nativeFileChosen(picker.document,picker.request,0,new byte[0],0);
+        }
+        // Do not recycle the requestCode before a pending system result is
+        // consumed; it cannot be mistaken for a newer document's picker.
+        long id=document;
+        NATIVE_SELECTIONS.forEach((token,selection)->{
+            if(selection.document==id&&NATIVE_SELECTIONS.remove(token,selection))cancelNativeSignal(selection.signal);
+        });
+    }
+    static void releaseNativeFile(long token){
+        NativeSelection selection=NATIVE_SELECTIONS.remove(token);
+        if(selection!=null)cancelNativeSignal(selection.signal);
+    }
+    static NativeDocument openNativeFile(long token,boolean save){
+        NativeSelection selection=NATIVE_SELECTIONS.get(token);
+        if(selection==null||selection.save!=save||appContext==null||selection.signal.isCanceled())return null;
+        ParcelFileDescriptor descriptor=null;
+        AssetFileDescriptor asset=null;
+        try{
+            if(save)descriptor=appContext.getContentResolver().openFileDescriptor(selection.uri,"wt",selection.signal);
+            else{
+                asset=appContext.getContentResolver().openAssetFileDescriptor(selection.uri,"r",selection.signal);
+                if(asset!=null)descriptor=asset.getParcelFileDescriptor();
+            }
+            if(descriptor==null)throw new IOException("No selected document descriptor");
+            selection.signal.throwIfCanceled();
+            return new NativeDocument(descriptor,asset,save);
+        }catch(Exception failure){
+            try{if(asset!=null)asset.close();else if(descriptor!=null)descriptor.close();}
+            catch(IOException ignored){}
+            return null;
+        }
+    }
+    private void finishNativePicker(int result,Intent data){
+        nativePickerRequest=-1;
+        NativePicker picker=nativePick;
+        if(picker==null)return;
+        if(result!=RESULT_OK||data==null||data.getData()==null){
+            nativePick=null;
+            nativeFileChosen(picker.document,picker.request,0,new byte[0],0);return;
+        }
+        Uri uri=data.getData();
+        FILES.execute(()->{
+            String display=picker.save?picker.suggested:"model.package";
+            try(android.database.Cursor cursor=getContentResolver().query(uri,
+                    new String[]{OpenableColumns.DISPLAY_NAME},null,null,null,picker.signal)){
+                if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0)){
+                    String value=cursor.getString(0);
+                    if(value!=null&&!value.isEmpty())display=value;
+                }
+            }catch(Exception ignored){}
+            int split=Math.max(display.lastIndexOf('/'),display.lastIndexOf('\\'));
+            String normalized=display.substring(split+1).replaceAll("[\\p{Cntrl}]","_");
+            if(normalized.length()>512)normalized=normalized.substring(0,512);
+            String name=normalized.isEmpty()?"model.package":normalized;
+            MAIN.post(()->{
+                if(nativePick!=picker||destroyed||document!=picker.document||picker.signal.isCanceled())return;
+                nativePick=null;
+                long token=FILE_TOKENS.incrementAndGet();
+                NATIVE_SELECTIONS.put(token,new NativeSelection(picker,uri));
+                nativeFileChosen(picker.document,picker.request,token,utf8(name),1);
+            });
+        });
+    }
+
     private static final class Download {
         final long document;final int id;final long size;long written;
         OutputStream out;volatile boolean cancelled=false;
@@ -799,7 +955,7 @@ public class Game extends Activity {
             int id=(int)request.getLong("id");
             switch(request.getString("type")) {
                 case "open":{
-                    if(download!=null||saveRequest!=-1) {
+                    if(download!=null||saveRequest!=-1||nativePickerRequest!=-1||nativePick!=null) {
                         proxy.postMessage("{\"type\":\"android-save-failed\",\"id\":"+Integer.toUnsignedString(id)+"}");
                         return;
                     }
@@ -843,7 +999,9 @@ public class Game extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request==chooserRequest) {
+        if(request==nativePickerRequest) {
+            finishNativePicker(result,data);
+        }else if(request==chooserRequest) {
             chooserRequest=-1;
             ValueCallback<Uri[]> callback=chooser;chooser=null;
             if(callback!=null)callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));
