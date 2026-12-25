@@ -168,16 +168,12 @@ struct Worker {
 			[&](int i) { return core.screen->StatusSpriteName(i); },core.buzzer!=nullptr))) return 1;
 		auto descriptor = FindHardwareDescriptor(model.hardware_id);
 		if (!descriptor) return 1;
-		const auto interval = descriptor->timer_interval_ms;
-		const auto minHold = std::max(2 * interval, descriptor->minimum_press_ms);
 		std::thread input([this] { receive(); });
 		Bytes pixels, icons;
 		bool paused = false;
 		uint64_t seq = 0, lcdTick = 0, settleUntil = 0, resetId = 0;
 		Subscriptions subscriptions;
 		std::set<int> held;
-		std::array<uint64_t,256> releaseAfter{};
-		uint64_t nextStroke = 0;
 		while (!stopping) {
 			{
 				std::lock_guard lock(mutex);
@@ -187,13 +183,16 @@ struct Worker {
 					queue.pop_front();
 				}
 			}
-			const auto now = casioemu::platform::Milliseconds();
+			auto now = casioemu::platform::Milliseconds();
 			auto version=core.tools.version();
-			auto wasPaused=core.paused();
-			core.pump(now,plugins.hasHooks());
-			plugins.tick(now);
-			if (!wasPaused && core.paused()) core.tools.stopped();
-			bool changed = version!=core.tools.version();
+			bool changed=false;
+            // Natural pipe buffering can deliver a complete short tap in
+            // one turn. If real clock work is due, give the guest a small
+            // execution safe point between opposite edges, never invent
+            // cycles or wait for a timer. Simultaneous downs remain a chord.
+            std::set<int> newDowns;
+            bool released=false;
+            const auto inputWorkDeadline=now+8;
 			while (!pending.empty()) {
 				const auto& c = pending.front();
 #ifdef __ANDROID__
@@ -205,7 +204,7 @@ struct Worker {
                         core.pause(true);
                         core.releaseAll();
                         held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
-                        releaseAfter.fill(0); nextStroke=0;
+                        newDowns.clear();released=false;
                         core.persistStorage();
                     } else if (active && background) {
                         background=false;
@@ -238,8 +237,7 @@ struct Worker {
 					if(core.restored){
 						core.restored=false;
 						held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
-						releaseAfter.fill(0);
-						nextStroke=0;
+                        newDowns.clear();released=false;
 						++resetId;
 					}
 					if (version!=core.tools.version()) changed = true;
@@ -253,26 +251,26 @@ struct Worker {
 #endif
                     auto& owner=c.size()==4 ? scriptKeys : clientKeys;
 					auto& other=c.size()==4 ? clientKeys : scriptKeys;
-					if (other.contains(code)) {
-						if (c[2].get<bool>()) owner.insert(code);
-						else owner.erase(code);
-						pending.pop_front();
-						continue;
-					}
-					// Give the firmware a scan of short taps and the gap between
-					// separate strokes. Overlapping downs form a chord immediately.
-					if (c[2].get<bool>()) {
-						if (held.empty() && now < nextStroke) break;
-						owner.insert(code);
-						held.insert(code);
-						releaseAfter[code] = now + minHold;
-					} else {
-						if (now < releaseAfter[code]) break;
-						owner.erase(code);
-						held.erase(code);
-						if (held.empty()) nextStroke = now + interval + 2;
-					}
-                    core.key(uint8_t(code), c[2]);
+                    const bool down=c[2].get<bool>();
+                    const bool ownerChanged=down?owner.insert(code).second:owner.erase(code)>0;
+                    if(ownerChanged && !other.contains(code)) {
+                        const auto safeNow=platform::Milliseconds();
+                        if(((down && released)||(!down && newDowns.contains(code))) &&
+                           safeNow<inputWorkDeadline && core.cpuDue(safeNow)) {
+                            const bool wasPaused=core.paused();
+                            core.pump(safeNow,plugins.hasHooks(),1);
+                            if(!wasPaused&&core.paused())core.tools.stopped();
+                            newDowns.clear();
+                            released=false;
+                        }
+                        // The keyboard handles each real contact independently.
+                        // No wall-clock FIFO, inter-stroke gap or delayed dispatch.
+                        core.key(uint8_t(code),down);
+                        if(down)newDowns.insert(code);
+                        else {newDowns.erase(code);released=true;}
+                        if(core.keyPressed(uint8_t(code)))held.insert(code);
+                        else held.erase(code);
+                    }
                 } else if (c[0] == wire::pause) {
 #ifdef __ANDROID__
                     if (background) resumeAfterBackground=!c[1].get<bool>();
@@ -283,11 +281,29 @@ struct Worker {
 				else if (c[0] == wire::reset) {
 					core.reset();
 					held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
+                    newDowns.clear();released=false;
 					++resetId;
 				}
 				pending.pop_front();
 				changed = true;
 			}
+            // Input/control is applied first; simulation must yield
+            // periodically even when the requested CPS is beyond this CPU.
+            const auto wasPaused=core.paused();
+            const bool cpuBusy=core.pump(platform::Milliseconds(),plugins.hasHooks());
+            now=platform::Milliseconds();
+            plugins.tick(now);
+            if (!wasPaused && core.paused()) core.tools.stopped();
+            changed=changed || version!=core.tools.version();
+            now=platform::Milliseconds();
+            // HostTick can complete the shared keyboard's per-contact minimum
+            // press after an early physical up. Report the actual matrix state.
+            for(auto it=held.begin();it!=held.end();) {
+                if(!core.keyPressed(uint8_t(*it))) {
+                    it=held.erase(it);
+                    changed=true;
+                } else ++it;
+            }
 			auto errors=plugins.takeFailures();
 			if (!errors.is_null()) {
 				auto packet=wire::pluginStatus+errors.dump(-1,' ',false,Json::error_handler_t::replace);
@@ -309,7 +325,10 @@ struct Worker {
 			}
 			if (!subscriptions.publish(core,plugins,now,
 				[this](auto channel,auto id,const Json& update){ return sendUpdate(channel,id,update); })) break;
-			casioemu::platform::SleepMs(1);
+            // A time slice is a cooperation point, not a throttle: check
+            // new input and execute the next due work immediately under load.
+            if(cpuBusy)std::this_thread::yield();
+            else casioemu::platform::SleepMs(1);
 		}
 		link.output.close();
 		input.join();

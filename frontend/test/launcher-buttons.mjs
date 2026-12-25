@@ -108,6 +108,10 @@ try {
     await page.locator('input[accept=".package"]').waitFor({state:'attached'})
     assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins','System settings'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
+    assert.ok(await page.locator('nav button').evaluateAll(items=>
+      items.every(b=>Math.abs(b.getBoundingClientRect().top-items[0].getBoundingClientRect().top)<1 &&
+        getComputedStyle(b).whiteSpace==='nowrap')),'launcher tabs remain on one row')
+
     const navTop=()=>page.locator('nav').evaluate(node=>node.offsetTop)
     const top=await navTop()
     await button('Plugins').click()

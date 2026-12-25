@@ -13,14 +13,17 @@ with tempfile.TemporaryDirectory() as temp:
     make_models(models)
     make_browser_model(models)
     source = models / "fixture-browser"
-    # Like the existing browser fixture, reflect the sampled matrix contact on
-    # one LCD dot. Also store it at RAM 0x9000 to verify immediate background
+    # Reflect two independent matrix contacts on LCD dots 6 and 5. Also
+    # store the contact mask at RAM 0x9000 to verify immediate background
     # persistence rather than merely observing UI state.
+    config=json.loads((source/"config.json").read_text())
+    config["buttons"].append({"rect":{"x":26,"y":76,"w":20,"h":16},"kiko":0x12,"keyname":"2"})
+    (source/"config.json").write_text(json.dumps(config))
     rom = bytearray((source / "test.bin").read_bytes())
     boot = (0x0001,0x9011,0xF03D, 0x0015,0x9011,0xF031,
             0x001F,0x9011,0xF032, 0x0002,0x9011,0xF046,0x01FF)
     loop = 0x100 + 2 * len(boot)
-    sample = (0x9010,0xF040,0x2002,0x4002,0x8017,0xC9FA,
+    sample = (0x9010,0xF040,0x2006,0x4006,0x8017,0xC9FA,
               0x8100,0x9011,0xF820,0x9011,0x9000,0xF000,loop)
     struct.pack_into("<" + "H"*len(boot+sample), rom, 0x100, *(boot+sample))
     (source / "test.bin").write_bytes(rom)

@@ -125,9 +125,9 @@ public:
 	casioemu::ModelInfo ModelInfo;
 
 	void Read(std::istream& is) {
-		Binary::Read(is, RomData);
-		Binary::Read(is, FlashData);
-		Binary::Read(is, InterfaceData);
+		Binary::ReadBytes(is, RomData);
+		Binary::ReadBytes(is, FlashData);
+		Binary::ReadBytes(is, InterfaceData);
 		uint8_t encVersion = 0;
 		Binary::Read(is, encVersion);
 		EncryptionVersion = encVersion;
@@ -142,9 +142,9 @@ public:
 	}
 
 	void Write(std::ostream& os) const {
-		Binary::Write(os, RomData);
-		Binary::Write(os, FlashData);
-		Binary::Write(os, InterfaceData);
+		Binary::WriteBytes(os, RomData);
+		Binary::WriteBytes(os, FlashData);
+		Binary::WriteBytes(os, InterfaceData);
 		uint8_t encVersion = EncryptionVersion;
 		if (encVersion == 0 && IsEncrypted) {
 			encVersion = 2; // fallback

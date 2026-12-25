@@ -4,6 +4,7 @@
 #include "DebugMemory.hpp"
 #include "DebugStack.hpp"
 #include <array>
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <mutex>
@@ -42,6 +43,7 @@ class DebugExecution {
 	uint64_t memoryVersion=0;
 	std::string_view reason;
 	std::array<DebugConnection,6> connections;
+    std::array<bool,3> hooked{};
 
 	template<class F> decltype(auto) Other(F&& f) const {
 		if (chip.t4x) return f(*chip.t4x);
@@ -81,6 +83,7 @@ class DebugExecution {
 		ApplyWatch(ev);
 	}
 	void Instruction(InstructionEventArgs& ev) {
+        const bool hadRecent=recent!=0;
 		for (size_t i=0;i<recent && i<history.size();++i) history[history.size()-1-i].pc=ev.pc_before;
 		recent=0;
 		if (pendingMemory) reason="memory";
@@ -89,19 +92,41 @@ class DebugExecution {
 		else {
 			auto it=execution.find(ev.pc_after);
 			if (ignoreExecution || it==execution.end() || !it->second.enabled ||
-				++it->second.hit_count<=it->second.skip_count) return;
+				++it->second.hit_count<=it->second.skip_count) {if(hadRecent)RefreshHooks();return;}
 			reason="execution";
 		}
 		ev.should_break=true;
 		pendingMemory=false;
 		until.reset();
+        RefreshHooks();
 	}
+    // An idle debugger must not acquire the event-bus mutex and walk a
+    // callback list for every guest instruction and memory access. All
+    // conditions are changed under the machine lock; activate only the
+    // subscriptions that can actually observe or modify execution.
+    void RefreshHooks() {
+        const bool frozen=std::any_of(watches.begin(),watches.end(),[](const auto& w){return w.second>=0;});
+        const bool nx=IsNx(),eps=chip.epscpu!=nullptr;
+        const bool readPoint=nx && std::any_of(memory.begin(),memory.end(),[](const auto& b){return b.second.enabled&&!b.second.write;});
+        const bool writePoint=nx && std::any_of(memory.begin(),memory.end(),[](const auto& b){return b.second.enabled&&b.second.write;});
+        const bool execPoint=nx && !ignoreExecution && std::any_of(execution.begin(),execution.end(),[](const auto& b){return b.second.enabled;});
+        const bool instruction=nx ? (compare!=0 || until.has_value() || execPoint || readPoint || writePoint || pendingMemory || recent)
+                                  : (eps && compare!=0);
+        const bool read=(nx||eps)&&(readPoint||frozen),write=(nx||eps)&&(writePoint||frozen);
+        const std::array<bool,3> needed{instruction,read,write};
+        for(size_t slot=0;slot<needed.size();++slot) {
+            if(hooked[slot]==needed[slot])continue;
+            connections[slot].SetEnabled(needed[slot]);
+            hooked[slot]=needed[slot];
+        }
+    }
 	void ResetTransient() {
 		until.reset();
 		pendingMemory=false;
 		ignoreExecution=false;
 		recent=0;
 		reason="reset";
+        RefreshHooks();
 	}
 	std::optional<uint32_t> NxCallReturn() const {
 		// PC is a byte address on nX but advance wraps within its code segment.
@@ -120,21 +145,24 @@ class DebugExecution {
 public:
 	explicit DebugExecution(Emulator& emu) : emu(emu),chip(emu.chipset),calls(emu.debugEvents) {
 		auto& e=emu.debugEvents;
-		if (IsNx()) {
-			connections[0]=e.instruction.Subscribe([this](CPU&,InstructionEventArgs& ev){Instruction(ev);});
-			connections[1]=e.read.Subscribe([this](MMU&,MemoryEventArgs& ev){MemoryAccess(ev,false);});
-			connections[2]=e.write.Subscribe([this](MMU&,MemoryEventArgs& ev){MemoryAccess(ev,true);});
-		} else if (chip.epscpu) {
-			connections[0]=e.eps_instruction.Subscribe([this](InstructionEventArgs& ev) {
-				if (Matches(ev.stack_pointer)) { reason="register"; ev.should_break=true; }
-			});
-			auto apply=[this](MemoryEventArgs& ev){ApplyWatch(ev);};
-			connections[1]=e.eps_read.Subscribe(apply);
-			connections[2]=e.eps_write.Subscribe(apply);
-		}
+        // Reserve the same ordered debugger slots before plugins subscribe.
+        // Sleeping hooks do not enter the dispatch path when unused.
+        if(IsNx()) {
+            connections[0]=e.instruction.Subscribe([this](CPU&,InstructionEventArgs& ev){Instruction(ev);},false);
+            connections[1]=e.read.Subscribe([this](MMU&,MemoryEventArgs& ev){MemoryAccess(ev,false);},false);
+            connections[2]=e.write.Subscribe([this](MMU&,MemoryEventArgs& ev){MemoryAccess(ev,true);},false);
+        } else if(chip.epscpu) {
+            connections[0]=e.eps_instruction.Subscribe([this](InstructionEventArgs& ev){
+                if(Matches(ev.stack_pointer)){reason="register";ev.should_break=true;}
+            },false);
+            auto apply=[this](MemoryEventArgs& ev){ApplyWatch(ev);};
+            connections[1]=e.eps_read.Subscribe(apply,false);
+            connections[2]=e.eps_write.Subscribe(apply,false);
+        }
 		connections[3]=e.reset.Subscribe([this](Chipset&){ResetTransient();});
 		connections[4]=e.state_restored.Subscribe([this]{ResetTransient();});
-		connections[5]=e.rom_changed.Subscribe([this]{until.reset();});
+		connections[5]=e.rom_changed.Subscribe([this]{until.reset();RefreshHooks();});
+        RefreshHooks();
 	}
 
 	CallRecorder& Recorder() { return calls; } // caller holds the machine lock
@@ -176,6 +204,7 @@ public:
 	void Pause() {
 		const std::lock_guard lock(emu.access_mx);
 		until.reset();
+        RefreshHooks();
 		if (!IsNx()) Other([](auto& c){ c.CancelDebugRun(); });
 		emu.SetPaused(true);
 		reason="pause";
@@ -183,10 +212,11 @@ public:
 	bool Run(DebugRun action,uint32_t address=0) {
 		const std::lock_guard lock(emu.access_mx);
 		if (!emu.GetPaused() && action!=DebugRun::Continue) return false;
-		if (action!=DebugRun::FreeRun) ignoreExecution=false;
+		if (action!=DebugRun::FreeRun) {ignoreExecution=false;RefreshHooks();}
 		reason={};
 		if (action==DebugRun::StepInto) {
 			until.reset();
+            RefreshHooks();
 			const bool stepped=CpuDebugger(emu).step();
 			if (stepped && reason.empty()) reason="step";
 			return stepped;
@@ -219,6 +249,7 @@ public:
 			until.reset();
 			ignoreExecution=action==DebugRun::FreeRun;
 		}
+        RefreshHooks();
 		emu.SetPaused(false);
 		return true;
 	}
@@ -234,6 +265,7 @@ public:
 		if (IsNx()) {
 			bp.hit_count=execution[bp.address].hit_count;
 			execution[bp.address]=bp;
+            RefreshHooks();
 			return true;
 		}
 		return Other([&](auto& c) {
@@ -243,12 +275,12 @@ public:
 	}
 	void RemoveExecution(uint32_t address) {
 		const std::lock_guard lock(emu.access_mx);
-		if (IsNx()) execution.erase(address);
+		if (IsNx()) {execution.erase(address);RefreshHooks();}
 		else Other([&](auto& c){c.RemoveExecutionBreakpoint(address);});
 	}
 	void ClearExecution() {
 		const std::lock_guard lock(emu.access_mx);
-		if (IsNx()) execution.clear();
+		if (IsNx()) {execution.clear();RefreshHooks();}
 		else Other([](auto& c){c.ClearExecutionBreakpoints();});
 	}
 	std::vector<ExecutionBreakpoint> ExecutionPoints() const {
@@ -270,6 +302,7 @@ public:
 		auto& item=memory[{bp.address,bp.write}];
 		bp.hit_count=item.hit_count;
 		item=bp;
+        RefreshHooks();
 		++memoryVersion;
 		return true;
 	}
@@ -278,6 +311,7 @@ public:
 		if (!IsNx()) return Other([&](auto& c){return c.RemoveMemoryBreakpoint(address,write);});
 		if (!memory.erase({address,write})) return false;
 		ClearHits(address,write);
+        RefreshHooks();
 		++memoryVersion;
 		return true;
 	}
@@ -306,12 +340,14 @@ public:
 		if (!address) history.clear();
 		else std::erase_if(history,[&](const auto& hit){return hit.address==*address && hit.write==write;});
 		recent=0;
+        RefreshHooks();
 	}
 	bool CompareStack(uint8_t mode,uint32_t value) {
 		const std::lock_guard lock(emu.access_mx);
 		if (chip.t4x || mode>6 || value>(IsNx()?65535u:31u)) return false;
 		compare=mode;
 		target=value;
+        RefreshHooks();
 		return true;
 	}
 	std::pair<uint8_t,uint32_t> StackCompare() const {
@@ -322,10 +358,10 @@ public:
 		const std::lock_guard lock(emu.access_mx);
 		if (chip.t4x || address >= (IsNx()?0x100000u:chip.epscpu->DebugLinearMemorySize())) return false;
 		switch(action) {
-		case DebugWatchAction::Add: watches.try_emplace(address,-1); return true;
-		case DebugWatchAction::Track: watches[address]=-1; return true;
-		case DebugWatchAction::Delete: return watches.erase(address) != 0;
-		case DebugWatchAction::Freeze: watches[address]=value; return true;
+		case DebugWatchAction::Add: watches.try_emplace(address,-1); RefreshHooks(); return true;
+		case DebugWatchAction::Track: watches[address]=-1; RefreshHooks(); return true;
+		case DebugWatchAction::Delete: {const bool removed=watches.erase(address)!=0;RefreshHooks();return removed;}
+		case DebugWatchAction::Freeze: watches[address]=value; RefreshHooks(); return true;
 		case DebugWatchAction::Write:
 			auto it=watches.find(address);
 			if(it==watches.end()) return false;
@@ -344,6 +380,7 @@ public:
 	void ClearWatches() {
 		const std::lock_guard lock(emu.access_mx);
 		watches.clear();
+        RefreshHooks();
 	}
 };
 

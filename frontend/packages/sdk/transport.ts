@@ -95,8 +95,9 @@ function readWebKitPacket(view:Window,id:number):Promise<ArrayBuffer|null> {
   })
 }
 
-type Message = {type:string,id:number,status:number,length:number,binary?:boolean,payload:string,headers?:HeadersInit}
+type Message = {type:string,id:number,status:number,length:number,binary?:boolean,chunkSize?:number,payload:string,headers?:HeadersInit}
 const block = 48*1024
+const mobileUploadBlock = 192*1024
 const headers = ['content-type','x-casioemu-package-name','x-casioemu-package-password']
 let token=0
 const nextId=()=>token=(token+1)>>>0
@@ -131,11 +132,15 @@ const send=(msg:object)=>nativeBridge()!.send(JSON.stringify(msg))
 
 async function nativeRequest(create:(id:number,length:number)=>object,body?:BodyInit|null,signal?:AbortSignal|null) {
   attach()
-  const bytes=body==null?new Uint8Array():new Uint8Array(await new Response(body).arrayBuffer())
+  // A chosen File is already a Blob. Keep it intact and read only the
+  // next acknowledged chunk; do not materialize a duplicate whole upload.
+  const input=body==null?new Blob():body instanceof Blob?body:await new Response(body).blob()
+  const mobile=!!nativeBridge()?.mobile
   signal?.throwIfAborted()
   const id=nextId()
   return new Promise<Response>((resolve,reject)=>{
     let offset=0,downloaded=0,status=200,responseHeaders:HeadersInit|undefined, output=new Uint8Array()
+    let uploadBlock=block,uploading=false
     const finish=()=>{
       clearTimeout(timer)
       signal?.removeEventListener('abort',abort)
@@ -148,13 +153,20 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
     }
     const timer=setTimeout(abort,120000)
     signal?.addEventListener('abort',abort,{once:true})
-    receivers.set(id,msg=>{
+    receivers.set(id,async msg=>{
       if('release' in msg)return msg.release()
       try {
-        if(msg.type==='ack' && offset<bytes.length){
-          const end=Math.min(offset+block,bytes.length)
-          const payload=encoded(bytes.subarray(offset,end))
+        if(msg.type==='ack' && offset<input.size){
+          if(uploading)return
+          if(!offset && mobile && msg.chunkSize===mobileUploadBlock)uploadBlock=mobileUploadBlock
+          uploading=true
+          const end=Math.min(offset+uploadBlock,input.size)
+          const bytes=new Uint8Array(await input.slice(offset,end).arrayBuffer())
+          if(!receivers.has(id))return // canceled while the provider was reading
+          if(bytes.length!==end-offset)throw Error('Incomplete native upload')
+          const payload=encoded(bytes)
           offset=end
+          uploading=false
           send({type:'upload',id,payload})
         } else if(msg.type==='reply'){
           status=msg.status
@@ -179,12 +191,13 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
           }else send({type:'pull',id})
         }
       } catch(error) {
+        if(!receivers.has(id))return // abort already completed this asynchronous request
         finish()
         send({type:'cancel',id})
         reject(error)
       }
     })
-    try {send(create(id,bytes.length))}
+    try {send(create(id,input.size))}
     catch(error) {finish();reject(error)}
   })
 }
@@ -236,7 +249,7 @@ export async function request(path:string,options?:RequestInit) {
     const value=present.get(name)
     return value===null?[]:[[name,btoa(value)]]
   }))
-  return nativeRequest((id,length)=>({type:'request',id,path,length,method:options?.method?.toUpperCase()??'GET',headers:forwarded}),
+  return nativeRequest((id,length)=>({type:'request',id,path,length,method:options?.method?.toUpperCase()??'GET',headers:forwarded,largeUpload:nativeBridge()?.mobile||undefined}),
     options?.body,options?.signal)
 }
 

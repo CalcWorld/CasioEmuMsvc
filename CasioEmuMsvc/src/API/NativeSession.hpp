@@ -17,6 +17,12 @@ class NativeSession {
 	Emulator emu;
 	IKeyboardAutomation* keyboard;
 	uint64_t cpuTime, peripheralTime;
+    bool cpuPending=false;
+    void discardCpuDebt() {
+        emu.DiscardCpuWork();
+        cpuPending=false;
+        cpuTime=platform::Milliseconds();
+    }
 public:
 	CpuDebugger debugger{emu};
 	DebugSession tools{emu};
@@ -61,19 +67,40 @@ public:
 
 	DebugEventBus& events() { return emu.debugEvents; }
 
-	void pump(uint64_t now, bool synchronousHooks=false) {
-		emu.HostTick(now);
-		for (int i = 0; i < 4 && now >= cpuTime + emu.timer_interval; ++i) {
-			emu.TimerCallback(synchronousHooks ? now+12 : 0);
-			cpuTime += emu.timer_interval;
-			if (synchronousHooks && platform::Milliseconds()>=now+12) break;
-		}
-		if (now > cpuTime + 250) cpuTime = now;
-		if (now >= peripheralTime + 25) {
-			if (!paused()) emu.chipset.EmulatorTick();
-			peripheralTime = now;
-		}
-	}
+    bool cpuDue(uint64_t now) {
+        return !paused() && (cpuPending || now>cpuTime);
+    }
+
+	bool pump(uint64_t now, bool synchronousHooks=false, unsigned wallBudget=8) {
+        emu.HostTick(now);
+        const auto deadline=platform::Milliseconds()+wallBudget;
+        for (int i=0; i<4 && (cpuPending || now>cpuTime); ++i) {
+            // Account for real elapsed milliseconds instead of forcing
+            // 20/40ms CPU bursts. Keep exact fractional cycles and hardware
+            // frame quanta; break large catch-up into the old nominal spans.
+            unsigned elapsed=0;
+            if (!cpuPending) {
+                elapsed=static_cast<unsigned>(std::min<uint64_t>(now-cpuTime,emu.timer_interval));
+                cpuTime+=elapsed;
+            }
+            cpuPending=!emu.RunCpuSlice(cpuPending,deadline,synchronousHooks,elapsed);
+            if (platform::Milliseconds()>=deadline) break;
+        }
+        now=platform::Milliseconds();
+        // Same bounded catch-up window as before: when requested CPS exceeds
+        // host capacity, discard only stale debt, never block input to catch up.
+        if (now>cpuTime+250) {
+            discardCpuDebt();
+            // Drop stale catch-up, not the next opportunity to run. A
+            // saturated CPU should keep executing at its real capacity.
+            cpuTime=now-1;
+        }
+        if (now>=peripheralTime+25) {
+            if (!paused()) emu.chipset.EmulatorTick();
+            peripheralTime=now;
+        }
+        return cpuDue(platform::Milliseconds());
+    }
 
 	void capture() {
 		ScreenAlphaFrame frame;
@@ -108,7 +135,9 @@ public:
 		if(op=="configure"){
 			if(cmd.size()!=7 || !cmd[5].is_number_unsigned() || cmd[5]>UINT32_MAX)
 				throw std::invalid_argument("invalid value");
-			devices.configure(cmd[4].get<std::string>(),cmd[5].get<uint32_t>());
+			const auto name=cmd[4].get<std::string>();
+            devices.configure(name,cmd[5].get<uint32_t>());
+            if(name=="cps" || name=="hz") discardCpuDebt();
 			tools.changed();
 			return devices.hardware();
 		}
@@ -117,6 +146,7 @@ public:
 				if(op=="reload") devices.reload();
 				else devices.snapshot(cmd);
 			} catch(...) { tools.changed(); throw; }
+			discardCpuDebt();
 			restored=true;
 			return true;
 		}
@@ -137,6 +167,7 @@ public:
 	}
 
 	void key(uint8_t code, bool down) { keyboard->PressCode(code, down); }
+    bool keyPressed(uint8_t code) const { return keyboard->StateOf(code).pressed; }
 #ifdef __ANDROID__
     void setVibration(std::function<void(unsigned)> callback) { emu.vibration=std::move(callback); }
     void releaseAll() { keyboard->ReleaseAll(); }
@@ -144,8 +175,8 @@ public:
 #endif
 	bool paused() { return emu.GetPaused(); }
 	bool step() { return DebuggerFor(emu).Run(DebugRun::StepInto); }
-	void pause(bool value) { tools.pause(value); }
-	void reset() { keyboard->ReleaseAll(); emu.chipset.Reset(); }
+	void pause(bool value) { tools.pause(value); if(value) discardCpuDebt(); }
+	void reset() { keyboard->ReleaseAll(); emu.chipset.Reset(); discardCpuDebt(); }
 };
 }
 

@@ -96,15 +96,31 @@ public class AndroidRuntimeSmoke {
         key("keyup");waitLcd(false);
         waitJs("window.__binary>=2&&!window.__invalidBinary&&window.__fallback===0");
     }
-    // The generated ROM toggles dot 6 only. Dot 7 is its simultaneous
-    // neutral reference: display settling may change both absolute alphas,
-    // without any physical key change. Test the actual visible relative dot.
-    private void waitLcd(boolean pressed) throws Exception {
-        String comparison=pressed?"d[3]-d[7]>10":"Math.abs(d[3]-d[7])<=5";
-        waitJs("(()=>{const c=document.querySelector('.lcd');if(!c||c.width<8||!c.height)return false;const d=c.getContext('2d').getImageData(6,0,2,1).data;return d[7]>0&&("+comparison+")})()");
+    // The generated ROM mirrors KI1 and KI2 onto dots 6 and 5.
+    // Adjacent dot 7 is their simultaneous neutral reference.
+    private void waitKeys(int mask) throws Exception {
+        String first=(mask&2)!=0?"d[7]-d[11]>10":"Math.abs(d[7]-d[11])<=5";
+        String second=(mask&4)!=0?"d[3]-d[11]>10":"Math.abs(d[3]-d[11])<=5";
+        waitJs("(()=>{const c=document.querySelector('.lcd');if(!c||c.width<8||!c.height)return false;const d=c.getContext('2d').getImageData(5,0,3,1).data;return d[11]>0&&("+first+")&&("+second+")})()");
     }
-    private void key(String action) throws Exception {
-        eval("window.dispatchEvent(new KeyboardEvent("+JSONObject.quote(action)+",{key:'1',code:'Digit1',bubbles:true,cancelable:true}))");
+    private void waitLcd(boolean pressed) throws Exception {waitKeys(pressed?2:0);}
+    private void key(String action) throws Exception {key(action,1);}
+    private void key(String action,int digit) throws Exception {
+        eval("window.dispatchEvent(new KeyboardEvent("+JSONObject.quote(action)+",{key:"+JSONObject.quote(Integer.toString(digit))+",code:"+JSONObject.quote("Digit"+digit)+",bubbles:true,cancelable:true}))");
+    }
+    private void independentKeys() throws Exception {
+        waitKeys(0);
+        key("keydown",1);waitKeys(2);
+        key("keydown",2);waitKeys(6);
+        key("keyup",1);waitKeys(4);
+        key("keyup",2);waitKeys(0);
+        // Observe every actual guest transition with normal short presses,
+        // not an optimistic contact overlay or a configured CPS label.
+        for(int i=0;i<6;i++){
+            int digit=1+i%2;
+            key("keydown",digit);waitKeys(digit==1?2:4);
+            key("keyup",digit);waitKeys(0);
+        }
     }
     private void back() throws Exception {
         instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
@@ -251,9 +267,7 @@ public class AndroidRuntimeSmoke {
             instrument.runOnMainSync(()->activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             waitJs("innerHeight>innerWidth&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
             rendererRecovery();
-            waitLcd(false);
-            key("keydown");waitLcd(true);
-            key("keyup");waitLcd(false);
+            independentKeys();
             // The plugin's actual DivKit UI is backed by its loaded native .so.
             eval("document.querySelector('.workspace').dispatchEvent(new MouseEvent('contextmenu',{clientX:5,clientY:5,bubbles:true}))");
             click(".menu button:last-child");click("#tab-plugin-ExamplePlugin");

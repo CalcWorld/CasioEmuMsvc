@@ -115,6 +115,7 @@ namespace casioemu {
 		}
 		epscpu->SetDebugHooks(
 			[this](uint32_t pc_before, uint32_t pc_after, uint8_t stack_pointer) {
+                if(!emulator.debugEvents.eps_instruction.HasSubscribers())return false;
 				InstructionEventArgs args{pc_before, pc_after};
 				args.stack_pointer = stack_pointer;
 				emulator.debugEvents.eps_instruction.Emit(args);
@@ -130,6 +131,7 @@ namespace casioemu {
 				}
 			},
 			[this](uint32_t address, uint8_t& value, bool write) {
+                if(!(write?emulator.debugEvents.eps_write.HasSubscribers():emulator.debugEvents.eps_read.HasSubscribers()))return false;
 				MemoryEventArgs args{address, false, value};
 				if (write) {
 					emulator.debugEvents.eps_write.Emit(args);
@@ -141,9 +143,13 @@ namespace casioemu {
 				return args.handled;
 			},
 			[this](uint8_t index) {
+                if(!emulator.debugEvents.eps_interrupt.HasSubscribers())return;
 				InterruptEventArgs args{index};
 				emulator.debugEvents.eps_interrupt.Emit(*this, args);
-			});
+			},
+            [this](bool call) {
+                return call?emulator.debugEvents.eps_call.HasSubscribers():emulator.debugEvents.eps_returned.HasSubscribers();
+            });
 	}
 
 	void Chipset::Setup() {

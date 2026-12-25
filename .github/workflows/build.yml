@@ -192,7 +192,7 @@ jobs:
         CASIOEMU_ONLINE_SERVER_KEY_ID: ''
         CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64: ''
       run: |
-        node --experimental-strip-types --test frontend/test/android-transport.mjs
+        node --experimental-strip-types --test frontend/test/android-transport.mjs frontend/test/package-header.mjs
         chmod +x scripts/android_webview_test.sh
         scripts/android_webview_test.sh
 

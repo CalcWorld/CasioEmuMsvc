@@ -42,12 +42,52 @@ export function statusImage(xml: string) {
     xml.replace('<svg ', '<svg preserveAspectRatio="none" xmlns:xlink="http://www.w3.org/1999/xlink" '))
 }
 
+// The usual integer, non-overlapping LCD grid can be written in one
+// operation. Retain the classic rectangle compositor for unusual geometry
+// (overlap, fractional/invalid pitch or a very large artwork-sized canvas).
+const lcdImages=new WeakMap<HTMLCanvasElement,ImageData>()
+function drawLcdPixels(canvas:HTMLCanvasElement,ctx:CanvasRenderingContext2D,m:Model,
+  frame:Pick<Frame,'pixels'>,dx:number,dy:number,w:number,h:number):boolean {
+  const width=canvas.width,height=canvas.height
+  const [r,g,b]=m.ink
+  if(!width||!height||width*height>1024*1024 ||
+     ![dx,dy,w,h,m.width,m.height].every(n=>Number.isInteger(n)&&n>0) ||
+     ![r,g,b].every(n=>Number.isInteger(n)&&n>=0&&n<=255) ||
+     w>dx||h>dy||frame.pixels.length!==m.width*m.height ||
+     (m.width-1)*dx+w>width || (m.height-1)*dy+h>height)return false
+  let image=lcdImages.get(canvas)
+  if(!image||image.width!==width||image.height!==height){
+    image=ctx.createImageData(width,height)
+    lcdImages.set(canvas,image)
+  }
+  const data=image.data
+  data.fill(0) // zero alpha and all pitch gaps
+  for(let i=0;i<frame.pixels.length;i++){
+    const alpha=frame.pixels[i]
+    if(!alpha)continue
+    const x=i%m.width*dx,y=Math.floor(i/m.width)*dy
+    for(let row=0;row<h;row++){
+      let pos=((y+row)*width+x)*4
+      for(let col=0;col<w;col++,pos+=4){
+        data[pos]=r
+        data[pos+1]=g
+        data[pos+2]=b
+        data[pos+3]=alpha
+      }
+    }
+  }
+  ctx.putImageData(image,0,0)
+  ctx.globalAlpha=1
+  return true
+}
+
 export function drawLcd(canvas: HTMLCanvasElement, m: Model, frame: Pick<Frame,'pixels'>) {
   const ctx = canvas.getContext('2d')!
   const [r,g,b] = m.ink
   const dx = m.board ? 1 : m.pitch[2] || m.pixel[2]
   const dy = m.board ? 1 : m.pitch[3] || m.pixel[3]
   const w = m.board ? 1 : m.pixel[2], h = m.board ? 1 : m.pixel[3]
+  if(drawLcdPixels(canvas,ctx,m,frame,dx,dy,w,h))return
   ctx.clearRect(0,0,canvas.width,canvas.height)
   ctx.fillStyle = 'rgb('+[r,g,b].join(',')+')'
   for (let i=0; i<frame.pixels.length; i++) {

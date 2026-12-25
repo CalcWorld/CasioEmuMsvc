@@ -16,7 +16,6 @@ const recording=ref(false),count=ref(0)
 const stopping=ref(false)
 let recorder:MediaRecorder|undefined,frameTimer=0,stopTimer=0,encoded=0
 const mirror=shallowRef<HTMLCanvasElement>()
-useStream(p.client,'hardware',5,()=>p.visible?[]:undefined,d=>hw.value=d,error)
 function set(key:string,value:number){
   void act(()=>p.client.tool('configure',key,value))
 }
@@ -25,9 +24,57 @@ function setScale(e:Event){
   scale.value=Math.min(12,Math.max(1,Math.round(+input.value)))
   input.value=String(scale.value)
 }
-function slider(key:string,e:Event){
-  set(key,Number((e.target as HTMLInputElement).value))
+type SliderKey='cps'|'threshold'|'brightness'|'buffer'
+// The thumb and its label follow local input immediately, including touch,
+// but only a completed edit sends a command to the emulator. Keep the draft
+// through older stream samples and the asynchronous configure acknowledgement.
+const sliderDraft=shallowRef<Partial<Record<SliderKey,number>>>({})
+const sliderVersion={cps:0,threshold:0,brightness:0,buffer:0}
+const hardwareEpoch=ref(0)
+let streamEpoch=0
+const acknowledged=new Map<SliderKey,number>()
+// Native directed replies have priority over coalesced stream snapshots,
+// so a queued pre-edit snapshot can follow an ACK. Resubscribe once per
+// completed edit to get a fresh generation, never clear a newer drag.
+useStream(p.client,'hardware',5,()=>{
+  streamEpoch=hardwareEpoch.value
+  return p.visible?[]:undefined
+},data=>{
+  if(streamEpoch!==hardwareEpoch.value)return
+  hw.value=data
+  for(const [key,generation] of acknowledged){
+    if(sliderVersion[key]===generation)clearSlider(key)
+    acknowledged.delete(key)
+  }
+},error)
+function clearSlider(key:SliderKey){
+  const draft={...sliderDraft.value}
+  delete draft[key]
+  sliderDraft.value=draft
 }
+function sliderInput(key:SliderKey,e:Event){
+  ++sliderVersion[key]
+  sliderDraft.value={...sliderDraft.value,[key]:(e.target as HTMLInputElement).valueAsNumber}
+}
+function sliderCancel(key:SliderKey){
+  ++sliderVersion[key]
+  clearSlider(key)
+}
+async function sliderCommit(key:SliderKey,e:Event){
+  const generation=++sliderVersion[key]
+  const value=(e.target as HTMLInputElement).valueAsNumber
+  sliderDraft.value={...sliderDraft.value,[key]:value}
+  let accepted=false
+  await act(async()=>{
+    await p.client.tool('configure',key,value)
+    if(sliderVersion[key]!==generation)return
+    accepted=true
+    acknowledged.set(key,generation)
+    hardwareEpoch.value++
+  })
+  if(!accepted&&sliderVersion[key]===generation)clearSlider(key)
+}
+const shownCps=()=>sliderDraft.value.cps===undefined?hw.value!.cps:2**sliderDraft.value.cps
 async function reload(){
   error.value=''
   try{await p.client.tool('reload')}catch{error.value='Web.ReloadFailed'}
@@ -144,14 +191,14 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
   <canvas ref="canvas" v-show="draw"/>
   <p v-if="error" role="alert">{{t(error)}}</p>
   <template v-if="hw">
-    <div class="sliders sub" v-memo="[hw]">
-      <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="Math.log2(hw.cps)" @change="slider('cps',$event)">
-        <output :title="hw.cps+' CPS'">{{hw.reference?(hw.cps/1e6).toFixed(3)+'×':(hw.cps/1048576).toFixed(6)+' MHz'}}</output>
+    <div class="sliders sub" v-memo="[hw,sliderDraft]">
+      <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="sliderDraft.cps??Math.log2(hw.cps)" @input="sliderInput('cps',$event)" @change="sliderCommit('cps',$event)" @pointercancel="sliderCancel('cps')">
+        <output :title="shownCps()+' CPS'">{{hw.reference?(shownCps()/1e6).toFixed(3)+'×':(shownCps()/1048576).toFixed(6)+' MHz'}}</output>
       </label>
       <template v-if="hw.threshold!==undefined">
-        <label>{{t('HwController.Value1')}}<input type="range" min="0" max="63" :value="hw.threshold" @change="slider('threshold',$event)"><output>{{hw.threshold}}</output></label>
-        <label>{{t('HwController.Value2')}}<input type="range" min="100" max="800" :value="Math.round(hw.brightness!*100)" @change="slider('brightness',$event)"><output>{{hw.brightness!.toFixed(2)}}</output></label>
-        <label>{{t('HwController.ScreenBufferSelect')}}<input type="range" min="0" max="2" :value="hw.buffer" @change="slider('buffer',$event)"><output>{{hw.buffer}}</output></label>
+        <label>{{t('HwController.Value1')}}<input type="range" min="0" max="63" :value="sliderDraft.threshold??hw.threshold" @input="sliderInput('threshold',$event)" @change="sliderCommit('threshold',$event)" @pointercancel="sliderCancel('threshold')"><output>{{sliderDraft.threshold??hw.threshold}}</output></label>
+        <label>{{t('HwController.Value2')}}<input type="range" min="100" max="800" :value="sliderDraft.brightness??Math.round(hw.brightness!*100)" @input="sliderInput('brightness',$event)" @change="sliderCommit('brightness',$event)" @pointercancel="sliderCancel('brightness')"><output>{{(sliderDraft.brightness===undefined?hw.brightness!:sliderDraft.brightness/100).toFixed(2)}}</output></label>
+        <label>{{t('HwController.ScreenBufferSelect')}}<input type="range" min="0" max="2" :value="sliderDraft.buffer??hw.buffer" @input="sliderInput('buffer',$event)" @change="sliderCommit('buffer',$event)" @pointercancel="sliderCancel('buffer')"><output>{{sliderDraft.buffer??hw.buffer}}</output></label>
       </template>
     </div>
     <div v-if="hw.pd!==undefined" class="bar sub">PD

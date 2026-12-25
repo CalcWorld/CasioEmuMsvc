@@ -144,10 +144,12 @@ namespace casioemu {
 		std::function<bool(uint32_t, uint32_t, uint8_t)> instruction,
 		std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function,
 		std::function<bool(uint32_t, uint8_t&, bool)> memory,
-		std::function<void(uint8_t)> interrupt) {
+		std::function<void(uint8_t)> interrupt,
+        std::function<bool(bool)> function_interest) {
 		const std::lock_guard lock(state_mutex_);
 		instruction_hook_ = std::move(instruction);
 		function_hook_ = std::move(function);
+        function_interest_=std::move(function_interest);
 		memory_hook_ = std::move(memory);
 		interrupt_hook_ = std::move(interrupt);
 	}
@@ -344,14 +346,17 @@ namespace casioemu {
 		cycle_count_ += elapsed_cycles;
 		const uint8_t stack_pointer_after = machine_state_debug_stack_depth(state_);
 		RecordTraceLocked(pc_before, instruction, pc_after);
-		const uint8_t accumulator = machine_state_debug_accumulator(state_);
-		if (function_hook_ && (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_CALL)) {
-			function_hook_(pc_after, pc_before + instruction_info.words, true,
-				accumulator, BacktraceLocked());
-		}
-		else if (function_hook_ && (instruction_info.flags & MACHINE_DEBUG_INSTRUCTION_RETURN)) {
-			function_hook_(pc_after, pc_after, false, accumulator, BacktraceLocked());
-		}
+        const bool call=(instruction_info.flags&MACHINE_DEBUG_INSTRUCTION_CALL)!=0;
+        const bool returning=(instruction_info.flags&MACHINE_DEBUG_INSTRUCTION_RETURN)!=0;
+        // The shared event bridge is installed for the lifetime of the
+        // machine, but creating a full register/stack snapshot and formatting
+        // a backtrace on every CALL/RET is pointless without a subscriber.
+        // Existing direct hook callers default to interested.
+        if (function_hook_ && (call||returning) && (!function_interest_||function_interest_(call))) {
+            const uint8_t accumulator=machine_state_debug_accumulator(state_);
+            function_hook_(pc_after,call?pc_before+instruction_info.words:pc_after,
+                call,accumulator,BacktraceLocked());
+        }
 		if (interrupt_hook_ && interrupt_pending && stack_pointer_after > stack_pointer_before) {
 			interrupt_hook_((interrupt_pending & INT_LEVEL4_TIMINT) ? 4 : 1);
 		}

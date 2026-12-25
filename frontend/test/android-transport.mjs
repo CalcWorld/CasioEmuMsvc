@@ -97,4 +97,69 @@ test('SAF export chunk bytes, order, cancellation and failure',async()=>{
   assert.equal(decode(sent.at(-1)).type,'cancel')
 })
 
+test('Android management upload streams negotiated chunks, retaining old-host fallback',async()=>{
+  for(const negotiated of [true,false]){
+    const {module:m,sent,emit}=await environment()
+    const data=Buffer.alloc(512*1024+17)
+    for(let i=0;i<data.length;i++)data[i]=i%251
+    const file=new Blob([data])
+    file.arrayBuffer=()=>{throw Error('must not read the whole file')}
+    const request=m.request('/api/local/import',{method:'POST',body:file})
+    await tick()
+    const open=command(sent.at(-1))
+    assert.equal(open.type,'request');assert.equal(open.length,data.length)
+    assert.equal(open.largeUpload,true)
+    const chunkSize=negotiated?192*1024:48*1024
+    let offset=0,chunks=0
+    while(offset<data.length){
+      emit({type:'ack',id:open.id,...(!offset&&negotiated?{chunkSize}:{})})
+      const before=sent.length
+      for(let i=0;i<20&&sent.length===before;i++)await tick()
+      const upload=command(sent.at(-1))
+      assert.equal(upload.type,'upload')
+      const payload=Buffer.from(upload.payload,'base64')
+      const n=Math.min(chunkSize,data.length-offset)
+      assert.equal(payload.length,n)
+      assert.ok(payload.equals(data.subarray(offset,offset+n)))
+      offset+=n;chunks++
+    }
+    assert.equal(chunks,Math.ceil(data.length/chunkSize))
+    emit({type:'reply',id:open.id,status:204,length:0})
+    assert.equal((await request).status,204)
+  }
+})
+test('an aborted upload never sends a late provider chunk',async()=>{
+  const {module:m,sent,emit}=await environment()
+  const blob=new Blob([new Uint8Array(100)])
+  let finishRead
+  blob.slice=()=>({arrayBuffer:()=>new Promise(resolve=>finishRead=resolve)})
+  const abort=new AbortController()
+  const request=m.request('/api/local/import',{method:'POST',body:blob,signal:abort.signal})
+  await tick()
+  const {id}=command(sent.at(-1))
+  emit({type:'ack',id,chunkSize:192*1024})
+  assert.ok(finishRead)
+  const rejected=assert.rejects(request)
+  abort.abort()
+  await rejected
+  assert.equal(command(sent.at(-1)).type,'cancel')
+  const before=sent.length
+  finishRead(new ArrayBuffer(100));await tick()
+  assert.equal(sent.length,before)
+  // A provider failure after the cancellation also cannot dispatch a
+  // second cancel or resurrect the request.
+  let rejectRead
+  blob.slice=()=>({arrayBuffer:()=>new Promise((_,reject)=>rejectRead=reject)})
+  const secondAbort=new AbortController()
+  const second=m.request('/api/local/import',{method:'POST',body:blob,signal:secondAbort.signal})
+  await tick()
+  const secondId=command(sent.at(-1)).id
+  emit({type:'ack',id:secondId,chunkSize:192*1024})
+  const secondRejected=assert.rejects(second)
+  secondAbort.abort();await secondRejected
+  const after=sent.length
+  rejectRead(Error('provider canceled'));await tick()
+  assert.equal(sent.length,after)
+})
+
 test.after(()=>{delete globalThis.window})

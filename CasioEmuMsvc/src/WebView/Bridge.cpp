@@ -262,8 +262,9 @@ void Bridge::request(unsigned id,const Json& msg) {
         }
     }
     if (length) {
-        uploads.emplace(id,Upload{std::move(req),length});
-        emit({{"type","ack"},{"id",id}});
+        const auto uploadBlock=msg.value("largeUpload",false)?mobileUploadBlock:block;
+        uploads.emplace(id,Upload{std::move(req),length,uploadBlock});
+        emit({{"type","ack"},{"id",id},{"chunkSize",uploadBlock}});
     } else {
         pending.insert(id);
         submit(id,std::move(req));
@@ -334,8 +335,8 @@ void Bridge::message(std::string_view json) {
             if (it==uploads.end()) return;
             auto& upload=it->second;
             auto& dst=upload.request.body;
-            auto data=fromBase64(msg.at("payload").get_ref<const std::string&>(),block);
-            if (data.empty() || data.size()!=std::min(block,upload.length-dst.size())) throw std::invalid_argument("Invalid chunk");
+            auto data=fromBase64(msg.at("payload").get_ref<const std::string&>(),upload.blockSize);
+            if (data.empty() || data.size()!=std::min(upload.blockSize,upload.length-dst.size())) throw std::invalid_argument("Invalid chunk");
             dst+=data;
             if (dst.size()==upload.length) {
                 auto req=std::move(upload.request);

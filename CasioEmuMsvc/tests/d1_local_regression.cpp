@@ -116,6 +116,21 @@ void signalTest() {
 	auto second=b.Subscribe([&](int x){seen.push_back(x+20);});
 	a.Emit(1); b.Emit(2); first.Reset(); a.Emit(3);
 	require(seen==std::vector<int>({1,22}),"debug event ownership/order/retirement");
+    casioemu::DebugSignal<int> ordered;
+    auto dormant=ordered.Subscribe([&](int x){seen.push_back(x+30);},false);
+    require(!ordered.HasSubscribers(),"idle hot-path connection is dormant");
+    ordered.Emit(3);
+    auto plugin=ordered.Subscribe([&](int x){seen.push_back(x+40);});
+    ordered.Emit(4);
+    dormant.SetEnabled(true);
+    ordered.Emit(5);
+    dormant.SetEnabled(false);
+    ordered.Emit(6);
+    require(seen==std::vector<int>({1,22,44,35,45,46}),"dormant hook preserves original plugin order");
+    plugin.Reset();
+    require(!ordered.HasSubscribers(),"disabled hook does not dispatch");
+    dormant.Reset();
+    require(!ordered.HasSubscribers(),"removing disabled hook does not underflow count");
 	std::cout<<"PASS event lifetime and independent channels\n";
 }
 void directoryTest() {
@@ -144,6 +159,15 @@ int main(int argc,char** argv) try {
 	std::cout.setf(std::ios::unitbuf);
 	require(argc==2,"expected synthetic model path");
 	signalTest();
+    for(unsigned hz:{262144u,4194304u,268435456u}) {
+        Emulator::Cycles nominal{},elapsed{};
+        nominal.Setup(hz,20);elapsed.Setup(hz,20);
+        uint64_t a=0,b=0;
+        for(int i=0;i<50;++i)a+=nominal.GetDelta();
+        for(int i=0;i<1000;++i)b+=elapsed.GetDelta(1);
+        require(a==hz&&b==hz,"elapsed accounting preserves fractional cycle totals");
+    }
+    std::cout<<"PASS exact nominal/elapsed cycle accounting at three rates\n";
 	directoryTest();
 	SDL_SetHint(SDL_HINT_RENDER_DRIVER,"software");
 	require(SDL_Init(SDL_INIT_VIDEO|SDL_INIT_TIMER|SDL_INIT_EVENTS|SDL_INIT_AUDIO)==0,SDL_GetError());
@@ -156,12 +180,17 @@ int main(int argc,char** argv) try {
 		struct StopOnExit { Emulator& emu; ~StopOnExit() { emu.Shutdown(); } } stop{emu};
 		m_emu=&emu;
 		auto& tools=DebuggerFor(emu);
+        require(!emu.debugEvents.instruction.HasSubscribers()&&!emu.debugEvents.read.HasSubscribers()&&
+                !emu.debugEvents.write.HasSubscribers(),"idle debugger has no per-cycle subscriptions");
 		emu.SetPaused(true);
 		const uint32_t start=0x0100, ram=GetRamBaseAddr(emu.hardware_id)+32;
 		CpuDebugger cpu(emu);
 		require(cpu.write("PC",start),"set first synthetic NOP");
 		require(EditDebugByte(emu,ram,0x35),"seed RAM");
 		require(tools.Configure(MemoryBreakpoint{ram,false,true,false}),"memory candidate");
+        require(emu.debugEvents.instruction.HasSubscribers()&&emu.debugEvents.read.HasSubscribers()&&
+                !emu.debugEvents.write.HasSubscribers(),"read point arms only needed hooks");
+
 		emu.chipset.cpu.reg_dsr.raw=2;
 		require(PeekDebugByte(emu,ram)==0x35,"inspect ignored absolute DSR");
 		require(tools.NxHits(ram,false).empty(),"inspect skipped CPU watchpoint");
@@ -184,6 +213,21 @@ int main(int argc,char** argv) try {
 		require(emu.chipset.mmu.ReadData(0xf290)=='Q' && PeekDebugByte(emu,0xf290)==0,"guest read consumed UART FIFO");
 		require(cpu.write("PC",start),"rewind synthetic visual fixture PC");
 		std::cout<<"PASS real UART FIFO peek versus guest bus access\n";
+        require(tools.RemoveMemory(ram,false)&&!emu.debugEvents.instruction.HasSubscribers()&&
+                !emu.debugEvents.read.HasSubscribers(),"removed point retires hot hooks");
+        require(tools.Watch(ram,DebugWatchAction::Track)&&!emu.debugEvents.read.HasSubscribers(),
+                "ordinary tracked address has no MMU intercept");
+        require(tools.Watch(ram,DebugWatchAction::Freeze,0x47)&&emu.debugEvents.read.HasSubscribers()&&
+                emu.debugEvents.write.HasSubscribers(),"freeze arms both MMU intercepts");
+#ifdef DBG
+        require(emu.chipset.mmu.ReadData(ram)==0x47,"frozen read uses actual intercept");
+        emu.chipset.mmu.WriteData(ram,0x89);
+        require(emu.chipset.mmu.ReadData(ram)==0x47,"frozen write cannot change value");
+#endif
+        require(tools.Watch(ram,DebugWatchAction::Delete)&&!emu.debugEvents.read.HasSubscribers()&&
+                !emu.debugEvents.write.HasSubscribers(),"unfreeze retires MMU intercepts");
+        std::cout<<"PASS idle debugger, ordered dormant hook, live point and freeze/unfreeze\n";
+
 		require(IsDebugIrqVector(5)&&IsDebugIrqVector(63)&&!IsDebugIrqVector(4)&&!IsDebugIrqVector(64),"debug IRQ range");
 		SetDebugClockHz(emu,1000000);
 		require(ReadDebugHardware(emu).cycles_per_second==1000000,"literal Hz");
@@ -229,6 +273,7 @@ int main(int argc,char** argv) try {
 		std::cout<<"PASS plugin v2 code edit and live ImGui disassembly refresh\n";
 
 		require(tools.Configure(ExecutionBreakpoint{0x104,true}),"install address breakpoint");
+        require(emu.debugEvents.instruction.HasSubscribers(),"execution point arms instruction hook");
 		emu.chipset.Reset();
 		require(tools.ExecutionPoints().size()==1 && tools.ExecutionPoints().front().address==0x104,"breakpoint after reset");
 		require(tools.Run(DebugRun::StepInto) && tools.Pc()==0x102,"execute the pending reset vector first");

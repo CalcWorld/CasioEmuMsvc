@@ -1398,6 +1398,23 @@ namespace {
 			machine.ReadDebugMemory(0x80) != 0)
 			return false;
 
+        bool interested=false;
+        int gatedCalls=0,gatedReturns=0;
+        machine.SetDebugHooks({},[&](uint32_t,uint32_t,bool call,uint32_t,const std::string& trace) {
+            if(trace.empty())return;
+            (call?gatedCalls:gatedReturns)++;
+        },{},{},[&](bool){return interested;});
+        machine.Reset();
+        for(int i=0;i<5;++i)machine.Next();
+        auto dormantState=machine.DebugSnapshot();
+        if(gatedCalls||gatedReturns)return false;
+        interested=true;
+        machine.Reset();
+        for(int i=0;i<5;++i)machine.Next();
+        auto activeState=machine.DebugSnapshot();
+        if(gatedCalls!=1||gatedReturns!=1||dormantState.instruction_count!=activeState.instruction_count||
+           dormantState.cycle_count!=activeState.cycle_count||dormantState.program_counter!=activeState.program_counter)
+            return false;
 		machine.SetDebugHooks({}, {}, {}, {});
 		machine.Reset();
 		machine.RequestBreak();

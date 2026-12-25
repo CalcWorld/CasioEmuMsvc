@@ -2,17 +2,26 @@ import { download } from '../../renderer/capture'
 import { ref } from 'vue'
 import { ApiError, importModel, exportModel, type Entry } from '../../sdk'
 import { t } from '../i18n'
+import { packageNeedsPassword } from '../../sdk/packageHeader'
 
 // The import bar and export dialog stay in their original layout positions.
 export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:string,success?:boolean)=>void) {
   const pendingPackage = ref<File>(), password = ref('')
   const managementStatus = ref(''), managementBusy = ref(false)
-  function choosePackage(event: Event) {
+  async function choosePackage(event: Event) {
     const input = event.target as HTMLInputElement
     const file = input.files?.[0]
     input.value = ''
     if (!file || managementBusy.value) return
     cancelPackage()
+    managementBusy.value=true
+    try{
+      if(await packageNeedsPassword(file)){
+        pendingPackage.value=file
+        managementStatus.value=t('Web.PasswordRequired')
+        return
+      }
+    }finally{managementBusy.value=false}
     void importPackage(file)
   }
   function cancelPackage() {

@@ -72,10 +72,14 @@ private:
     bool binary=false;
     net::Packet pendingPacket; // Retain until credit so a failed read can retry as Base64.
     static constexpr size_t block=48*1024;
+    // Android's Java/JS bridge incurs repeated UI thread round trips. The
+    // larger upload still fits the existing Base64/JSON envelope limits.
+    static constexpr size_t mobileUploadBlock=192*1024;
     static constexpr size_t maxInflight=8;
     struct Upload {
         net::Request request;
         size_t length;
+        size_t blockSize;
     };
     struct Download {
         std::string data;

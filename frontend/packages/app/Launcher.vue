@@ -419,7 +419,8 @@ onUnmounted(()=>{
 .heading h1 { display:grid; }
 .heading h1 span { grid-area:1/1; }
 .heading .hidden { visibility:hidden; }
-.heading nav { grid-area:2/1/3/-1; }
+.heading nav { grid-area:2/1/3/-1; min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; }
+.heading nav button { flex:none; white-space:nowrap; }
 .launcher-search { justify-self:end; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .launcher-search > label { width: min(100%,310px); width: clamp(180px,24vw,310px); min-width: 0; }
 
@@ -429,6 +430,7 @@ onUnmounted(()=>{
   .launcher-search { grid-row:3; justify-self:start; margin-bottom:16px; }
 }
 @media (max-width: 520px) {
+  .heading nav { gap:0 12px; }
   .launcher-search, .launcher-filters, .launcher-operations { width: 100%; }
   .launcher-filters { flex-wrap: nowrap; }
   .launcher-filters select { flex: 1 1 0; width: 0; min-width: 0; }

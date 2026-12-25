@@ -20,10 +20,12 @@
 #pragma once
 #include "Config.hpp"
 #include <concepts>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
@@ -106,6 +108,36 @@ public:
 	static void Read(std::istream& stm, BinaryClass auto& cls) {
 		cls.Read(stm);
 	}
+    // The byte-vector wire format is still a native u64 length followed
+    // by exactly those bytes. Bulk stream I/O avoids millions of virtual
+    // read/write calls on package ROM, Flash and interface resources.
+    static void ReadBytes(std::istream& stm, std::vector<unsigned char>& vec) {
+        unsigned long long size=0;
+        Read(stm,size);
+        if (!stm) return;
+        if (size>1ULL<<48 || size>vec.max_size()-vec.size() ||
+            size>static_cast<unsigned long long>((std::numeric_limits<std::streamsize>::max)()))
+            throw std::runtime_error("Binary data format error: container size is too large.");
+        CheckCount(stm,size,1,16*1024*1024);
+        // A bounded in-memory input has verified the entire declared length.
+        // A legacy file stream has not; grow by chunks as bytes arrive so a
+        // truncated file cannot trigger a huge zero-initialized allocation.
+        while(size) {
+            const auto amount=stm.iword(BoundedSlot())?size:(std::min)(size,64ULL*1024);
+            const auto start=vec.size();
+            vec.resize(start+static_cast<size_t>(amount));
+            stm.read(reinterpret_cast<char*>(vec.data()+start),static_cast<std::streamsize>(amount));
+            if(!stm) {vec.resize(start+static_cast<size_t>(stm.gcount()));return;}
+            size-=amount;
+        }
+    }
+    static void WriteBytes(std::ostream& stm, const std::vector<unsigned char>& vec) {
+        const unsigned long long size=vec.size();
+        if (size>static_cast<unsigned long long>((std::numeric_limits<std::streamsize>::max)()))
+            throw std::runtime_error("Binary data format error: container size is too large.");
+        Write(stm,size);
+        if(size) stm.write(reinterpret_cast<const char*>(vec.data()),static_cast<std::streamsize>(size));
+    }
 	static void Read(std::istream& stm, BinaryVector auto& vec) {
 		using ContainerChild = ::ContainerChild<decltype(vec)>;
 		unsigned long long size = 0;

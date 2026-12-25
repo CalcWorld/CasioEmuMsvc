@@ -232,63 +232,71 @@ namespace casioemu {
 	}
 
 	void Emulator::TimerCallback(std::uint64_t deadline) {
-		const std::lock_guard execution_lock(access_mx);
-		if (hardware_id == HW_TI_MULTI_VIEW) {
-			const auto elapsed = cycles.GetDelta();
-			if (Paused) { frame_cycle_remainder.store(0); return; }
-			const auto total = frame_cycle_remainder.load() + elapsed;
-			frame_cycle_remainder.store(total % 1000);
-			for (std::uint64_t i = 0; i < total / 1000 && !Paused; ++i) chipset.RunTiMultiViewFrame();
-			if (Paused) frame_cycle_remainder.store(0);
-			return;
-		}
-		// std::lock_guard<decltype(access_mx)> access_lock(access_mx);
-		if (IsEpsFamily(hardware_id)) {
-			constexpr std::uint64_t cycles_per_eps_frame = 4000;
-			const auto cycles_to_emulate = cycles.GetDelta();
-			if (Paused) {
-				frame_cycle_remainder.store(0, std::memory_order_relaxed);
-				eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-				return;
-			}
-			frame_cycle_remainder.fetch_add(cycles_to_emulate, std::memory_order_relaxed);
-			std::uint64_t frames_run = 0;
-			while (frame_cycle_remainder.load(std::memory_order_relaxed) >= cycles_per_eps_frame) {
-				if (Paused) {
-					frame_cycle_remainder.store(0, std::memory_order_relaxed);
-					eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-					break;
-				}
-				uint32_t timer1_cycles = 0;
-				if (eps_timer1_source_hz != 0) {
-					const std::uint64_t timer1_numerator =
-						eps_timer1_cycle_remainder.fetch_add(cycles_per_eps_frame * eps_timer1_source_hz,
-							std::memory_order_relaxed) +
-						cycles_per_eps_frame * eps_timer1_source_hz;
-					timer1_cycles = static_cast<uint32_t>(timer1_numerator / cycles.cycles_per_second);
-					eps_timer1_cycle_remainder.store(timer1_numerator % cycles.cycles_per_second,
-						std::memory_order_relaxed);
-				}
-				if (chipset.RunEpsFrame(timer1_cycles)) {
-					SetPaused(true);
-					frame_cycle_remainder.store(0, std::memory_order_relaxed);
-					eps_timer1_cycle_remainder.store(0, std::memory_order_relaxed);
-					break;
-				}
-				frame_cycle_remainder.fetch_sub(cycles_per_eps_frame, std::memory_order_relaxed);
-				++frames_run;
-			}
-			return;
-		}
+        // The legacy scheduler does not keep a partial batch across callbacks.
+        const std::lock_guard execution_lock(access_mx);
+        RunCpuSlice(false,(hardware_id==HW_TI_MULTI_VIEW || IsEpsFamily(hardware_id))?0:deadline,true);
+        cycles.pending=0;
+    }
 
-		std::uint64_t cycles_to_emulate = cycles.GetDelta();
-		for (std::uint64_t ix = 0; ix != cycles_to_emulate && !Paused; ++ix) {
-			Tick();
-			if (chipset.WaitingForTiKey()) break;
-			// Synchronous debugger callbacks can make a nominal tick very slow.
-			if (deadline && platform::Milliseconds()>=deadline) break;
-		}
-	}
+    void Emulator::DiscardCpuWork() {
+        const std::lock_guard execution_lock(access_mx);
+        cycles.pending=0;
+    }
+
+    bool Emulator::RunCpuSlice(bool continuing, std::uint64_t deadline, bool synchronousHooks, unsigned elapsedMs) {
+        const std::lock_guard execution_lock(access_mx);
+        const bool ti=hardware_id==HW_TI_MULTI_VIEW;
+        const bool eps=IsEpsFamily(hardware_id);
+        // T4x/EPS advance in whole hardware frames, not individual Nx ticks.
+        // Keep sub-frame fractional cycles separately from unfinished work.
+        const uint64_t quantum=ti?1000:eps?4000:1;
+        if (!continuing) {
+            cycles.pending=cycles.GetDelta(elapsedMs?elapsedMs:cycles.timer_interval);
+            if (ti || eps) {
+                const auto total=frame_cycle_remainder.load(std::memory_order_relaxed)+cycles.pending;
+                frame_cycle_remainder.store(total%quantum,std::memory_order_relaxed);
+                cycles.pending=total-total%quantum;
+            }
+        }
+        auto clearPaused=[&] {
+            cycles.pending=0;
+            if (ti || eps) frame_cycle_remainder.store(0,std::memory_order_relaxed);
+            if (eps) eps_timer1_cycle_remainder.store(0,std::memory_order_relaxed);
+        };
+        if (Paused) { clearPaused(); return true; }
+
+        unsigned untilCheck=0;
+        while (cycles.pending>=quantum) {
+            // A wall-clock deadline protects the command/LCD loop even at
+            // an unattainably high configured CPS. Normal Nx ticks are very
+            // small; sample the clock in batches to avoid per-tick overhead.
+            if (deadline && (!untilCheck || synchronousHooks || ti || eps)) {
+                if (platform::Milliseconds()>=deadline) return false;
+                untilCheck=128;
+            }
+            if (ti) chipset.RunTiMultiViewFrame();
+            else if (eps) {
+                uint32_t timer1_cycles=0;
+                if (eps_timer1_source_hz) {
+                    const auto numerator=eps_timer1_cycle_remainder.load(std::memory_order_relaxed)+
+                        quantum*eps_timer1_source_hz;
+                    timer1_cycles=static_cast<uint32_t>(numerator/cycles.cycles_per_second);
+                    eps_timer1_cycle_remainder.store(numerator%cycles.cycles_per_second,std::memory_order_relaxed);
+                }
+                if (chipset.RunEpsFrame(timer1_cycles)) SetPaused(true);
+            } else {
+                Tick();
+                if (chipset.WaitingForTiKey()) { cycles.pending=0; return true; }
+                if (untilCheck) --untilCheck;
+            }
+            if (Paused) { clearPaused(); return true; }
+            // The debit is after one whole hardware execution unit.
+            // Clock setup from a synchronous hook can itself clear the debt.
+            if (cycles.pending<quantum) return true;
+            cycles.pending-=quantum;
+        }
+        return true;
+    }
 
 	void Emulator::Tick() {
 		chipset.Tick();
@@ -318,6 +326,7 @@ namespace casioemu {
 	void Emulator::Cycles::Setup(std::uint64_t _cycles_per_second, unsigned int _timer_interval) {
 		ticks_now = 0;
 		cycles_emulated = 0;
+        pending = 0;
 		cycles_per_second = _cycles_per_second;
 		timer_interval = _timer_interval;
 	}
@@ -325,10 +334,15 @@ namespace casioemu {
 	void Emulator::Cycles::Reset() {
 		ticks_now = 0;
 		cycles_emulated = 0;
+        pending = 0;
 	}
 
 	std::uint64_t Emulator::Cycles::GetDelta() {
-		ticks_now += timer_interval;
+        return GetDelta(timer_interval);
+    }
+
+    std::uint64_t Emulator::Cycles::GetDelta(unsigned elapsedMs) {
+		ticks_now += elapsedMs;
 		std::uint64_t cycles_to_have_been_emulated_by_now = ticks_now * cycles_per_second / 1000;
 		std::uint64_t diff = cycles_to_have_been_emulated_by_now - cycles_emulated;
 		cycles_emulated = cycles_to_have_been_emulated_by_now;

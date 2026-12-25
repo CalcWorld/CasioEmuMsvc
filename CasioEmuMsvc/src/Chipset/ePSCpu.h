@@ -186,6 +186,7 @@ namespace casioemu {
 		std::atomic_bool break_requested_{};
 		std::function<bool(uint32_t, uint32_t, uint8_t)> instruction_hook_;
 		std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function_hook_;
+        std::function<bool(bool)> function_interest_; // call=true, return=false
 		std::function<bool(uint32_t, uint8_t&, bool)> memory_hook_;
 		std::function<void(uint8_t)> interrupt_hook_;
 		EpsVariant variant_;
@@ -236,7 +237,8 @@ namespace casioemu {
 			std::function<bool(uint32_t, uint32_t, uint8_t)> instruction,
 			std::function<void(uint32_t, uint32_t, bool, uint32_t, const std::string&)> function,
 			std::function<bool(uint32_t, uint8_t&, bool)> memory,
-			std::function<void(uint8_t)> interrupt);
+			std::function<void(uint8_t)> interrupt,
+            std::function<bool(bool)> function_interest={});
 		void Reset();
 		void ClearRamAndReset();
 		void SetTimerCycleDivisor(uint32_t divisor);

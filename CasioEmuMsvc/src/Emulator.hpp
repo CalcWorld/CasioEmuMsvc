@@ -71,6 +71,10 @@ namespace casioemu {
 		std::function<void(unsigned)> vibration;
 		void LoadModelDefinition();
 		void TimerCallback(std::uint64_t deadline=0);
+        // Native Worker slices a nominal clock batch without losing its unfinished
+        // cycles. Ordinary desktop/WASM TimerCallback callers remain unbounded.
+        bool RunCpuSlice(bool continuing, std::uint64_t deadline, bool synchronousHooks, unsigned elapsedMs=0);
+        void DiscardCpuWork();
 		void HostTick(std::uint64_t now);
 		void StartDesktopScheduler();
 		void StopScheduler();
@@ -108,7 +112,9 @@ namespace casioemu {
 			void Setup(std::uint64_t cycles_per_second, unsigned int timer_interval);
 			void Reset();
 			std::uint64_t GetDelta();
+            std::uint64_t GetDelta(unsigned elapsedMs);
 			std::uint64_t ticks_now, cycles_emulated, cycles_per_second;
+            std::uint64_t pending=0; // unfinished native clock batch (whole cycles)
 			unsigned int timer_interval;
 		} cycles;
 	private:

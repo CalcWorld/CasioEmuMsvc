@@ -73,7 +73,7 @@ namespace casioemu {
 		void HostTick(std::uint64_t now) override;
 		void PressButton(Button& button, bool stick, std::int64_t fingerId);
 		void ResetEpsCpuForPowerButton(Button& button);
-		bool TryReleaseButton(Button& button);
+		bool TryReleaseButton(Button& button, bool immediately=false);
 		void ExecuteDelayedRelease(size_t button_index);
 		void SetCoreButtonState(Button& button, bool pressed);
 		void StartInject();
@@ -193,19 +193,16 @@ namespace casioemu {
 		}
 	}
 
-	bool Keyboard::TryReleaseButton(Button& button) {
+	bool Keyboard::TryReleaseButton(Button& button, bool immediately) {
 		if (!button.pressed || button.stuck) return false;
 
 		uint32_t now = static_cast<uint32_t>(platform::Milliseconds());
 		uint32_t elapsed = now - button.pressTime;
 		const uint32_t min_press_ms = MinimumPressDuration(emulator.hardware_id);
-		// Native workers already serialize the minimum hold time before dispatch.
-#ifdef __EMSCRIPTEN__
-		const bool localTimer = true;
-#else
-		const bool localTimer = !emulator.headless;
-#endif
-		if (localTimer && elapsed < min_press_ms) {
+        // All hosts use the existing per-contact hardware minimum, never
+        // a serial inter-key delay. Presses/other releases are not blocked.
+        // Explicit native lifecycle ReleaseAll still clears contacts at once.
+		if (!immediately && elapsed < min_press_ms) {
 			if (!button.releaseAt) button.releaseAt = platform::Milliseconds() + min_press_ms - elapsed;
 			return false;
 		}
@@ -575,6 +572,13 @@ namespace casioemu {
 	}
 
 	void Keyboard::PressButton(Button& button, bool stick, std::int64_t fingerId) {
+#ifndef __EMSCRIPTEN__
+        // A new native press after a short, already released contact is a
+        // new edge, even before its previous per-contact hold has expired.
+        // Finish only that contact; never delay or merge other keys.
+        if(emulator.headless && !stick && button.releaseAt && button.pressed && !button.stuck)
+            ExecuteDelayedRelease(static_cast<size_t>(&button-std::data(buttons)));
+#endif
 		button.pressTime = static_cast<uint32_t>(platform::Milliseconds());
 		button.releaseAt = 0;
 
@@ -892,7 +896,12 @@ namespace casioemu {
 			// Release a button if it's pressed AND NOT stuck.
 			// If it's stuck, ReleaseAll() does not unstick it. Stuck buttons need a specific stick-press to toggle.
 			if (button.pressed && !button.stuck) {
-				if (TryReleaseButton(button)) {
+				#ifdef __EMSCRIPTEN__
+                const bool immediately=false;
+#else
+                const bool immediately=emulator.headless;
+#endif
+                if (TryReleaseButton(button,immediately)) {
 					if (button.type == Button::BT_BUTTON) {
 						had_effect = true;
 					}
