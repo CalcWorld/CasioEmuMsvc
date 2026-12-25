@@ -846,7 +846,7 @@ class PluginApi_Impl : public PluginApi {
 		}
 	}
 	bool RegisterPlugin(const char* id, const char* name, const char* version, const char* author, const char* desc) override {
-    casioemu::logger::Info("Plugin","Legacy plugin loaded");
+    casioemu::logger::Info("Plugin","Legacy plugin %s (%s) loaded",name?name:"Unknown",id?id:"");
     g_loadedPlugins.push_back({
         id ? id : "",
         name ? name : "",

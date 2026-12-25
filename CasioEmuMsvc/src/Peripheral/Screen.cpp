@@ -1371,7 +1371,7 @@ namespace casioemu {
 								ti_enabled = 0;
 							}
 							else {
-								logger::Debug("Screen","Unknown ST7525 command");
+								logger::Debug("Screen","Unknown ST7525 command: 0x%x",static_cast<unsigned>(data));
 							}
 							break;
 						}

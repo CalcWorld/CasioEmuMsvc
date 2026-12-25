@@ -176,10 +176,10 @@ namespace casioemu {
 		}
 #else
 		if (IMG_SavePNG(screenSurface, filename.c_str()) != 0) {
-			casioemu::logger::Warn("ScreenOutput","Error saving screenshot");
+			casioemu::logger::Warn("ScreenOutput","Error saving screenshot %s: %s",std::filesystem::path(filename).filename().string().c_str(),casioemu::ImageFileErrorForLog(filename).c_str());
 		}
 		else {
-			casioemu::logger::Info("ScreenOutput","Screenshot saved");
+			casioemu::logger::Info("ScreenOutput","Screenshot saved to %s",std::filesystem::path(filename).filename().string().c_str());
 		}
 
 #ifdef _WIN32
@@ -260,7 +260,7 @@ namespace casioemu {
 		std::error_code ec;
 		std::filesystem::create_directories(parent, ec);
 		if (ec) {
-			casioemu::logger::Warn("ScreenOutput","Could not create recording directory");
+			casioemu::logger::Warn("ScreenOutput","Could not create recording directory %s: %s",parent.filename().string().c_str(),ec.message().c_str());
 			return false;
 		}
 		return true;
@@ -295,7 +295,7 @@ namespace casioemu {
 			const std::string pathString = path.string();
 			fd = open(pathString.c_str(), O_CREAT | O_TRUNC | O_WRONLY, 0666);
 			if (fd < 0) {
-				casioemu::logger::Warn("ScreenOutput","Could not open recording output");
+				casioemu::logger::Warn("ScreenOutput","Could not open recording output %s",std::filesystem::path(pathString).filename().string().c_str());
 				return false;
 			}
 
@@ -736,7 +736,10 @@ namespace casioemu {
 		if (!source.sprite_info || !source.sprite_available ||
 			!source.ink_colour || !source.screen_ink_alpha ||
 			source.logical_width <= 0 || source.logical_height <= 0 || source.lcd_dest.w <= 0 || source.lcd_dest.h <= 0) {
-			casioemu::logger::Warn("ScreenOutput","Invalid capture source (logical %dx%d, LCD %dx%d)", source.logical_width, source.logical_height, source.lcd_dest.w, source.lcd_dest.h);
+			casioemu::logger::Warn("ScreenOutput","%s failed: invalid capture source: texture=%s sprites=%s available=%s ink=%s alpha=%s logical=%dx%d lcd=%d,%d %dx%d.",
+				purpose,source.interface_texture?"set":"null",source.sprite_info?"set":"null",
+				source.sprite_available?"set":"null",source.ink_colour?"set":"null",source.screen_ink_alpha?"set":"null",
+				source.logical_width,source.logical_height,source.lcd_dest.x,source.lcd_dest.y,source.lcd_dest.w,source.lcd_dest.h);
 			return false;
 		}
 
@@ -749,7 +752,7 @@ namespace casioemu {
 
 		layout = {};
 		if (!GetCaptureRect(spriteRects, std::vector<SDL_Rect>{source.lcd_dest}, layout.capture_rect)) {
-			casioemu::logger::Warn("ScreenOutput","Capture failed: invalid capture region.");
+			casioemu::logger::Warn("ScreenOutput","%s failed: invalid capture region.",purpose);
 			return false;
 		}
 
@@ -781,7 +784,7 @@ namespace casioemu {
 
 		bool Render(SDL_Renderer* renderer, const ScreenCaptureSource& source, const ScreenCaptureLayout& layout, SDL_Surface* surface, const SDL_Color& background, const char* purpose) {
 			if (!renderer || !surface || surface->w != layout.output_width || surface->h != layout.output_height) {
-				casioemu::logger::Warn("ScreenOutput","Capture failed: invalid capture surface.");
+				casioemu::logger::Warn("ScreenOutput","%s failed: invalid capture surface.",purpose);
 				return false;
 			}
 			if (!EnsureTarget(renderer, layout.output_width, layout.output_height, purpose)) {
@@ -812,7 +815,7 @@ namespace casioemu {
 			};
 
 			if (SDL_SetRenderTarget(renderer, target) != 0) {
-				casioemu::logger::Warn("ScreenOutput","Capture failed: cannot bind render target");
+				casioemu::logger::Warn("ScreenOutput","%s failed: cannot bind render target: %s",purpose,SDL_GetError());
 				return false;
 			}
 			render_target_active = true;
@@ -836,13 +839,13 @@ namespace casioemu {
 			}
 
 			if (SDL_MUSTLOCK(surface) && SDL_LockSurface(surface) != 0) {
-				casioemu::logger::Warn("ScreenOutput","Capture failed: cannot lock capture surface");
+				casioemu::logger::Warn("ScreenOutput","%s failed: cannot lock capture surface: %s",purpose,SDL_GetError());
 				restore();
 				return false;
 			}
 
 			if (SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_RGBA32, surface->pixels, surface->pitch) != 0) {
-				casioemu::logger::Warn("ScreenOutput","Capture failed: cannot read capture target pixels");
+				casioemu::logger::Warn("ScreenOutput","%s failed: cannot read capture target pixels: %s",purpose,SDL_GetError());
 				if (SDL_MUSTLOCK(surface))
 					SDL_UnlockSurface(surface);
 				restore();
@@ -873,7 +876,7 @@ namespace casioemu {
 			Reset();
 			target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_TARGET, width, height);
 			if (!target) {
-				casioemu::logger::Warn("ScreenOutput","Capture failed: cannot create render target");
+				casioemu::logger::Warn("ScreenOutput","%s failed: cannot create render target: %s",purpose,SDL_GetError());
 				return false;
 			}
 			SDL_SetTextureBlendMode(target, SDL_BLENDMODE_NONE);
@@ -915,7 +918,7 @@ namespace casioemu {
 			if (encoder.Start(outputPath, outputWidth, outputHeight, fps)) {
 				frameSequence = false;
 				recording = true;
-				casioemu::logger::Info("ScreenOutput","Recording started");
+				casioemu::logger::Info("ScreenOutput","Recording started: %s",outputPath.filename().string().c_str());
 				return true;
 			}
 #else
@@ -923,7 +926,7 @@ namespace casioemu {
 			if (encoder.Start(command)) {
 				frameSequence = false;
 				recording = true;
-				casioemu::logger::Info("ScreenOutput","Recording started");
+				casioemu::logger::Info("ScreenOutput","Recording started: %s",outputPath.filename().string().c_str());
 				return true;
 			}
 #endif
@@ -933,16 +936,16 @@ namespace casioemu {
 			std::error_code ec;
 			std::filesystem::create_directories(frameDirectory, ec);
 			if (ec) {
-				casioemu::logger::Warn("ScreenOutput","Recording failed: cannot create frame directory");
+				casioemu::logger::Warn("ScreenOutput","Recording failed: cannot create frame directory %s (%s)",frameDirectory.filename().string().c_str(),ec.message().c_str());
 				ResetFrameSurface();
 				return false;
 			}
 
 			recording = true;
 #ifdef __ANDROID__
-			casioemu::logger::Warn("ScreenOutput","Android video encoder was not available; recording PNG frames");
+			casioemu::logger::Warn("ScreenOutput","Android video encoder was not available; recording PNG frames to %s",frameDirectory.filename().string().c_str());
 #else
-			casioemu::logger::Warn("ScreenOutput","ffmpeg was not available; recording PNG frames");
+			casioemu::logger::Warn("ScreenOutput","ffmpeg was not available; recording PNG frames to %s",frameDirectory.filename().string().c_str());
 #endif
 			return true;
 		}
@@ -956,10 +959,10 @@ namespace casioemu {
 			encoder.Stop();
 			if (recording) {
 				if (frameSequence) {
-					casioemu::logger::Info("ScreenOutput","Recording stopped: %u frames saved",frameCount);
+					casioemu::logger::Info("ScreenOutput","Recording stopped: %u frames saved to %s",frameCount,frameDirectory.filename().string().c_str());
 				}
 				else {
-					casioemu::logger::Info("ScreenOutput","Recording stopped: %u frames saved",frameCount);
+					casioemu::logger::Info("ScreenOutput","Recording stopped: %u frames saved to %s",frameCount,outputPath.filename().string().c_str());
 				}
 			}
 			recording = false;
@@ -1033,7 +1036,7 @@ namespace casioemu {
 				pitch,
 				SDL_PIXELFORMAT_RGBA32);
 			if (!frameSurface) {
-				casioemu::logger::Warn("ScreenOutput","Recording failed: cannot create frame surface");
+				casioemu::logger::Warn("ScreenOutput","Recording failed: cannot create frame surface: %s",SDL_GetError());
 				framePixels.clear();
 				return false;
 			}
@@ -1056,7 +1059,7 @@ namespace casioemu {
 			const std::string pathString = framePath.string();
 			int result = IMG_SavePNG(frameSurface, pathString.c_str());
 			if (result != 0) {
-				casioemu::logger::Warn("ScreenOutput","Error saving recording frame");
+				casioemu::logger::Warn("ScreenOutput","Error saving recording frame %s: %s",std::filesystem::path(pathString).filename().string().c_str(),casioemu::ImageFileErrorForLog(pathString).c_str());
 				return false;
 			}
 			return true;
@@ -1176,7 +1179,7 @@ namespace casioemu {
 			interface_surface = source.interface_surface;
 			interface_texture = SDL_CreateTextureFromSurface(renderer, source.interface_surface);
 			if (!interface_texture) {
-				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot create interface texture");
+				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot create interface texture: %s",SDL_GetError());
 				interface_surface = nullptr;
 				return nullptr;
 			}
@@ -1195,7 +1198,7 @@ namespace casioemu {
 			}
 			pixel_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, width, height);
 			if (!pixel_texture) {
-				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot create pixel texture");
+				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot create pixel texture: %s",SDL_GetError());
 				pixel_width = 0;
 				pixel_height = 0;
 				pixel_pixels.clear();
@@ -1226,11 +1229,11 @@ namespace casioemu {
 				}
 			}
 			if (SDL_UpdateTexture(pixel_texture, nullptr, pixel_pixels.data(), source.logical_width * 4) != 0) {
-				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot update pixel texture");
+				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot update pixel texture: %s",SDL_GetError());
 				return false;
 			}
 			if (SDL_RenderCopy(renderer, pixel_texture, nullptr, &dest) != 0) {
-				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot render pixel texture");
+				casioemu::logger::Warn("ScreenOutput","Mirror update failed: cannot render pixel texture: %s",SDL_GetError());
 				return false;
 			}
 			return true;
@@ -1277,7 +1280,7 @@ namespace casioemu {
 
 		SDL_Surface* screenSurface = SDL_CreateRGBSurfaceWithFormat(0, layout.output_width, layout.output_height, 32, SDL_PIXELFORMAT_RGBA32);
 		if (!screenSurface) {
-			casioemu::logger::Warn("ScreenOutput","Error creating screenshot surface");
+			casioemu::logger::Warn("ScreenOutput","Error creating screenshot surface: %s",SDL_GetError());
 			return false;
 		}
 

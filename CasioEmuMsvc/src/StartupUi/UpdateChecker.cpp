@@ -24,6 +24,13 @@ constexpr const char* kApi = "https://api.github.com/repos/telecomadm1145/CasioE
 constexpr const char* kReleaseBase = "https://github.com/telecomadm1145/CasioEmuMsvc/releases/tag/";
 constexpr const char* kCachePath = "update-check.json";
 constexpr auto kCacheLifetime = std::chrono::hours(1);
+std::string updateDiagnostic(const std::exception& error) {
+	if (auto* parse=dynamic_cast<const nlohmann::json::parse_error*>(&error))
+		return "JSON parse error "+std::to_string(parse->id)+" at byte "+std::to_string(parse->byte);
+	if (auto* json=dynamic_cast<const nlohmann::json::exception*>(&error))
+		return "JSON error "+std::to_string(json->id);
+	return error.what();
+}
 constexpr std::size_t kMaxResponseSize = 1024 * 1024;
 size_t Write(void* p, size_t s, size_t n, void* u) {
 	const auto bytes = s * n; auto& body = *static_cast<std::string*>(u);
@@ -49,12 +56,12 @@ bool SetTrustedReleaseUrl(UpdateInfo& release) {
 }
 
 UpdateInfo EvaluateRelease(UpdateInfo release) {
-	logger::Debug("Update","Compared local and remote versions");
+	logger::Debug("Update","Local commit=%s ref=%s remote tag=%s",GIT_COMMIT_HASH,GIT_LATEST_TAG,release.tag.c_str());
 	if (release.tag.empty() || release.tag == GIT_LATEST_TAG || release.tag.find(GIT_COMMIT_HASH) != std::string::npos) {
 		logger::Debug("Update","No update available");
 		return {};
 	}
-	logger::Info("Update","Update available");
+	logger::Info("Update","Update available: %s (%s)",release.tag.c_str(),release.url.c_str());
 	return release;
 }
 
@@ -77,13 +84,13 @@ std::optional<UpdateInfo> LoadCachedRelease(std::chrono::steady_clock::duration&
 			logger::Debug("Update","Ignoring cache with invalid release tag");
 			return std::nullopt;
 		}
-		logger::Debug("Update","Using cached release result");
+		logger::Debug("Update","Using cached release result: %s",release.tag.c_str());
 		validFor=kCacheLifetime-std::chrono::seconds(now-checked_at);
 
 		return release;
 	}
 	catch (const std::exception& e) {
-		logger::Warn("Update","Ignoring invalid cache");
+		logger::Warn("Update","Ignoring invalid cache: %s",updateDiagnostic(e).c_str());
 		return std::nullopt;
 	}
 }
@@ -107,7 +114,7 @@ void SaveCachedRelease(const UpdateInfo& release) {
 		logger::Debug("Update","Cached release result for 1 hour");
 	}
 	catch (const std::exception& e) {
-		logger::Warn("Update","Failed to save cache");
+		logger::Warn("Update","Failed to save cache: %s",updateDiagnostic(e).c_str());
 	}
 }
 
@@ -144,10 +151,10 @@ void SaveDismissal(const std::string& tag) {
 		if (!output) throw std::runtime_error("cannot open cache file");
 		output << cache.dump();
 		if (!output) throw std::runtime_error("cannot write cache file");
-		logger::Info("Update","Update suppressed for today");
+		logger::Info("Update","Suppressed %s for today",tag.c_str());
 	}
 	catch (const std::exception& e) {
-		logger::Warn("Update","Failed to save dismissal");
+		logger::Warn("Update","Failed to save dismissal: %s",updateDiagnostic(e).c_str());
 	}
 }
 
@@ -155,7 +162,7 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	if (auto cached = LoadCachedRelease(validFor)) return EvaluateRelease(std::move(*cached));
 	std::string body;
 	const char* api = kApi;
-	logger::Debug("Update","Checking releases");
+	logger::Debug("Update","Checking releases: %s",api);
 #ifdef __ANDROID__
 	auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
 	if (!env) throw std::runtime_error("Android runtime unavailable");
@@ -188,7 +195,7 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	};
 	UpdateInfo release{string_value("tag_name"), {}, string_value("name"), string_value("body")};
 	if (!SetTrustedReleaseUrl(release)) {
-		logger::Warn("Update","Ignoring release with invalid tag");
+		logger::Warn("Update","Ignoring release with invalid tag: %s",release.tag.c_str());
 		return {};
 	}
 	SaveCachedRelease(release);
@@ -211,7 +218,7 @@ void UpdateChecker::Start() {
 		UpdateInfo result;
 		std::chrono::steady_clock::duration validFor=kCacheLifetime;
 		try { result = Check(validFor); }
-		catch (const std::exception& e) { logger::Warn("Update","Check failed"); }
+		catch (const std::exception& e) { logger::Warn("Update","Check failed: %s",updateDiagnostic(e).c_str()); }
 		catch (...) { logger::Debug("Update","Check failed: unknown error"); }
 		{ std::lock_guard lock(state->mutex); state->result = std::move(result); state->validFor=validFor; }
 		state->ready.store(true, std::memory_order_release);

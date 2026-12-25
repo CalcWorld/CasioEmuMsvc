@@ -26,7 +26,7 @@ public:
 			try {
 				auto id=catalog.add(file.path(),false,initial,!initial);
 				if (!id.empty()) seen.insert(std::move(id));
-			} catch (const std::exception& e) { logger::Warn("Catalog","Skipping a model that could not be loaded"); }
+			} catch (const std::exception& e) { logger::Warn("Catalog","Skipping model %s: %s",file.path().filename().string().c_str(),ModelErrorForLog(e).c_str()); }
 		}
 		if (!initial) catalog.removeMissing(root,seen);
 	}

@@ -198,7 +198,7 @@ namespace casioemu {
 	}
 
 	void CPU::OP_ICESWI() {
-		logger::Debug("CPU","Software breakpoint hit");
+		logger::Debug("CPU","Software breakpoint hit!(0xFEFF)");
 		emulator.chipset.RaiseEmulator();
 	}
 	void CPU::OP_RTICE() {
@@ -229,7 +229,7 @@ namespace casioemu {
 		sf.sp = reg_sp;
 		sf.new_pc = reg_csr << 16 | reg_pc;
 		if (!stack->empty() && !stack->back().lr_pushed) {
-			logger::Debug("CPU","Link register overwritten before backup");
+			logger::Debug("CPU","Link register overwritten (BL before LR backup)");
 			stack->back().lr = 0xffffff;
 			stack->back().lr_push_address = 0;
 			stack->back().lr_pushed = true;

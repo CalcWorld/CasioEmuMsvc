@@ -77,7 +77,7 @@ namespace casioemu {
 			*value &= ~(((value_type)0xFF) << ((offset - region->base) * 8));
 			*value |= ((value_type)data) << ((offset - region->base) * 8);
 			*value &= mask;
-			logger::Debug("MMU","SFR write to %06zX",offset);
+			logger::Debug("MMU","SFR write to %06zX (%02X)",offset,static_cast<unsigned>(data));
 		}
 	};
 } // namespace casioemu

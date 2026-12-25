@@ -19,6 +19,14 @@ struct RomInfo {
 	} type;
 	bool ok;
 };
+// CalcID is an eight-byte field in the ROM header. Match the existing
+// little-endian display on every architecture without aliased pointer reads.
+inline unsigned long long rom_calc_id(const RomInfo& info) noexcept {
+	unsigned long long id=0;
+	for (unsigned i=0;i<sizeof(info.cid);++i)
+		id|=static_cast<unsigned long long>(info.cid[i])<<(8*i);
+	return id;
+}
 inline char get_pd(byte pd) {
 	if (pd == 0)
 		return '-';

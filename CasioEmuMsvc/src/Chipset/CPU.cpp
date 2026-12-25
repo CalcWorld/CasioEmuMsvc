@@ -360,7 +360,7 @@ namespace casioemu {
 			OpcodeSource* handler = opcode_dispatch[impl_opcode];
 
 			if (!handler) {
-				logger::Debug("CPU","Unknown instruction at 0x%x",(uint32_t)pc_before);
+				logger::Debug("CPU","Unknown Inst at 0x%x: %x",(uint32_t)pc_before,(uint32_t)impl_opcode);
 				continue;
 			}
 

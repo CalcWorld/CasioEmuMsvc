@@ -126,6 +126,7 @@ void SystemDialogs::SaveFolderDialog(std::function<void(std::filesystem::path)> 
 #endif
 
 #ifdef __ANDROID__
+#include "ModelConfig.h"
 #include <jni.h>
 #include <android/log.h>
 #include <SDL.h>
@@ -304,21 +305,21 @@ extern "C" {
                 }
                 test.close();
                 WriteFile(tempPath, fileData);
-                casioemu::logger::Info("Dialogs","Successfully wrote temp file");
+                casioemu::logger::Info("Dialogs","Successfully wrote temp file: %s",tempPath.filename().string().c_str());
                 casioemu::logger::Info("Dialogs","File size: %zu bytes", fileData.size());
                 SystemDialogs::fileOpenCallback(tempPath);
                 std::error_code ec;
                 std::filesystem::remove(tempPath, ec);
                 if(ec) {
-                    casioemu::logger::Warn("Dialogs","Failed to remove temp file");
+                    casioemu::logger::Warn("Dialogs","Failed to remove temp file: %s",ec.message().c_str());
                 }
                 std::filesystem::remove(tempDir, ec);
                 if(ec) {
-                    casioemu::logger::Warn("Dialogs","Failed to remove temp directory");
+                    casioemu::logger::Warn("Dialogs","Failed to remove temp directory: %s",ec.message().c_str());
                 }
             }
             catch (const std::exception& e) {
-                casioemu::logger::Warn("Dialogs","Failed to write temp file");
+                casioemu::logger::Warn("Dialogs","Failed to write temp file: %s",casioemu::ModelErrorForLog(e).c_str());
             }
             env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
             env->ReleaseStringUTFChars(path, cPath);

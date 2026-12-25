@@ -80,7 +80,7 @@ struct Worker {
 	}
 
 	int run(const char* executable) {
-		std::string path, error;
+		std::string path, error, diagnostic;
 		if (!link.read(path)) return 1;
 		std::string initial;
 		if (!link.read(initial,256)) return 1;
@@ -97,10 +97,10 @@ struct Worker {
 			auto id=path.substr(1,end-1);
 			resources=LoadOnlineModelPackage(Bytes(path.begin()+end+1,path.end()),id);
 			path.clear();
-			if (!LoadModelInfoFromResourceStore(*resources,model,&error)) throw std::runtime_error(error);
+			if (!LoadModelInfoFromResourceStore(*resources,model,&error,&diagnostic)) throw ModelDiagnosticError(error,diagnostic);
 		} else
 #endif
-		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
+		if (!LoadModelInfoFromFolder(path,model,nullptr,&error,true,&diagnostic)) throw ModelDiagnosticError(error,diagnostic);
 		NativeSession core(model, path, std::move(resources));
 		logger::Info("Worker","Model initialized; hardware %d",model.hardware_id);
 		std::deque<Json> pending;

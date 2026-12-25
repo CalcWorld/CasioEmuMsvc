@@ -46,11 +46,11 @@ namespace casioemu {
 				const auto value = std::stoull(iter->second, &pos, 0);
 				if (pos != iter->second.size() || value == 0 ||
 					value > std::numeric_limits<unsigned int>::max())
-					PANIC("Invalid EPS6800 cycles_per_second value");
+					PANIC("Invalid EPS6800 cycles_per_second value: %s",iter->second.c_str());
 				return static_cast<unsigned int>(value);
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 cycles_per_second value");
+				PANIC("Invalid EPS6800 cycles_per_second value: %s",iter->second.c_str());
 			}
 			return default_cycles_per_second;
 		}
@@ -65,11 +65,11 @@ namespace casioemu {
 				const auto value = std::stoull(iter->second, &pos, 0);
 				if (pos != iter->second.size() || value == 0 ||
 					value > std::numeric_limits<unsigned int>::max())
-					PANIC("Invalid EPS6800 timer1_source_hz value");
+					PANIC("Invalid EPS6800 timer1_source_hz value: %s",iter->second.c_str());
 				return static_cast<unsigned int>(value);
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 timer1_source_hz value");
+				PANIC("Invalid EPS6800 timer1_source_hz value: %s",iter->second.c_str());
 			}
 			return 0;
 		}
@@ -195,12 +195,12 @@ namespace casioemu {
 	}
 
 	void Emulator::LoadModelDefinition() {
-		std::string error;
+		std::string error, diagnostic;
 		const bool loaded = model_resources
-			? LoadModelInfoFromResourceStore(*model_resources, ModelDefinition, &error)
-			: LoadModelInfoFromFolder(std::filesystem::path(model_path), ModelDefinition, nullptr, &error);
+			? LoadModelInfoFromResourceStore(*model_resources,ModelDefinition,&error,&diagnostic)
+			: LoadModelInfoFromFolder(std::filesystem::path(model_path),ModelDefinition,nullptr,&error,true,&diagnostic);
 		if (!loaded)
-			PANIC("Failed to load model configuration");
+			PANIC("Failed to load model configuration: %s",diagnostic.c_str());
 	}
 
 	std::string Emulator::GetModelFilePath(std::string relative_path) const {
@@ -217,7 +217,7 @@ namespace casioemu {
 	std::vector<std::uint8_t> Emulator::ReadModelResource(const std::string& name) const {
 		if (model_resources) return model_resources->Read(name);
 		std::ifstream stream(GetModelFilePath(name), std::ios::binary);
-		if (!stream) throw std::runtime_error("Cannot open model resource: " + name);
+		if (!stream) throw ModelDiagnosticError("Cannot open model resource: "+name,"Cannot open model resource: "+ModelResourceNameForLog(name));
 		return {std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
 	}
 
@@ -228,7 +228,7 @@ namespace casioemu {
 		}
 		std::ofstream stream(GetModelFilePath(name), std::ios::binary);
 		if (!stream || !stream.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size())))
-			throw std::runtime_error("Cannot write model resource: " + name);
+			throw ModelDiagnosticError("Cannot write model resource: "+name,"Cannot write model resource: "+ModelResourceNameForLog(name));
 	}
 
 	void Emulator::TimerCallback(std::uint64_t deadline) {

@@ -2,11 +2,16 @@
 
 #include <SDL.h>
 #include <cstddef>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "ModelInfo.h"
 
 namespace casioemu {
+// SDL_RWFromFile embeds its input path in certain errors. Keep the ordinary
+// decoder/encoder and OS reason, not that private path.
+std::string ImageFileErrorForLog(std::string_view path);
 SDL_Texture* CreateSvgSpriteTexture(SDL_Renderer* renderer, const SpriteInfo& sprite, int width, int height, SDL_Rect* content_bounds);
 
 class SvgSpriteTextureCache {

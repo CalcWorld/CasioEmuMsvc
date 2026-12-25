@@ -294,9 +294,9 @@ public:
 	}
 
 	void Load(std::filesystem::path pth) {
-		std::string error;
-		if (!LoadModelInfoFromFolder(pth, ModelInfo, nullptr, &error))
-			throw std::runtime_error(error);
+		std::string error, diagnostic;
+		if (!LoadModelInfoFromFolder(pth,ModelInfo,nullptr,&error,true,&diagnostic))
+			throw casioemu::ModelDiagnosticError(error,diagnostic);
 		if (!isPathSafe(ModelInfo.rom_path) ||
 			(!ModelInfo.flash_path.empty() && !isPathSafe(ModelInfo.flash_path)) ||
 			!isPathSafe(ModelInfo.interface_path))

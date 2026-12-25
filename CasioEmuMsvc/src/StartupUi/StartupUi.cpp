@@ -152,9 +152,9 @@ class ModelEditor : public UIWindow {
 public:
 	ModelEditor(std::filesystem::path path) : UIWindow("Model Editor##114514"), pth(path) {
 		try {
-			std::string error;
-			if (!casioemu::LoadModelInfoFromFolder(path, mi, nullptr, &error)) {
-				throw std::runtime_error(error);
+			std::string error, diagnostic;
+			if (!casioemu::LoadModelInfoFromFolder(path,mi,nullptr,&error,true,&diagnostic)) {
+				throw casioemu::ModelDiagnosticError(error,diagnostic);
 			}
 			v = mi.csr_mask;
 			k = mi.pd_value;
@@ -172,7 +172,7 @@ public:
 			LoadInterface();
 		}
 		catch (const std::exception& e) {
-			casioemu::logger::Warn("StartupUI","Failed to load model editor");
+			casioemu::logger::Warn("StartupUI","Failed to load model editor: %s",casioemu::ModelErrorForLog(e).c_str());
 			init_failed = true;
 		}
 	}
@@ -208,7 +208,7 @@ public:
 		SDL_Surface* surface = IMG_LoadSizedSVG_RW(rw, width, height);
 		SDL_RWclose(rw);
 		if (!surface)
-			casioemu::logger::Warn("StartupUI","IMG_LoadSizedSVG_RW failed for editor interface SVG");
+			casioemu::logger::Warn("StartupUI","IMG_LoadSizedSVG_RW failed for editor interface SVG: %s",IMG_GetError());
 		return surface;
 	}
 	void RenderSprite(const casioemu::SpriteInfo& sprite, ImTextureID texture_id, const ImVec2& texture_size, const ImVec2& render_size) {
@@ -720,11 +720,11 @@ namespace casioemu {
 					Binary::Read(ifs2, RomNames);
 				}
 				catch (const std::exception& e) {
-					casioemu::logger::Warn("StartupUI","Failed to read ROM model name database; names may be inaccurate");
+					casioemu::logger::Warn("StartupUI","Failed to read roms.db: %s. Names may be inaccurate!",casioemu::ModelErrorForLog(e).c_str());
 				}
 			}
 			else {
-				casioemu::logger::Warn("StartupUI","ROM model name database not found; names may be inaccurate");
+				casioemu::logger::Warn("StartupUI","roms.db not found. Names may be inaccurate!");
 			}
 			Reload();
 		}
@@ -737,12 +737,12 @@ namespace casioemu {
 					if (dir.path().filename() == ".online") continue;
 					if (dir.is_directory()) {
 						try {
-							casioemu::logger::Debug("StartupUI","Checking model folder");
+							casioemu::logger::Debug("StartupUI","Checking %s",dir.path().string().c_str());
 							std::error_code ec;
-							std::string load_error;
+							std::string load_error, diagnostic;
 							ModelInfo mi{};
-							if (!LoadModelInfoFromFolder(dir.path(), mi, nullptr, &load_error)) {
-								casioemu::logger::Warn("StartupUI","Unable to load model configuration");
+							if (!LoadModelInfoFromFolder(dir.path(),mi,nullptr,&load_error,true,&diagnostic)) {
+								casioemu::logger::Warn("StartupUI","Unable to load model configuration for %s: %s",dir.path().string().c_str(),diagnostic.c_str());
 								continue;
 							}
 							Model mod{};
@@ -809,7 +809,7 @@ namespace casioemu {
 									std::array<char, 8> key2{};
 									std::memset(key2.data(), 0, key2.size());
 									std::memcpy(key2.data(), mod.version.data(), std::min<std::size_t>(6, mod.version.size()));
-									mod.id = tohex(*(unsigned long long*)ri.cid, 8);
+									mod.id = tohex(rom_calc_id(ri), 8);
 									if (ri.type == RomInfo::ES) {
 										auto a = get_pd(mi.pd_value);
 										mod.version += std::string(" (P") + a + ")";
@@ -818,12 +818,12 @@ namespace casioemu {
 								else {
 									mod.show_sum = false;
 								}
-								casioemu::logger::Debug("StartupUI","Model metadata inspected");
+								casioemu::logger::Debug("StartupUI","Model Summary: Name: %s, Type: %s",mod.name.c_str(),mod.type.c_str());
 							}
 							models.push_back(mod);
 						}
 						catch (const std::exception& e) {
-							casioemu::logger::Error("StartupUI","Failed to load model");
+							casioemu::logger::Error("StartupUI","Failed to load model %s: %s",dir.path().string().c_str(),casioemu::ModelErrorForLog(e).c_str());
 							continue;
 						}
 					}
@@ -1378,7 +1378,7 @@ namespace casioemu {
 						}
 					}
 					catch (const std::exception& e) {
-						casioemu::logger::Warn("StartupUI","Package import failed");
+						casioemu::logger::Warn("StartupUI","Package import failed: %s",casioemu::ModelErrorForLog(e).c_str());
 						SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Import Error", "The selected file is not a valid or supported ROM package.", nullptr);
 					}
 				});
@@ -1436,7 +1436,7 @@ namespace casioemu {
 						}
 					}
 					catch (const std::exception& e) {
-						casioemu::logger::Warn("StartupUI","Decryption failed");
+						casioemu::logger::Warn("StartupUI","Decryption failed: %s",casioemu::ModelErrorForLog(e).c_str());
 						password_error = true;
 					}
 				}
@@ -1568,7 +1568,7 @@ namespace casioemu {
 							}
 						}
 						catch (const std::exception& e) {
-							casioemu::logger::Warn("Shortcut","Shortcut creation failed");
+							casioemu::logger::Warn("Shortcut","Shortcut creation failed: %s",casioemu::ModelErrorForLog(e).c_str());
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 								"StartupUI.CreateShortcutTitle"_lc,
 								"StartupUI.ShortcutFailed"_lc, nullptr);
@@ -1701,13 +1701,13 @@ namespace casioemu {
 										ImGui::CloseCurrentPopup();
 									}
 									catch (const std::exception& e) {
-										casioemu::logger::Warn("StartupUI","Package export failed");
+										casioemu::logger::Warn("StartupUI","Package export failed: %s",casioemu::ModelErrorForLog(e).c_str());
 										SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 									}
 								});
 						}
 						catch (const std::exception& e) {
-							casioemu::logger::Warn("StartupUI","Package export preparation failed");
+							casioemu::logger::Warn("StartupUI","Package export preparation failed: %s",casioemu::ModelErrorForLog(e).c_str());
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 						}
 					}
@@ -1735,13 +1735,13 @@ namespace casioemu {
 										ofs.close();
 									}
 									catch (const std::exception& e) {
-										casioemu::logger::Warn("StartupUI","Package export failed");
+										casioemu::logger::Warn("StartupUI","Package export failed: %s",casioemu::ModelErrorForLog(e).c_str());
 										SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 									}
 								});
 						}
 						catch (const std::exception& e) {
-							casioemu::logger::Warn("StartupUI","Package export preparation failed");
+							casioemu::logger::Warn("StartupUI","Package export preparation failed: %s",casioemu::ModelErrorForLog(e).c_str());
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 						}
 					}
@@ -1876,11 +1876,11 @@ void HandleStartupEvent(const SDL_Event& event) {
 
 StartupSelection sui_loop() {
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
-		casioemu::logger::Warn("StartupUI","SDL_Init failed in StartupUI");
+		casioemu::logger::Warn("StartupUI","SDL_Init failed in StartupUI: %s",SDL_GetError());
 		return {};
 	}
 	if (IMG_Init(IMG_INIT_PNG) != IMG_INIT_PNG) {
-		casioemu::logger::Warn("StartupUI","IMG_Init failed in StartupUI");
+		casioemu::logger::Warn("StartupUI","IMG_Init failed in StartupUI: %s",IMG_GetError());
 		SDL_Quit();
 		return {};
 	}
@@ -1894,7 +1894,7 @@ StartupSelection sui_loop() {
 				Binary::Read(ifs1, ui.recently_used);
 			}
 			catch (const std::exception& e) {
-				casioemu::logger::Warn("StartupUI","Failed to read recent models; starting with no recent files");
+				casioemu::logger::Warn("StartupUI","Failed to read recent.bin: %s. Starting with no recent files.",casioemu::ModelErrorForLog(e).c_str());
 				ui.recently_used.clear();
 			}
 		}
@@ -2078,7 +2078,7 @@ StartupSelection sui_loop() {
 	if (ofs)
 		Binary::Write(ofs, ui.recently_used);
 	else {
-		casioemu::logger::Warn("StartupUI","Cannot write recent models");
+		casioemu::logger::Warn("StartupUI","Cannot write to recent.bin.");
 	}
 	IMG_Quit();
 	SDL_Quit();

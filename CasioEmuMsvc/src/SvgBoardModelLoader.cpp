@@ -60,7 +60,7 @@ namespace casioemu {
 		std::string ReadTextFile(const std::filesystem::path& path) {
 			std::ifstream stream(path, std::ios::binary);
 			if (!stream)
-				throw std::runtime_error("Cannot open " + path.string());
+				throw ModelDiagnosticError("Cannot open "+path.string(),"Cannot open "+path.filename().string());
 			return {std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{}};
 		}
 
@@ -579,7 +579,7 @@ namespace casioemu {
 					*board_key = ToUpperAscii(requested_path.stem().string());
 				return requested_path;
 			}
-			throw std::runtime_error("The board SVG referenced by config.json was not found: " + requested_board);
+			throw ModelDiagnosticError("The board SVG referenced by config.json was not found: "+requested_board,"The board SVG referenced by config.json was not found: "+ModelResourceNameForLog(requested_board));
 		}
 
 		void CollectButtonElements(const tinyxml2::XMLNode* node, std::vector<const tinyxml2::XMLElement*>& elements) {
@@ -690,13 +690,13 @@ namespace casioemu {
 			if (model.interface_path.empty())
 				throw std::runtime_error("config.json must specify interface_path for board SVG/PNG model inference.");
 			if (!resource_exists(model.interface_path))
-				throw std::runtime_error("The interface image referenced by config.json was not found: " + model.interface_path);
+				throw ModelDiagnosticError("The interface image referenced by config.json was not found: "+model.interface_path,"The interface image referenced by config.json was not found: "+ModelResourceNameForLog(model.interface_path));
 			if (model.rom_path.empty())
 				throw std::runtime_error("config.json must specify rom_path for board SVG/PNG model inference.");
 			if (!resource_exists(model.rom_path))
-				throw std::runtime_error("The ROM image referenced by config.json was not found: " + model.rom_path);
+				throw ModelDiagnosticError("The ROM image referenced by config.json was not found: "+model.rom_path,"The ROM image referenced by config.json was not found: "+ModelResourceNameForLog(model.rom_path));
 			if (!model.flash_path.empty() && !resource_exists(model.flash_path))
-				throw std::runtime_error("The flash image referenced by config.json was not found: " + model.flash_path);
+				throw ModelDiagnosticError("The flash image referenced by config.json was not found: "+model.flash_path,"The flash image referenced by config.json was not found: "+ModelResourceNameForLog(model.flash_path));
 
 			if (interface_src_rect.w <= 0 || interface_src_rect.h <= 0)
 				throw std::runtime_error("config.json must specify sprites.rsd_interface.src with positive width and height.");
@@ -753,7 +753,7 @@ namespace casioemu {
 		double screen_scale_y,
 		const std::map<std::string, int>& configured_status_indexes) {
 		if (requested_board.empty() || !resources.Exists(requested_board))
-			throw std::runtime_error("The board SVG referenced by config.json was not found: " + requested_board);
+			throw ModelDiagnosticError("The board SVG referenced by config.json was not found: "+requested_board,"The board SVG referenced by config.json was not found: "+ModelResourceNameForLog(requested_board));
 		const auto board_data = resources.Read(requested_board);
 		const std::string svg(board_data.begin(), board_data.end());
 		return LoadSvgBoardModelInfoFromData(svg,

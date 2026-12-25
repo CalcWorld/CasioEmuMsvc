@@ -4,8 +4,10 @@
 namespace casioemu::logger {
 enum class Level { Debug, Info, Warn, Error, Critical };
 
-// Application diagnostics only. Do not pass credentials, arbitrary exception or
-// plugin text, paths, raw memory, firmware bytes or externally supplied strings.
+// Application diagnostics, including the existing instruction/register/command
+// values and model/version metadata. Never log credentials, passwords, online
+// approval parameters, private absolute paths or whole RAM/Flash dumps.
+// Be careful with arbitrary third-party errors: they may include secrets.
 void Write(Level level, const char* module, std::string_view message) noexcept;
 void Print(Level level, const char* module, const char* format, ...) noexcept;
 

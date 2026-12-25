@@ -18,6 +18,7 @@
 #include "MMU.hpp"
 #include "Miscellaneous.hpp"
 #include "ModelInfo.h"
+#include "ModelConfig.h"
 #include "Models.h"
 #include "Peripheral/SD/FakeSdCard.h"
 #include "PowerSupply.hpp"
@@ -78,7 +79,7 @@ namespace casioemu {
 				return static_cast<uint8_t>(value);
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 %s value",name);
+				PANIC("Invalid EPS6800 %s value: %s",name,item->second.c_str());
 			}
 			return fallback;
 		};
@@ -103,7 +104,7 @@ namespace casioemu {
 				epscpu->SetTimerCycleDivisor(static_cast<uint32_t>(value));
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 timer_cycle_divisor value");
+				PANIC("Invalid EPS6800 timer_cycle_divisor value: %s",timer_divisor->second.c_str());
 			}
 		}
 		else if (ice_timer_scheduling && emulator.eps_timer1_source_hz != 0) {
@@ -179,7 +180,7 @@ namespace casioemu {
 				const auto& value = banks->second;
 				const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), dram_banks);
 				if (error != std::errc{} || end != value.data() + value.size() || dram_banks < 1 || dram_banks > 14)
-					PANIC("Invalid ti_dram_banks: expected an integer from 1 to 14");
+					PANIC("Invalid ti_dram_banks '%s': expected an integer from 1 to 14",value.c_str());
 			}
 			t4x = new T4xCore(dram_banks);
 		}
@@ -220,10 +221,10 @@ namespace casioemu {
 			return;
 		try {
 			emulator.WriteModelSessionResource("ram.dmp", epscpu->ExportRam());
-			logger::Info("EPS","RAM image saved");
+			logger::Info("EPS","RAM image saved to ram.dmp");
 		}
 		catch (const std::exception& error) {
-			logger::Warn("EPS","Failed to save RAM image");
+			logger::Warn("EPS","Failed to save RAM image: %s",ModelErrorForLog(error).c_str());
 		}
 	#endif
 	}
@@ -738,7 +739,7 @@ namespace casioemu {
 			rom_data = emulator.ReadModelResource(emulator.ModelDefinition.rom_path);
 		}
 		catch (const std::exception& error) {
-			PANIC("Failed to read ROM image");
+			PANIC("Failed to read ROM: %s",ModelErrorForLog(error).c_str());
 		}
 		if (t4x) {
 			if (!t4x->LoadRom(rom_data)) PANIC("Invalid T4x ROM image\n");
@@ -755,7 +756,7 @@ namespace casioemu {
 					flash_data = emulator.ReadModelResource(emulator.ModelDefinition.flash_path);
 				}
 				catch (const std::exception& error) {
-					PANIC("Failed to read EPS flash image");
+					PANIC("Failed to read EPS flash: %s",ModelErrorForLog(error).c_str());
 				}
 				if (flash_data.size() < EpsFlashBytes)
 					PANIC("Invalid EPS flash size %zu (expected at least %zu bytes)\n",
@@ -769,12 +770,12 @@ namespace casioemu {
 				try {
 					const auto saved_ram = emulator.ReadModelResource("ram.dmp");
 					if (!epscpu->ImportRam(saved_ram))
-						logger::Warn("EPS","Ignoring RAM image with unsupported size %zu",saved_ram.size());
+						logger::Warn("EPS","Ignoring ram.dmp with unsupported size %zu",saved_ram.size());
 					else
-						logger::Info("EPS","RAM image loaded");
+						logger::Info("EPS","RAM image loaded from ram.dmp");
 				}
 				catch (const std::exception& error) {
-					logger::Warn("EPS","Failed to load RAM image");
+					logger::Warn("EPS","Failed to load RAM image: %s",ModelErrorForLog(error).c_str());
 				}
 			}
 			eps_ram_save_thread_stop = false;
@@ -806,7 +807,7 @@ namespace casioemu {
 				flash_data = emulator.ReadModelResource(emulator.ModelDefinition.flash_path);
 			}
 			catch (const std::exception& error) {
-				PANIC("Failed to read flash image");
+				PANIC("Failed to read flash: %s",ModelErrorForLog(error).c_str());
 			}
 			if (flash_data.size() != Fx5800PFlashBytes)
 				PANIC("Invalid FX-5800P flash size %zu (expected %zu bytes)\n",
@@ -822,9 +823,12 @@ namespace casioemu {
 			auto ri = rom_info(rom_data, flash_data);
 			if (ri.ok) {
 				auto res = (ri.real_sum == ri.desired_sum);
-				logger::Info("Chipset","ROM checksum %s",res?"matched":"did not match");
+				logger::Info("Chipset","Model:       %.8s",ri.ver);
+				logger::Info("Chipset","CalcID:      %llx",rom_calc_id(ri));
+				logger::Info("Chipset","Target SUM:  %02x ,Calculated SUM: %02x (ROM checksum %s)",
+					static_cast<unsigned>(ri.desired_sum),static_cast<unsigned>(ri.real_sum),res?"matched":"did not match");
 				if (res != real_hardware)
-					logger::Warn("Chipset","Checksum differs from the configured hardware mode");
+					logger::Warn("Chipset","SUM %s! (differs from the configured hardware mode)",res?"OK":"NG");
 			}
 		}
 #endif
@@ -1311,7 +1315,7 @@ namespace casioemu {
 			return true;
 		}
 		catch (const std::exception& error) {
-			logger::Warn("T4x","Execution fault at PC=%04X",t4x->ProgramCounter());
+			logger::Warn("T4x","Execution fault at PC=%04X: %s",static_cast<unsigned>(t4x->ProgramCounter()),error.what());
 			emulator.SetPaused(true);
 			return false;
 		}

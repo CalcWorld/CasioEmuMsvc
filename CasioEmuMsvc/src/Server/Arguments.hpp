@@ -20,8 +20,11 @@ namespace casioemu {
 			const auto split = value.find('=');
 			auto key = split == std::string::npos ? std::string("model") : value.substr(0, split);
 			if (split != std::string::npos) value.erase(0, split + 1);
-			if (!args.emplace(key, std::move(value)).second)
-				logger::Warn("Arguments","Duplicate argument #%d ignored",i);
+			if (!args.emplace(key, std::move(value)).second) {
+				if (key.find_first_of("/\\:")==std::string::npos)
+					logger::Warn("Arguments","Duplicate argument #%d: key '%s' already set",i,key.c_str());
+				else logger::Warn("Arguments","Duplicate argument #%d ignored",i);
+			}
 		}
 		return args;
 }

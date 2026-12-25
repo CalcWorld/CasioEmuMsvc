@@ -457,17 +457,27 @@ namespace casioemu {
 		ApplyModelInfoJsonValue(value, model, true);
 	}
 
+	std::string ModelErrorForLog(const std::exception& error) {
+		if (const auto* detail=dynamic_cast<const ModelDiagnosticError*>(&error)) return detail->diagnostic;
+		if (const auto* system=dynamic_cast<const std::system_error*>(&error)) return system->code().message();
+		if (const auto* parse=dynamic_cast<const json::parse_error*>(&error))
+			return "JSON parse error "+std::to_string(parse->id)+" at byte "+std::to_string(parse->byte);
+		if (const auto* json_error=dynamic_cast<const json::exception*>(&error))
+			return "JSON error "+std::to_string(json_error->id);
+		return error.what();
+	}
+
 	void SaveModelInfoBinCache(const std::filesystem::path& model_path, const ModelInfo& model) {
 		try {
 			std::ofstream stream(model_path / MODEL_CONFIG_BIN, std::ios::binary);
 			if (!stream) {
-				logger::Warn("ModelInfo","Cannot open model cache for writing");
+				logger::Warn("ModelInfo","Cannot open config.bin for writing (%s)",model_path.filename().string().c_str());
 				return;
 			}
 			model.Write(stream);
 		}
 		catch (const std::exception& ex) {
-			logger::Warn("ModelInfo","Failed to write model cache");
+			logger::Warn("ModelInfo","Failed to write config.bin cache for %s: %s",model_path.filename().string().c_str(),ModelErrorForLog(ex).c_str());
 		}
 	}
 
@@ -504,6 +514,10 @@ namespace casioemu {
 		std::string* loaded_from,
 		std::string* error,
 		bool update_cache) {
+		return LoadModelInfoFromFolder(model_path,model,loaded_from,error,update_cache,nullptr);
+	}
+	bool LoadModelInfoFromFolder(const std::filesystem::path& model_path,ModelInfo& model,
+		std::string* loaded_from,std::string* error,bool update_cache,std::string* diagnostic) {
 		try {
 			const auto json_path = model_path / MODEL_CONFIG_JSON;
 			const auto bin_path = model_path / MODEL_CONFIG_BIN;
@@ -551,6 +565,8 @@ namespace casioemu {
 		catch (const std::exception& ex) {
 			if (error)
 				*error = ex.what();
+			if (diagnostic)
+				*diagnostic = ModelErrorForLog(ex);
 			return false;
 		}
 	}
@@ -559,6 +575,10 @@ namespace casioemu {
 		const ModelResourceStore& resources,
 		ModelInfo& model,
 		std::string* error) {
+		return LoadModelInfoFromResourceStore(resources,model,error,nullptr);
+	}
+	bool LoadModelInfoFromResourceStore(const ModelResourceStore& resources,ModelInfo& model,
+		std::string* error,std::string* diagnostic) {
 		try {
 			if (!resources.Exists(MODEL_CONFIG_JSON))
 				throw std::runtime_error("config.json was not found.");
@@ -594,6 +614,7 @@ namespace casioemu {
 		}
 		catch (const std::exception& ex) {
 			if (error) *error = ex.what();
+			if (diagnostic) *diagnostic = ModelErrorForLog(ex);
 			return false;
 		}
 	}

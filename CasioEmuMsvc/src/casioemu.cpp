@@ -11,6 +11,7 @@
 #include "Localization.h"
 #include "Logger.hpp"
 #include "Platform/Diagnostics.hpp"
+#include "ModelConfig.h"
 #include "SDL_events.h"
 #include "SDL_keyboard.h"
 #include "SDL_mouse.h"
@@ -304,12 +305,12 @@ int main(int argc, char* argv[]) {
 	std::shared_ptr<casioemu::ModelResourceStore> startup_resources;
 	int sdlFlags = SDL_INIT_VIDEO | SDL_INIT_TIMER;
 	if (SDL_Init(sdlFlags) != 0)
-		PANIC("SDL_Init failed");
+		PANIC("SDL_Init failed: %s",SDL_GetError());
 
 	struct SdlLifetime { ~SdlLifetime() { IMG_Quit(); SDL_Quit(); } } sdlLifetime;
 	int imgFlags = IMG_INIT_PNG;
 	if (IMG_Init(imgFlags) != imgFlags)
-		PANIC("IMG_Init failed");
+		PANIC("IMG_Init failed: %s",IMG_GetError());
 	if (argv_map["model"].empty()) {
 		auto selection = sui_loop();
 		argv_map["model"] = std::move(selection.model_path);
@@ -336,7 +337,7 @@ int main(int argc, char* argv[]) {
 	try {
 		instance = std::make_unique<Emulator>(argv_map, false, std::move(startup_resources), std::move(resourceRoot));
 	} catch (const std::exception& error) {
-		logger::Error("Startup","Cannot start model");
+		logger::Error("Startup","Cannot start model: %s",casioemu::ModelErrorForLog(error).c_str());
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CasioEmuMsvc", error.what(), nullptr);
 		DiscordRPC::Shutdown();
 		return 2;

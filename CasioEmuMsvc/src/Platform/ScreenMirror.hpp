@@ -65,7 +65,7 @@ public:
 			SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
 
 		if (!mirrorWindow) {
-			casioemu::logger::Warn("ScreenMirror","Error creating mirror window");
+			casioemu::logger::Warn("ScreenMirror","Error creating mirror window: %s",SDL_GetError());
 			return false;
 		}
 		windowId = SDL_GetWindowID(mirrorWindow);
@@ -76,7 +76,7 @@ public:
 			SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
 		if (!mirrorRenderer) {
-			casioemu::logger::Warn("ScreenMirror","Error creating mirror renderer");
+			casioemu::logger::Warn("ScreenMirror","Error creating mirror renderer: %s",SDL_GetError());
 			SDL_SetWindowData(mirrorWindow, SCREEN_MIRROR_WINDOW_DATA_KEY, nullptr);
 			SDL_DestroyWindow(mirrorWindow);
 			mirrorWindow = nullptr;

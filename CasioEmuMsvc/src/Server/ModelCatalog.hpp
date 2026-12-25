@@ -193,13 +193,13 @@ struct Catalog {
 			operation=std::unique_lock(previous->operationMutex);
 		}
 		ModelInfo m{};
-		std::string error;
+		std::string error, diagnostic;
 		// Do not rewrite the cache while an existing worker may be starting.
-		if (!LoadModelInfoFromFolder(folder,m,nullptr,&error,!rescan) ||
+		if (!LoadModelInfoFromFolder(folder,m,nullptr,&error,!rescan,&diagnostic) ||
 			!m.sprites.count("rsd_interface") || (!m.sprites.count("rsd_pixel") && m.hardware_id != HW_SOLARII) ||
 			!fs::is_regular_file(folder/m.rom_path) || !fs::is_regular_file(folder/m.interface_path) ||
 			(!m.flash_path.empty() && !fs::is_regular_file(folder/m.flash_path))) {
-			if (initial) throw std::runtime_error("Cannot load model: " + error);
+			if (initial) throw ModelDiagnosticError("Cannot load model: "+error,"Cannot load model: "+(diagnostic.empty()?"missing required asset or sprite":diagnostic));
 			return {};
 		}
 		auto entry = std::make_shared<Entry>();

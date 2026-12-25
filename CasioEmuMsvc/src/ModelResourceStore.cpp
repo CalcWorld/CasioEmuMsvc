@@ -18,7 +18,7 @@ namespace casioemu {
 		const std::string key(name);
 		if (const auto session = session_.find(key); session != session_.end()) return session->second;
 		if (const auto resource = resources_.find(key); resource != resources_.end()) return resource->second;
-		throw std::runtime_error("Model resource was not found: " + key);
+		throw ModelDiagnosticError("Model resource was not found: "+key,"Model resource was not found: "+ModelResourceNameForLog(key));
 	}
 
 	void MemoryModelResourceStore::WriteSession(std::string_view name, const std::vector<std::uint8_t>& data) {

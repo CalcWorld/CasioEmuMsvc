@@ -34,7 +34,7 @@ struct Plugins::Module {
     void fault(const char* stage,const std::exception& e) {
         auto id=manifest.at("id").get<std::string>();
         auto message=std::string(stage)+": "+e.what();
-        logger::Warn("Plugin","Instance plugin callback failed");
+        logger::Warn("Plugin","%s: %s",id.c_str(),message.c_str());
         hooks.clear();
         interval=0;
         owner.failures[id]=message.substr(0,1024);
@@ -277,7 +277,7 @@ void Plugins::load(const std::string& id,const J& item,DebugEventBus* events) {
     } catch (const std::exception& e) {
         reportPending=true;
         failures[id] = e.what();
-        logger::Error("Plugin","Plugin initialization failed");
+        logger::Error("Plugin","%s: initialization failed: %s",id.c_str(),e.what());
     }
 }
 
@@ -405,7 +405,7 @@ J Plugins::sample(const std::string& id, const std::string& key, uint64_t now) {
         return variables;
     } catch (const std::exception& e) {
         // The key is supplied by one subscriber. A bad key must not stop other clients.
-        logger::Warn("Plugin","Plugin sample failed");
+        logger::Warn("Plugin","%s: sample: %s",id.c_str(),e.what());
         return {{"$error",e.what()}};
     }
 }
@@ -417,7 +417,7 @@ J Plugins::action(const std::string& id, const J& input) {
         if (failures.contains(id)) throw std::runtime_error(failures.at(id));
         return module->call("action",input);
     } catch (const std::exception& e) {
-        logger::Warn("Plugin","Plugin action failed");
+        logger::Warn("Plugin","%s: action: %s",id.c_str(),e.what());
         return {{"error",e.what()}};
     }
 }

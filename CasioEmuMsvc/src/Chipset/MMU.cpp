@@ -213,7 +213,7 @@ namespace casioemu {
 
 		MemoryByte* segment = segment_dispatch[segment_index];
 		if (!segment) {
-			logger::Debug("MMU","Unmapped write: %x",(uint32_t)offset);
+			logger::Debug("MMU","Unmapped write: %x <- %x",(uint32_t)offset,(uint32_t)data);
 			return;
 		}
 
@@ -221,7 +221,7 @@ namespace casioemu {
 		MMURegion* region = byte.region;
 		if (!region || !region->write) {
 #ifdef DBG
-			logger::Debug("MMU","Unmapped write: %x",(uint32_t)offset);
+			logger::Debug("MMU","Unmapped write: %x <- %x",(uint32_t)offset,(uint32_t)data);
 #endif
 			return;
 		}

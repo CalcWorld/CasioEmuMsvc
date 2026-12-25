@@ -5,6 +5,7 @@
 #include "Worker.hpp"
 #include "Platform/Clock.hpp"
 #include "Platform/Log.hpp"
+#include "ModelResourceStore.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -76,7 +77,10 @@ int RunWebServer(const std::map<std::string, std::string>& args, const char* exe
 	}
 	return 0;
 } catch (const std::exception& error) {
-	casioemu::logger::Error("Server","Headless startup or worker initialization failed");
+	if (const auto* model=dynamic_cast<const casioemu::ModelDiagnosticError*>(&error))
+		casioemu::logger::Error("Server","Headless startup or worker initialization failed: %s",model->diagnostic.c_str());
+	else
+		casioemu::logger::Error("Server","Headless startup or worker initialization failed");
 	// Detailed exception text stays local to an invoking terminal, never in
 	// the stored/public diagnostics; it may contain model paths.
 	fprintf(stderr, "Headless startup failed: %s\n", error.what());

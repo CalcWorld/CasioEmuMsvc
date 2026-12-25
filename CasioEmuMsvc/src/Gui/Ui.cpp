@@ -310,7 +310,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 	if (!label_file.empty() && std::filesystem::exists(label_file))
 		g_labels = parseFile(label_file.string());
 	else if (!m_emu->IsMemoryModel())
-		casioemu::logger::Info("Debugger","No labels file; labels can be added for easier debugging");
+		casioemu::logger::Info("Debugger","%s does not exist; labels can be added for easier debugging. Format: address(0x1234),func name(can be quoted)",label_file.filename().string().c_str());
 
 	if (m_emu->hardware_id == casioemu::HW_FX_5800P) {
 		windows.push_back(CreateFx5800FileSystem());
