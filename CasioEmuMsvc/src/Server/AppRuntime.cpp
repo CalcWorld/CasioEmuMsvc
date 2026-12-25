@@ -29,7 +29,7 @@ RuntimeConfig::RuntimeConfig(const std::map<std::string,std::string>& args,const
         if (webroot.empty()) throw std::runtime_error("Invalid webroot");
     }
     if (desktop) {
-#ifndef CASIOEMU_EMBED_FRONTEND
+#if !defined(CASIOEMU_EMBED_FRONTEND) && !defined(__ANDROID__)
         if (webroot.empty()) throw std::runtime_error("This build needs webroot=<frontend directory> or imgui=1.");
 #endif
         if (!webroot.empty() && !fs::is_regular_file(webroot/"index.html"))
@@ -47,7 +47,8 @@ struct AppRuntime::State {
     InstanceManager instances;
     PluginListeners listeners;
     HttpRoutes routes;
-    std::jthread firmware;
+    std::atomic<bool> firmwareStop=false;
+    std::thread firmware;
 
     State(const RuntimeConfig& options,const char* executable,unsigned generation)
         : local(catalog,options.models), instances{catalog,executable,{options.instanceLimit}},
@@ -58,12 +59,13 @@ struct AppRuntime::State {
         if (fs::is_directory(options.models)) local.scan(true);
         if (options.model) catalog.add(*options.model,true,true);
         routes.configure(options.webroot);
-        firmware=std::jthread([this](std::stop_token stop){catalog.inspectWaiting(stop);});
+        firmware=std::thread([this]{catalog.inspectWaiting(firmwareStop);});
     }
     ~State() {
-        firmware.request_stop();
+        firmwareStop=true;
         listeners.stop();
         catalog.stopAll();
+        if(firmware.joinable())firmware.join();
     }
 };
 
@@ -94,6 +96,13 @@ std::filesystem::path AppRuntime::localModelFolder(const std::string& id) const 
 size_t AppRuntime::modelCount() const { return state->catalog.list()["models"].size(); }
 
 void AppRuntime::startListeners() { state->listeners.start(); }
+#ifdef __ANDROID__
+std::string AppRuntime::shortcutModel(const std::filesystem::path& folder) {
+    return state->catalog.add(folder,true,false);
+}
+void AppRuntime::setForeground(bool active) { state->instances.slots.setForeground(active); }
+void AppRuntime::completeAndroidAuthorization(std::string grant) { state->routes.completeAndroidAuthorization(grant); }
+#endif
 void AppRuntime::cancelAuthorization() { state->routes.cancelAuthorization(); }
 bool AppRuntime::canOpenVerification(std::string_view url) { return state->routes.canOpenVerification(url); }
 

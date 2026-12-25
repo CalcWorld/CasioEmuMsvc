@@ -45,7 +45,30 @@ struct InstanceSlots {
 	std::mutex mutex;
 	std::vector<std::weak_ptr<Instance>> workers;
 
-	Json lcd=readLcdSettings();
+    Json lcd=readLcdSettings();
+#ifdef __ANDROID__
+    bool foreground=true;
+    void setForeground(bool value) {
+        std::lock_guard lock(mutex);
+        if (foreground==value) return;
+        foreground=value;
+        for (auto& ref:workers) if (auto worker=ref.lock()) {
+            std::lock_guard state(worker->mutex);
+            worker->foreground=value;
+            if (!value) {
+                // The worker releases its entire matrix on this private command.
+                // Reset host ownership atomically as well, including stale
+                // generation ledgers after a reset or debugger restore.
+                ++worker->generation;
+                worker->owners.clear();worker->pluginKeys.clear();
+                for (auto& [_,channel]:worker->channels) {
+                    channel.held.clear();channel.seen=worker->generation;
+                }
+            }
+            worker->forward({wire::mobileForeground,value});
+        }
+    }
+#endif
 
 	Json displaySettings() {
 		std::lock_guard lock(mutex);
@@ -80,6 +103,9 @@ struct InstanceSlots {
 			// Queue the initial settings before publishing the worker. Later edits
 			// follow on the same FIFO, even during model loading.
 			reserve->forward({wire::lcdSettings,lcd});
+#ifdef __ANDROID__
+            if (!foreground) {reserve->foreground=false;reserve->forward({wire::mobileForeground,false});}
+#endif
 			workers.push_back(reserve);
 		}
 	}
@@ -157,7 +183,7 @@ struct Entry {
 			std::lock_guard lock(instance->mutex);
 			instance->closing = instance->exited = true;
 			instance->changed.notify_all();
-		}, folder.empty()? &instance->cancelProcess : nullptr)) {
+        }, folder.empty()? &instance->cancelProcess : nullptr)) {
 			logger::Error("Worker","Cannot start instance %s",id.c_str());
 			return {};
 		}
@@ -233,9 +259,9 @@ struct Catalog {
 		return id;
 	}
 
-	void inspectWaiting(std::stop_token stop) {
+	void inspectWaiting(const std::atomic<bool>& stop) {
 		for (const auto& [entry, model]:waitingForFirmware) {
-			if (stop.stop_requested()) break;
+			if (stop.load()) break;
 			try {
 				auto info=library::inspectFirmware(entry->folder,model);
 				std::lock_guard lock(mutex);

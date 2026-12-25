@@ -1,0 +1,293 @@
+package com.tele.u8emulator;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebView;
+import android.webkit.WebViewRenderProcess;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import static org.junit.Assert.*;
+
+/** Real Activity/WebView/MessagePack/isolated worker smoke on a CI emulator.
+ * The test APK contains only generated calculator fixtures and is exercised
+ * on an offline emulator; the MCP requests are loopback only.
+ */
+@RunWith(AndroidJUnit4.class)
+public class AndroidRuntimeSmoke {
+    private final Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
+    private final Context target=instrument.getTargetContext();
+    private Game activity;
+
+    private void fixture(String name) throws Exception {
+        File root=new File(target.getExternalFilesDir(null),"models/"+name);
+        assertTrue(root.mkdirs()||root.isDirectory());
+        for(String file:new String[]{"config.json","face.svg","test.bin"}){
+            try(InputStream in=instrument.getContext().getAssets().open("models/"+name+"/"+file);
+                FileOutputStream out=new FileOutputStream(new File(root,file))){
+                byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1)out.write(b,0,n);
+            }
+        }
+    }
+    private WebView findWeb(View view){
+        if(view instanceof WebView)return (WebView)view;
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++){WebView found=findWeb(group.getChildAt(i));if(found!=null)return found;}
+        }
+        return null;
+    }
+    private String eval(String js) throws Exception {
+        AtomicReference<String> result=new AtomicReference<>();
+        CountDownLatch done=new CountDownLatch(1);
+        instrument.runOnMainSync(()->{
+            WebView view=findWeb(activity.getWindow().getDecorView());
+            if(view==null){done.countDown();return;}
+            view.evaluateJavascript(js,value->{result.set(value);done.countDown();});
+        });
+        if(!done.await(5,TimeUnit.SECONDS))throw new AssertionError("WebView evaluation timeout: "+js);
+        return result.get();
+    }
+    private void waitJs(String predicate) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+30000;
+        while(SystemClock.elapsedRealtime()<deadline){
+            if("true".equals(eval("Boolean("+predicate+")")))return;
+            SystemClock.sleep(120);
+        }
+        throw new AssertionError("WebView did not satisfy: "+predicate+"; path="+eval("location.href"));
+    }
+    private void click(String selector) throws Exception {
+        String q="document.querySelector("+JSONObject.quote(selector)+")";
+        waitJs(q+"&&!"+q+".disabled");
+        eval(q+".click()");
+    }
+    private String card(String name) {
+        return "[...document.querySelectorAll('article')].find(e=>e.querySelector('.folder')?.textContent.trim()==="+JSONObject.quote(name)+")";
+    }
+    private void launch(String name) throws Exception {
+        waitJs("location.pathname==='/'&&"+card(name)+"?.querySelector('.primary:not(:disabled)')");
+        eval(card(name)+".querySelector('.primary').click()");
+        waitJs("location.pathname==='/emu/'&&!document.querySelector('.connection-message')&&document.querySelector('.machine img')?.naturalWidth&&document.querySelector('.lcd')");
+        waitJs("window.casioAndroid&&typeof window.casioAndroid.onmessage==='function'");
+        // Observe actual renderer ArrayBuffers (not hypothetical support from
+        // the Android API). Keep the SDK's original callback and credit flow.
+        eval("(()=>{window.__binary=0;window.__fallback=0;window.__invalidBinary=false;const host=casioAndroid;const receive=host.onmessage;host.onmessage=e=>{if(e.data instanceof ArrayBuffer){if(e.data.byteLength>8)window.__binary++;else window.__invalidBinary=true}else if(typeof e.data==='string'){try{const m=JSON.parse(e.data);if(m.type==='packet'&&typeof m.payload==='string')window.__fallback++}catch{}}receive(e)};return true})()");
+        waitLcd(false);
+        key("keydown");waitLcd(true);
+        key("keyup");waitLcd(false);
+        waitJs("window.__binary>=2&&!window.__invalidBinary&&window.__fallback===0");
+    }
+    // The generated ROM toggles dot 6 only. Dot 7 is its simultaneous
+    // neutral reference: display settling may change both absolute alphas,
+    // without any physical key change. Test the actual visible relative dot.
+    private void waitLcd(boolean pressed) throws Exception {
+        String comparison=pressed?"d[3]-d[7]>10":"Math.abs(d[3]-d[7])<=5";
+        waitJs("(()=>{const c=document.querySelector('.lcd');if(!c||c.width<8||!c.height)return false;const d=c.getContext('2d').getImageData(6,0,2,1).data;return d[7]>0&&("+comparison+")})()");
+    }
+    private void key(String action) throws Exception {
+        eval("window.dispatchEvent(new KeyboardEvent("+JSONObject.quote(action)+",{key:'1',code:'Digit1',bubbles:true,cancelable:true}))");
+    }
+    private void back() throws Exception {
+        instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+    }
+    private String shell(String cmd) throws Exception {
+        try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(instrument.getUiAutomation().executeShellCommand(cmd))){
+            return new String(in.readAllBytes(),StandardCharsets.UTF_8);
+        }
+    }
+    private String gameComponent(){return target.getPackageName()+"/com.tele.u8emulator.Game";}
+    private void foreground() throws Exception {
+        String result=shell("am start -W -n "+gameComponent());
+        assertTrue(result,result.contains("Status: ok"));
+    }
+    private void waitFocus(boolean focused) throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+10000;
+        while(SystemClock.elapsedRealtime()<deadline){
+            AtomicReference<Boolean> state=new AtomicReference<>();
+            instrument.runOnMainSync(()->state.set(activity.hasWindowFocus()));
+            if(state.get()==focused)return;
+            SystemClock.sleep(100);
+        }
+        fail("Activity focus did not change");
+    }
+    private void tap(String selector) throws Exception {
+        String q="document.querySelector("+JSONObject.quote(selector)+")";
+        waitJs(q);
+        String pos=eval("(()=>{const e="+q+";e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2,devicePixelRatio]})()");
+        org.json.JSONArray coord=new org.json.JSONArray(pos);
+        int[] origin=new int[2];
+        instrument.runOnMainSync(()->findWeb(activity.getWindow().getDecorView()).getLocationOnScreen(origin));
+        int x=origin[0]+(int)Math.round(coord.getDouble(0)*coord.getDouble(2));
+        int y=origin[1]+(int)Math.round(coord.getDouble(1)*coord.getDouble(2));
+        shell("input tap "+x+" "+y);
+    }
+    private void safCancel() throws Exception {
+        click("nav button:last-child");
+        for(int i=0;i<2;i++){
+            click(".settings [name=exportLogs]");
+            waitFocus(false); // actual system CREATE_DOCUMENT picker
+            shell("input keyevent 4");
+            waitFocus(true);
+            waitJs("document.querySelector('.settings [name=exportLogs]:not(:disabled)')");
+        }
+        click("nav button:nth-child(2)");
+        for(int i=0;i<2;i++){
+            tap(".package-picker");
+            waitFocus(false); // actual OPEN_DOCUMENT chooser, no import on cancel
+            shell("input keyevent 4");
+            waitFocus(true);
+            waitJs("document.querySelector('.package-picker input[type=file]:not(:disabled)')");
+        }
+    }
+    private void rendererRecovery() throws Exception {
+        AtomicReference<WebView> old=new AtomicReference<>();
+        instrument.runOnMainSync(()->{
+            old.set(findWeb(activity.getWindow().getDecorView()));
+            WebViewRenderProcess process=old.get().getWebViewRenderProcess();
+            assertNotNull(process);
+            assertTrue(process.terminate()); // terminate only this synthetic test renderer
+        });
+        long deadline=SystemClock.elapsedRealtime()+15000;
+        boolean replaced=false;
+        while(SystemClock.elapsedRealtime()<deadline){
+            AtomicReference<WebView> next=new AtomicReference<>();
+            instrument.runOnMainSync(()->next.set(findWeb(activity.getWindow().getDecorView())));
+            if(next.get()!=null&&next.get()!=old.get()){replaced=true;break;}
+            SystemClock.sleep(100);
+        }
+        assertTrue("WebView renderer was not recreated",replaced);
+        waitJs("location.pathname==='/emu/'&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
+    }
+
+    private boolean portOpen(){
+        try(Socket s=new Socket()){s.connect(new InetSocketAddress("127.0.0.1",8796),500);return true;}
+        catch(Exception absent){return false;}
+    }
+    private void waitPort(boolean open) {
+        long deadline=SystemClock.elapsedRealtime()+10000;
+        while(SystemClock.elapsedRealtime()<deadline){if(portOpen()==open)return;SystemClock.sleep(100);}
+        fail("MCP port should "+(open?"listen":"be closed"));
+    }
+    private void toggleMCP(boolean enabled) throws Exception {
+        click("[data-plugin='MCP'] .toggle."+(enabled?"primary":"stop"));
+        click("dialog[open][aria-labelledby=plugin-restart-title] .primary");
+        waitJs("!document.querySelector('dialog[open]')&&!document.querySelector('[data-plugin=MCP] [role=alert]')");
+        waitPort(enabled);
+    }
+    private void mcp() throws Exception {
+        assertFalse("Default Android host must not listen",portOpen());
+        click("nav button:nth-last-child(2)");
+        waitJs("document.querySelector('[data-plugin=ExamplePlugin] .toggle.stop')&&document.querySelector('[data-plugin=MCP] .toggle.primary')&&!document.querySelector('[data-plugin=PythonPlugin]')");
+        toggleMCP(true);
+        // Use raw loopback HTTP for the test rather than relaxing Android's
+        // production cleartext policy to let HttpURLConnection access MCP.
+        try(Socket rpc=new Socket()){
+            rpc.connect(new InetSocketAddress("127.0.0.1",8796),3000);rpc.setSoTimeout(4000);
+            byte[] body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}".getBytes(StandardCharsets.UTF_8);
+            rpc.getOutputStream().write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8796\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+body.length+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            rpc.getOutputStream().write(body);rpc.getOutputStream().flush();
+            String response=new String(rpc.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+            assertTrue(response.startsWith("HTTP/1.1 200")||response.startsWith("HTTP/1.0 200"));
+            int offset=response.indexOf("\r\n\r\n");
+            assertTrue(offset>=0);
+            org.json.JSONArray tools=new JSONObject(response.substring(offset+4)).getJSONObject("result").getJSONArray("tools");
+            assertTrue(tools.length()>0);
+            for(int i=0;i<tools.length();i++)assertNotEquals("pause",tools.getJSONObject(i).getString("name"));
+        }
+        toggleMCP(false);
+        click("nav button:nth-child(2)");
+    }
+    private void stop(String name) throws Exception {
+        waitJs("location.pathname==='/'&&"+card(name)+"?.querySelector('.stop:not(:disabled)')");
+        eval(card(name)+".querySelector('.stop').click()");
+        waitJs(card(name)+"?.querySelector('.primary:not(:disabled)')");
+        long deadline=SystemClock.elapsedRealtime()+10000;
+        String worker="pidof "+target.getPackageName()+":emu_worker";
+        while(!shell(worker).trim().isEmpty()&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(50);
+        assertTrue("Worker process must have exited before reopening",shell(worker).trim().isEmpty());
+    }
+    private int ramByte(File file){
+        try(FileInputStream in=new FileInputStream(file)){return in.read();}
+        catch(Exception missing){return -1;}
+    }
+    @Test public void nativeWebViewWorkerPluginsAndBackground() throws Exception {
+        // Do not upload test traces/crashes to the project's real reporting
+        // endpoint. The shipping application retains its existing reporting.
+        try {Class.forName("io.sentry.Sentry").getMethod("close").invoke(null);}catch(Exception ignored){}
+        fixture("fixture-browser");fixture("fixture-second");
+        Intent intent=new Intent(target,Game.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        activity=(Game)instrument.startActivitySync(intent);
+        try {
+            waitJs("location.origin==='https://appassets.androidplatform.net'&&"+card("fixture-browser"));
+            eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
+            mcp();safCancel();
+            // A warm legacy auth intent with no pending login is harmless and
+            // must not initiate a provider request.
+            String callback=shell("am start -W -n "+gameComponent()+" -a android.intent.action.VIEW -d 'u8emu://online-auth?approval_grant=fixture'");
+            assertTrue(callback,callback.contains("Status: ok"));
+            waitJs("location.pathname==='/'&&"+card("fixture-browser"));
+            launch("fixture-browser");
+            instrument.runOnMainSync(()->activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            waitJs("innerWidth>innerHeight&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
+            instrument.runOnMainSync(()->activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+            waitJs("innerHeight>innerWidth&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
+            rendererRecovery();
+            waitLcd(false);
+            key("keydown");waitLcd(true);
+            key("keyup");waitLcd(false);
+            // The plugin's actual DivKit UI is backed by its loaded native .so.
+            eval("document.querySelector('.workspace').dispatchEvent(new MouseEvent('contextmenu',{clientX:5,clientY:5,bubbles:true}))");
+            click(".menu button:last-child");click("#tab-plugin-ExamplePlugin");
+            waitJs("document.querySelector('#panel-plugin-ExamplePlugin select')&&!document.querySelector('#panel-plugin-ExamplePlugin [role=alert]')");
+            click("#tab-watch");click("#panel-watch .cpu-controls button:first-child");
+            waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
+            instrument.runOnMainSync(()->assertTrue(activity.moveTaskToBack(true)));
+            waitFocus(false);
+            foreground();waitFocus(true);
+            waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
+            click("#panel-watch .cpu-controls button:first-child");
+            waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):disabled')");
+            back();waitJs("location.pathname==='/emu/'&&!document.querySelector('aside.debug')");
+            File saved=new File(target.getExternalFilesDir(null),"models/fixture-browser/ram.dmp");
+            key("keydown");waitLcd(true);
+            long previousSave=saved.lastModified();
+            instrument.runOnMainSync(()->assertTrue(activity.moveTaskToBack(true)));
+            long deadline=SystemClock.elapsedRealtime()+5000;
+            while((ramByte(saved)!=2||saved.lastModified()<=previousSave)&&SystemClock.elapsedRealtime()<deadline)SystemClock.sleep(50);
+            assertEquals("RAM must persist promptly when backgrounded",2,ramByte(saved));
+            assertTrue("Background must perform a new immediate save",saved.lastModified()>previousSave);
+            foreground();
+            waitLcd(false);
+            key("keydown");waitLcd(true);
+            key("keyup");waitLcd(false);
+            back();stop("fixture-browser");
+            // Existing Android launcher shortcuts explicitly address Game and
+            // deliver model_path, without a new component or ABI.
+            String shortcut=shell("am start -W -n "+gameComponent()+" --es model_path models/fixture-second");
+            assertTrue(shortcut,shortcut.contains("Status: ok"));
+            waitJs("location.pathname==='/emu/'&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
+            back();stop("fixture-second");
+            launch("fixture-browser");back();stop("fixture-browser");
+            assertFalse("No default listener after worker restart",portOpen());
+        } finally {instrument.runOnMainSync(activity::finish);}
+    }
+}

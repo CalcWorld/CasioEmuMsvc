@@ -44,7 +44,7 @@ if(NOT DEFINED CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64 AND DEFINED ENV{CASIOEMU_ON
     set(CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64 "$ENV{CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64}")
 endif()
 set(CASIOEMU_USE_SERVER_ONLINE OFF)
-if(CASIOEMU_WITH_NATIVE_SERVER AND NOT ANDROID AND NOT CASIOEMU_WEB)
+if(CASIOEMU_WITH_NATIVE_SERVER AND NOT CASIOEMU_WEB)
     set(CASIOEMU_USE_SERVER_ONLINE ON)
 endif()
 if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
@@ -367,6 +367,8 @@ elseif(CASIOEMU_BUILD_DESKTOP)
         ${MAIN_SOURCES_STARTUP}
         ${MAIN_SOURCES_DESKTOP}
     )
+elseif(ANDROID)
+    set(MAIN_SOURCES "${SOURCE_DIR}/Platform/AndroidRuntime.cpp")
 else()
     set(MAIN_SOURCES "${SOURCE_DIR}/Server/main.cpp")
 endif()
@@ -377,12 +379,14 @@ if(CASIOEMU_WEB)
 endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES
-        "${SOURCE_DIR}/Server/WebServer.cpp"
         "${SOURCE_DIR}/Server/AppRuntime.cpp"
         "${SOURCE_DIR}/WebView/Bridge.cpp"
         "${SOURCE_DIR}/Server/Plugins.cpp"
         "${SOURCE_DIR}/Server/Worker.cpp"
         "${SOURCE_DIR}/Models/ModelLibrary.cpp")
+    if(NOT ANDROID)
+        list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
+    endif()
 endif()
 
 # target_sources(main PRIVATE ${MAIN_SOURCES})
@@ -512,7 +516,7 @@ if(CASIOEMU_WITH_NATIVE_SERVER)
     endfunction()
     add_casio_transport()
     option(CASIOEMU_EMBED_FRONTEND "Build and embed the HTML frontend" ON)
-    if(CASIOEMU_EMBED_FRONTEND)
+    if(CASIOEMU_EMBED_FRONTEND AND NOT ANDROID)
         add_subdirectory(../frontend "${CMAKE_CURRENT_BINARY_DIR}/frontend")
         target_link_libraries(${TARGET_NAME} PRIVATE CasioFrontend)
         set_property(SOURCE "${SOURCE_DIR}/Server/AppRuntime.cpp"
@@ -589,14 +593,16 @@ endif()
 if(CASIOEMU_USE_SERVER_ONLINE)
     target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SERVER_ONLINE)
     if(NOT CASIOEMU_BUILD_DESKTOP)
-        find_package(CURL REQUIRED)
         target_sources(${TARGET_NAME} PRIVATE
             "${SOURCE_DIR}/StartupUi/OnlineModelClient.cpp"
-            "${SOURCE_DIR}/StartupUi/OnlineLoopbackServer.cpp"
             "${SOURCE_DIR}/StartupUi/OnlineDeviceIdentity.cpp"
             "${SOURCE_DIR}/StartupUi/OnlineModelPackage.cpp"
             "${SOURCE_DIR}/StartupUi/UpdateChecker.cpp")
-        target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
+        if(NOT ANDROID)
+            find_package(CURL REQUIRED)
+            target_sources(${TARGET_NAME} PRIVATE "${SOURCE_DIR}/StartupUi/OnlineLoopbackServer.cpp")
+            target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
+        endif()
         if(WIN32)
             target_link_libraries(${TARGET_NAME} PRIVATE crypt32)
         elseif(APPLE)
@@ -700,6 +706,9 @@ if(CASIOEMU_WEB)
         )
         set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".html")
     endif()
+elseif(ANDROID)
+    target_link_libraries(${TARGET_NAME} PRIVATE log android)
+    target_link_options(${TARGET_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
 elseif(NOT CASIOEMU_BUILD_DESKTOP)
     if(WIN32)
         target_link_libraries(${TARGET_NAME} PRIVATE ws2_32 winmm shell32 ole32)
@@ -790,22 +799,7 @@ endif()
 
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
-if(ANDROID)
-    add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales)
-    foreach(FILE_PATH ${LOCALE_FILES})
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${FILE_PATH}
-            ${CMAKE_SOURCE_DIR}/app/src/main/assets/locales/)
-    endforeach()
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
-            ${CMAKE_SOURCE_DIR}/app/src/main/assets/roms.db)
-    endif()
-elseif(CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
+if(NOT ANDROID AND CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_WEB)
     add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${TARGET_NAME}>/locales)
     foreach(FILE_PATH ${LOCALE_FILES})

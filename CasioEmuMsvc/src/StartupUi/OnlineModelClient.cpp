@@ -9,8 +9,7 @@
 #ifndef __ANDROID__
 #include <curl/curl.h>
 #else
-#include <jni.h>
-#include <SDL_system.h>
+#include "Platform/AndroidPlatform.hpp"
 #endif
 #include <filesystem>
 #include <fstream>
@@ -75,17 +74,11 @@ namespace casioemu {
 			return bytes;
 		}
 #else
-		jclass AndroidGameClass(JNIEnv* env) {
-			jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
-			if (!activity) return nullptr;
-			jclass game = env->GetObjectClass(activity);
-			env->DeleteLocalRef(activity);
-			return game;
-		}
+		jclass AndroidGameClass(JNIEnv* env) { return android::GameClass(env); }
 
 		HttpResponse AndroidHttpRequest(const std::string& url, const std::string& body, const std::string& user_agent,
 			const std::vector<std::string>& headers) {
-			auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+			auto* env = android::Env();
 			if (!env) throw std::runtime_error("Android runtime is unavailable.");
 			jclass game = AndroidGameClass(env);
 			if (!game) { env->ExceptionClear(); throw std::runtime_error("Android Game class is unavailable."); }
@@ -337,7 +330,7 @@ namespace casioemu {
 		}
 		LocalFree(output.pbData);
 	#elif defined(__ANDROID__)
-		auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+		auto* env = android::Env();
 		if (!env) throw std::runtime_error("Android runtime is unavailable.");
 		jclass game = AndroidGameClass(env);
 		if (!game) { env->ExceptionClear(); throw std::runtime_error("Android Game class is unavailable."); }
@@ -398,7 +391,7 @@ namespace casioemu {
 		if (newline == std::string::npos || payload.substr(0, newline) != api_base) return {};
 		return payload.substr(newline + 1);
 	#elif defined(__ANDROID__)
-		auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+		auto* env = android::Env();
 		if (!env) return {};
 		jclass game = AndroidGameClass(env);
 		if (!game) { env->ExceptionClear(); return {}; }
@@ -451,7 +444,7 @@ namespace casioemu {
 		std::error_code error;
 		std::filesystem::remove(OnlineStorageFileName("online_token", api_base), error);
 #elif defined(__ANDROID__)
-		auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+		auto* env = android::Env();
 		if (!env) return;
 		jclass game = AndroidGameClass(env);
 		if (!game) { env->ExceptionClear(); return; }

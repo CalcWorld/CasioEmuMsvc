@@ -343,6 +343,13 @@ public:
         if (desktopMode) online.cancelDesktop();
 #endif
     }
+#ifdef __ANDROID__
+    void completeAndroidAuthorization(const std::string& grant) {
+#ifdef CASIOEMU_SERVER_ONLINE
+        online.completeAndroid(grant);
+#endif
+    }
+#endif
     bool canOpenVerification(std::string_view url) {
 #ifdef CASIOEMU_SERVER_ONLINE
         return desktopMode && online.canOpenVerification(url);

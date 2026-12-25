@@ -3,6 +3,7 @@ import { pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
 import { stopInstance, type Entry, type Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
+import { singleWindowHost } from '../../sdk/transport'
 import { activatePopup, hostOwnsPopup, usesNativeWindows } from '../host'
 import { emulatorPopupFeatures } from '../windows'
 
@@ -94,7 +95,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     stagePreview(target,m)
     const url=pageUrl('/emu/',{id:m.id,attempt:target.token})
     // Never target a former popup by name after it has navigated elsewhere.
-    const popup=old?.popup ?? window.open(url,'_blank',emulatorPopupFeatures(m,screen,usesNativeWindows()))
+    const popup=singleWindowHost()?null:(old?.popup ?? window.open(url,'_blank',emulatorPopupFeatures(m,screen,usesNativeWindows())))
     if(popup) {
       if(old) popup.location.replace(url)
       popups.set(m.id,{popup,attempt:{token:target.token,online,deadline:Date.now()+launchReadyTimeout+1000}})

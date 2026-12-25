@@ -1,5 +1,5 @@
 import { apiFetch, panelUrl } from '../sdk'
-import { panelBlobNeeded } from '../sdk/transport'
+import { panelBlobNeeded, singleWindowHost, saveAndroidFile } from '../sdk/transport'
 import type {Frame,Model,Rect} from '../sdk'
 import {displayRect,drawLcd,prepareSprites,statusImage} from './index'
 
@@ -53,10 +53,12 @@ export async function prepareDisplay(m:Model,id:string){
     ctx.restore()
   }
 }
-export function download(blob:Blob,name:string){
+export async function download(blob:Blob,name:string):Promise<boolean>{
+  if(singleWindowHost())return saveAndroidFile(blob,name)
   const a=document.createElement('a')
   a.href=URL.createObjectURL(blob)
   a.download=name
   a.click()
   setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+  return true
 }

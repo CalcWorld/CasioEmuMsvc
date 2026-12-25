@@ -3,6 +3,8 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
+import { singleWindowHost } from '../sdk/transport'
+import { download } from '../renderer/capture'
 import { usesNativeWindows, openLogDirectory } from './host'
 
 const emit=defineEmits<{error:[key:string]}>()
@@ -21,12 +23,7 @@ async function downloadLogs() {
   if(exporting.value)return
   exporting.value=true
   try {
-    const url=URL.createObjectURL(await exportDiagnostics())
-    const link=document.createElement('a')
-    link.href=url
-    link.download='CasioEmu-diagnostics.txt'
-    link.click()
-    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    await download(await exportDiagnostics(),'CasioEmu-diagnostics.txt')
   } catch { emit('error','Web.LogExportFailed') }
   finally { exporting.value=false }
 }
@@ -87,7 +84,7 @@ onUnmounted(()=>window.removeEventListener('focus',refresh))
         <output aria-hidden="true">{{ buzzerVolume }}%</output>
       </span>
     </label>
-    <label>
+    <label v-if="!singleWindowHost()">
       {{ t('Web.StopOnClose') }}
       <input type="checkbox" role="switch" v-model="stopOnClose">
     </label>

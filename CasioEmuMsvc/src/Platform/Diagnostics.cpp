@@ -18,6 +18,7 @@
 #include <thread>
 #include <vector>
 #include <stdexcept>
+#include <utility>
 
 #if !defined(__EMSCRIPTEN__)
 #define SPDLOG_PREVENT_CHILD_FD
@@ -50,9 +51,8 @@ extern char** environ;
 #include <spdlog/sinks/stdout_sinks.h>
 #ifdef __ANDROID__
 #include <spdlog/sinks/android_sink.h>
-#else
-#include <spdlog/sinks/base_sink.h>
 #endif
+#include <spdlog/sinks/base_sink.h>
 #endif
 
 namespace casioemu::logger {
@@ -99,7 +99,7 @@ void configure(spdlog::logger& log) {
 }
 #endif
 
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
 using namespace std::chrono_literals;
 bool realDirectory(const fs::path& path) {
     std::error_code ec;
@@ -387,8 +387,8 @@ struct FileIdentity {
     DWORD volume=0;
     uint64_t index=0;
 #else
-    dev_t device=0;
-    ino_t inode=0;
+    decltype(std::declval<struct stat>().st_dev) device=0;
+    decltype(std::declval<struct stat>().st_ino) inode=0;
 #endif
     bool operator==(const FileIdentity&) const=default;
 };
@@ -647,7 +647,7 @@ struct State {
 #if !defined(__EMSCRIPTEN__)
     std::unique_ptr<spdlog::logger> terminal,file;
 #endif
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
     fs::path root,directory;
     std::unique_ptr<Lease> active,workerActive,writer;
     std::shared_ptr<SecureRotatingSink> fileSink;
@@ -672,11 +672,9 @@ void Write(Level level,const char* module,std::string_view message) noexcept {
         auto emit=[&](spdlog::logger& log){log.log(spdLevel(level),"[{}] [{}] {}",module,s.instance,text);};
         bool sent=false;
         if(s.terminal){emit(*s.terminal);sent=true;}
-#if !defined(__ANDROID__)
         if(s.file && s.fileSink && s.fileSink->available() && s.writer && s.writer->lock(true,100ms)) {
             Unlock unlock{*s.writer};emit(*s.file);sent|=s.fileSink->available();
         }
-#endif
         if(sent)return;
 #endif
         std::fprintf(stderr,"[%s] [%s] [%s] %s\n",levelName(level),module,s.instance.c_str(),text.c_str());
@@ -710,7 +708,7 @@ Session::Session(Process process,const std::map<std::string,std::string>& args,c
 #endif
         if(s.terminal)configure(*s.terminal);
 #endif
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
         bool own=process!=Process::Worker;
         if(own) {
             auto directory=createHostDirectory(workingDirectory);
@@ -791,7 +789,7 @@ Session::Session(Process process,const std::map<std::string,std::string>& args,c
         // directory setup never prevents a real host/worker from starting.
         try {
             std::lock_guard guard(s.mutex);
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
             s.file.reset();s.fileSink.reset();
             if(!s.active) s.directory.clear();
 #endif
@@ -800,7 +798,7 @@ Session::Session(Process process,const std::map<std::string,std::string>& args,c
     }
     Info("Lifecycle","%s started; version %s; PID %lu",process==Process::Desktop?"Desktop":
         process==Process::Worker?"Worker":"Headless",GIT_COMMIT_HASH,
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
         processId()
 #else
         0ul
@@ -810,7 +808,7 @@ Session::Session(Process process,const std::map<std::string,std::string>& args,c
 Session::~Session(){
     Info("Lifecycle","Process shutting down");
     auto& s=state();
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
     fs::path root;
 #endif
     try {
@@ -819,7 +817,7 @@ Session::~Session(){
         s.file.reset();
         s.terminal.reset();
 #endif
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
         s.fileSink.reset();s.writer.reset();
         if(s.workerActive){
             completedAt(s.directory/(s.workerStem+".completed"));
@@ -832,13 +830,13 @@ Session::~Session(){
 #endif
         s.started=false;
     } catch(...) {}
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
     cleanup(root);
 #endif
 }
 
 fs::path SessionDirectory() {
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
     auto& s=state();std::lock_guard guard(s.mutex);return s.directory;
 #else
     return {};
@@ -846,7 +844,7 @@ fs::path SessionDirectory() {
 }
 
 void WorkerExited(const fs::path& directory,const std::string& instance,unsigned long pid) noexcept {
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
     try {
         if(directory.empty()||!realDirectory(directory)||!digits(instance))return;
         Lease sessions(directory.parent_path()/".sessions",false);
@@ -870,7 +868,7 @@ void WorkerExited(const fs::path& directory,const std::string& instance,unsigned
 #endif
 }
 
-#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+#if !defined(__EMSCRIPTEN__)
 namespace {
 bool record(std::string_view line) {
     return line.size()>36 && line[4]=='-' && line[7]=='-' && line[10]==' ' &&
@@ -946,7 +944,7 @@ void copySession(NativeWriter& out,const fs::path& dir,size_t& budget,bool& trun
 #endif
 
 Export ExportLogs() {
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
     throw std::runtime_error("diagnostics-unavailable");
 #else
     auto& s=state();

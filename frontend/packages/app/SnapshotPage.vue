@@ -114,7 +114,7 @@ function remove(){
 function exportFile(id:number,tree:boolean){
   void run(async()=>{
     const bytes=await p.client.exportSnapshots(id,tree)
-    download(new Blob([bytes]),p.model.name+'-'+(id||'all')+'.snapshot')
+    await download(new Blob([bytes]),p.model.name+'-'+(id||'all')+'.snapshot')
   })
 }
 function importFile(){

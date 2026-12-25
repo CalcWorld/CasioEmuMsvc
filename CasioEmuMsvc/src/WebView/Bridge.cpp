@@ -3,6 +3,9 @@
 #include "Bridge.hpp"
 #include "../Desktop/ModelShortcut.hpp"
 #include "../Server/Protocol.hpp"
+#ifdef __ANDROID__
+#include "Platform/AndroidPlatform.hpp"
+#endif
 #include <array>
 #include <algorithm>
 #include <csignal>
@@ -140,7 +143,7 @@ net::Response Backend::request(net::Request req) {
     // Only IPC can invoke desktop actions. Resolve the launch target from the catalog.
     if (req.path=="/api/desktop/actions" && req.method=="GET") {
         Json actions=Json::array();
-#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX) || defined(__ANDROID__)
         actions.push_back("shortcut");
 #ifdef CASIOEMU_WEBVIEW_WINDOWS
         actions.push_back("reveal");
@@ -150,7 +153,7 @@ net::Response Backend::request(net::Request req) {
         reply.set_content(actions.dump(),"application/json");
         return reply;
     }
-#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX)
+#if defined(CASIOEMU_WEBVIEW_WINDOWS) || defined(CASIOEMU_WEBVIEW_LINUX) || defined(__ANDROID__)
     if (req.method=="POST" && req.path=="/api/desktop/actions") {
         auto data=Json::parse(req.body,nullptr,false);
         if (!data.is_object() || !data["id"].is_string() || !data["action"].is_string())
@@ -159,15 +162,24 @@ net::Response Backend::request(net::Request req) {
         if (folder.empty()) return error(404,"not-found");
         net::Response reply;
         if (data["action"]=="pick-icon") {
+#ifndef __ANDROID__
             reply.set_content(PickShortcutIcon(),"text/plain");
             return reply;
+#else
+            reply.set_content(android::PickShortcutIcon(),"text/plain");
+            return reply;
+#endif
         }
 #ifdef CASIOEMU_WEBVIEW_WINDOWS
         if (data["action"]=="reveal") return RevealModel(folder) ? reply : error(500,"open-failed");
 #endif
         if (data["action"]!="shortcut" || !data["name"].is_string() || !data["icon"].is_string())
             return error(400,"invalid");
+#ifdef __ANDROID__
+        return android::CreateShortcut(folder,data["name"],data["icon"]) ? reply : error(400,"shortcut-failed");
+#else
         return CreateDesktopShortcut(folder,data["name"],data["icon"]) ? reply : error(400,"shortcut-failed");
+#endif
     }
 #endif
     return runtime.desktopRequest(std::move(req));
@@ -183,6 +195,13 @@ void Backend::cancelAuthorization() {
     enqueueControl([this] {runtime.cancelAuthorization();});
 }
 bool Backend::canOpenVerification(std::string_view url) { return runtime.canOpenVerification(url); }
+#ifdef __ANDROID__
+std::string Backend::shortcutModel(const std::filesystem::path& folder) { return runtime.shortcutModel(folder); }
+void Backend::setForeground(bool active) { runtime.setForeground(active); }
+void Backend::completeAndroidAuthorization(std::string grant) {
+    enqueueControl([this,grant=std::move(grant)] {runtime.completeAndroidAuthorization(grant);});
+}
+#endif
 
 std::string responseBytes(net::Response& res) {
     if (!res.staticBody.empty()) return std::string(res.staticBody);

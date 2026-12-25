@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { download as saveDownload } from '../renderer/capture'
 import {computed,ref,shallowRef,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {address,hex,usePage,type Jump,type Panel} from './debug'
 import type {CodePage} from '../sdk'
@@ -171,9 +172,7 @@ async function download(){
       if(i+4096>=block.total)break
       exporting.value=Math.ceil(100*(i+4096)/block.total)
     }
-    const a=document.createElement('a')
-    a.href=URL.createObjectURL(new Blob(parts,{type:'text/plain'}))
-    a.download='disassembly.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+    await saveDownload(new Blob(parts,{type:'text/plain'}),'disassembly.txt')
   })
   exporting.value=0
 }

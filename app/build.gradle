@@ -11,13 +11,29 @@ else {
     apply plugin: 'com.android.library'
 }
 
-def generatedLocaleAssetsRoot = layout.buildDirectory.dir('generated/assets/copyLocaleAssets')
-def copyLocaleAssetsTask = tasks.register('copyLocaleAssets', Sync) {
-    from(rootProject.file('CasioEmuMsvc/locales')) {
-        include '*.lc'
-        into 'locales'
-    }
-    into(generatedLocaleAssetsRoot)
+def testAbi = providers.gradleProperty('androidTestAbi').orNull
+def activeAbis = testAbi ? [testAbi] : ['armeabi-v7a','arm64-v8a']
+def generatedWebAssetsRoot = layout.buildDirectory.dir('generated/assets/frontend')
+def webInstall = tasks.register('installWebDependencies', Exec) {
+    workingDir(rootProject.file('frontend'))
+    commandLine((System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')?['cmd','/c','npm']:['npm'])+['ci','--prefer-offline','--no-audit','--no-fund'])
+    inputs.files(rootProject.file('frontend/package.json'),rootProject.file('frontend/package-lock.json'))
+    outputs.file(rootProject.file('frontend/node_modules/.casioemu-installed'))
+    doLast {rootProject.file('frontend/node_modules/.casioemu-installed').text=''}
+}
+def buildWebAssets = tasks.register('buildWebAssets', Exec) {
+    dependsOn(webInstall)
+    workingDir(rootProject.file('frontend'))
+    commandLine((System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')?['cmd','/c','npm']:['npm'])+['run','build','--','--outDir',generatedWebAssetsRoot.get().dir('web').asFile.absolutePath,'--emptyOutDir'])
+    inputs.files(fileTree(rootProject.file('frontend')) {exclude 'node_modules/**','dist/**'})
+    inputs.files(rootProject.fileTree('CasioEmuMsvc/locales'),rootProject.file('CasioEmuMsvc/icon.ico'))
+    outputs.dir(generatedWebAssetsRoot)
+}
+// The AGP generated-source API wires every consumer (merge, lint, model,
+// testing) to the producing task. It also gives each variant its own directory.
+abstract class GeneratedAndroidAssets extends DefaultTask {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
 }
 
 android {
@@ -25,23 +41,30 @@ android {
         namespace "com.tele.u8emulator"
     }
     compileSdkVersion 35
+    ndkVersion "27.3.13750724"
+    buildToolsVersion "35.0.1"
+    buildFeatures { buildConfig true }
     defaultConfig {
         minSdkVersion 24
         targetSdkVersion 35
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // Test-only ABI: no real crash/session reporting from generated fixtures.
+        manifestPlaceholders = [sentryAutoInit: testAbi ? "false" : "true", serverPluginAction: "com.tele.u8emulator.SERVER_PLUGIN"]
         versionCode 1
         versionName "1.0.0"
+        ndk { abiFilters(*activeAbis) }
         externalNativeBuild {
             //ndkBuild {
             //    arguments "APP_PLATFORM=android-19"
             //    abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
             //}
              cmake {
-                 arguments "-DANDROID_CPP_FEATURES=rtti;exceptions",
+                 arguments "-DANDROID_CPP_FEATURES=rtti;exceptions", "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                          "-DCASIOEMU_ONLINE_BUILD_KEY_ID=${System.getenv('CASIOEMU_ONLINE_BUILD_KEY_ID') ?: ''}",
                          "-DCASIOEMU_ONLINE_BUILD_KEY_B64=${System.getenv('CASIOEMU_ONLINE_BUILD_KEY_B64') ?: ''}",
                          "-DCASIOEMU_ONLINE_SERVER_KEY_ID=${System.getenv('CASIOEMU_ONLINE_SERVER_KEY_ID') ?: ''}",
                          "-DCASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64=${System.getenv('CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64') ?: ''}"
-                 abiFilters 'armeabi-v7a', 'arm64-v8a'
+                 abiFilters(*activeAbis)
              }
         }
     }
@@ -50,7 +73,7 @@ android {
         abi {
             enable true
             reset()
-            include "armeabi-v7a", "arm64-v8a"
+            include(*activeAbis)
             universalApk true
         }
     }
@@ -73,6 +96,7 @@ android {
         debug {
             signingConfig signingConfigs.release
             applicationIdSuffix '.debug'
+            manifestPlaceholders = [serverPluginAction: 'com.tele.u8emulator.SERVER_PLUGIN.debug']
             versionNameSuffix '-debug'
             minifyEnabled false
         }
@@ -83,7 +107,9 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
 
-    sourceSets.main.assets.srcDir(files(generatedLocaleAssetsRoot).builtBy(copyLocaleAssetsTask))
+    sourceSets.main.java.exclude 'org/libsdl/**','com/tele/u8emulator/SystemDialogs.java','com/tele/u8emulator/PermissionManager.java','com/tele/u8emulator/FileUtils.java'
+    packagingOptions { jniLibs { useLegacyPackaging false } }
+
     
     applicationVariants.all { variant ->
         variant.outputs.all { output ->
@@ -92,9 +118,6 @@ android {
                 abiName = "universal"
             }
             outputFileName = "u8emulator-${variant.name}-${abiName}-v${variant.versionName}.apk"
-        }
-        variant.mergeAssetsProvider.configure {
-            dependsOn("externalNativeBuild${variant.name.capitalize()}")
         }
     }
 
@@ -131,7 +154,10 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.core:core:1.5.0'
+    implementation 'androidx.core:core:1.13.1'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
     //implementation 'androidx.appcompat:appcompat:1.3.0'
     implementation fileTree(include: ['*.jar'], dir: 'libs')
 }
@@ -143,4 +169,47 @@ sentry {
     // this will upload your source code to Sentry to show it as part of the stack traces
     // disable if you don't want to expose your sources
     includeSourceContext = false
+    // The isolated instrumentation/preview build never reports synthetic
+    // sessions or uploads build telemetry/artifacts. Production behavior is
+    // unchanged and does not use androidTestAbi.
+    if(testAbi) {
+        telemetry.set(false)
+        autoUploadProguardMapping.set(false)
+        uploadNativeSymbols.set(false)
+        autoUploadNativeSymbols.set(false)
+        autoUploadSourceContext.set(false)
+        distribution.enabled.set(false)
+        sizeAnalysis.enabled.set(false)
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def cap=variant.name.capitalize()
+        def hostAssets=tasks.register("generate${cap}HostAssets",GeneratedAndroidAssets) {
+            dependsOn(buildWebAssets)
+            inputs.dir(generatedWebAssetsRoot)
+            inputs.files(rootProject.fileTree('CasioEmuMsvc/locales') {include '*.lc'}, rootProject.file('CasioEmuMsvc/roms.db'))
+            doLast {
+                project.sync {
+                    from(generatedWebAssetsRoot)
+                    from(rootProject.fileTree('CasioEmuMsvc/locales') {include '*.lc'}) {into 'locales'}
+                    from(rootProject.file('CasioEmuMsvc/roms.db'))
+                    into(outputDirectory.get().asFile)
+                }
+            }
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(hostAssets) {it.outputDirectory}
+        if(variant.androidTest!=null) {
+            def smokeAssets=tasks.register("generate${cap}SmokeAssets",GeneratedAndroidAssets) {
+                inputs.files(rootProject.file('CasioEmuMsvc/tests/android_webview_fixtures.py'),rootProject.file('CasioEmuMsvc/tests/native_server_smoke.py'))
+                doLast {
+                    project.exec {
+                        commandLine 'python3',rootProject.file('CasioEmuMsvc/tests/android_webview_fixtures.py').absolutePath,outputDirectory.get().asFile.absolutePath
+                    }
+                }
+            }
+            variant.androidTest.sources.assets.addGeneratedSourceDirectory(smokeAssets) {it.outputDirectory}
+        }
+    }
 }

@@ -25,6 +25,9 @@ inline constexpr char unsubscribe[] = "unsubscribe";
 inline constexpr char detach[] = "detach";
 inline constexpr char stop[] = "stop";
 inline constexpr char lcdSettings[] = "lcd-settings"; // Private worker command.
+#ifdef __ANDROID__
+inline constexpr char mobileForeground[]="mobile-foreground"; // Internal Activity lifecycle, not a client command.
+#endif
 
 // Private worker link: normal messages start with a MessagePack array header.
 // Prefix directed replies with a channel, stripped before browser delivery.

@@ -1,0 +1,102 @@
+// Each Android-capable ServerPlugins directory becomes one ordinary APK.
+// The C/C++ implementation and manifest stay with the existing plugin SDK.
+apply plugin:'com.android.application'
+evaluationDependsOn(':app')
+import groovy.json.JsonSlurper
+
+def plugins = rootProject.file('ServerPlugins').listFiles().findAll {
+    it.isDirectory() && new File(it,'plugin.json').isFile() && new File(it,'CMakeLists.txt').isFile()
+}.collect { dir -> [dir:dir, meta:new JsonSlurper().parse(new File(dir,'plugin.json'))] }
+ .findAll { it.meta.android == true }.sort { it.meta.id }
+def usedNames = [] as Set
+plugins.each { p ->
+    def id=p.meta.id as String
+    if(!(id==~ /[A-Za-z][A-Za-z0-9_-]{0,39}/) || id!=p.dir.name || p.meta.abi!=1)
+        throw new GradleException("Invalid Android plugin manifest: "+p.dir.name)
+    p.packageId=id.toLowerCase(Locale.ROOT).replace('-','_')
+    p.flavor='plugin'+p.packageId.capitalize()
+    if(!usedNames.add(p.flavor.toLowerCase(Locale.ROOT)))throw new GradleException("Android plugin name collision: "+id)
+    def version=(p.meta.version as String).split(/\./)
+    if(version.length!=3 || !version.every { it==~ /[0-9]+/ })
+        throw new GradleException("Android plugin needs numeric major.minor.patch version: "+id)
+    def nums=version.collect { Integer.parseInt(it) }
+    if(nums[0]>2099 || nums[1]>999 || nums[2]>999)throw new GradleException("Android version exceeds range: "+id)
+    p.code=nums[0]*1000000+nums[1]*1000+nums[2]+1
+    if(p.code>2100000000)throw new GradleException("Android version exceeds range: "+id)
+    p.label=p.meta.name ?: p.meta.locales?.en_US?.name ?: id
+
+}
+def testAbi=providers.gradleProperty('androidTestAbi').orNull
+android {
+    namespace 'com.tele.u8emulator.plugin'
+    compileSdk 35
+    ndkVersion '27.3.13750724'
+    buildToolsVersion '35.0.1'
+    defaultConfig {
+        applicationId 'com.tele.u8emulator.plugin'
+        minSdk 24
+        targetSdk 35
+        manifestPlaceholders=[pluginAction:'com.tele.u8emulator.SERVER_PLUGIN']
+        ndk {abiFilters(*(testAbi?[testAbi]:['arm64-v8a','armeabi-v7a']))}
+        externalNativeBuild.cmake {
+            arguments '-DANDROID_STL=c++_static','-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON'
+            abiFilters(*(testAbi?[testAbi]:['arm64-v8a','armeabi-v7a']))
+        }
+    }
+    signingConfigs {
+        release {initWith(project(':app').android.signingConfigs.release)}
+    }
+    buildTypes {
+        release {signingConfig signingConfigs.release; minifyEnabled false}
+        debug {applicationIdSuffix '.debug'; signingConfig signingConfigs.release; manifestPlaceholders=[pluginAction:'com.tele.u8emulator.SERVER_PLUGIN.debug']}
+    }
+    flavorDimensions 'plugin'
+    productFlavors {
+        plugins.each { p ->
+            create(p.flavor) {
+                dimension 'plugin'
+                applicationIdSuffix '.'+p.packageId
+                versionName p.meta.version
+                versionCode p.code
+                manifestPlaceholders=[pluginId:p.meta.id,pluginLabel:p.label]
+                externalNativeBuild.cmake {
+                    arguments "-DCASIOEMU_ANDROID_PLUGIN=${p.meta.id}"
+                    targets p.meta.id
+                }
+            }
+        }
+    }
+    externalNativeBuild.cmake {
+        path '../ServerPlugins/CMakeLists.txt'
+        version '4.1.2'
+    }
+    packagingOptions {jniLibs {useLegacyPackaging false}}
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    applicationVariants.all { variant ->
+        def p=plugins.find {it.flavor==variant.flavorName}
+        variant.outputs.all {outputFileName="CasioEmuMsvc-Plugin-${p.meta.id}-android-${testAbi?:'universal'}-${variant.buildType.name}.apk"}
+    }
+}
+
+abstract class GeneratedPluginAssets extends DefaultTask {
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDirectory()
+}
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def p=plugins.find {it.flavor==variant.flavorName}
+        def assets=tasks.register("generate${variant.name.capitalize()}PluginAssets",GeneratedPluginAssets) {
+            inputs.files(fileTree(p.dir) {include 'plugin.json','card.json'})
+            doLast {
+                project.sync {
+                    from(p.dir) {include 'plugin.json','card.json'}
+                    into(outputDirectory.get().asFile)
+                }
+            }
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(assets) {it.outputDirectory}
+    }
+}

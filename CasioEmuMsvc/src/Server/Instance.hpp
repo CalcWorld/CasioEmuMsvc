@@ -58,6 +58,9 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		recordedBytes+=latest->size();
 	}
 	bool closing = false, exited = false, restarting = false;
+#ifdef __ANDROID__
+    bool foreground=true;
+#endif
 	std::function<void()> cancelProcess;
 
 	void notifyClients() {
@@ -139,7 +142,10 @@ struct Instance : std::enable_shared_from_this<Instance> {
 	}
 
 	void key(std::set<int>& held, int code, bool down) {
-		if (!validKeys.count(code)) return;
+#ifdef __ANDROID__
+        if(!foreground)return;
+#endif
+        if (!validKeys.count(code)) return;
 		if (down) {
 			if (!held.insert(code).second || ++owners[code] > 1) return;
 		} else if (!held.erase(code) || --owners[code] > 0) return;

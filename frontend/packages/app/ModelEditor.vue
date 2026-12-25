@@ -115,7 +115,7 @@ function beforeUnload(event:BeforeUnloadEvent) {
   event.preventDefault()
   event.returnValue=''
 }
-defineExpose({isDirty:()=>dirty.value})
+defineExpose({isDirty:()=>dirty.value,requestBack:()=>confirm('back')})
 onMounted(()=>{heading.value?.focus({preventScroll:true});void load()})
 watch(dirty,value=> {
   if (value) window.addEventListener('beforeunload',beforeUnload)

@@ -1,6 +1,15 @@
 # 原生服务插件 v1
 
-[插件构建](../Plugins/README.md)生成 ExamplePlugin、MCP、PythonPlugin 三个独立动态库，安装在可执行文件旁的 `plugins/<id>/`。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
+[插件构建](../Plugins/README.md)生成 ExamplePlugin、MCP、PythonPlugin 三个独立动态库，安装在可执行文件旁的 `plugins/<id>/`（macOS 为 .app 同级目录）。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
+
+## Android 插件 APK
+
+Gradle 与 CMake 自动枚举 `ServerPlugins/<id>/`，只需新增目录及现有 SDK 的普通插件声明，不需要更改 Actions。
+
+- `plugin.json` 中需要现有 `id`、`abi: 1`、`version`、`scope`、`enabled` 等字段，并增加 `"android": true`。ID 必须匹配目录名；版本用数字 major.minor.patch，APK 版本号/标签/包名由清单派生（标签优先 name、en_US.name 或 ID）。包名为 `com.tele.u8emulator.plugin.<小写id>`，连字符转换为下划线。
+- CMakeLists 使用现有 `server_plugin` SDK helper（参考 ExamplePlugin、MCP），输出一个自包含的 `lib<id>.so`，依赖可静态链接或使用 Android 公共系统库；无需在插件包嵌入主程序、SDL、ImGui 或其他动态依赖。可随附 `card.json`。
+- `./gradlew :android-plugins:assembleRelease` 为每个 opt-in 插件生成一个 ARM64+ARMv7 APK。APK 是安装/发现容器；宿主只加载新版 `casio_plugin_v1` 原生 ABI，插件与宿主拥有相同权限，请仅安装信任的插件。安装/卸载后重启宿主以重新扫描。
+- ExamplePlugin 和 MCP 已声明支持；PythonPlugin 尚未移植 Android，桌面构建不变。MCP 默认禁用，不会自动监听端口。
 
 ## 安装和设置
 

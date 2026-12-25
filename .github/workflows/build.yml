@@ -67,12 +67,16 @@ jobs:
         ctest --test-dir build-sdk-tests -C "$BUILD_CONFIGURATION" --output-on-failure --no-tests=error
 
     - name: Set up Node.js for the embedded frontend
-      if: matrix.platform != 'android'
       uses: actions/setup-node@v4
       with:
         node-version: '22'
         cache: npm
         cache-dependency-path: frontend/package-lock.json
+
+    - name: Set up Python for packaging
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
 
     - name: Configure CMake
       if: matrix.platform == 'windows'
@@ -89,7 +93,7 @@ jobs:
       run: |
         cmake -S Plugins -B build-plugins -A ${{ matrix.platform_arch == 'x86' && 'Win32' || 'x64' }}
         cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
-        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix plugin-install
 
     - name: Check Sentry token
       if: matrix.platform == 'windows' && github.event_name != 'pull_request'
@@ -113,15 +117,7 @@ jobs:
       working-directory: build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
       run: |
             $sentry_cli = "${{ github.workspace }}\CasioEmuMsvc\sentry-cli.exe"
-            & $sentry_cli debug-files upload -o $env:SENTRY_ORG -p $env:SENTRY_PROJECT .
-
-    - name: Upload ${{ matrix.platform_arch }} Build Artifact
-      if: matrix.platform == 'windows'
-      uses: actions/upload-artifact@v7
-      with:
-        name: Release-${{ matrix.platform_arch }}
-        path: build/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
-        if-no-files-found: error
+            & $sentry_cli debug-files upload -o $env:SENTRY_ORG -p $env:SENTRY_PROJECT . "${{ github.workspace }}\plugin-install"
 
     - name: Set up JDK 21
       if: matrix.platform == 'android'
@@ -135,40 +131,81 @@ jobs:
       if: matrix.platform == 'android'
       run: chmod +x gradlew
 
+    - name: Install native Android build tools
+      if: matrix.platform == 'android'
+      run: |
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+          'platforms;android-35' 'build-tools;35.0.1' 'ndk;27.3.13750724' 'cmake;4.1.2'
+
     - name: Build with Gradle
       if: matrix.platform == 'android'
       run: ./gradlew assembleRelease
 
-    - name: Rename APK
+    - name: Package and verify Android APKs
       if: matrix.platform == 'android'
+      id: android-packages
+      shell: bash
       run: |
         SHORT_HASH=$(git rev-parse --short HEAD)
-        for apk in app/build/outputs/apk/release/*.apk; do
-          if [ -f "$apk" ]; then
-            mv "$apk" "${apk%.apk}-${SHORT_HASH}.apk"
-          fi
+        python3 scripts/package_android.py --sha "$SHORT_HASH" --sdk "$ANDROID_HOME" \
+          --host-output app/build/outputs/apk/release --plugin-output android-plugins/build/outputs/apk \
+          --output packages
+        for abi in universal arm64-v8a armeabi-v7a; do
+          echo "$abi=packages/CasioEmuMsvc-android-$abi-$SHORT_HASH.apk" >> "$GITHUB_OUTPUT"
         done
+        echo "plugins=CasioEmuMsvc-Plugins-android-universal-$SHORT_HASH" >> "$GITHUB_OUTPUT"
 
     - name: Upload Universal APK
       if: matrix.platform == 'android'
       uses: actions/upload-artifact@v7
       with:
-        path: app/build/outputs/apk/release/*-universal-*.apk
+        path: ${{ steps.android-packages.outputs.universal }}
         archive: false
 
     - name: Upload arm64-v8a APK
       if: matrix.platform == 'android'
       uses: actions/upload-artifact@v7
       with:
-        path: app/build/outputs/apk/release/*-arm64-v8a-*.apk
+        path: ${{ steps.android-packages.outputs.arm64-v8a }}
         archive: false
 
     - name: Upload armeabi-v7a APK
       if: matrix.platform == 'android'
       uses: actions/upload-artifact@v7
       with:
-        path: app/build/outputs/apk/release/*-armeabi-v7a-*.apk
+        path: ${{ steps.android-packages.outputs.armeabi-v7a }}
         archive: false
+
+    - name: Upload Android plugin APKs
+      if: matrix.platform == 'android'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.android-packages.outputs.plugins }}
+        path: packages/CasioEmuMsvc-Plugin-*.apk
+        if-no-files-found: error
+
+    - name: Test Android WebView and plugin APKs
+      if: matrix.platform == 'android'
+      env:
+        CASIOEMU_ONLINE_BUILD_KEY_ID: ''
+        CASIOEMU_ONLINE_BUILD_KEY_B64: ''
+        CASIOEMU_ONLINE_SERVER_KEY_ID: ''
+        CASIOEMU_ONLINE_SERVER_PUBLIC_KEY_B64: ''
+      run: |
+        node --experimental-strip-types --test frontend/test/android-transport.mjs
+        chmod +x scripts/android_webview_test.sh
+        scripts/android_webview_test.sh
+
+    - name: Upload Android runtime failure diagnostics
+      if: failure() && matrix.platform == 'android'
+      uses: actions/upload-artifact@v7
+      with:
+        name: Android-WebView-diagnostics
+        path: |
+          android-emulator.log
+          android-instrumentation.log
+        if-no-files-found: ignore
+        retention-days: 5
 
     - name: Grant execute permission to build script
       if: matrix.platform == 'linux'
@@ -183,7 +220,7 @@ jobs:
       run: |
         cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }}
         cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
-        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix plugin-install
 
     - name: Test Linux WebView under Xvfb
       if: matrix.platform == 'linux'
@@ -198,19 +235,6 @@ jobs:
         python3 -u CasioEmuMsvc/tests/webkit_smoke_teardown_test.py
         xvfb-run -a -s "-screen 0 1600x1000x24" dbus-run-session -- python3 -u CasioEmuMsvc/tests/webkit_smoke.py \
           build/CasioEmuMsvc/CasioEmuMsvc build/CasioEmuMsvc/frontend/dist
-
-    - name: Upload Linux Build Artifact
-      if: matrix.platform == 'linux'
-      uses: actions/upload-artifact@v7
-      with:
-        name: Release-Linux-${{ matrix.platform_arch }}
-        path: |
-          build/CasioEmuMsvc/CasioEmuMsvc
-          build/CasioEmuMsvc/crashpad_handler
-          build/CasioEmuMsvc/locales/
-          build/CasioEmuMsvc/plugins/
-          build/CasioEmuMsvc/roms.db
-        if-no-files-found: error
 
     - name: Configure CMake
       if: matrix.platform == 'macos'
@@ -227,7 +251,7 @@ jobs:
       run: |
         cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"
         cmake --build build-plugins --config ${{ env.BUILD_CONFIGURATION }} --parallel
-        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix build/CasioEmuMsvc/CasioEmuMsvc.app/Contents/MacOS
+        cmake --install build-plugins --config ${{ env.BUILD_CONFIGURATION }} --prefix plugin-install
 
     - name: Code Sign App Bundle
       if: matrix.platform == 'macos'
@@ -252,18 +276,39 @@ jobs:
         if-no-files-found: ignore
         retention-days: 5
 
-    - name: Package App Bundle
-      if: matrix.platform == 'macos'
-      working-directory: build/CasioEmuMsvc
-      run: ditto -c -k --sequesterRsrc --keepParent CasioEmuMsvc.app CasioEmuMsvc-macos.zip
+    - name: Package desktop and optional plugins
+      if: matrix.platform != 'android'
+      id: desktop-packages
+      shell: bash
+      run: |
+        SHORT_HASH=$(git rev-parse --short HEAD)
+        platform="${{ matrix.platform }}"
+        arch="${{ matrix.platform_arch }}"
+        case "$platform" in
+          windows) product=build/CasioEmuMsvc/"$BUILD_CONFIGURATION" ;;
+          linux)   product=build/CasioEmuMsvc ;;
+          macos)   product=build/CasioEmuMsvc/CasioEmuMsvc.app; arch=universal ;;
+        esac
+        python -B -m unittest discover -s scripts/tests -v
+        python scripts/package_desktop.py --platform "$platform" --arch "$arch" \
+          --sha "$SHORT_HASH" --product-root "$product" --plugin-install plugin-install --output packages
+        echo "host=packages/CasioEmuMsvc-$platform-$arch-$SHORT_HASH.zip" >> "$GITHUB_OUTPUT"
+        echo "plugins=CasioEmuMsvc-Plugins-$platform-$arch-$SHORT_HASH" >> "$GITHUB_OUTPUT"
 
-    - name: Upload macOS Build Artifact
-      if: matrix.platform == 'macos'
+    - name: Upload desktop package
+      if: matrix.platform != 'android'
       uses: actions/upload-artifact@v7
       with:
-        path: build/CasioEmuMsvc/CasioEmuMsvc-macos.zip
-        if-no-files-found: error
+        path: ${{ steps.desktop-packages.outputs.host }}
         archive: false
+
+    - name: Upload desktop plugin ZIPs
+      if: matrix.platform != 'android'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.desktop-packages.outputs.plugins }}
+        path: packages/CasioEmuMsvc-Plugin-*.zip
+        if-no-files-found: error
 
   web-build:
     runs-on: ubuntu-latest
@@ -299,13 +344,18 @@ jobs:
           -DBUILD_EXECUTABLE=ON
         cmake --build CasioEmuMsvc/build-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
+    - name: Package CASIOEMU_WEB
+      id: legacy-web-package
+      run: |
+        package="$PWD/CasioEmuMsvc-web-casioemu-web-$(git rev-parse --short HEAD).zip"
+        (cd CasioEmuMsvc/build-web && zip "$package" CasioEmuWeb.*)
+        echo "file=$package" >> "$GITHUB_OUTPUT"
+
     - name: Upload CASIOEMU_WEB Artifact
       uses: actions/upload-artifact@v7
       with:
-        name: Release-Web-CASIOEMU_WEB
-        path: |
-          CasioEmuMsvc/build-web/CasioEmuWeb.*
-        if-no-files-found: error
+        path: ${{ steps.legacy-web-package.outputs.file }}
+        archive: false
 
     - name: Build CASIOEMU_CORE_WEB
       run: |
@@ -316,13 +366,18 @@ jobs:
           -DBUILD_EXECUTABLE=ON
         cmake --build CasioEmuMsvc/build-core-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
+    - name: Package CASIOEMU_CORE_WEB
+      id: core-web-package
+      run: |
+        package="$PWD/CasioEmuMsvc-web-casioemu-core-web-$(git rev-parse --short HEAD).zip"
+        (cd CasioEmuMsvc/build-core-web && zip "$package" CasioEmuCore.*)
+        echo "file=$package" >> "$GITHUB_OUTPUT"
+
     - name: Upload CASIOEMU_CORE_WEB Artifact
       uses: actions/upload-artifact@v7
       with:
-        name: Release-Web-CASIOEMU_CORE_WEB
-        path: |
-          CasioEmuMsvc/build-core-web/CasioEmuCore.*
-        if-no-files-found: error
+        path: ${{ steps.core-web-package.outputs.file }}
+        archive: false
 
   release:
     name: Create Release
@@ -365,39 +420,7 @@ jobs:
         echo "EOF" >> $GITHUB_ENV
 
     - name: Prepare Release Assets
-      run: |
-        mkdir -p release_assets
-        if ls ./artifacts/*.apk 1> /dev/null 2>&1; then
-          cp ./artifacts/*.apk release_assets/
-        fi
-
-        if [ -f "./artifacts/Release-x86.zip" ]; then
-          mv "./artifacts/Release-x86.zip" "./release_assets/windows-x86-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/Release-x64.zip" ]; then
-          mv "./artifacts/Release-x64.zip" "./release_assets/windows-x64-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        for arch in x64 arm64; do
-          if [ -f "./artifacts/Release-Linux-${arch}.zip" ]; then
-            mv "./artifacts/Release-Linux-${arch}.zip" "./release_assets/linux-${arch}-${{ env.COMMIT_HASH }}.zip"
-          fi
-        done
-        
-        if [ -f "./artifacts/Release-Web-CASIOEMU_WEB.zip" ]; then
-          mv "./artifacts/Release-Web-CASIOEMU_WEB.zip" "./release_assets/web-casioemu-web-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/Release-Web-CASIOEMU_CORE_WEB.zip" ]; then
-          mv "./artifacts/Release-Web-CASIOEMU_CORE_WEB.zip" "./release_assets/web-casioemu-core-web-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        if [ -f "./artifacts/CasioEmuMsvc-macos.zip" ]; then
-          mv "./artifacts/CasioEmuMsvc-macos.zip" "./release_assets/macos-universal-${{ env.COMMIT_HASH }}.zip"
-        fi
-
-        ls -la release_assets/
+      run: python3 scripts/collect_release.py artifacts release_assets
 
     - name: Create GitHub Release
       uses: softprops/action-gh-release@v3

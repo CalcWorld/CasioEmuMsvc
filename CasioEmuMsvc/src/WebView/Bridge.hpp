@@ -43,6 +43,11 @@ public:
     void stop(std::string id);
     void cancelAuthorization();
     bool canOpenVerification(std::string_view url);
+#ifdef __ANDROID__
+    std::string shortcutModel(const std::filesystem::path& folder);
+    void setForeground(bool active);
+    void completeAndroidAuthorization(std::string grant);
+#endif
 };
 
 // One bridge belongs to one top-level document. Platform callbacks construct

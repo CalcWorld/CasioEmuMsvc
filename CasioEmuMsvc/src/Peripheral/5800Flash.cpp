@@ -22,7 +22,13 @@ namespace casioemu {
 			nextSave = now + SAVE_INTERVAL_MS;
 			SaveFlashData();
 		}
-		Flash2(Emulator& emu) : casioemu::Peripheral(emu) {}
+#ifdef __ANDROID__
+        void PersistStorage() override {
+            SaveFlashData();
+            if (nextSave) nextSave=platform::Milliseconds()+SAVE_INTERVAL_MS;
+        }
+#endif
+        Flash2(Emulator& emu) : casioemu::Peripheral(emu) {}
 
 		void Initialise() override {
 			LoadFlashData();

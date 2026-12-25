@@ -1,6 +1,8 @@
 #pragma once
 #include "InstanceManager.hpp"
+#ifndef __ANDROID__
 #include "StartupUi/OnlineLoopbackServer.h"
+#endif
 #include <charconv>
 #include <fstream>
 
@@ -17,12 +19,17 @@ class OnlineModels {
 	bool sessionOnly=false;
 	std::chrono::steady_clock::time_point onlineExpiry{};
     const bool desktop;
+#ifndef __ANDROID__
     std::unique_ptr<casioemu::OnlineLoopbackServer> callback;
+#endif
     std::string verificationUrl, authorization;
-    std::jthread approvalWorker; // Joined before destroying callback or session state.
+    std::atomic<bool> approvalStop=false;
+    std::thread approvalWorker; // Joined before destroying callback or session state.
 
     void cancelDesktopLocked() {
+#ifndef __ANDROID__
         callback.reset();
+#endif
         verificationUrl.clear();
         authorization.clear();
     }
@@ -36,22 +43,24 @@ class OnlineModels {
             }
         } catch(const std::exception&) { throw ServiceError(Failure::unauthorized,"approval-failed"); }
     }
-    void watchCallback(std::stop_token stop) {
-        while (!stop.stop_requested()) {
+    void watchCallback() {
+        while (!approvalStop.load()) {
             std::this_thread::sleep_for(150ms);
             std::lock_guard lock(onlineMutex);
-            if (stop.stop_requested() || !callback) continue;
+            if (approvalStop.load() || authorization!="pending") continue;
             if (std::chrono::steady_clock::now()>onlineExpiry) {
                 cancelDesktopLocked();
                 authorization="expired";
-            } else if (callback->Completed()) {
+#ifndef __ANDROID__
+            } else if (callback && callback->Completed()) {
                 auto grant=callback->ApprovalGrant();
                 cancelDesktopLocked();
                 try { finish(grant); }
                 catch (const ServiceError&) { authorization="failed"; }
-            } else if (!callback->Error().empty()) {
+            } else if (callback && !callback->Error().empty()) {
                 cancelDesktopLocked();
                 authorization="failed";
+#endif
             }
         }
     }
@@ -137,11 +146,17 @@ class OnlineModels {
 		onlineClient=std::make_unique<OnlineModelClient>(provider);
 		ClearOnlineToken(onlineClient->ApiBase());
         std::string redirect;
+#ifndef __ANDROID__
         std::unique_ptr<casioemu::OnlineLoopbackServer> temporary;
+#endif
         if (desktop) {
             cancelDesktopLocked();
+#ifdef __ANDROID__
+            redirect="u8emu://online-auth";
+#else
             temporary=std::make_unique<casioemu::OnlineLoopbackServer>();
             redirect=temporary->RedirectUri();
+#endif
         } else {
             std::random_device r;
             onlineState.clear();
@@ -154,7 +169,9 @@ class OnlineModels {
             auth.verification_uri.starts_with("http://127.0.0.1:"))) throw std::runtime_error("Unsafe approval URL");
         if (desktop) {
             verificationUrl=auth.verification_uri;
+#ifndef __ANDROID__
             callback=std::move(temporary);
+#endif
             authorization="pending";
         }
 		return {{"verificationUrl",auth.verification_uri}};
@@ -194,8 +211,13 @@ public:
 	OnlineModels(InstanceManager& manager, std::string host,bool native)
 		: catalog(manager.catalog), instances(manager), localHost(std::move(host)), provider(savedProvider()), desktop(native) {
 		restoreLogin();
-        if (desktop) approvalWorker=std::jthread([this](auto stop){watchCallback(stop);});
+        if (desktop) approvalWorker=std::thread([this]{watchCallback();});
 	}
+
+    ~OnlineModels() {
+        approvalStop=true;
+        if(approvalWorker.joinable())approvalWorker.join();
+    }
 
     void cancelDesktop() {
         std::lock_guard lock(onlineMutex);
@@ -204,10 +226,29 @@ public:
 
     bool canOpenVerification(std::string_view url) {
         std::lock_guard lock(onlineMutex);
+#ifdef __ANDROID__
+        return authorization=="pending" && verificationUrl==url;
+#else
         return callback && verificationUrl==url;
+#endif
     }
 
-	Json status() {
+#ifdef __ANDROID__
+    // Only the trusted Activity's existing deep link can reach this entry.
+    // The provider still validates the grant through PollAuthorization.
+    void completeAndroid(const std::string& grant) {
+        std::lock_guard lock(onlineMutex);
+        if (!desktop || !onlineClient || authorization!="pending") return;
+        if (std::chrono::steady_clock::now()>onlineExpiry) {
+            cancelDesktopLocked(); authorization="expired";return;
+        }
+        cancelDesktopLocked();
+        try { finish(grant); }
+        catch (const ServiceError&) { authorization="failed"; }
+    }
+#endif
+
+    Json status() {
 		std::lock_guard lock(onlineMutex);
         Json result={{"address",provider},{"signedIn",!onlineToken.empty()},{"sessionOnly",sessionOnly}};
         if (desktop) result["authorization"]=authorization;

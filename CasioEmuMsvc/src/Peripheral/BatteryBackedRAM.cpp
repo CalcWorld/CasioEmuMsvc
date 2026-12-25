@@ -42,7 +42,15 @@ namespace casioemu {
 			SaveRAMImage();
 		}
 
-		void Initialise() override;
+#ifdef __ANDROID__
+        void PersistStorage() override {
+#ifndef CASIOEMU_DISABLE_RAM_IMAGE
+            if (emulator.hardware_id!=HW_SOLARII) SaveRAMImage();
+            if (nextSave) nextSave=platform::Milliseconds()+SAVE_INTERVAL_MS;
+#endif
+        }
+#endif
+        void Initialise() override;
 		void Uninitialise() override;
 		void SaveRAMImage();
 		void LoadRAMImage();

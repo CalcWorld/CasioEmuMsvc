@@ -32,6 +32,9 @@ namespace casioemu {
 		virtual void Tick() {}
 		virtual void TickAfterInterrupts() {}
 		virtual void HostTick(std::uint64_t now) {}
+#ifdef __ANDROID__
+        virtual void PersistStorage() {}
+#endif
 		virtual void Reset() {}
 		virtual void ResetLSCLK() {}
 		virtual void* QueryInterface(const char*) { return 0; }

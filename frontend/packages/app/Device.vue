@@ -4,6 +4,7 @@ import { ApiError, Client, transportReachable, watchConnectivity, catalog, insta
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
+import { singleWindowHost } from '../sdk/transport'
 import { activatePopup, setStopOnClose, usesNativeWindows } from './host'
 import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
@@ -87,17 +88,18 @@ const buzzer=new BuzzerPlayer()
 watchEffect(()=>buzzer.setVolume(buzzerVolume.value))
 let unsubscribeBuzzer:(()=>void)|undefined
 let audioReady=false
+let mobileVisible=true
 function stopBuzzer(){
   unsubscribeBuzzer?.()
   unsubscribeBuzzer=undefined
   buzzer.silence()
 }
 function listenBuzzer(){
-  if(!transportReachable() || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
+  if(!mobileVisible || !transportReachable() || !audioReady || props.debug || !model.value?.buzzer || unsubscribeBuzzer)return
   unsubscribeBuzzer=client.subscribe('buzzer',60,[],tone=>buzzer.play(tone),()=>buzzer.silence())
 }
 function unlockAudio(e:Event){
-  if(e.isTrusted && !audioReady && !props.debug && model.value?.buzzer)buzzer.unlock(running=>{
+  if(mobileVisible && e.isTrusted && !audioReady && !props.debug && model.value?.buzzer)buzzer.unlock(running=>{
     audioReady=running
     if(running)listenBuzzer()
     else stopBuzzer()
@@ -225,6 +227,7 @@ function showMenu(x:number,y:number) {
 function pause() { input.release(); client.pause(!frame.value?.paused) }
 function reset() { input.release(); client.reset() }
 function separate() {
+  if(singleWindowHost()){panelOpen.value=true;return}
   const url=pageUrl('/debugger/',{id:props.id})
   if (debuggerWindow && !debuggerWindow.closed) {
     panelOpen.value=false
@@ -240,6 +243,13 @@ function separate() {
   panelOpen.value = !debuggerWindow && !usesNativeWindows()
   debuggerWindow?.focus()
 }
+function mobileBack(event:Event) {
+  if(event.defaultPrevented)return
+  if(menu.value){menu.value=undefined;event.preventDefault()}
+  else if(panelOpen.value){panelOpen.value=false;event.preventDefault()}
+}
+function mobileBackground(){mobileVisible=false;input.release();stopBuzzer()}
+function mobileForeground(){mobileVisible=true;listenBuzzer()}
 let removeConnectivity: (()=>void)|undefined
 function closeDebugger() {
   debuggerWindow?.close()
@@ -258,6 +268,9 @@ onMounted(() => {
   window.addEventListener('keydown',keyboard)
   window.addEventListener('keyup',keyup)
   window.addEventListener('blur',blur)
+  window.addEventListener('emu-back',mobileBack)
+  window.addEventListener('emu-background',mobileBackground)
+  window.addEventListener('emu-foreground',mobileForeground)
 })
 onBeforeUnmount(() => {
   disposed=true
@@ -278,6 +291,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown',keyboard)
   window.removeEventListener('keyup',keyup)
   window.removeEventListener('blur',blur)
+  window.removeEventListener('emu-back',mobileBack)
+  window.removeEventListener('emu-background',mobileBackground)
+  window.removeEventListener('emu-foreground',mobileForeground)
 })
 </script>
 
@@ -316,11 +332,11 @@ onBeforeUnmount(() => {
           @pause="pause" @reset="reset" @separate="separate"/>
       </DebugPanel>
       <div v-if="menu" class="menu" :style="menu" @pointerdown.stop @click="menu=undefined">
-        <a href="/" target="_blank">{{ t('Web.Models') }}</a>
+        <a href="/" :target="singleWindowHost()?undefined:'_blank'">{{ t('Web.Models') }}</a>
         <button @click="input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
           <button @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
-          <button @click="separate">{{ t('Web.DebugWindow') }}</button>
+          <button v-if="!singleWindowHost()" @click="separate">{{ t('Web.DebugWindow') }}</button>
         </template>
       </div>
     </template>

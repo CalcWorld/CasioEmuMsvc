@@ -1,4 +1,4 @@
-import { nativeBridge, openNativeAuthorization, request } from '../sdk/transport'
+import { nativeBridge, openNativeAuthorization, request, singleWindowHost } from '../sdk/transport'
 
 // Only this adapter needs to know which desktop host provides native windows.
 function desktopHost(target:Window) {
@@ -6,7 +6,7 @@ function desktopHost(target:Window) {
   catch { return undefined }
 }
 export function usesNativeWindows() {
-  return Boolean(desktopHost(window))
+  return Boolean(desktopHost(window)) && !singleWindowHost()
 }
 export function activatePopup(popup:Window) {
   const host=usesNativeWindows()?desktopHost(popup):undefined
@@ -23,11 +23,11 @@ export function guardDesktopClose(guard:()=>boolean) {
 }
 
 export function setStopOnClose(enabled:boolean) {
-  desktopHost(window)?.send(enabled?'emu-stop-on-close':'emu-keep-on-close')
+  if(usesNativeWindows())desktopHost(window)?.send(enabled?'emu-stop-on-close':'emu-keep-on-close')
 }
 
 export function prepareAuthorization() {
-  if(usesNativeWindows()) return {canCancel:true,close:()=>{},open:openNativeAuthorization}
+  if(desktopHost(window)) return {canCancel:true,close:()=>{},open:openNativeAuthorization}
   const popup=window.open('about:blank','_blank')
   return {
     canCancel:false,
@@ -53,12 +53,12 @@ export function hostOwnsPopup(popup:Window) {
 
 const actionsPath='/api/desktop/actions'
 export async function desktopActions():Promise<string[]> {
-  if(!usesNativeWindows())return []
+  if(!desktopHost(window))return []
   const response=await request(actionsPath)
   return response.ok?response.json():[]
 }
 export async function modelAction(id:string,action:'shortcut'|'pick-icon'|'reveal',details?:{name:string,icon:string}) {
-  if(!usesNativeWindows())throw Error('No desktop host')
+  if(!desktopHost(window))throw Error('No native host')
   const response=await request(actionsPath,{method:'POST',body:JSON.stringify({id,action,...details})})
   if(!response.ok)throw Error(action)
   return response.text()

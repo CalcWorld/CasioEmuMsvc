@@ -16,6 +16,10 @@ class Plugins {
     using Request = std::function<J(const std::string&, const J&, const CE_Stream*)>;
     struct Module;
     std::filesystem::path root;
+#ifdef __APPLE__
+    std::filesystem::path legacyRoot;
+#endif
+    std::filesystem::path directory(const std::string& id) const;
     Request request;
     std::map<std::string, std::string> failures;
     bool reportPending=false;

@@ -137,6 +137,11 @@ public:
 	}
 
 	void key(uint8_t code, bool down) { keyboard->PressCode(code, down); }
+#ifdef __ANDROID__
+    void setVibration(std::function<void(unsigned)> callback) { emu.vibration=std::move(callback); }
+    void releaseAll() { keyboard->ReleaseAll(); }
+    void persistStorage() { emu.chipset.PersistStorage(); }
+#endif
 	bool paused() { return emu.GetPaused(); }
 	bool step() { return DebuggerFor(emu).Run(DebugRun::StepInto); }
 	void pause(bool value) { tools.pause(value); }

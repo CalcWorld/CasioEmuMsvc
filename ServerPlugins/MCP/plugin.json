@@ -1,6 +1,7 @@
 {
   "id": "MCP",
   "abi": 1,
+  "android": true,
   "version": "1.1.0",
   "author": "CasioEmu",
   "scope": "service",

@@ -1,9 +1,10 @@
 type SharedEvent={additionalData:number,getBuffer():ArrayBuffer}
-type Bridge = { shared?:boolean, readPacket?:(id:number)=>Promise<ArrayBuffer|null>, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
+type Bridge = { mobile?:boolean, shared?:boolean, readPacket?:(id:number)=>Promise<ArrayBuffer|null>, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
 export function nativeBridge(target?:Window):Bridge|undefined {
   if(!target && typeof window==='undefined')return
   target??=window
   type View = Window & {
+    casioAndroid?:{postMessage(message:string):void,onmessage:((e:MessageEvent)=>void)|null}
     chrome?:{webview?:{postMessage(message:string):void,addEventListener(type:'message',receive:(e:{data:unknown})=>void):void,
       addEventListener(type:'sharedbufferreceived',receive:(e:SharedEvent)=>void):void,releaseBuffer?(data:ArrayBuffer):void}}
   }
@@ -24,12 +25,55 @@ export function nativeBridge(target?:Window):Bridge|undefined {
       })
     }}
   }
+  if(url.origin==='https://appassets.androidplatform.net' && view.casioAndroid) {
+    const host=view.casioAndroid
+    return {mobile:true,send:message=>host.postMessage(message),readPacket:id=>readAndroidPacket(host,id),listen(receive){
+      host.onmessage=event=>{
+        if(event.data instanceof ArrayBuffer) {
+          // A small Android-only envelope identifies the packet, so a delayed
+          // reply cannot satisfy the next channel after reconnection.
+          const data=event.data
+          if(data.byteLength>=8) {
+            const envelope=new DataView(data)
+            finishAndroidPacket(envelope.getUint32(0,true),envelope.getUint32(4,true),data.slice(8))
+          }
+          return
+        }
+        try {
+          const value=typeof event.data==='string'?JSON.parse(event.data):event.data
+          if(value?.type==='android-packet-unavailable')finishAndroidPacket(value.id,value.nonce,null)
+          else receive(value)
+        } catch { /* Ignore malformed transport notifications. */ }
+      }
+    }}
+  }
   if (url.protocol==='casioemu:' && url.hostname==='app')
     return {
       send:message=>target.document.dispatchEvent(new CustomEvent('casio-native-request',{detail:message})),
       readPacket:id=>readWebKitPacket(target,id)
     }
 }
+
+let packetNonce=0
+let androidPacket:{id:number,nonce:number,finish:(data:ArrayBuffer|null)=>void}|undefined
+function finishAndroidPacket(id:number,nonce:number,data:ArrayBuffer|null) {
+  if(androidPacket?.id===id&&androidPacket.nonce===nonce)androidPacket.finish(data)
+}
+function readAndroidPacket(host:{postMessage(message:string):void},id:number):Promise<ArrayBuffer|null> {
+  androidPacket?.finish(null)
+  const nonce=packetNonce=(packetNonce+1)>>>0
+  return new Promise(resolve=>{
+    const finish=(data:ArrayBuffer|null)=>{
+      clearTimeout(timer)
+      if(androidPacket?.id===id&&androidPacket.nonce===nonce)androidPacket=undefined
+      resolve(data)
+    }
+    const timer=setTimeout(()=>finish(null),2000)
+    androidPacket={id,nonce,finish}
+    try {host.postMessage('android-packet:'+id+':'+nonce)}catch{finish(null)}
+  })
+}
+export function singleWindowHost(){return Boolean(nativeBridge()?.mobile)}
 
 // WebKit's isolated world relays a transferable buffer back to this document.
 // A missing or incompatible relay must not stall the channel.
@@ -142,6 +186,46 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
     })
     try {send(create(id,bytes.length))}
     catch(error) {finish();reject(error)}
+  })
+}
+
+// Android SAF exports use the same bounded IPC chunk size as management
+// transfers, but stream directly to the chosen document instead of a blob URL.
+export function saveAndroidFile(blob:Blob,name:string):Promise<boolean> {
+  attach()
+  const host=nativeBridge()
+  if(!host?.mobile)return Promise.reject(Error('Native file saver unavailable'))
+  const id=nextId()
+  return new Promise((resolve,reject)=>{
+    let offset=0,finished=false
+    const send=(msg:object)=>host.send('android-save:'+JSON.stringify({id,...msg}))
+    let timer:ReturnType<typeof setTimeout>
+    const finish=(saved:boolean,error?:unknown)=>{
+      if(finished)return
+      finished=true;clearTimeout(timer);receivers.delete(id)
+      if(error) {try{send({type:'cancel'})}catch{};reject(error)}
+      else resolve(saved)
+    }
+    const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>finish(false,Error('Native save timed out')),120000)}
+    receivers.set(id,async msg=>{
+      if('release' in msg)return msg.release()
+      try {
+        if(msg.type==='android-save-picking'){clearTimeout(timer);return}
+        arm()
+        if(msg.type==='android-save-done')finish(true)
+        else if(msg.type==='android-save-cancel')finish(false)
+        else if(msg.type==='android-save-failed')finish(false,Error('Native save failed'))
+        else if(msg.type==='android-save-ack'&&offset<blob.size){
+          const end=Math.min(offset+block,blob.size)
+          const payload=encoded(new Uint8Array(await blob.slice(offset,end).arrayBuffer()))
+          if(finished)return
+          send({type:'chunk',offset,payload});offset=end
+        }
+      }catch(error){finish(false,error)}
+    })
+    arm()
+    try{send({type:'open',length:blob.size,name,mime:blob.type||'application/octet-stream'})}
+    catch(error){finish(false,error)}
   })
 }
 

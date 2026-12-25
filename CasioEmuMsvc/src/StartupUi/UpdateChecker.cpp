@@ -4,8 +4,7 @@
 #ifndef __ANDROID__
 #include <curl/curl.h>
 #else
-#include <jni.h>
-#include <SDL_system.h>
+#include "Platform/AndroidPlatform.hpp"
 #endif
 #include <chrono>
 #include <ctime>
@@ -164,13 +163,16 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	const char* api = kApi;
 	logger::Debug("Update","Checking releases: %s",api);
 #ifdef __ANDROID__
-	auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+	auto* env = android::Env();
 	if (!env) throw std::runtime_error("Android runtime unavailable");
-	jobject activity = static_cast<jobject>(SDL_AndroidGetActivity()); jclass cls = env->GetObjectClass(activity);
+	jclass cls = android::GameClass(env);
+	if (!cls) throw std::runtime_error("Android update API unavailable");
 	jmethodID method = env->GetStaticMethodID(cls, "checkUpdate", "(Ljava/lang/String;)[B");
 	if (!method) throw std::runtime_error("Android update API unavailable");
 	jstring url = env->NewStringUTF(api); auto bytes = static_cast<jbyteArray>(env->CallStaticObjectMethod(cls, method, url));
-	env->DeleteLocalRef(url); if (!bytes) throw std::runtime_error("release request failed");
+	env->DeleteLocalRef(url); env->DeleteLocalRef(cls);
+	if (env->ExceptionCheck()) { env->ExceptionClear(); throw std::runtime_error("release request failed"); }
+	if (!bytes) throw std::runtime_error("release request failed");
 	const jsize len = env->GetArrayLength(bytes); body.assign(static_cast<size_t>(len), '\0');
 	env->GetByteArrayRegion(bytes, 0, len, reinterpret_cast<jbyte*>(body.data())); env->DeleteLocalRef(bytes);
 #else

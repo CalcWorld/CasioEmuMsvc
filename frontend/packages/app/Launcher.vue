@@ -140,12 +140,18 @@ function reveal(id:string) {
   void modelAction(id,'reveal').catch(()=>notify('Web.RevealFailed'))
 }
 
+function mobileBack(event:Event) {
+  if(event.defaultPrevented||!editing.value)return
+  event.preventDefault()
+  editor.value?.requestBack()
+}
 let refreshTimer:number
 onMounted(()=>{
   void desktopActions().then(value=>actions.value=value).catch(()=>{})
   window.addEventListener('message',instanceReady)
   window.addEventListener('casio-launch-result',nativeInstanceReady)
   window.addEventListener('pageshow',restoreLauncher)
+  window.addEventListener('emu-back',mobileBack)
   returnToLauncher()
   refreshTimer=window.setInterval(pollLauncher,2500)
 })
@@ -153,6 +159,7 @@ onUnmounted(()=>{
   window.removeEventListener('message',instanceReady)
   window.removeEventListener('casio-launch-result',nativeInstanceReady)
   window.removeEventListener('pageshow',restoreLauncher)
+  window.removeEventListener('emu-back',mobileBack)
   clearInterval(refreshTimer)
   clearTimeout(toastTimer)
 })

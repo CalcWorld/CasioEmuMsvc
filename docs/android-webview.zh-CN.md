@@ -1,36 +1,42 @@
-# Android WebView 接入评估
+# Android WebView 宿主
 
-本文为设计建议。当前 APK 仍从 [Game.java](../app/src/main/java/com/tele/u8emulator/Game.java) 进入 SDLActivity 和 ImGui。首版建议采用单 Activity、单 WebView、单个本机模拟实例，先验证离线机型和内嵌调试器。保留当前 Android 构建作为回归基线。
+Android APK 使用原生 `Game` Activity 与系统 WebView，不再构建 SDL/ImGui 或 SDLActivity。桌面 WebView、ImGui、headless HTTP/WS 入口保持原有行为。要求 Android 7.0（API 24）及以上、支持 AndroidX WebKit 消息监听的系统 WebView；建议更新 Android System WebView。
 
-## 先解决实例生命周期
+## 架构和生命周期
 
-桌面 [AppRuntime](../CasioEmuMsvc/src/Server/AppRuntime.cpp) 持有机型目录、实例管理、插件监听和路由。[CoreProcess.hpp](../CasioEmuMsvc/src/Server/CoreProcess.hpp) 在 POSIX 平台通过 `posix_spawnp` 再启动一次可执行文件。Android 构建输出原生共享库，顶层 CMake 也明确关闭了 `CASIOEMU_WITH_NATIVE_SERVER`。直接打开这个开关不能得到可用的 Android 宿主。
+```text
+Game Activity / WebView
+    │ AndroidX WebMessage + JNI（虚拟 HTTPS 本地资源）
+    ▼
+AppRuntime / Bridge / Catalog（宿主进程）
+    │ Binder 只传递控制信息和两个 ParcelFileDescriptor
+    ▼
+WorkerService :emu_worker（非导出，独立进程）
+    │ 已有匿名管道及 MessagePack Worker
+    ▼
+NativeSession / 原生模拟核心
+```
 
-建议先在原生层跑通以下链路。
+- WebViewAssetLoader 提供 `https://appassets.androidplatform.net/`，仅处理应用内静态资源与原生面板资源。管理接口使用现有 Bridge；实际帧使用 AndroidX ArrayBuffer（二进制 API 不支持或读取失败时走现有 Base64 回退），每个读取请求有独立编号。Vue 组件复用同一 SDK，不需要 HTTP/WS 或 WASM。
+- 默认没有监听端口。已安装的 MCP 服务插件默认关闭；只有在插件管理器显式启用且确认生效后才会监听其配置的环回端口。现有插件端口/冲突行为保持一致。
+- 单个模拟实例，返回启动器可继续进入或停止，停止完成后再启动另一机型。调试器内嵌同一页面。后台/失焦释放按键；后台暂停模拟、立即保存持久存储（RAM/PRAM/Flash），恢复时尊重进入后台前的暂停状态。普通停止等待核心正常退出并保存，不把超时当成正常完成。进程被系统强制杀死不保证最后一个尚未完成的写入。
+- 视图旋转/渲染进程重建不等同于停止模拟。旧的 `com.tele.u8emulator.Game` component、`model_path` 快捷方式参数以及 `u8emu://online-auth` 授权回跳仍使用原有应用入口；在线授权继续原有 Android HTTPS/设备凭据及 Keystore 实现，不需要额外 callback 端口。
+- 生产 APK 的 applicationId、签名配置、外部 app-specific files 目录保持原样。正常覆盖安装不应清除旧 `models`、RAM/Flash/快照或配置；请保留原签名并备份机型。独立 debug 包使用原有 `.debug` 后缀，数据目录与正式版不同。Debug 插件 APK 同样使用独立的发现 action，不会与正式 APK 的同名插件冲突。
+- 文件导入使用系统文档选择器；导出 .package、诊断日志、快照、截图和录屏使用 CREATE_DOCUMENT，按块写入选定的 content URI，不要求把 URI 转为实际路径。手机不提供桌面独立窗口/日志目录操作。
 
-1. 从 [Worker.cpp](../CasioEmuMsvc/src/Server/Worker.cpp) 抽出接收命令、推进模拟、采集 LCD、发布订阅的公共循环。桌面继续用管道适配，Android 在专用线程持有 [NativeSession](../CasioEmuMsvc/src/API/NativeSession.hpp)。启动、停止、切换机型串行处理。JNI 和 UI 线程只投递请求，不能直接读写模拟器。
-2. 优先复用模型库、命令类型、MessagePack 帧和调试协议。把启动进程、网络监听和插件加载留在桌面适配层。先让 Android 编译最小会话目标，核对 CMake 源文件、链接依赖及 SDL 引用，再决定哪些管理路由可以原样复用。
-3. 单进程内先停止旧会话、唤醒并退出工作线程、释放设备、保存 RAM，再创建下一台。用实例代号丢弃旧回调。重点检查 [RuntimeState](../CasioEmuMsvc/src/Core/RuntimeState.cpp) 的全局指针、按键、LCD 历史、调试回调和计时基准。桌面子进程退出时由系统清理的状态，在同一进程重开机型时必须显式复位。
+## 构建与分发
 
-**首个验收条件**是在同一 Android 进程内重复执行 A → B → A，验证首帧、按键、暂停、单步、RAM 回读和线程回收。若无法可靠重建，优先评估应用私有进程中的绑定服务承载单个核心。暂不支持同进程多实例。
+需要 JDK 21、Node.js 22/npm、Python 3（测试/打包）、Android SDK 35、Build Tools 35.0.1、NDK 27.3.13750724（r27d）和 CMake 4.1.2。Gradle 自动构建 Vite 页面与资源。
 
-## 页面与 IPC
+```sh
+./gradlew :app:assembleRelease :android-plugins:assembleRelease
+python3 scripts/package_android.py --sha "$(git rev-parse --short HEAD)" \
+  --sdk "$ANDROID_HOME" --host-output app/build/outputs/apk/release \
+  --plugin-output android-plugins/build/outputs/apk --output packages
+```
 
-- Gradle 复用现有 Vite 构建，把产物加入生成的 assets。用 [WebViewAssetLoader](https://developer.android.com/reference/androidx/webkit/WebViewAssetLoader) 提供稳定的本地 HTTPS 来源，确保根路径、深链接、动态模块、机型面板和字体都能加载。APK 不开本地 HTTP/WS 端口。
-- 在 [transport.ts](../frontend/packages/sdk/transport.ts) 接入 [AndroidX WebKit 消息桥](https://developer.android.com/reference/androidx/webkit/WebViewCompat)。限定应用资源来源和主框架，外部链接交给系统浏览器。按安装的 WebView 能力检查消息监听及二进制支持。优先 ArrayBuffer，缺少二进制支持时复用已有分块传输。保持请求编号、逐包确认和慢消费者只保留最新 LCD 帧。渲染进程重建后注销旧通道并重新获取完整首帧。
-- [host.ts](../frontend/packages/app/host.ts) 当前通过原生桥判断是否拥有桌面窗口。把传输方式与弹窗能力分开。Android 用同页导航复用启动器、Device 和调试面板。检查启动回执、独立 LCD、调试器、登录、关闭、导出等所有依赖 `window.open`、`opener` 和 `window.close` 的入口。不可用的独立窗口操作应收起或改成内嵌视图。
-- 返回键依次处理弹窗、调试面板、模拟器和启动器。返回列表默认保留实例，切换机型前明确提示停止旧实例。旋转、进入后台和渲染进程异常不等同于主动关闭。失焦释放按键并静音，后台暂停并保存，恢复时保留用户此前主动暂停的状态，避免补跑后台时间。
+主 APK 提供 ARM64、ARMv7 和两种 ABI 的 universal 版本；不内置新版可选插件。打包脚本核对 APK 签名、各 ABI、资源、ELF 及 ZIP 的 16 KiB 对齐。每个支持 Android 的插件是单独的 universal APK。安装插件后重新启动模拟器，在插件管理器中查看/设置。原 ImGui 插件 APK 的 `fPluginLoad` ABI 与新版不兼容，但不会删除原 APK 或用户数据。
 
-## Android 现有能力
+## 验证
 
-| 项目 | 接入前需要处理 |
-|---|---|
-| 机型和存档 | 沿用现有应用外部文件目录。显式传入目录，核对 models、roms.db、RAM、Flash、快照和 config。验证覆盖安装能看到原有数据。 |
-| 文件和分享 | 将文件选择、成对取消回调、导入密码、下载、截图和录屏接到系统文档选择器或 MediaStore。按流处理 content URI，不能把它当作本地路径。 |
-| 登录和更新 | [OnlineModelClient.cpp](../CasioEmuMsvc/src/StartupUi/OnlineModelClient.cpp) 通过 SDL 获取 Activity 和 JNI 环境。先把 Game 中的网络、身份及令牌存储提取成可复用的 Android 服务，再接外部浏览器授权和回跳。 |
-| 其他入口 | 保留震动、桌面机型快捷方式、外部打开文件和现有 singleTask 重入。核查旧插件资产与新插件管理器差异，首版隐藏没有宿主能力的入口。 |
-| 设置 | 语言、主题等继续使用前端偏好。LCD 拖影和帧率由原生会话管理，Android 默认关闭拖影。切换到 WebView 后需单独评估帧率与耗电。 |
-
-## 验证顺序
-
-先做无页面的会话重建测试，再打通一个真实本地机型的开机、按键、LCD 和内嵌调试，之后验证文件、登录及旧数据兼容。保留 ARMv7、ARM64 构建，使用实际设备验证多点触控、输入法、窄屏、旋转、返回手势、后台恢复和 WebView 渲染进程重建。最终切换默认入口前，覆盖无网络启动和已有用户升级路径。
+`scripts/android_webview_test.sh` 在具有 KVM 的全新 Android 35 x86_64 模拟器上构建、安装 Debug 宿主、所有声明支持 Android 的插件和 instrumentation APK。这个测试 ABI 不进入生产 APK。测试使用生成的合成模型、真实 Activity/WebView、真实二进制 IPC、LCD/按键、DivKit、MCP 监听启停、后台存档和跨机型 Worker 重建。物理 ARM64/ARMv7 真机仍需检查升级、快捷方式、外部浏览器真实授权、系统文档提供者、录屏、多点触控、输入法和各厂商 WebView/后台行为；实际运行不能由静态 APK 检查替代。

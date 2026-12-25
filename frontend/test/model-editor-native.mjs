@@ -111,25 +111,34 @@ try {
     await enter.waitFor()
     return {popup,trace}
   }
-  const dot=6  // F820 bit 1 is column 6 of the first body row in the synthetic program.
-  const alpha=popup=>popup.locator('canvas.lcd').evaluate(canvas=>canvas.getContext('2d').getImageData(6,0,1,1).data[3])
+  // F820 bit 1 is dot 6 of the first body row. Adjacent dot 7 is bit 0
+  // and never set by this synthetic ROM, so it is a simultaneous neutral
+  // reference even when a slow Debug worker is still settling its LCD.
+  const dot=6, reference=7
+  const frameDelta=trace=>trace.frame[3][dot]-trace.frame[3][reference]
+  const canvasLcd=(popup,pressed)=>popup.locator('canvas.lcd').evaluate((canvas,{dot,pressed})=>{
+    const d=canvas.getContext('2d').getImageData(dot,0,2,1).data
+    return d[7]>0 && (pressed ? d[3]-d[7]>10 : Math.abs(d[3]-d[7])<=5)
+  },{dot,pressed})
   async function verifyKey(popup,trace,binding) {
-    // Allow the LCD response to settle at its unpressed contrast level.
-    await delay(175)
-    const idle=trace.frame[3][dot]
+    await until(()=>!trace.frame[5].length && trace.frame[3][reference]>0 && Math.abs(frameDelta(trace))<=5,
+      'synthetic LCD did not initialize at neutral contrast')
+    await until(()=>canvasLcd(popup,false),
+      'neutral LCD contrast was not rendered')
     const sequence=trace.frame[1]
-    let lit
     await popup.keyboard.down(binding)
     try {
       const pressed=await until(()=>trace.frame[1]>sequence && trace.frame[5].includes(0x11) &&
-        trace.frame[3][dot]>idle+10 && trace.frame,'key did not change the worker LCD')
-      await until(async()=> (await alpha(popup))>idle+10,'worker LCD change not rendered by the Vue canvas')
+        trace.frame[3][reference]>0 && frameDelta(trace)>10 && trace.frame,
+        'key did not change the worker LCD relative to its neutral reference')
+      await until(()=>canvasLcd(popup,true),
+        'worker key-specific LCD change not rendered by the Vue canvas')
       assert.equal(pressed[5].length,1)
-      await delay(150)
-      lit=trace.frame[3][dot]
     } finally { await popup.keyboard.up(binding) }
-    await until(()=>!trace.frame[5].length && trace.frame[3][dot]<lit-5,
-      'LCD/key did not release (idle '+idle+', lit '+lit+')')
+    await until(()=>!trace.frame[5].length && trace.frame[3][reference]>0 && Math.abs(frameDelta(trace))<=5,
+      'LCD/key did not return to the neutral reference')
+    await until(()=>canvasLcd(popup,false),
+      'released worker LCD not rendered at neutral contrast')
   }
 
   const first=await open()

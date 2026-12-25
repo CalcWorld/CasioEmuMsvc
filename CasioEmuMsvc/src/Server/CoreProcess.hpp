@@ -9,7 +9,7 @@
 #include <utility>
 #ifdef _WIN32
 #include <windows.h>
-#else
+#elif !defined(__ANDROID__)
 #include <spawn.h>
 #include <sys/wait.h>
 #include <cerrno>
@@ -18,9 +18,17 @@ extern char** environ;
 #endif
 
 namespace casioemu {
+#ifdef __ANDROID__
+bool LaunchAndroidCore(const std::string& instanceId, WorkerPipe& parent,
+    std::function<void()> exited,std::function<void()>* cancel);
+#endif
 // Only the two child pipe ends are inherited. Never put the model or credentials on argv.
 inline bool LaunchCore(const char* executable, const std::string& instanceId, WorkerPipe& parent, std::function<void()> exited, std::function<void()>* cancel = nullptr) {
-	const auto logDirectory=logger::SessionDirectory();
+	#ifdef __ANDROID__
+    (void)executable;
+    return LaunchAndroidCore(instanceId,parent,std::move(exited),cancel);
+#else
+    const auto logDirectory=logger::SessionDirectory();
 #ifdef _WIN32
 	std::wstring exe(32768, L'\0');
 	auto length = GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
@@ -126,5 +134,6 @@ inline bool LaunchCore(const char* executable, const std::string& instanceId, Wo
 	}
 #endif
 	return true;
+#endif
 }
 }

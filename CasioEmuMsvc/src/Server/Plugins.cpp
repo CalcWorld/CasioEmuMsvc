@@ -1,5 +1,8 @@
 #include "Platform/Log.hpp"
 #include "Plugins.hpp"
+#ifdef __ANDROID__
+#include "Platform/AndroidPlatform.hpp"
+#endif
 #include "PluginSettings.hpp"
 #include "Core/DebugEventBus.hpp"
 #include <fstream>
@@ -195,11 +198,27 @@ static fs::path configFile(const std::string& id) {
     return fs::path("config")/"plugins"/(id+".json");
 }
 
+fs::path Plugins::directory(const std::string& id) const {
+#ifdef __APPLE__
+    if (!legacyRoot.empty()) {
+        std::error_code ec;
+        if (!fs::is_directory(root/id,ec)) return legacyRoot/id;
+    }
+#endif
+    return root/id;
+}
+
 J Plugins::scan() const {
     J items = J::object();
     static const std::regex identifier("[a-zA-Z][a-zA-Z0-9_-]{0,39}");
+    std::vector<fs::path> roots;
+#ifdef __APPLE__
+    if (!legacyRoot.empty()) roots.push_back(legacyRoot);
+#endif
+    roots.push_back(root);
+    for (const auto& location:roots) {
     std::error_code ec;
-    for (fs::directory_iterator it(root,ec),end; !ec && it!=end; it.increment(ec)) {
+    for (fs::directory_iterator it(location,ec),end; !ec && it!=end; it.increment(ec)) {
         const auto& dir = it->path();
         auto name = dir.filename().u8string();
         std::string id(name.begin(),name.end());
@@ -248,11 +267,26 @@ J Plugins::scan() const {
             items[id] = {{"id",id},{"error",e.what()}};
         }
     }
+    }
     return items;
 }
 
 Plugins::Plugins(const char* executable, const char* kind, Request callback, DebugEventBus* events)
+#ifdef __ANDROID__
+    : root(android::PluginsDirectory()), request(std::move(callback)), scope(kind) {
+    (void)executable;
+#else
     : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)), scope(kind) {
+#ifdef __APPLE__
+    // Keep an app bundle's signature intact when installing optional plugins.
+    // Existing in-bundle plugins continue to work, unless replaced by a sidecar.
+    const auto exe=fs::absolute(executable);
+    if (exe.parent_path().filename()=="MacOS" && exe.parent_path().parent_path().filename()=="Contents") {
+        const auto bundle=exe.parent_path().parent_path().parent_path();
+        if (bundle.extension()==".app") {legacyRoot=root;root=bundle.parent_path()/"plugins";}
+    }
+#endif
+#endif
     if (scope=="service") return; // Start it after its owning transport is ready.
     auto items = scan();
     for (auto& [id,item] : items.items())
@@ -263,9 +297,9 @@ Plugins::Plugins(const char* executable, const char* kind, Request callback, Deb
 void Plugins::load(const std::string& id,const J& item,DebugEventBus* events) {
     try {
 #ifdef _WIN32
-        auto file = root/id/(id+".dll");
+        auto file = directory(id)/(id+".dll");
 #else
-        auto file = root/id/(id+".so");
+        auto file = directory(id)/(id+".so");
 #endif
         if (item.contains("endpoint"))
             for (auto& [_,module] : loaded)

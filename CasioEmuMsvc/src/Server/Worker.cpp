@@ -11,6 +11,9 @@
 #include <mutex>
 #include "Subscriptions.hpp"
 #include "ModelConfig.h"
+#ifdef __ANDROID__
+#include "Platform/AndroidPlatform.hpp"
+#endif
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "StartupUi/OnlineModelPackage.h"
 #endif
@@ -25,7 +28,11 @@ struct Worker {
 		if(!link.inherit(endpoint)) throw std::runtime_error("Invalid worker pipes");
 	}
 
-	bool send(const Json& value) {
+#ifdef __ANDROID__
+    explicit Worker(WorkerPipe pipes):link(std::move(pipes)) {}
+#endif
+
+    bool send(const Json& value) {
 		auto bytes = Json::to_msgpack(value);
 		return link.send(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 	}
@@ -101,13 +108,21 @@ struct Worker {
 		} else
 #endif
 		if (!LoadModelInfoFromFolder(path,model,nullptr,&error,true,&diagnostic)) throw ModelDiagnosticError(error,diagnostic);
-		NativeSession core(model, path, std::move(resources));
+        NativeSession core(model, path, std::move(resources));
+#ifdef __ANDROID__
+        core.setVibration([](unsigned ms){android::Vibrate(ms);});
+        bool background=false, resumeAfterBackground=false;
+#endif
 		logger::Info("Worker","Model initialized; hardware %d",model.hardware_id);
 		std::deque<Json> pending;
 		std::set<int> requestedKeys, scriptKeys, clientKeys;
 		Plugins plugins(executable,"instance",[&](const std::string& method,const Json& args,const CE_Stream*) -> Json {
-			if (method=="pause") {
-				core.pause(args.get<bool>());
+            if (method=="pause") {
+#ifdef __ANDROID__
+                if (background) resumeAfterBackground=!args.get<bool>();
+                else
+#endif
+                core.pause(args.get<bool>());
 				return nullptr;
 			}
 			if (method=="hardware") return core.devices.hardware();
@@ -124,7 +139,10 @@ struct Worker {
 				requestedKeys.clear();
 				return nullptr;
 			}
-			if (method=="key") {
+            if (method=="key") {
+#ifdef __ANDROID__
+                if(background)return nullptr;
+#endif
 				const bool ti=model.hardware_id==HW_TI_MATH_PRINT;
 				for (const auto& button:model.buttons) {
 					const int code=button.kiko;
@@ -178,7 +196,27 @@ struct Worker {
 			bool changed = version!=core.tools.version();
 			while (!pending.empty()) {
 				const auto& c = pending.front();
-				if (c[0]==wire::lcdSettings) {
+#ifdef __ANDROID__
+                if (c[0]==wire::mobileForeground) {
+                    const bool active=c[1];
+                    if (!active && !background) {
+                        resumeAfterBackground=!core.paused();
+                        background=true;
+                        core.pause(true);
+                        core.releaseAll();
+                        held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
+                        releaseAfter.fill(0); nextStroke=0;
+                        core.persistStorage();
+                    } else if (active && background) {
+                        background=false;
+                        if (resumeAfterBackground) core.pause(false);
+                    }
+                    changed=true;
+                    pending.pop_front();
+                    continue;
+                }
+#endif
+                if (c[0]==wire::lcdSettings) {
 					fps=c[1].at("fps").get<unsigned>();
 					const bool ghosting=c[1].at("ghosting");
 					if (ghosting!=lcd_platform::ghosting) {
@@ -210,7 +248,10 @@ struct Worker {
 				}
 				if (c[0] == wire::key) {
 					int code = c[1];
-					auto& owner=c.size()==4 ? scriptKeys : clientKeys;
+#ifdef __ANDROID__
+                    if (background) {pending.pop_front();continue;}
+#endif
+                    auto& owner=c.size()==4 ? scriptKeys : clientKeys;
 					auto& other=c.size()==4 ? clientKeys : scriptKeys;
 					if (other.contains(code)) {
 						if (c[2].get<bool>()) owner.insert(code);
@@ -231,8 +272,14 @@ struct Worker {
 						held.erase(code);
 						if (held.empty()) nextStroke = now + interval + 2;
 					}
-					core.key(uint8_t(code), c[2]);
-				} else if (c[0] == wire::pause) core.pause(c[1]);
+                    core.key(uint8_t(code), c[2]);
+                } else if (c[0] == wire::pause) {
+#ifdef __ANDROID__
+                    if (background) resumeAfterBackground=!c[1].get<bool>();
+                    else
+#endif
+                    core.pause(c[1]);
+                }
 				else if (c[0] == wire::reset) {
 					core.reset();
 					held.clear(); requestedKeys.clear(); scriptKeys.clear(); clientKeys.clear();
@@ -273,4 +320,9 @@ struct Worker {
 int runWorker(const std::string& endpoint, const char* executable) {
 	return Worker(endpoint).run(executable);
 }
+#ifdef __ANDROID__
+int runWorker(WorkerPipe link,const char* executable) {
+    return Worker(std::move(link)).run(executable);
+}
+#endif
 }

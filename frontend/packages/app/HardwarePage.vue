@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
 import {activatePopup} from './host'
+import {singleWindowHost} from '../sdk/transport'
 import {prepareDisplay,download} from '../renderer/capture'
 import type {Model,Hardware} from '../sdk'
 import {type Panel,useStream,useActions} from './debug'
@@ -59,7 +60,7 @@ function popout(){
 }
 function screenshot(){
   canvas.value!.toBlob(blob=>{
-    if(blob)download(blob,p.model.name+'-'+Date.now()+'.png')
+    if(blob)void download(blob,p.model.name+'-'+Date.now()+'.png').catch(()=>error.value='Web.CaptureFailed')
     else error.value='Web.CaptureFailed'
   })
 }
@@ -101,7 +102,7 @@ function record(){
       stream?.getTracks().forEach(track=>track.stop())
       recording.value=false
       recorder=undefined
-      if(encoded>1)download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm'))
+      if(encoded>1)void download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm')).catch(()=>error.value='Web.CaptureFailed')
       else error.value='Web.CaptureFailed'
     }
     r.start(250)
@@ -132,7 +133,7 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
 <section class="tools" id="panel-hardware" aria-labelledby="tab-hardware" role="tabpanel">
   <div class="bar">
     <button :disabled="!draw" @click="screenshot">{{t('ScreenshotBtn')}}</button>
-    <button :disabled="!draw" @click="popout">{{t('PopUpScreenBtn')}}</button>
+    <button v-if="!singleWindowHost()" :disabled="!draw" @click="popout">{{t('PopUpScreenBtn')}}</button>
     <button :disabled="!draw||stopping" @click="record">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
     <span v-if="recording">{{format('RecordStatus',count)}}</span>
   </div>

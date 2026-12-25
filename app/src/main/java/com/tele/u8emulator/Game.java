@@ -1,77 +1,118 @@
 package com.tele.u8emulator;
-import org.libsdl.app.SDLActivity;
-import android.os.Vibrator;
-import android.os.Environment;
-import android.os.Build;
-import android.os.Bundle;
-import android.view.View;
-import android.view.WindowManager;
+
 import android.app.Activity;
-import android.net.Uri;
-import android.database.Cursor;
-import android.provider.DocumentsContract;
-import android.provider.OpenableColumns;
-import android.provider.MediaStore;
-import android.content.pm.PackageManager;
-import android.content.pm.PackageInfo;
-import android.content.pm.ResolveInfo;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.ShortcutInfo;
-import android.content.pm.ShortcutManager;
-import android.content.ContentResolver;
-import android.content.ContentValues;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
-import android.media.MediaScannerConnection;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Vibrator;
+import android.provider.OpenableColumns;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.util.Log;
-import android.graphics.Bitmap;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
-import android.app.AlertDialog;
-import android.content.ClipboardManager;
-import android.content.ClipData;
-import android.content.DialogInterface;
-import android.system.Os;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.ByteArrayOutputStream;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebMessageCompat;
+import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
+
+import org.json.JSONObject;
+import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
-import java.util.ArrayList;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipEntry;
-import java.util.LinkedHashSet;
-import java.util.Enumeration;
 import java.security.KeyStore;
 import java.security.MessageDigest;
+import java.lang.ref.WeakReference;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
-import android.security.keystore.KeyGenParameterSpec;
-import android.security.keystore.KeyProperties;
-import android.util.Base64;
-import io.sentry.Sentry;
-import org.json.JSONObject;
-public class Game extends SDLActivity {
-    private static final String TAG = "Game";
-    private static Uri pendingUri = null;
-    private static byte[] pendingData = null;
-    private static int pendingRequestCode = -1;
+
+/** Existing Activity component and application/storage identity, with a
+ * native-backed WebView instead of SDLActivity. */
+public class Game extends Activity {
+    private static final String TAG = "CasioEmu";
+    static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final int MAX_ONLINE_RESPONSE_SIZE = 40 * 1024 * 1024;
     private static final String ASSET_VERSION_FILE = "locales_asset_version.txt";
     private static final String ONLINE_KEY_ALIAS = "CasioEmuMsvcOnlineDeviceKey";
     private static final String ONLINE_PREFS = "casioemu_online_device";
-    private String pendingOnlineAuthorizationGrant = null;
-    private boolean onlineAuthorizationCallbackReady = false;
+    static { System.loadLibrary("main"); }
+    static volatile Context appContext;
+    static volatile File dataDirectory, internalDirectory, pluginDirectory;
+    private static final ExecutorService HOST=Executors.newSingleThreadExecutor();
+    private static final ExecutorService FILES=Executors.newSingleThreadExecutor();
+    private static final Handler MAIN=new Handler(Looper.getMainLooper());
+    private static final AtomicLong DOCUMENTS=new AtomicLong();
+    private static volatile WeakReference<Game> current=new WeakReference<>(null);
+    // Access only on HOST. Keep the app runtime during configuration changes.
+    private static boolean nativeRunning=false;
 
+    static native String nativeAbi();
+    static native boolean nativeCreate(byte[] data,byte[] internal,byte[] plugins);
+    static native void nativeDestroy();
+    static native void nativeDocument(long id);
+    static native void nativeMessage(long id,byte[] message);
+    static native void nativePacket(long id,int channel,int nonce);
+    static native void nativeForeground(boolean active);
+    static native void nativeApproval(byte[] grant);
+    static native byte[] nativeShortcut(byte[] folder);
+    static native NativeResource nativePanel(byte[] path,byte[] revision);
+    static native int nativeRunWorker(int input,int output,byte[] data,byte[] internal,
+        byte[] plugins,byte[] id,byte[] logDirectory);
+    static native void nativeWorkerExited(long token,int pid);
+
+    static byte[] utf8(String text){ return text.getBytes(StandardCharsets.UTF_8); }
+    static String text(byte[] value){ return value==null?"":new String(value,StandardCharsets.UTF_8); }
+    static final class NativeResource {
+        final int status; final String mime; final byte[] body;
+        NativeResource(int status,String mime,byte[] body){this.status=status;this.mime=mime;this.body=body;}
+    }
+    private FrameLayout container;
+    private WebView web;
+    private long document;
+    private String lastUrl=ORIGIN+"/";
+    private JavaScriptReplyProxy proxy;
+    private final Set<JavaScriptReplyProxy> retired=Collections.newSetFromMap(new WeakHashMap<>());
+    private boolean foreground, destroyed;
+    private String pendingGrant;
+    private String pendingModel;
+    private ValueCallback<Uri[]> chooser;
+    private CompletableFuture<String> iconChoice;
+    private Download download;
+    private static final AtomicInteger REQUESTS=new AtomicInteger(100);
+    private int chooserRequest=-1,iconRequest=-1,saveRequest=-1;
+    private static int requestCode(){return REQUESTS.getAndUpdate(n->n>=60000?100:n+1);}
     public static byte[] checkUpdate(String url) {
         try {
             java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
@@ -107,7 +148,7 @@ public class Game extends SDLActivity {
         return generator.generateKey();
     }
     private static byte[] loadOnlineSecret(String preferenceKey) throws Exception {
-        Activity activity = SDLActivity.mSingleton;
+        Context activity = appContext;
         String encoded = activity.getSharedPreferences(ONLINE_PREFS, Context.MODE_PRIVATE)
                 .getString(preferenceKey, null);
         if (encoded == null) return null;
@@ -121,7 +162,7 @@ public class Game extends SDLActivity {
         return cipher.doFinal(stored, iv.length, stored.length - iv.length);
     }
     private static boolean saveOnlineSecret(String preferenceKey, byte[] value) throws Exception {
-        Activity activity = SDLActivity.mSingleton;
+        Context activity = appContext;
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, onlineIdentityKey());
         cipher.updateAAD(preferenceKey.getBytes(StandardCharsets.UTF_8));
@@ -169,7 +210,7 @@ public class Game extends SDLActivity {
     }
     public static void clearOnlineToken(String api) {
         try {
-            Activity activity = SDLActivity.mSingleton;
+            Context activity = appContext;
             activity.getSharedPreferences(ONLINE_PREFS, Context.MODE_PRIVATE).edit()
                     .remove(onlineTokenPreferenceKey(api)).apply();
         } catch (Exception error) {
@@ -229,55 +270,6 @@ public class Game extends SDLActivity {
             if (connection != null) connection.disconnect();
         }
     }
-    private void setImmersiveMode() {
-        if (Build.VERSION.SDK_INT >= 19) {
-            View decorView = getWindow().getDecorView();
-            int flags = View.SYSTEM_UI_FLAG_FULLSCREEN |
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
-                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-            decorView.setSystemUiVisibility(flags);
-        }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        if (Build.VERSION.SDK_INT >= 28) {
-            WindowManager.LayoutParams attributes = getWindow().getAttributes();
-            attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
-            getWindow().setAttributes(attributes);
-        }
-        SDLActivity.onNativeResize();
-    }
-    @Override
-    protected String[] getArguments() {
-        Intent intent = getIntent();
-        if (intent != null) {
-            String modelPath = intent.getStringExtra("model_path");
-            if (modelPath != null && !modelPath.isEmpty()) {
-                return new String[]{ modelPath };
-            }
-        }
-        return new String[0];
-    }
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        handleOnlineAuthorizationIntent(getIntent());
-        setImmersiveMode();
-        extractAssets();
-        checkAndExtractPluginAssets();
-        try {
-            Os.setenv("TMPDIR", getCacheDir().getAbsolutePath(), true);
-        } catch (Exception e) {}
-    }
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            setImmersiveMode();
-        }
-    }
-
     private void copyAsset(String assetName, File outputFile) throws IOException {
         File parent = outputFile.getParentFile();
         if (parent != null && !parent.exists()) {
@@ -290,57 +282,6 @@ public class Game extends SDLActivity {
             while ((read = in.read(buffer)) != -1) {
                 out.write(buffer, 0, read);
             }
-        }
-    }
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleOnlineAuthorizationIntent(intent);
-    }
-    private synchronized void handleOnlineAuthorizationIntent(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
-        Uri uri = intent.getData();
-        if (uri != null && "u8emu".equalsIgnoreCase(uri.getScheme())
-                && "online-auth".equalsIgnoreCase(uri.getHost())) {
-            String grant = uri.getQueryParameter("approval_grant");
-            pendingOnlineAuthorizationGrant = grant == null ? "" : grant;
-            onlineAuthorizationCallbackReady = false;
-            setIntent(new Intent(Intent.ACTION_MAIN));
-            getWindow().getDecorView().postDelayed(() -> {
-                setImmersiveMode();
-                getWindow().getDecorView().requestLayout();
-                getWindow().getDecorView().invalidate();
-                SDLActivity.handleNativeState();
-                synchronized (Game.this) {
-                    onlineAuthorizationCallbackReady = true;
-                }
-            }, 250);
-        }
-    }
-    public synchronized String consumeOnlineAuthorizationCallback() {
-        if (!onlineAuthorizationCallbackReady) return null;
-        String grant = pendingOnlineAuthorizationGrant;
-        pendingOnlineAuthorizationGrant = null;
-        onlineAuthorizationCallbackReady = false;
-        return grant;
-    }
-    public synchronized void clearOnlineAuthorizationCallback() {
-        pendingOnlineAuthorizationGrant = null;
-        onlineAuthorizationCallbackReady = false;
-        Intent intent = getIntent();
-        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction())) {
-            setIntent(new Intent(Intent.ACTION_MAIN));
-        }
-    }
-    public boolean openOnlineAuthorization(String url) {
-        try {
-            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            startActivity(intent);
-            return true;
-        } catch (Exception error) {
-            Log.e(TAG, "Failed to open online authorization", error);
-            return false;
         }
     }
     private String getAssetVersionTag() {
@@ -373,8 +314,7 @@ public class Game extends SDLActivity {
         }
     }
     private void extractAssets() {
-        File externalDir = getExternalFilesDir(null);
-        if (externalDir == null) return;
+        File externalDir = dataDirectory;
         try {
             File romsDb = new File(externalDir, "roms.db");
             if (!romsDb.exists()) {
@@ -425,406 +365,507 @@ public class Game extends SDLActivity {
             Log.e(TAG, "Failed to extract locales: " + e.getMessage());
         }
     }
-    public static void checkAndExtractPluginAssets() {
-        Game activity = (Game) SDLActivity.mSingleton;
-        PackageManager pm = activity.getPackageManager();
-        Intent pluginIntent = new Intent("com.tele.u8emulator.PLUGIN");
-        List<ResolveInfo> resolveInfos = pm.queryIntentActivities(pluginIntent, 0);
-        File pluginsDir = new File(activity.getCacheDir(), "plugins_so");
-        if (!pluginsDir.exists()) pluginsDir.mkdirs();
-        File loadOrderFile = new File(pluginsDir, "load_order.txt");
-        if (loadOrderFile.exists()) loadOrderFile.delete();
-        File infoFile = new File(pluginsDir, "plugins_info.txt");
-        LinkedHashSet<String> loadOrder = new LinkedHashSet<>();
-        StringBuilder infoBuilder = new StringBuilder();
-        for (ResolveInfo info : resolveInfos) {
-            try {
-                ApplicationInfo appInfo = pm.getApplicationInfo(info.activityInfo.packageName, PackageManager.GET_META_DATA);
-                Bundle metaData = appInfo.metaData;
-                ZipFile zipFile = new ZipFile(appInfo.sourceDir);
-                String targetAbi = Build.SUPPORTED_ABIS[0];
-                String libPrefix = "lib/" + targetAbi + "/";
-                List<String> extractedSos = new ArrayList<>();
-                Enumeration<? extends ZipEntry> entries = zipFile.entries();
-                while (entries.hasMoreElements()) {
-                    ZipEntry entry = entries.nextElement();
-                    String name = entry.getName();
-                    if (name.startsWith(libPrefix) && name.endsWith(".so")) {
-                        String soName = new File(name).getName();
-                        if (soName.contains("libc++_shared")) continue;
-                        File outFile = new File(pluginsDir, soName);
-                        File canonicalPluginsDir = pluginsDir.getCanonicalFile();
-                        File canonicalOutFile = outFile.getCanonicalFile();
-                        String pluginsPath = canonicalPluginsDir.getPath() + File.separator;
-                        String outPath = canonicalOutFile.getPath();
-                        if (!outPath.equals(canonicalPluginsDir.getPath()) && !outPath.startsWith(pluginsPath)) {
-                            throw new SecurityException("Bad zip entry path: " + name);
-                        }
-                        InputStream in = zipFile.getInputStream(entry);
-                        FileOutputStream out = new FileOutputStream(canonicalOutFile);
-                        byte[] buffer = new byte[8192];
-                        int read;
-                        while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
-                        in.close(); out.close();
-                        extractedSos.add(soName);
-                    }
-                }
-                zipFile.close();
-                String pName = "Unknown Plugin", pAuthor = "Unknown", pVer = "1.0", pDesc = "No description";
 
-                if (metaData != null) {
-                    pName = metaData.getString("casioemu.plugin.name", pName);
-                    pAuthor = metaData.getString("casioemu.plugin.author", pAuthor);
-                    Object v = metaData.get("casioemu.plugin.version");
-                    if (v != null) pVer = v.toString();
-                    pDesc = metaData.getString("casioemu.plugin.desc", pDesc);
-                    String initClassName = metaData.getString("casioemu.plugin.init_class");
-                    if (initClassName != null && !initClassName.isEmpty()) {
-                        Context pluginContext = activity.createPackageContext(appInfo.packageName, Context.CONTEXT_INCLUDE_CODE | Context.CONTEXT_IGNORE_SECURITY);
-                        ClassLoader pluginLoader = pluginContext.getClassLoader();
-                        Class<?> initClass = pluginLoader.loadClass(initClassName);
-                        java.lang.reflect.Method initMethod = initClass.getMethod("init", Context.class, Context.class, String.class);
-                        initMethod.invoke(null, activity, pluginContext, activity.getCacheDir().getAbsolutePath());
-                    }
-                    String deps = metaData.getString("casioemu.plugin.dependencies");
-                    if (deps != null && !deps.isEmpty()) {
-                        for (String dep : deps.split(",")) loadOrder.add(dep.trim());
-                    }
-                    String mainLib = metaData.getString("casioemu.plugin.main_lib");
-                    if (mainLib != null && !mainLib.isEmpty()) {
-                        loadOrder.add(mainLib.trim());
-                    } else {
-                        for (String so : extractedSos) loadOrder.add(so);
-                    }
-                } else {
-                    for (String so : extractedSos) loadOrder.add(so);
-                }
-                infoBuilder.append("Name: ").append(pName).append("\n");
-                infoBuilder.append("Author: ").append(pAuthor).append("\n");
-                infoBuilder.append("Version: ").append(pVer).append("\n");
-                infoBuilder.append("Description: ").append(pDesc).append("\n");
-                infoBuilder.append("Package: ").append(appInfo.packageName).append("\n");
-                infoBuilder.append("---\n");
-
-            } catch (Exception e) {
-                Log.e(TAG, "Error processing plugin: " + e.getMessage());
-            }
+    // Keep API 33 callback types out of the Activity's field descriptors so
+    // loading Game itself remains compatible with Android 7–12.
+    private Object backCallback;
+    @androidx.annotation.RequiresApi(33)
+    private static final class Api33Back {
+        static Object register(Game game) {
+            android.window.OnBackInvokedCallback callback=game::onBackPressed;
+            game.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+            return callback;
         }
+        static void unregister(Game game,Object callback) {
+            game.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback)callback);
+        }
+    }
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        if(Build.VERSION.SDK_INT>=33)backCallback=Api33Back.register(this);
+        appContext=getApplicationContext();
+        current=new WeakReference<>(this);
+        container=new FrameLayout(this);
+        setContentView(container);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
+        ViewCompat.setOnApplyWindowInsetsListener(container,(view,insets)->{
+            Insets safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() |
+                WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
+            return insets;
+        });
+        immersive();
+        ProgressBar progress=new ProgressBar(this);
+        FrameLayout.LayoutParams center=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,android.view.Gravity.CENTER);
+        container.addView(progress,center);
+        if(saved!=null && trusted(Uri.parse(saved.getString("page",""))))lastUrl=saved.getString("page");
+        readIntent(getIntent());
+        HOST.execute(()->{
+            try {
+                if (!nativeRunning) {
+                    dataDirectory=getExternalFilesDir(null);
+                    if(dataDirectory==null)dataDirectory=getFilesDir();
+                    internalDirectory=getFilesDir();
+                    if(!dataDirectory.isDirectory()&&!dataDirectory.mkdirs())throw new IOException("Storage unavailable");
+                    File models=new File(dataDirectory,"models");
+                    if(!models.isDirectory()&&!models.mkdirs())throw new IOException("Models unavailable");
+                    extractAssets();
+                    pluginDirectory=PluginPackages.discover(appContext);
+                    android.system.Os.setenv("TMPDIR",getCacheDir().getAbsolutePath(),true);
+                    nativeRunning=nativeCreate(utf8(dataDirectory.getAbsolutePath()),utf8(internalDirectory.getAbsolutePath()),
+                        utf8(pluginDirectory.getAbsolutePath()));
+                    if(!nativeRunning)throw new IOException("Native runtime unavailable");
+                }
+                MAIN.post(()->{
+                    if(destroyed)return;
+                    nativeForeground(foreground);
+                    createWebView(lastUrl);
+                    consumeIntent();
+                });
+            }catch(Exception failure){MAIN.post(()->showFatal("Unable to initialize CasioEmu."));}
+        });
+    }
+    private void showFatal(String message) {
+        if(destroyed)return;
+        container.removeAllViews();
+        TextView explanation=new TextView(this);
+        explanation.setText(message);explanation.setGravity(android.view.Gravity.CENTER);
+        container.addView(explanation,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void immersive() {
+        WindowInsetsControllerCompat controller=WindowCompat.getInsetsController(getWindow(),container);
+        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        controller.hide(WindowInsetsCompat.Type.systemBars());
+    }
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if(focus&&container!=null)immersive();
+    }
+    private static boolean trusted(Uri uri) {
+        return uri!=null && "https".equals(uri.getScheme()) &&
+            "appassets.androidplatform.net".equals(uri.getHost()) && uri.getUserInfo()==null &&
+            (uri.getPort()==-1 || uri.getPort()==443);
+    }
+    private static boolean trusted(String url){return url!=null&&trusted(Uri.parse(url));}
 
+    private WebResourceResponse asset(String path) {
+        if(path.isEmpty() || path.equals("emu") || path.equals("emu/") ||
+            path.equals("debugger") || path.equals("debugger/"))path="index.html";
+        if(path.length()>2048 || path.startsWith("/") || path.contains("..") || path.contains("\\") ||
+            path.contains(":") || path.contains("%") || path.contains("\0"))return missing(404);
+        String mime="application/octet-stream";
+        String ext=path.substring(Math.max(0,path.lastIndexOf('.')+1));
+        switch(ext) {
+            case "html": mime="text/html";break;
+            case "js":case "mjs":mime="text/javascript";break;
+            case "css":mime="text/css";break;
+            case "json":mime="application/json";break;
+            case "svg":mime="image/svg+xml";break;
+            case "png":mime="image/png";break;
+            case "jpg":case "jpeg":mime="image/jpeg";break;
+            case "webp":mime="image/webp";break;
+            case "ico":mime="image/x-icon";break;
+            case "woff":mime="font/woff";break;
+            case "woff2":mime="font/woff2";break;
+            case "ttf":mime="font/ttf";break;
+            case "wasm":mime="application/wasm";break;
+            case "txt":mime="text/plain";break;
+        }
         try {
-            FileOutputStream fos = new FileOutputStream(loadOrderFile);
-            for (String so : loadOrder) {
-                fos.write((so + "\n").getBytes());
-            }
-            fos.close();
-            FileOutputStream fosInfo = new FileOutputStream(infoFile);
-            fosInfo.write(infoBuilder.toString().getBytes());
-            fosInfo.close();
-            Os.setenv("CASIOEMU_PLUGINS_DIR", pluginsDir.getAbsolutePath(), true);
-        } catch (Exception e) {}
+            Map<String,String> headers=new HashMap<>();
+            headers.put("Cache-Control",path.equals("index.html")?"no-store":"no-cache");
+            if(path.equals("index.html"))headers.put("Content-Security-Policy","frame-src 'none'; object-src 'none'");
+            return new WebResourceResponse(mime,null,200,"OK",headers,getAssets().open("web/"+path));
+        }catch(IOException failure){return missing(404);}
     }
-    public void onNativeCrash(String message) {
-        Log.e(TAG, "Native crash: " + message);
-        runOnUiThread(() -> {
-            new AlertDialog.Builder(this)
-                .setTitle("Crash Detected")
-                .setMessage(message)
-                .setPositiveButton("Copy", (dialog, which) -> {
-                    ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    ClipData clip = ClipData.newPlainText("Crash Log", message);
-                    clipboard.setPrimaryClip(clip);
-                    Toast.makeText(this, "Copied to clipboard", Toast.LENGTH_SHORT).show();
-                    System.exit(0);
-                })
-                .setNegativeButton("Close", (dialog, which) -> {
-                     System.exit(0);
-                })
-                .setCancelable(false)
-                .show();
-        });
+    private static WebResourceResponse missing(int code) {
+        return new WebResourceResponse("text/plain","UTF-8",code,code==403?"Forbidden":"Not Found",
+            Collections.singletonMap("Cache-Control","no-store"),new ByteArrayInputStream(new byte[0]));
     }
-    private static native void onFileSelected(String path, byte[] data);
-    private static native void onFileSaved(String path);
-    private static native void onFolderSelected(String path);
-    private static native void onFolderSaved(String path);
-    private static native void onExportFailed();
-    private static native void onImportFailed();
-    public void vibrate(long milliseconds) {
-        Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        if (vibrator != null && vibrator.hasVibrator()) {
-            vibrator.vibrate(milliseconds);
+    private void invalidateDocument() {
+        if(proxy!=null)retired.add(proxy);
+        proxy=null;cancelDownload(false);
+        if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}
+        if(iconChoice!=null){iconChoice.complete("");iconChoice=null;}
+        document=DOCUMENTS.incrementAndGet();
+        nativeDocument(document);
+    }
+    private void createWebView(String url) {
+        if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            showFatal("The installed Android System WebView is too old. Please update it.");return;
         }
-    }
-    public static void nativeVibrate(long milliseconds) {
-        ((Game) SDLActivity.mSingleton).vibrate(milliseconds);
-    }
-    public static void createModelShortcut(String modelPath, String shortcutName, String iconPath) {
-        Activity activity = SDLActivity.mSingleton;
-        if (activity == null) {
-            Log.e(TAG, "createModelShortcut: activity is null");
-            return;
-        }
-        activity.runOnUiThread(() -> {
-            try {
-                Intent launchIntent = new Intent(activity, Game.class);
-                launchIntent.setAction(Intent.ACTION_MAIN);
-                launchIntent.putExtra("model_path", modelPath);
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ShortcutManager shortcutManager = activity.getSystemService(ShortcutManager.class);
-                    if (shortcutManager != null && shortcutManager.isRequestPinShortcutSupported()) {
-                        Icon icon = null;
-                        if (iconPath != null && !iconPath.isEmpty()) {
-                            File iconFile = new File(iconPath);
-                            if (iconFile.exists()) {
-                                Bitmap bmp = BitmapFactory.decodeFile(iconPath);
-                                if (bmp != null) {
-                                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, 192, 192, true);
-                                    icon = Icon.createWithBitmap(scaled);
-                                    if (scaled != bmp) bmp.recycle();
-                                }
-                            }
-                        }
-                        if (icon == null) {
-                            icon = Icon.createWithResource(activity, activity.getApplicationInfo().icon);
-                        }
-                        ShortcutInfo shortcutInfo = new ShortcutInfo.Builder(activity, "model_" + modelPath.hashCode())
-                                .setShortLabel(shortcutName)
-                                .setLongLabel(shortcutName)
-                                .setIcon(icon)
-                                .setIntent(launchIntent)
-                                .build();
-                        shortcutManager.requestPinShortcut(shortcutInfo, null);
-                    } else {
-                        Toast.makeText(activity, "Pinned shortcuts not supported", Toast.LENGTH_SHORT).show();
+        container.removeAllViews();
+        web=new WebView(this);
+        container.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        WebSettings settings=web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        // SAF content URIs supplied by the system file chooser are supported.
+        // Navigation/interception below never exposes arbitrary content URLs.
+        settings.setAllowContentAccess(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setMediaPlaybackRequiresUserGesture(true);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+        WebViewAssetLoader loader=new WebViewAssetLoader.Builder().addPathHandler("/",this::asset).build();
+        WebViewCompat.addWebMessageListener(web,"casioAndroid",Collections.singleton(ORIGIN),
+            (view,message,sourceOrigin,mainFrame,reply)->{
+                if(destroyed || view!=web || !mainFrame || !trusted(sourceOrigin) ||
+                    message.getType()!=WebMessageCompat.TYPE_STRING || retired.contains(reply))return;
+                if(proxy!=null && proxy!=reply)return;
+                proxy=reply;
+                String content=message.getData();
+                if(content==null || content.length()>400000)return;
+                if(content.startsWith("android-packet:")) {
+                    try {
+                        String[] parts=content.substring(15).split(":",-1);
+                        if(parts.length==2)nativePacket(document,Integer.parseUnsignedInt(parts[0]),Integer.parseUnsignedInt(parts[1]));
                     }
-                } else {
-                    Intent shortcutIntent = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
-                    shortcutIntent.putExtra(Intent.EXTRA_SHORTCUT_NAME, shortcutName);
-                    shortcutIntent.putExtra(Intent.EXTRA_SHORTCUT_INTENT, launchIntent);
-                    shortcutIntent.putExtra("duplicate", false);
-                    if (iconPath != null && !iconPath.isEmpty()) {
-                        File iconFile = new File(iconPath);
-                        if (iconFile.exists()) {
-                            Bitmap bmp = BitmapFactory.decodeFile(iconPath);
-                            if (bmp != null) {
-                                shortcutIntent.putExtra(Intent.EXTRA_SHORTCUT_ICON, bmp);
-                            }
-                        }
-                    }
-                    if (!shortcutIntent.hasExtra(Intent.EXTRA_SHORTCUT_ICON)) {
-                        shortcutIntent.putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
-                                Intent.ShortcutIconResource.fromContext(activity, activity.getApplicationInfo().icon));
-                    }
-                    activity.sendBroadcast(shortcutIntent);
+                    catch(NumberFormatException ignored){}
+                    return;
                 }
-                Toast.makeText(activity, "Shortcut created: " + shortcutName, Toast.LENGTH_SHORT).show();
-            } catch (Exception e) {
-                Log.e(TAG, "Failed to create shortcut: " + e.getMessage());
-                Toast.makeText(activity, "Failed to create shortcut", Toast.LENGTH_SHORT).show();
+                if(content.startsWith("android-save:")) {receiveDownload(content.substring(13));return;}
+                nativeMessage(document,utf8(content));
+            });
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request) {
+                if(trusted(request.getUrl()))return false;
+                if(request.isForMainFrame())openExternal(request.getUrl());
+                return true;
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request) {
+                Uri uri=request.getUrl();
+                if(!trusted(uri))return missing(403);
+                if(!"GET".equals(request.getMethod()))return missing(403);
+                String path=uri.getPath();
+                if(path==null)return missing(404);
+                if(path.startsWith("/api/")) {
+                    NativeResource resource=nativePanel(utf8(path),utf8(Optional.ofNullable(uri.getQueryParameter("v")).orElse("")));
+                    if(resource==null || resource.status!=200)return missing(resource!=null&&resource.status==403?403:404);
+                    return new WebResourceResponse(resource.mime,null,200,"OK",Collections.singletonMap("Cache-Control","no-cache"),
+                        new ByteArrayInputStream(resource.body));
+                }
+                WebResourceResponse response=loader.shouldInterceptRequest(uri);
+                return response==null?missing(404):response;
+            }
+            @Override public void onPageStarted(WebView view,String url,Bitmap favicon) {
+                if(view==web && trusted(url)){lastUrl=url;invalidateDocument();}
+            }
+            @Override public void onPageFinished(WebView view,String url) {
+                if(view==web && trusted(url))lastUrl=url;
+            }
+            @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail gone) {
+                if(view!=web)return true;
+                invalidateDocument();
+                container.removeView(view);view.destroy();web=null;
+                createWebView(lastUrl);return true;
             }
         });
-    }
-    private String getPathFromUri(Uri uri) {
-        String path = uri.toString();
-        if (DocumentsContract.isDocumentUri(this, uri)) {
-            try (Cursor cursor = getContentResolver().query(
-                    uri,
-                    new String[]{OpenableColumns.DISPLAY_NAME},
-                    null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) {
-                    int columnIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                    if (columnIndex != -1) {
-                        path = cursor.getString(columnIndex);
-                    }
-                }
-            } catch (Exception e) {
-                e.printStackTrace();
-            }
-        }
-        return path;
-    }
-    public static void exportData(byte[] data, Uri uri) {
-        Activity activity = SDLActivity.mSingleton;
-        if (activity == null) return;
-        Game game = (Game)activity;
-        if (!PermissionManager.hasAllPermissions(game)) {
-            pendingUri = uri;
-            pendingData = data;
-            PermissionManager.checkAndRequestPermissions(game);
-            return;
-        }
-        boolean success = FileUtils.writeToUri(activity, uri, data);
-        if (!success) {
-            onExportFailed();
-        }
-    }
-    public boolean saveImageToMediaStore(ByteBuffer buffer, int width, int height, int pitch, String filename) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            ContentValues values = new ContentValues();
-            values.put(MediaStore.Images.Media.DISPLAY_NAME, filename);
-            values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-            values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CasioEmuAndroid");
-            values.put(MediaStore.Images.Media.IS_PENDING, 1);
-            ContentResolver resolver = getContentResolver();
-            Uri imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
-            if (imageUri == null) {
-                Log.e("SDL", "Failed to create new MediaStore record.");
-                return false;
-            }
-            try {
-                OutputStream stream = resolver.openOutputStream(imageUri);
-                if (stream == null) {
-                    Log.e("SDL", "Failed to open output stream.");
-                    return false;
-                }
-                Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                buffer.rewind();
-                bitmap.copyPixelsFromBuffer(buffer);
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream);
-                stream.close();
-                values.clear();
-                values.put(MediaStore.Images.Media.IS_PENDING, 0);
-                resolver.update(imageUri, values, null, null);
-                runOnUiThread(() -> Toast.makeText(this, "Screenshot saved to Pictures/CasioEmuAndroid folder", Toast.LENGTH_SHORT).show());
+        web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params) {
+                if(chooserRequest!=-1){callback.onReceiveValue(null);return true;}
+                chooser=callback;chooserRequest=requestCode();
+                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
+                try {startActivityForResult(intent,chooserRequest);}
+                catch(Exception failure){chooser=null;chooserRequest=-1;callback.onReceiveValue(null);}
                 return true;
-            } catch (IOException e) {
-                Log.e("SDL", "Error saving bitmap: " + e.getMessage());
-                resolver.delete(imageUri, null, null);
+            }
+            @Override public boolean onCreateWindow(WebView view,boolean dialog,boolean userGesture,android.os.Message result) {
+                // A phone uses the existing same-tab path, not independent desktop windows.
                 return false;
             }
-        }
-        else {
+        });
+        invalidateDocument();
+        web.loadUrl(trusted(url)?url:ORIGIN+"/");
+    }
+    static void deliverNative(long id,byte[] value) {
+        MAIN.post(()->{
+            Game game=current.get();
+            if(game!=null && game.document==id && game.proxy!=null && !game.destroyed)
+                game.proxy.postMessage(text(value));
+        });
+    }
+    static void deliverNativePacket(long id,int channel,int nonce,byte[] value) {
+        MAIN.post(()->{
+            Game game=current.get();
+            if(game==null || game.document!=id || game.proxy==null || game.destroyed)return;
             try {
-                Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                buffer.rewind();
-                bitmap.copyPixelsFromBuffer(buffer);
-                File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
-                File casioDir = new File(picturesDir, "CasioEmuAndroid");
-                if (!casioDir.exists()) {
-                    boolean dirCreated = casioDir.mkdirs();
-                    if (!dirCreated) {
-                        Log.e("SDL", "Failed to create directory: " + casioDir.getAbsolutePath());
-                        casioDir = picturesDir;
-                    }
+                if(value!=null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
+                    byte[] packet=new byte[value.length+8];
+                    for(int i=0;i<4;i++){packet[i]=(byte)(channel>>>(i*8));packet[i+4]=(byte)(nonce>>>(i*8));}
+                    System.arraycopy(value,0,packet,8,value.length);
+                    game.proxy.postMessage(packet);return;
                 }
-                File imageFile = new File(casioDir, filename);
-                FileOutputStream fos = new FileOutputStream(imageFile);
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos);
-                fos.flush();
-                fos.close();
-                MediaScannerConnection.scanFile(this,
-                        new String[] { imageFile.getAbsolutePath() }, null,
-                        (path, uri) -> {
-                            Log.d("SDL", "Scanned: " + path);
-                            Log.d("SDL", "Uri: " + uri);
-                        });
-                runOnUiThread(() -> Toast.makeText(this, "Screenshot saved to Pictures/CasioEmuAndroid folder", Toast.LENGTH_SHORT).show());
-                return true;
-            } catch (IOException e) {
-                Log.e("SDL", "Error saving bitmap: " + e.getMessage());
-                return false;
+            }catch(RuntimeException ignored){}
+            game.proxy.postMessage("{\"type\":\"android-packet-unavailable\",\"id\":"+Integer.toUnsignedString(channel)+",\"nonce\":"+Integer.toUnsignedString(nonce)+"}");
+        });
+    }
+    private boolean openExternal(Uri url) {
+        if(url==null || !("https".equals(url.getScheme()) || "http".equals(url.getScheme())))return false;
+        try {startActivity(new Intent(Intent.ACTION_VIEW,url));return true;}
+        catch(Exception failure){return false;}
+    }
+    static boolean openExternalFromNative(byte[] value) {
+        Game game=current.get();
+        // The shared native authorization flow has checked the pending provider URL.
+        if(game==null||game.destroyed)return false;
+        CompletableFuture<Boolean> result=new CompletableFuture<>();
+        MAIN.post(()->result.complete(!game.destroyed&&game.openExternal(Uri.parse(text(value)))));
+        try{return result.get(5,TimeUnit.SECONDS);}catch(Exception failure){return false;}
+    }
+    private void readIntent(Intent intent) {
+        if(intent==null)return;
+        if(Intent.ACTION_VIEW.equals(intent.getAction())) {
+            Uri uri=intent.getData();
+            if(uri!=null && "u8emu".equalsIgnoreCase(uri.getScheme()) &&
+                "online-auth".equalsIgnoreCase(uri.getHost())) {
+                pendingGrant=Optional.ofNullable(uri.getQueryParameter("approval_grant")).orElse("");
+                setIntent(new Intent(Intent.ACTION_MAIN));
             }
         }
+        String model=intent.getStringExtra("model_path");
+        if(model!=null && !model.isEmpty()){pendingModel=model;intent.removeExtra("model_path");}
     }
-    @Override
-    public void onRequestPermissionsResult(int requestCode,
-                                         String[] permissions,
-                                         int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == PermissionManager.PERMISSION_REQUEST_CODE) {
-            boolean allGranted = true;
-            for (int result : grantResults) {
-                if (result != PackageManager.PERMISSION_GRANTED) {
-                    allGranted = false;
-                    break;
+    private void consumeIntent() {
+        if(web==null)return;
+        if(pendingGrant!=null){nativeApproval(utf8(pendingGrant));pendingGrant=null;}
+        if(pendingModel!=null) {
+            String folder=pendingModel;pendingModel=null;
+            HOST.execute(()->{
+                File path=new File(folder);
+                if(!path.isAbsolute())path=new File(dataDirectory,folder);
+                String id=text(nativeShortcut(utf8(path.getAbsolutePath())));
+                MAIN.post(()->{
+                    if(destroyed || web==null)return;
+                    if(!id.isEmpty())web.loadUrl(ORIGIN+"/emu/#?id="+Uri.encode(id));
+                    else Toast.makeText(this,"Model unavailable",Toast.LENGTH_SHORT).show();
+                });
+            });
+        }
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);setIntent(intent);readIntent(intent);consumeIntent();
+    }
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);out.putString("page",lastUrl);
+    }
+    @Override protected void onResume() {
+        super.onResume();foreground=true;nativeForeground(true);
+        if(web!=null){web.onResume();web.evaluateJavascript("window.dispatchEvent(new Event('emu-foreground'))",null);}
+        if(container!=null)immersive();
+    }
+    @Override protected void onPause() {
+        foreground=false;nativeForeground(false);
+        if(web!=null){
+            WebView view=web;
+            Runnable pause=()->{if(!foreground&&web==view)view.onPause();};
+            view.evaluateJavascript("window.dispatchEvent(new Event('emu-background'))",ignored->pause.run());
+            // A stalled renderer must not keep native media alive in background.
+            MAIN.postDelayed(pause,250);
+        }
+        super.onPause();
+    }
+    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);immersive();}
+    @Override public void onBackPressed() {
+        if(web==null){finish();return;}
+        web.evaluateJavascript("window.dispatchEvent(new Event('emu-back',{cancelable:true}))",result->{
+            if(!"true".equals(result)||destroyed)return;
+            if(Uri.parse(lastUrl).getPath().startsWith("/emu")||Uri.parse(lastUrl).getPath().startsWith("/debugger"))
+                web.loadUrl(ORIGIN+"/");
+            else finish();
+        });
+    }
+    @Override protected void onDestroy() {
+        destroyed=true;
+        if(Build.VERSION.SDK_INT>=33&&backCallback!=null)Api33Back.unregister(this,backCallback);
+        if(chooser!=null){chooser.onReceiveValue(null);chooser=null;}
+        if(iconChoice!=null){iconChoice.complete("");iconChoice=null;}
+        cancelDownload(false);
+        if(web!=null){container.removeView(web);web.destroy();web=null;}
+        if(current.get()==this) {
+            nativeDocument(0);
+            current=new WeakReference<>(null);
+            if(!isChangingConfigurations())HOST.execute(()->{
+                if(nativeRunning){nativeDestroy();nativeRunning=false;}
+                if(WorkerConnection.idle())PluginPackages.deleteGenerated(pluginDirectory);
+            });
+        }
+        super.onDestroy();
+    }
+    static void nativeVibrate(long milliseconds) {
+        Context context=appContext;if(context==null)return;
+        Vibrator vibrator=(Vibrator)context.getSystemService(Context.VIBRATOR_SERVICE);
+        if(vibrator!=null && vibrator.hasVibrator())vibrator.vibrate(milliseconds);
+    }
+    static boolean launchWorkerFromNative(int input,int output,long token,byte[] id,byte[] logs) {
+        return WorkerConnection.launch(input,output,token,id,logs);
+    }
+    static void cancelWorkerFromNative(long token){WorkerConnection.cancel(token);}
+    static byte[] pickShortcutIconFromNative() {
+        Game game=current.get();if(game==null||game.destroyed)return new byte[0];
+        CompletableFuture<String> result=new CompletableFuture<>();
+        MAIN.post(()->{
+            if(game.destroyed || game.iconRequest!=-1){result.complete("");return;}
+            game.iconChoice=result;game.iconRequest=requestCode();
+            try {game.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),game.iconRequest);}
+            catch(Exception failure){game.iconChoice=null;game.iconRequest=-1;result.complete("");}
+        });
+        try{return utf8(result.get(100,TimeUnit.SECONDS));}
+        catch(Exception failure){MAIN.post(()->{if(game.iconChoice==result)game.iconChoice=null;});return new byte[0];}
+    }
+    static boolean pinShortcutFromNative(byte[] folder,byte[] name,byte[] icon) {
+        Game game=current.get();if(game==null||game.destroyed)return false;
+        String modelPath=text(folder),label=text(name).trim(),image=text(icon);
+        if(label.isEmpty())return false;
+        Icon shortcutIcon=null;
+        if(!image.isEmpty())try {
+            Uri uri=Uri.parse(image);
+            if(!"content".equals(uri.getScheme()))return false;
+            BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+            try(InputStream in=game.getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,bounds);}
+            BitmapFactory.Options options=new BitmapFactory.Options();
+            options.inSampleSize=1;
+            while(Math.max(bounds.outWidth,bounds.outHeight)/options.inSampleSize>512)options.inSampleSize*=2;
+            try(InputStream in=game.getContentResolver().openInputStream(uri)){
+                Bitmap bitmap=BitmapFactory.decodeStream(in,null,options);
+                if(bitmap!=null){
+                    Bitmap scaled=Bitmap.createScaledBitmap(bitmap,192,192,true);
+                    if(bitmap!=scaled)bitmap.recycle();
+                    shortcutIcon=Icon.createWithBitmap(scaled);
                 }
             }
-            if (allGranted) {
-                processPendingOperations();
-            } else {
-                onExportFailed();
-            }
-        }
-    }
-    private void processPendingOperations() {
-        if (pendingUri != null && pendingData != null) {
-            exportData(pendingData, pendingUri);
-        } else if (pendingRequestCode != -1) {
-            handlePendingRequest();
-        }
-        pendingUri = null;
-        pendingData = null;
-        pendingRequestCode = -1;
-    }
-    private void handlePendingRequest() {
-        if (pendingRequestCode != -1 && pendingUri != null) {
-            String path = getPathFromUri(pendingUri);
-            switch (pendingRequestCode) {
-                case 1:
-                    byte[] fileData = FileUtils.readFromUri(this, pendingUri);
-                    if (fileData != null) {
-                        onFileSelected(path, fileData);
-                    } else {
-                        onImportFailed();
-                    }
-                    break;
-                case 2:
-                    onFileSaved(pendingUri.toString());
-                    break;
-                case 3:
-                    onFolderSelected(path);
-                    break;
-                case 4:
-                    onFolderSaved(path);
-                    break;
-            }
-        }
-    }
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
-            Uri uri = data.getData();
-            Log.d(TAG, "File URI: " + uri.toString());
+            if(shortcutIcon==null)return false;
+        }catch(Exception failure){return false;}
+        final Icon finalIcon=shortcutIcon;
+        CompletableFuture<Boolean> result=new CompletableFuture<>();
+        MAIN.post(()->{
             try {
-                final int takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
-                getContentResolver().takePersistableUriPermission(uri, takeFlags);
-            } catch (Exception e) {
-                Log.e(TAG, "Failed to take persistable permission: " + e.getMessage());
-            }
-            if (!PermissionManager.hasAllPermissions(this)) {
-                pendingUri = uri;
-                pendingRequestCode = requestCode;
-                PermissionManager.checkAndRequestPermissions(this);
-                return;
-            }
-            String path = getPathFromUri(uri);
-            Log.d(TAG, "File path: " + path);
-            switch (requestCode) {
-                case 1:
-                    byte[] fileData = FileUtils.readFromUri(this, uri);
-                    if (fileData != null && fileData.length > 0) {
-                        Log.d(TAG, "Read file data: " + fileData.length + " bytes");
-                        onFileSelected(path, fileData);
-                    } else {
-                        Log.e(TAG, "Failed to read file data");
-                        onImportFailed();
+                if(game.destroyed){result.complete(false);return;}
+                Intent launch=new Intent(game,Game.class).setAction(Intent.ACTION_MAIN)
+                    .putExtra("model_path",modelPath)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                if(Build.VERSION.SDK_INT>=26) {
+                    ShortcutManager manager=game.getSystemService(ShortcutManager.class);
+                    if(manager==null||!manager.isRequestPinShortcutSupported()){result.complete(false);return;}
+                    Icon selected=finalIcon!=null?finalIcon:Icon.createWithResource(game,game.getApplicationInfo().icon);
+                    result.complete(manager.requestPinShortcut(new ShortcutInfo.Builder(game,"model_"+modelPath.hashCode())
+                        .setShortLabel(label).setLongLabel(label).setIcon(selected).setIntent(launch).build(),null));
+                }else {
+                    Intent install=new Intent("com.android.launcher.action.INSTALL_SHORTCUT")
+                        .putExtra(Intent.EXTRA_SHORTCUT_NAME,label).putExtra(Intent.EXTRA_SHORTCUT_INTENT,launch)
+                        .putExtra("duplicate",false).putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
+                            Intent.ShortcutIconResource.fromContext(game,game.getApplicationInfo().icon));
+                    game.sendBroadcast(install);result.complete(true);
+                }
+            }catch(Exception failure){result.complete(false);}
+        });
+        try{return result.get(5,TimeUnit.SECONDS);}
+        catch(Exception failure){return false;}
+    }
+
+    private static final int CHUNK=48*1024;
+    private static final class Download {
+        final long document;final int id;final long size;long written;
+        OutputStream out;volatile boolean cancelled=false;
+        Download(long document,int id,long size){this.document=document;this.id=id;this.size=size;}
+    }
+    private void downloadReply(Download operation,String type) {
+        if(document==operation.document && proxy!=null && !destroyed)
+            proxy.postMessage("{\"type\":\""+type+"\",\"id\":"+Integer.toUnsignedString(operation.id)+"}");
+    }
+    private void cancelDownload(boolean notify) {
+        Download operation=download;download=null;
+        if(operation==null)return;
+        operation.cancelled=true;
+        FILES.execute(()->{try{if(operation.out!=null)operation.out.close();}catch(IOException ignored){}});
+        if(notify)downloadReply(operation,"android-save-cancel");
+    }
+    private void failDownload(Download operation) {
+        if(download==operation){cancelDownload(false);downloadReply(operation,"android-save-failed");}
+    }
+    private void completeDownload(Download operation) {
+        if(download==operation){download=null;downloadReply(operation,"android-save-done");}
+    }
+    private void receiveDownload(String message) {
+        try {
+            JSONObject request=new JSONObject(message);
+            int id=(int)request.getLong("id");
+            switch(request.getString("type")) {
+                case "open":{
+                    if(download!=null||saveRequest!=-1) {
+                        proxy.postMessage("{\"type\":\"android-save-failed\",\"id\":"+Integer.toUnsignedString(id)+"}");
+                        return;
                     }
+                    long length=request.getLong("length");
+                    String name=request.getString("name"),mime=request.getString("mime");
+                    download=new Download(document,id,length);
+                    if(length<0||name.isEmpty()||name.length()>512){failDownload(download);return;}
+                    Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType(mime.isEmpty()?"application/octet-stream":mime)
+                        .putExtra(Intent.EXTRA_TITLE,name).addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    saveRequest=requestCode();
+                    try{startActivityForResult(intent,saveRequest);downloadReply(download,"android-save-picking");}
+                    catch(Exception failure){saveRequest=-1;failDownload(download);}
                     break;
-                case 2:
-                    onFileSaved(uri.toString());
+                }
+                case "chunk":{
+                    Download operation=download;
+                    if(operation==null || operation.id!=id || operation.document!=document)return;
+                    String raw=request.getString("payload");
+                    if(raw.length()>CHUNK*4/3+4){failDownload(operation);return;}
+                    byte[] data=Base64.decode(raw,Base64.DEFAULT);
+                    long offset=request.getLong("offset");
+                    FILES.execute(()->{
+                        try {
+                            if(operation.cancelled)return;
+                            if(operation.out==null || offset!=operation.written || data.length!=Math.min(CHUNK,operation.size-offset))
+                                throw new IOException("Invalid transfer chunk");
+                            operation.out.write(data);operation.written+=data.length;
+                            if(operation.written==operation.size) {
+                                operation.out.close();operation.out=null;
+                                MAIN.post(()->completeDownload(operation));
+                            }else MAIN.post(()->downloadReply(operation,"android-save-ack"));
+                        }catch(Exception failure){MAIN.post(()->failDownload(operation));}
+                    });
                     break;
-                case 3:
-                    onFolderSelected(path);
-                    break;
-                case 4:
-                    onFolderSaved(path);
-                    break;
+                }
+                case "cancel": if(download!=null && download.id==id)cancelDownload(false);break;
+                default:break;
             }
-        } else {
-            Log.w(TAG, "Activity result failed or no data");
+        }catch(Exception failure){if(download!=null)failDownload(download);}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request==chooserRequest) {
+            chooserRequest=-1;
+            ValueCallback<Uri[]> callback=chooser;chooser=null;
+            if(callback!=null)callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));
+        }else if(request==iconRequest) {
+            iconRequest=-1;
+            CompletableFuture<String> choice=iconChoice;iconChoice=null;
+            if(choice!=null)choice.complete(result==RESULT_OK && data!=null && data.getData()!=null?data.getData().toString():"");
+        }else if(request==saveRequest) {
+            saveRequest=-1;
+            Download operation=download;
+            if(operation==null)return;
+            if(result!=RESULT_OK || data==null || data.getData()==null){cancelDownload(true);return;}
+            Uri destination=data.getData();
+            FILES.execute(()->{
+                try {
+                    if(operation.cancelled)return;
+                    operation.out=getContentResolver().openOutputStream(destination,"w");
+                    if(operation.out==null)throw new IOException("Unable to open output");
+                    if(operation.size==0){operation.out.close();operation.out=null;MAIN.post(()->completeDownload(operation));}
+                    else MAIN.post(()->downloadReply(operation,"android-save-ack"));
+                }catch(Exception failure){MAIN.post(()->failDownload(operation));}
+            });
         }
     }
 }

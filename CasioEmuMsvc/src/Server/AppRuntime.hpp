@@ -29,6 +29,11 @@ public:
     std::filesystem::path localModelFolder(const std::string& id) const;
     size_t modelCount() const;
     void startListeners();
+#ifdef __ANDROID__
+    std::string shortcutModel(const std::filesystem::path& folder);
+    void setForeground(bool foreground);
+    void completeAndroidAuthorization(std::string grant);
+#endif
     void cancelAuthorization();
     bool canOpenVerification(std::string_view url);
     void stopInstance(const std::string& id);

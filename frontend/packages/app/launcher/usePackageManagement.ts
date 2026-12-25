@@ -1,3 +1,4 @@
+import { download } from '../../renderer/capture'
 import { ref } from 'vue'
 import { ApiError, importModel, exportModel, type Entry } from '../../sdk'
 import { t } from '../i18n'
@@ -55,12 +56,7 @@ export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:strin
     if (!m || exporting.value) return
     exporting.value = true
     try {
-      const url=URL.createObjectURL(await exportModel(m.id,exportPassword.value))
-      const link=document.createElement('a')
-      link.href=url
-      link.download=m.folder+'.package'
-      link.click()
-      setTimeout(()=>URL.revokeObjectURL(url),1000)
+      await download(await exportModel(m.id,exportPassword.value),m.folder+'.package')
     } catch (err) {
       notify(err instanceof ApiError && err.code==='nonportable-path'?'Web.ExportNonportablePath':'Web.ExportFailed')
     }

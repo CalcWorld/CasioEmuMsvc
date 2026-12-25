@@ -5,13 +5,14 @@
 | 平台 | `Plugins` 默认构建 | 相对安装路径 |
 | --- | --- | --- |
 | Windows、Linux、macOS | 服务插件 ExamplePlugin、MCP、PythonPlugin | `plugins/<id>/` 下的动态库和 plugin.json |
+| Android | 声明 `android: true` 的新版插件 | 每插件一个独立 APK，由宿主发现 |
 | 仅 Windows | 桌面版 MCP | `CasioEmuMsvc.Plugin.McpPlugin.dll`，与 EXE 同级 |
 
 未接入 CMake 的旧 Visual Studio 插件（包括旧版 ImGui PythonPlugin）不参与此构建。仅构建服务插件可使用 [ServerPlugins](../ServerPlugins/README.md)，仅构建 Windows 桌面 MCP 可使用 [McpPlugin](../McpPlugin/README.md)。
 
 ## 构建和安装
 
-在仓库根目录执行。以 Windows x64 为例，以下命令与 CI 的顺序相同。
+在仓库根目录执行。以 Windows x64 为例，以下命令直接安装插件；CI 则将现代插件安装到单独 staging 目录，再分别打包。
 
 ```powershell
 cmake -S . -B build -A x64
@@ -22,7 +23,7 @@ cmake --build build-plugins --config Release --parallel
 cmake --install build-plugins --config Release --prefix build/CasioEmuMsvc/Release
 ```
 
-Linux 使用 `cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=Release` 配置插件，安装前缀为 `build/CasioEmuMsvc`。macOS 通用构建另传 `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"`，在签名前安装到 `build/CasioEmuMsvc/CasioEmuMsvc.app/Contents/MacOS`。
+Linux 使用 `cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=Release` 配置插件，安装前缀为 `build/CasioEmuMsvc`。macOS 通用构建另传 `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"`，安装到 `build/CasioEmuMsvc`（即 `.app` 旁边的 `plugins/`），避免修改签名后的应用包。仍兼容旧 `.app/Contents/MacOS/plugins` 内部目录，外部同 ID 插件优先。
 
 只更新单个插件时，在配置插件工程后指定目标和安装组件。Windows 上安装前关闭已加载该 DLL 的进程。
 
@@ -34,6 +35,12 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 第三方作者可使用[独立插件模板及 SDK](template/README.md)。模板和测试插件不会随正常构建安装。
 
 服务插件的目标名和组件名均为插件 ID。桌面 MCP 的目标名为 `CasioEmuMsvcMcpPlugin`，组件名为 `DesktopMCP`。重新构建宿主不会删除已安装的插件。
+
+## 独立发行包
+
+现代插件使用 `CasioEmuMsvc-Plugin-<id>-<platform>-<arch>-<shortsha>.zip` 独立 ZIP，直接解压到宿主 EXE 所在目录（macOS 解压到 .app 同级目录）。主包不含现代可选插件；Windows 原来的桌面 MCP DLL 仍随主包分发。GitHub Actions 自动枚举安装成功的插件，不需为每个插件添加 workflow；Actions 每平台/架构的插件组包含独立 ZIP，Release 逐个发布实际文件。
+
+Android 插件独立 APK 由 Gradle 自动发现。插件在 `ServerPlugins/<id>/` 有自己的 CMakeLists.txt、plugin.json，且清单声明 `"android": true`。见 [ServerPlugins 插件开发说明](../ServerPlugins/README.md) 和 [Android 宿主说明](../docs/android-webview.zh-CN.md)。
 
 ## 回归测试
 

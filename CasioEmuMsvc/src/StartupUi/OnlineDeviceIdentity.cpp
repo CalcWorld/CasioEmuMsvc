@@ -22,8 +22,7 @@
 #include <libsecret/secret.h>
 #endif
 #ifdef __ANDROID__
-#include <jni.h>
-#include <SDL_system.h>
+#include "Platform/AndroidPlatform.hpp"
 #endif
 #if !defined(_WIN32) && !defined(__APPLE__) && !defined(__ANDROID__)
 #include <sys/random.h>
@@ -40,13 +39,7 @@ namespace casioemu {
 		std::map<std::string, std::string> session_identities;
 
 #ifdef __ANDROID__
-		jclass AndroidGameClass(JNIEnv* env) {
-			jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
-			if (!activity) return nullptr;
-			jclass game = env->GetObjectClass(activity);
-			env->DeleteLocalRef(activity);
-			return game;
-		}
+		jclass AndroidGameClass(JNIEnv* env) { return android::GameClass(env); }
 #endif
 
 		std::string EncodeIdentity(const OnlineDeviceIdentity& identity) {
@@ -105,7 +98,7 @@ namespace casioemu {
 			CFRelease(result);
 			return output;
 #elif defined(__ANDROID__)
-			auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+			auto* env = android::Env();
 			if (!env) return {};
 			jclass game = AndroidGameClass(env);
 			if (!game) { env->ExceptionClear(); return {}; }
@@ -161,7 +154,7 @@ namespace casioemu {
 			CFRelease(query); CFRelease(data); CFRelease(account);
 			if (status != errSecSuccess) throw std::runtime_error("Failed to save online device identity to Keychain.");
 #elif defined(__ANDROID__)
-			auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+			auto* env = android::Env();
 			if (!env) throw std::runtime_error("Android runtime is unavailable.");
 			jclass game = AndroidGameClass(env);
 			if (!game) { env->ExceptionClear(); throw std::runtime_error("Android Game class is unavailable."); }

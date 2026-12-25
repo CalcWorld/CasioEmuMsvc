@@ -1349,7 +1349,15 @@ namespace casioemu {
 			peripheral->HostTick(now);
 	}
 
-	void Chipset::SaveStateAll(std::ostream& os) {
+#ifdef __ANDROID__
+    void Chipset::PersistStorage() {
+        const std::lock_guard execution_lock(emulator.access_mx);
+        for (auto* peripheral:peripherals) peripheral->PersistStorage();
+        PersistEpsRam();
+    }
+#endif
+
+    void Chipset::SaveStateAll(std::ostream& os) {
 		const std::lock_guard execution_lock(emulator.access_mx);
 		if (emulator.hardware_id == HW_TI_MATH_PRINT) {
 			Binary::Write(os, uint32_t{0x53560002});

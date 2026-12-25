@@ -45,7 +45,7 @@ jobs:
       run: |
         cmake -S Plugins -B build-plugins-x64 -A x64
         cmake --build build-plugins-x64 --config ${{ env.BUILD_CONFIGURATION }} --parallel
-        cmake --install build-plugins-x64 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x64/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
+        cmake --install build-plugins-x64 --config ${{ env.BUILD_CONFIGURATION }} --prefix plugin-install-x64
 
     - name: Configure and build x86
       working-directory: ${{env.GITHUB_WORKSPACE}}
@@ -57,18 +57,42 @@ jobs:
       run: |
         cmake -S Plugins -B build-plugins-x86 -A Win32
         cmake --build build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --parallel
-        cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix build-x86/CasioEmuMsvc/${{ env.BUILD_CONFIGURATION }}
+        cmake --install build-plugins-x86 --config ${{ env.BUILD_CONFIGURATION }} --prefix plugin-install-x86
+
+    - name: Set up Python for packaging
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Package desktop and optional plugins
+      id: packages
+      shell: bash
+      run: |
+        SHORT_HASH=$(git rev-parse --short HEAD)
+        mkdir -p packages
+        for arch in x64 x86; do
+          python scripts/package_desktop.py --platform windows --arch "$arch" --sha "$SHORT_HASH" \
+            --product-root "build-$arch/CasioEmuMsvc/$BUILD_CONFIGURATION" \
+            --plugin-install "plugin-install-$arch" --output "packages/$arch"
+          echo "$arch=packages/$arch/CasioEmuMsvc-windows-$arch-$SHORT_HASH.zip" >> "$GITHUB_OUTPUT"
+        done
+        echo "plugins=CasioEmuMsvc-Plugins-windows-$SHORT_HASH" >> "$GITHUB_OUTPUT"
 
     - name: Upload x86 Build Artifact
-      uses: actions/upload-artifact@v4.4.0
+      uses: actions/upload-artifact@v7
       with:
-        name: Release-x86
-        path: build-x86\CasioEmuMsvc\${{env.BUILD_CONFIGURATION}}
-        if-no-files-found: error
+        path: ${{ steps.packages.outputs.x86 }}
+        archive: false
 
     - name: Upload x64 Build Artifact
-      uses: actions/upload-artifact@v4.4.0
+      uses: actions/upload-artifact@v7
       with:
-        name: Release-x64
-        path: build-x64\CasioEmuMsvc\${{env.BUILD_CONFIGURATION}}
+        path: ${{ steps.packages.outputs.x64 }}
+        archive: false
+
+    - name: Upload plugin ZIPs
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.packages.outputs.plugins }}
+        path: packages/*/CasioEmuMsvc-Plugin-*.zip
         if-no-files-found: error
