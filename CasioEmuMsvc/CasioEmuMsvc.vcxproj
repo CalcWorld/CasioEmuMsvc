@@ -189,7 +189,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -217,7 +217,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -225,7 +225,7 @@
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -247,7 +247,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -282,14 +282,14 @@
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointModel>Fast</FloatingPointModel>
       <CreateHotpatchableImage>false</CreateHotpatchableImage>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DisableSpecificWarnings>
       </DisableSpecificWarnings>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <OptimizeReferences>false</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -311,7 +311,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>EditAndContinue</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -339,7 +339,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -347,7 +347,7 @@
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -369,7 +369,7 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdc17</LanguageStandard_C>
       <AdditionalOptions>/FS /utf-8 %(AdditionalOptions)</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
       <DebugInformationFormat>ProgramDatabase</DebugInformationFormat>
       <DisableSpecificWarnings>
@@ -404,7 +404,7 @@
       <BufferSecurityCheck>false</BufferSecurityCheck>
       <FloatingPointModel>Fast</FloatingPointModel>
       <CreateHotpatchableImage>false</CreateHotpatchableImage>
-      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;System;</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(VCInstallDir)Auxiliary\VS\UnitTest\include;.;src;src\Chipset;src\Containers;src\CrashHandler;src\Ext;src\Ext\cam;src\Gui;src\Gui\imgui;src\JitU8;src\Peripheral;src\Plugin;src\Rop;src\StartupUi;src\locales;../ImGuiColorTextEdit;../discord-rpc/include;third_party;third_party\asmjit\src;third_party\miniz;third_party\spdlog\include;System;</AdditionalIncludeDirectories>
       <InlineFunctionExpansion>Disabled</InlineFunctionExpansion>
       <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
       <ProgramDataBaseFileName>$(IntDir)$(TargetName).pdb</ProgramDataBaseFileName>
@@ -413,7 +413,7 @@
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
       <EnableCOMDATFolding>false</EnableCOMDATFolding>
       <OptimizeReferences>false</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
@@ -447,6 +447,7 @@
     <ClCompile Include="src\Gui\ThemeManager.cpp" />
     <ClCompile Include="src\Gui\AddressWindow.cpp" />
     <ClCompile Include="src\casioemu.cpp" />
+    <ClCompile Include="src\Platform\Diagnostics.cpp" />
     <ClCompile Include="src\Server\WebServer.cpp" />
     <ClCompile Include="src\Server\Worker.cpp" />
     <ClCompile Include="src\Models\ModelLibrary.cpp" />
@@ -620,6 +621,9 @@
     <ClInclude Include="src\Gui\Ui.hpp" />
     <ClInclude Include="src\Gui\WatchWindow.hpp" />
     <ClInclude Include="src\Ext\Logger.hpp" />
+    <ClInclude Include="src\Platform\Log.hpp" />
+    <ClInclude Include="src\Platform\Diagnostics.hpp" />
+    <ClInclude Include="src\Desktop\DiagnosticsUi.hpp" />
     <ClInclude Include="src\ModelConfig.h" />
     <ClInclude Include="src\ModelInfo.h" />
     <ClInclude Include="src\Models.h" />
@@ -725,5 +729,8 @@
     <Error Condition="!Exists('..\packages\sdl2_ttf.nuget.redist.2.24.0\build\native\sdl2_ttf.nuget.redist.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\sdl2_ttf.nuget.redist.2.24.0\build\native\sdl2_ttf.nuget.redist.targets'))" />
     <Error Condition="!Exists('..\packages\sdl2_ttf.nuget.2.24.0\build\native\sdl2_ttf.nuget.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\sdl2_ttf.nuget.2.24.0\build\native\sdl2_ttf.nuget.targets'))" />
     <Error Condition="!Exists('..\packages\tencent.rapidjson.1.1.1\build\tencent.rapidjson.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\tencent.rapidjson.1.1.1\build\tencent.rapidjson.targets'))" />
+  </Target>
+  <Target Name="CopyHeadlessLauncher" AfterTargets="Build">
+    <Copy SourceFiles="$(ProjectDir)CasioEmuHeadless.cmd" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

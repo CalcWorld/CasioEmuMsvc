@@ -242,7 +242,7 @@ void CodeViewer::PollDisasm() {
 		last_found_idx=-1;
 		readyRevision=requestedRevision;
 	} catch(const std::exception& e) {
-		printf("[Disassembly] %s\n",e.what());
+		casioemu::logger::Warn("Debugger","Disassembly failed");
 		readyRevision=requestedRevision;
 	}
 }

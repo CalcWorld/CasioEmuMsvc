@@ -150,19 +150,19 @@ namespace casioemu {
 	void BatteryBackedRAM::SaveRAMImage() {
 		try {
 			emulator.WriteModelSessionResource("ram.dmp", std::vector<std::uint8_t>(ram_buffer, ram_buffer + ram_size));
-			logger::Info("[BatteryBackedRAM][Info] RAM image saved to ram.dmp\n");
+			logger::Info("RAM","RAM image saved");
 		}
 		catch (...) {
-			logger::Info("[BatteryBackedRAM][Error] Failed to save RAM image to ram.dmp\n");
+			logger::Error("RAM","Failed to save RAM image");
 		}
 
 		if (pram_buffer) {
 			try {
 				emulator.WriteModelSessionResource("pram.dmp", std::vector<std::uint8_t>(pram_buffer, pram_buffer + 0x8000));
-				logger::Info("[BatteryBackedRAM][Info] PRAM image saved to pram.dmp\n");
+				logger::Info("RAM","PRAM image saved");
 			}
 			catch (...) {
-				logger::Info("[BatteryBackedRAM][Error] Failed to save PRAM image to pram.dmp\n");
+				logger::Error("RAM","Failed to save PRAM image");
 			}
 		}
 	}
@@ -171,20 +171,20 @@ namespace casioemu {
 		if (emulator.HasModelResource("ram.dmp")) {
 			const auto data = emulator.ReadModelResource("ram.dmp");
 			std::copy_n(data.begin(), std::min<std::size_t>(data.size(), ram_size), ram_buffer);
-			logger::Info("[BatteryBackedRAM][Info] RAM image loaded from ram.dmp\n");
+			logger::Info("RAM","RAM image loaded");
 		}
 		else {
-			logger::Info("[BatteryBackedRAM][Warn] Can't read RAM image from ram.dmp\n");
+			logger::Warn("RAM","Can't read RAM image");
 		}
 
 		if (pram_buffer) {
 			if (emulator.HasModelResource("pram.dmp")) {
 				const auto data = emulator.ReadModelResource("pram.dmp");
 				std::copy_n(data.begin(), std::min<std::size_t>(data.size(), 0x8000), pram_buffer);
-				logger::Info("[BatteryBackedRAM][Info] PRAM image loaded from pram.dmp\n");
+				logger::Info("RAM","PRAM image loaded");
 			}
 			else {
-				logger::Info("[BatteryBackedRAM][Warn] Can't read PRAM image from pram.dmp\n");
+				logger::Warn("RAM","Can't read PRAM image");
 			}
 		}
 	}

@@ -66,7 +66,7 @@ namespace casioemu {
 
 		template <typename value_type, value_type mask = (value_type)-1>
 		static uint8_t DefaultReadLog(MMURegion* region, size_t offset) {
-			logger::Info("SFR read from %06X\n", offset);
+			logger::Debug("MMU","SFR read from %06zX",offset);
 			value_type* value = (value_type*)(region->userdata);
 			return ((*value) & mask) >> ((offset - region->base) * 8);
 		}
@@ -77,7 +77,7 @@ namespace casioemu {
 			*value &= ~(((value_type)0xFF) << ((offset - region->base) * 8));
 			*value |= ((value_type)data) << ((offset - region->base) * 8);
 			*value &= mask;
-			logger::Info("SFR write to %06X (%02X)\n", offset, data);
+			logger::Debug("MMU","SFR write to %06zX",offset);
 		}
 	};
 } // namespace casioemu

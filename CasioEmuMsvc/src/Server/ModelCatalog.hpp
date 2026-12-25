@@ -86,6 +86,7 @@ struct InstanceSlots {
 };
 
 struct Entry {
+	std::string id; // Catalog instance ID, never a model path or online provider ID.
 	fs::path folder, image;
 #ifdef CASIOEMU_SERVER_ONLINE
 	std::string onlinePayload, renderedPanel, panelMime;
@@ -150,11 +151,16 @@ struct Entry {
 #ifdef CASIOEMU_SERVER_ONLINE
 		if(folder.empty()) initial=onlinePayload;
 #endif
-		if (!LaunchCore(executable, instance->pipe, [instance] {
+		logger::Info("Worker","Starting instance %s",id.c_str());
+		if (!LaunchCore(executable,id,instance->pipe,[instance,id=id] {
+			logger::Info("Worker","Instance %s exited",id.c_str());
 			std::lock_guard lock(instance->mutex);
 			instance->closing = instance->exited = true;
 			instance->changed.notify_all();
-		}, folder.empty()? &instance->cancelProcess : nullptr)) return {};
+		}, folder.empty()? &instance->cancelProcess : nullptr)) {
+			logger::Error("Worker","Cannot start instance %s",id.c_str());
+			return {};
+		}
 		std::thread([instance,initial=std::move(initial)]() mutable {
 			instance->writeCommands(std::move(initial));
 		}).detach();
@@ -197,6 +203,7 @@ struct Catalog {
 			return {};
 		}
 		auto entry = std::make_shared<Entry>();
+		entry->id=id;
 		entry->folder = canonical;
 		entry->image = entry->folder/m.interface_path;
 		auto filename = folder.filename().u8string();
@@ -387,6 +394,7 @@ struct Catalog {
 		std::random_device r;
 		std::string id;
 		do { id=std::to_string((uint64_t(r())<<32)|r()); } while (entries.contains(id));
+		entry->id=id;
 		entries.emplace(id,std::move(entry));
 		return id;
 	}

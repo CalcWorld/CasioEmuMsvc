@@ -32,7 +32,7 @@ struct Response {
 	int status=200;
 	bool restart=false;
 	std::string_view staticBody; // Only for program-lifetime embedded data.
-	std::shared_ptr<std::ifstream> file;
+	std::shared_ptr<std::istream> file;
 	size_t fileSize=0;
 	std::map<std::string,std::string> headers;
 	std::string body;

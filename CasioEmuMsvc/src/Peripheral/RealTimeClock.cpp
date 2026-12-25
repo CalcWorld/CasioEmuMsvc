@@ -168,7 +168,7 @@ namespace casioemu {
 			RTCDAY += 0x06;
 
 		if (!(RTCMON && RTCMON <= 0x12 && (RTCMON & 0x0F) <= 0x09)) {
-			logger::Info("RTCMON value 0x%02X invalid while running!\n", RTCMON);
+			logger::Debug("RTC","Invalid RTCMON value while running");
 			CheckValue();
 		}
 

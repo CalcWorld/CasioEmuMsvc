@@ -123,7 +123,7 @@ export function requestLimit(op:string) {
 }
 
 export const routes = {
-  plugins:'/api/plugins',service:'/api/service',lcd:'/api/settings/lcd',
+  plugins:'/api/plugins',service:'/api/service',lcd:'/api/settings/lcd',diagnostics:'/api/settings/logs/export',
   catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
   importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),
   editor:(id:string)=>'/api/local/editor/'+encodeURIComponent(id),
@@ -135,6 +135,10 @@ export const routes = {
 
 export const lcdFrameRates=[15,30,60,90,120,144] as const
 export type LcdSettings={ghosting:boolean,fps:typeof lcdFrameRates[number]}
+
+export async function exportDiagnostics():Promise<Blob> {
+  return (await apiFetch(routes.diagnostics)).blob()
+}
 
 export async function getLcdSettings():Promise<LcdSettings> {
   return (await apiFetch(routes.lcd)).json()

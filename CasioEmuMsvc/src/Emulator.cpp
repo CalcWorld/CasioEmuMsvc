@@ -46,11 +46,11 @@ namespace casioemu {
 				const auto value = std::stoull(iter->second, &pos, 0);
 				if (pos != iter->second.size() || value == 0 ||
 					value > std::numeric_limits<unsigned int>::max())
-					PANIC("Invalid EPS6800 cycles_per_second value: %s\n", iter->second.c_str());
+					PANIC("Invalid EPS6800 cycles_per_second value");
 				return static_cast<unsigned int>(value);
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 cycles_per_second value: %s\n", iter->second.c_str());
+				PANIC("Invalid EPS6800 cycles_per_second value");
 			}
 			return default_cycles_per_second;
 		}
@@ -65,11 +65,11 @@ namespace casioemu {
 				const auto value = std::stoull(iter->second, &pos, 0);
 				if (pos != iter->second.size() || value == 0 ||
 					value > std::numeric_limits<unsigned int>::max())
-					PANIC("Invalid EPS6800 timer1_source_hz value: %s\n", iter->second.c_str());
+					PANIC("Invalid EPS6800 timer1_source_hz value");
 				return static_cast<unsigned int>(value);
 			}
 			catch (const std::exception&) {
-				PANIC("Invalid EPS6800 timer1_source_hz value: %s\n", iter->second.c_str());
+				PANIC("Invalid EPS6800 timer1_source_hz value");
 			}
 			return 0;
 		}
@@ -189,7 +189,7 @@ namespace casioemu {
 
 	void Emulator::HandleMemoryError() {
 		if (pause_on_mem_error) {
-			logger::Info("execution Paused due to memory error\n");
+			logger::Warn("Core","Execution paused due to memory error");
 			SetPaused(true);
 		}
 	}
@@ -200,7 +200,7 @@ namespace casioemu {
 			? LoadModelInfoFromResourceStore(*model_resources, ModelDefinition, &error)
 			: LoadModelInfoFromFolder(std::filesystem::path(model_path), ModelDefinition, nullptr, &error);
 		if (!loaded)
-			PANIC("Failed to load model configuration: %s", error.c_str());
+			PANIC("Failed to load model configuration");
 	}
 
 	std::string Emulator::GetModelFilePath(std::string relative_path) const {

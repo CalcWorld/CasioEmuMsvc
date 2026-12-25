@@ -1371,7 +1371,7 @@ namespace casioemu {
 								ti_enabled = 0;
 							}
 							else {
-								std::cout << "[Screen][Warn] Unknown ST7525 command: 0x" << std::hex << (int)data << "\n";
+								logger::Debug("Screen","Unknown ST7525 command");
 							}
 							break;
 						}

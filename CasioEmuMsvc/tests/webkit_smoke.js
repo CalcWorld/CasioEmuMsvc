@@ -60,6 +60,24 @@
       find('nav button:last-child').click()
       const fps=await wait(()=>find('.settings [name=lcdFps]:enabled'),'LCD settings')
       if(fps.value!=='30'||find('.settings [name=lcdGhosting]').checked)throw Error('wrong LCD preferences')
+      if(!find('.settings [name=openLogs]'))throw Error('native-only log directory action')
+      // Exercise the actual settings button and native IPC binary download. The
+      // OS save panel is not opened by this headless smoke.
+      let diagnostic='',download=''
+      const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click
+      URL.createObjectURL=function(blob){void blob.text().then(value=>diagnostic=value);return create.call(this,blob)}
+      HTMLAnchorElement.prototype.click=function(){if(this.download==='CasioEmu-diagnostics.txt')download=this.download;else click.call(this)}
+      try{
+        find('.settings [name=exportLogs]').click()
+        await wait(()=>diagnostic&&download,'diagnostic export')
+        if(!diagnostic.startsWith('CasioEmuMsvc diagnostics\nVersion: ')||!diagnostic.includes('Desktop started'))
+          throw Error('invalid native diagnostic snapshot')
+      }finally{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click}
+      if(requireBinary){
+        find('.settings [name=openLogs]').click()
+        await wait(()=>!find('.settings [name=openLogs]').disabled,'log directory request')
+      }
+      await report('diagnostics')
       find('nav button:nth-child(2)').click()
       const card=await wait(fixture,'return to local models')
       await report('launcher')

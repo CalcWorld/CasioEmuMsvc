@@ -1,4 +1,5 @@
-﻿#pragma once
+﻿#include "Platform/Log.hpp"
+#pragma once
 #include <SDL.h>
 #include "RendererBackend.h"
 
@@ -64,7 +65,7 @@ public:
 			SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
 
 		if (!mirrorWindow) {
-			SDL_Log("Error creating mirror window: %s", SDL_GetError());
+			casioemu::logger::Warn("ScreenMirror","Error creating mirror window");
 			return false;
 		}
 		windowId = SDL_GetWindowID(mirrorWindow);
@@ -75,7 +76,7 @@ public:
 			SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 
 		if (!mirrorRenderer) {
-			SDL_Log("Error creating mirror renderer: %s", SDL_GetError());
+			casioemu::logger::Warn("ScreenMirror","Error creating mirror renderer");
 			SDL_SetWindowData(mirrorWindow, SCREEN_MIRROR_WINDOW_DATA_KEY, nullptr);
 			SDL_DestroyWindow(mirrorWindow);
 			mirrorWindow = nullptr;

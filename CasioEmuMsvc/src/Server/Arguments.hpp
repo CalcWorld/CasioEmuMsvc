@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdio>
+#include "Platform/Log.hpp"
 #include <map>
 #include <string>
 
@@ -20,7 +21,7 @@ namespace casioemu {
 			auto key = split == std::string::npos ? std::string("model") : value.substr(0, split);
 			if (split != std::string::npos) value.erase(0, split + 1);
 			if (!args.emplace(key, std::move(value)).second)
-				std::fprintf(stderr, "[argv][Info] #%d: key '%s' already set\n", i, key.c_str());
+				logger::Warn("Arguments","Duplicate argument #%d ignored",i);
 		}
 		return args;
 }

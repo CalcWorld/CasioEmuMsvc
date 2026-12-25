@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #define NOMINMAX
 #include "../Server/Arguments.hpp"
 #include "Bridge.hpp"
@@ -30,6 +31,7 @@ struct Text {
 };
 
 int error(const std::wstring& message) {
+    casioemu::logger::Error("WebView","Windows WebView startup or window creation failed");
     MessageBoxW(nullptr,message.c_str(),L"CasioEmu",MB_OK|MB_ICONERROR);
     return 1;
 }
@@ -548,6 +550,7 @@ struct Desktop : WindowManager<HWND,Window> {
 int RunWindowsWebView(std::map<std::string,std::string> args,const char* executable) try {
     return Desktop{}.run(std::move(args),executable);
 } catch (const std::exception& e) {
+    casioemu::logger::Error("WebView","Cannot start Windows WebView");
     MessageBoxA(nullptr,e.what(),"CasioEmu",MB_ICONERROR);
     return 1;
 }

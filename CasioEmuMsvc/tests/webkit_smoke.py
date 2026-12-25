@@ -159,13 +159,21 @@ def run(exe, dist, logs):
         env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root),
                    XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
+        if require_binary:
+            opener = root / "test-bin" / "xdg-open"
+            opener.parent.mkdir()
+            opener.write_text('#!/bin/sh\nprintf "%s\\n" "$1" > "$CASIOEMU_TEST_OPEN_LOG_DIR"\n', encoding="utf-8")
+            opener.chmod(0o700)
+            open_log_path = root / "opened-log-directory.txt"
+            env.update(PATH=str(opener.parent) + os.pathsep + env.get("PATH", ""),
+                       CASIOEMU_TEST_OPEN_LOG_DIR=str(open_log_path))
         with (logs / "host.log").open("wb") as log:
             process = subprocess.Popen([exe, f"webroot={web}"],
                                        cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT,
                                        start_new_session=True)
             try:
                 deadline = time.monotonic() + 75
-                required = {"launcher", "lcd", "debugger", "stopped"}
+                required = {"launcher", "diagnostics", "lcd", "debugger", "stopped"}
                 while not required.issubset(seen):
                     if process.poll() is not None or time.monotonic() >= deadline or any(
                             step.startswith("error ") for step in seen):
@@ -182,6 +190,9 @@ def run(exe, dist, logs):
                     raise RuntimeError(f"Desktop host did not exit cleanly: {status}")
                 if not wait_for_group(process, 5):
                     raise RuntimeError(f"WebKit helpers still running: {live_group_members(process.pid)}")
+                if require_binary:
+                    assert open_log_path.read_text(encoding="utf-8").strip() == str(root / "logs"), "wrong log folder"
+                    print("PASS native log folder action dispatched to the actual logging root")
             except Exception:
                 image = str(logs / "desktop.png")
                 cmd = ["screencapture", "-x", image] if sys.platform == "darwin" else ["import", "-window", "root", image]

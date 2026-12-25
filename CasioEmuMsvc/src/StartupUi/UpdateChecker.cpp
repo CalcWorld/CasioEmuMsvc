@@ -19,13 +19,6 @@
 
 namespace casioemu {
 namespace {
-template<class... Args> void Log(const char* format, Args... args) {
-	if constexpr (sizeof...(args) == 0)
-		std::fputs(format, stderr);
-	else
-		std::fprintf(stderr, format, args...);
-	std::fputc('\n',stderr);
-}
 
 constexpr const char* kApi = "https://api.github.com/repos/telecomadm1145/CasioEmuMsvc/releases?per_page=1";
 constexpr const char* kReleaseBase = "https://github.com/telecomadm1145/CasioEmuMsvc/releases/tag/";
@@ -56,12 +49,12 @@ bool SetTrustedReleaseUrl(UpdateInfo& release) {
 }
 
 UpdateInfo EvaluateRelease(UpdateInfo release) {
-	Log("[UpdateChecker] Local commit=%s ref=%s remote tag=%s", GIT_COMMIT_HASH, GIT_LATEST_TAG, release.tag.c_str());
+	logger::Debug("Update","Compared local and remote versions");
 	if (release.tag.empty() || release.tag == GIT_LATEST_TAG || release.tag.find(GIT_COMMIT_HASH) != std::string::npos) {
-		Log("[UpdateChecker] No update available");
+		logger::Debug("Update","No update available");
 		return {};
 	}
-	Log("[UpdateChecker] Update available: %s", release.tag.c_str());
+	logger::Info("Update","Update available");
 	return release;
 }
 
@@ -76,21 +69,21 @@ std::optional<UpdateInfo> LoadCachedRelease(std::chrono::steady_clock::duration&
 		const auto now = std::chrono::duration_cast<std::chrono::seconds>(
 			std::chrono::system_clock::now().time_since_epoch()).count();
 		if (checked_at <= 0 || now < checked_at || now - checked_at >= std::chrono::duration_cast<std::chrono::seconds>(kCacheLifetime).count()) {
-			Log("[UpdateChecker] Cached result expired");
+			logger::Debug("Update","Cached result expired");
 			return std::nullopt;
 		}
 		UpdateInfo release{cache.value("tag", ""), {}, cache.value("title", ""), cache.value("notes", "")};
 		if (!SetTrustedReleaseUrl(release)) {
-			Log("[UpdateChecker] Ignoring cache with invalid release tag");
+			logger::Debug("Update","Ignoring cache with invalid release tag");
 			return std::nullopt;
 		}
-		Log("[UpdateChecker] Using cached release result: %s", release.tag.c_str());
+		logger::Debug("Update","Using cached release result");
 		validFor=kCacheLifetime-std::chrono::seconds(now-checked_at);
 
 		return release;
 	}
 	catch (const std::exception& e) {
-		Log("[UpdateChecker] Ignoring invalid cache: %s", e.what());
+		logger::Warn("Update","Ignoring invalid cache");
 		return std::nullopt;
 	}
 }
@@ -111,10 +104,10 @@ void SaveCachedRelease(const UpdateInfo& release) {
 		if (!output) throw std::runtime_error("cannot open cache file");
 		output << cache.dump();
 		if (!output) throw std::runtime_error("cannot write cache file");
-		Log("[UpdateChecker] Cached release result for 1 hour");
+		logger::Debug("Update","Cached release result for 1 hour");
 	}
 	catch (const std::exception& e) {
-		Log("[UpdateChecker] Failed to save cache: %s", e.what());
+		logger::Warn("Update","Failed to save cache");
 	}
 }
 
@@ -151,10 +144,10 @@ void SaveDismissal(const std::string& tag) {
 		if (!output) throw std::runtime_error("cannot open cache file");
 		output << cache.dump();
 		if (!output) throw std::runtime_error("cannot write cache file");
-		Log("[UpdateChecker] Suppressed %s for today", tag.c_str());
+		logger::Info("Update","Update suppressed for today");
 	}
 	catch (const std::exception& e) {
-		Log("[UpdateChecker] Failed to save dismissal: %s", e.what());
+		logger::Warn("Update","Failed to save dismissal");
 	}
 }
 
@@ -162,7 +155,7 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	if (auto cached = LoadCachedRelease(validFor)) return EvaluateRelease(std::move(*cached));
 	std::string body;
 	const char* api = kApi;
-	Log("[UpdateChecker] Checking releases: %s", api);
+	logger::Debug("Update","Checking releases");
 #ifdef __ANDROID__
 	auto* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
 	if (!env) throw std::runtime_error("Android runtime unavailable");
@@ -183,11 +176,11 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, 10000L); curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, Write); curl_easy_setopt(c, CURLOPT_WRITEDATA, &body);
 	curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
 	const auto code = curl_easy_perform(c); long status = 0; curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
-	Log("[UpdateChecker] HTTP result: curl=%d status=%ld bytes=%zu", static_cast<int>(code), status, body.size());
+	logger::Debug("Update","HTTP result: curl=%d status=%ld bytes=%zu", static_cast<int>(code), status, body.size());
 	curl_slist_free_all(h); curl_easy_cleanup(c); if (code != CURLE_OK || status < 200 || status >= 300) throw std::runtime_error("release request failed");
 
 #endif
-	const auto releases = nlohmann::json::parse(body); if (!releases.is_array() || releases.empty()) { Log("[UpdateChecker] No releases returned"); return {}; }
+	const auto releases = nlohmann::json::parse(body); if (!releases.is_array() || releases.empty()) { logger::Debug("Update","No releases returned"); return {}; }
 	const auto& json = releases.front();
 	const auto string_value = [&json](const char* name) {
 		const auto it = json.find(name);
@@ -195,7 +188,7 @@ UpdateInfo Check(std::chrono::steady_clock::duration& validFor) {
 	};
 	UpdateInfo release{string_value("tag_name"), {}, string_value("name"), string_value("body")};
 	if (!SetTrustedReleaseUrl(release)) {
-		Log("[UpdateChecker] Ignoring release with invalid tag: %s", release.tag.c_str());
+		logger::Warn("Update","Ignoring release with invalid tag");
 		return {};
 	}
 	SaveCachedRelease(release);
@@ -218,8 +211,8 @@ void UpdateChecker::Start() {
 		UpdateInfo result;
 		std::chrono::steady_clock::duration validFor=kCacheLifetime;
 		try { result = Check(validFor); }
-		catch (const std::exception& e) { Log("[UpdateChecker] Check failed: %s", e.what()); }
-		catch (...) { Log("[UpdateChecker] Check failed: unknown error"); }
+		catch (const std::exception& e) { logger::Warn("Update","Check failed"); }
+		catch (...) { logger::Debug("Update","Check failed: unknown error"); }
 		{ std::lock_guard lock(state->mutex); state->result = std::move(result); state->validFor=validFor; }
 		state->ready.store(true, std::memory_order_release);
 	}).detach();

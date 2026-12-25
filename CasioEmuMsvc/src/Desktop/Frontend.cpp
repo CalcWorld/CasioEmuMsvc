@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #include "Frontend.hpp"
 #include "RendererBackend.h"
 #include "Ext/vibration.h"
@@ -65,7 +66,7 @@ namespace casioemu {
 			SDL_Surface* surface = IMG_LoadSizedSVG_RW(rw, width, height);
 			SDL_RWclose(rw);
 			if (!surface) {
-				SDL_Log("[Emulator][Warn] IMG_LoadSizedSVG_RW failed for interface SVG: %s", IMG_GetError());
+				casioemu::logger::Warn("Emulator","IMG_LoadSizedSVG_RW failed for interface SVG");
 				return nullptr;
 			}
 			SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
@@ -101,11 +102,7 @@ namespace casioemu {
 
 				SDL_RendererInfo info{};
 				if (SDL_GetRendererInfo(result, &info) == 0 && (info.flags & SDL_RENDERER_TARGETTEXTURE)) {
-					SDL_Log("[Emulator][Info] Using SDL renderer '%s' (%s, %s, flags=0x%x)",
-						info.name ? info.name : "unknown",
-						driver_label.c_str(),
-						attempt.label,
-						info.flags);
+					casioemu::logger::Info("Emulator","Using SDL renderer %s (%s, flags=0x%x)", info.name ? info.name : "unknown", attempt.label, info.flags);
 					return result;
 				}
 
@@ -199,11 +196,11 @@ namespace casioemu {
 			width, height,
 			SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
 		if (!window)
-			PANIC("SDL_CreateWindow failed: %s\n", SDL_GetError());
+			PANIC("SDL_CreateWindow failed");
 		SetPreferredRendererDriverHint();
 		renderer = CreateRendererWithTargetTexture(window);
 		if (!renderer)
-			PANIC("SDL_CreateRenderer failed: %s\n", SDL_GetError());
+			PANIC("SDL_CreateRenderer failed");
 
 		interface_is_svg = HasSvgExtension(emu.ModelDefinition.interface_path);
 		if (emu.model_resources) {
@@ -218,7 +215,7 @@ namespace casioemu {
 			interface_surface = IMG_Load(interface_path.c_str());
 		}
 		if (!interface_surface)
-			PANIC("IMG_Load failed: %s\n", IMG_GetError());
+			PANIC("IMG_Load failed");
 		interface_texture = SDL_CreateTextureFromSurface(renderer, interface_surface);
 
 		BuildKeys();
@@ -411,20 +408,20 @@ std::vector<uint8_t> DesktopFrontend::CaptureSnapshotPreview() const {
 		const std::string svg = BuildButtonShapeSvg(info, button.shape_rect);
 		SDL_RWops* rw = SDL_RWFromConstMem(svg.data(), static_cast<int>(svg.size()));
 		if (!rw) {
-			SDL_Log("[Keyboard][Warn] SDL_RWFromConstMem failed for SVG button shape: %s", SDL_GetError());
+			casioemu::logger::Warn("Keyboard","SDL_RWFromConstMem failed for SVG button shape");
 			return;
 		}
 
 		SDL_Surface* loaded = IMG_Load_RW(rw, 1);
 		if (!loaded) {
-			SDL_Log("[Keyboard][Warn] IMG_Load_RW failed for SVG button shape: %s", IMG_GetError());
+			casioemu::logger::Warn("Keyboard","IMG_Load_RW failed for SVG button shape");
 			return;
 		}
 
 		SDL_Surface* surface = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_RGBA32, 0);
 		SDL_FreeSurface(loaded);
 		if (!surface) {
-			SDL_Log("[Keyboard][Warn] SDL_ConvertSurfaceFormat failed for SVG button shape: %s", SDL_GetError());
+			casioemu::logger::Warn("Keyboard","SDL_ConvertSurfaceFormat failed for SVG button shape");
 			return;
 		}
 
@@ -446,7 +443,7 @@ std::vector<uint8_t> DesktopFrontend::CaptureSnapshotPreview() const {
 		button.shape_texture = SDL_CreateTextureFromSurface(renderer, surface);
 		SDL_FreeSurface(surface);
 		if (!button.shape_texture) {
-			SDL_Log("[Keyboard][Warn] SDL_CreateTextureFromSurface failed for SVG button shape: %s", SDL_GetError());
+			casioemu::logger::Warn("Keyboard","SDL_CreateTextureFromSurface failed for SVG button shape");
 			button.shape_alpha.clear();
 			return;
 		}

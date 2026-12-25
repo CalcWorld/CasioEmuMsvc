@@ -1,4 +1,5 @@
-﻿#include "SysDialog.h"
+﻿#include "Platform/Log.hpp"
+#include "SysDialog.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -286,7 +287,7 @@ extern "C" {
             jbyte* bytes = env->GetByteArrayElements(data, nullptr);
             jsize length = env->GetArrayLength(data);
             if (bytes == nullptr || length == 0) {
-                SDL_Log("Error: Received empty or null data");
+                casioemu::logger::Warn("Dialogs","Error: Received empty or null data");
                 if (bytes) env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
                 if (cPath) env->ReleaseStringUTFChars(path, cPath);
                 return;
@@ -303,21 +304,21 @@ extern "C" {
                 }
                 test.close();
                 WriteFile(tempPath, fileData);
-                SDL_Log("Successfully wrote temp file: %s", tempPath.string().c_str());
-                SDL_Log("File size: %zu bytes", fileData.size());
+                casioemu::logger::Info("Dialogs","Successfully wrote temp file");
+                casioemu::logger::Info("Dialogs","File size: %zu bytes", fileData.size());
                 SystemDialogs::fileOpenCallback(tempPath);
                 std::error_code ec;
                 std::filesystem::remove(tempPath, ec);
                 if(ec) {
-                    SDL_Log("Failed to remove temp file: %s", ec.message().c_str());
+                    casioemu::logger::Warn("Dialogs","Failed to remove temp file");
                 }
                 std::filesystem::remove(tempDir, ec);
                 if(ec) {
-                    SDL_Log("Failed to remove temp directory: %s", ec.message().c_str());
+                    casioemu::logger::Warn("Dialogs","Failed to remove temp directory");
                 }
             }
             catch (const std::exception& e) {
-                SDL_Log("Failed to write temp file: %s", e.what());
+                casioemu::logger::Warn("Dialogs","Failed to write temp file");
             }
             env->ReleaseByteArrayElements(data, bytes, JNI_ABORT);
             env->ReleaseStringUTFChars(path, cPath);
@@ -341,7 +342,7 @@ extern "C" {
     }
 
     JNIEXPORT void JNICALL Java_com_tele_u8emulator_Game_onExportFailed(JNIEnv* env, jclass clazz) {
-        SDL_Log("Export failed");
+        casioemu::logger::Warn("Dialogs","Export failed");
     }
 
     JNIEXPORT void JNICALL Java_com_tele_u8emulator_Game_onFileSaved(JNIEnv* env, jclass clazz, jstring uri) {
@@ -353,7 +354,7 @@ extern "C" {
     }
 
     JNIEXPORT void JNICALL Java_com_tele_u8emulator_Game_onImportFailed(JNIEnv* env, jclass clazz) {
-        SDL_Log("Import failed");
+        casioemu::logger::Warn("Dialogs","Import failed");
     }
 }
 #endif

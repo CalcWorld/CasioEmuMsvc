@@ -1,5 +1,6 @@
 #pragma once
 #include "WorkerPipe.hpp"
+#include "Platform/Diagnostics.hpp"
 #include <vector>
 #include <thread>
 #include <functional>
@@ -18,7 +19,8 @@ extern char** environ;
 
 namespace casioemu {
 // Only the two child pipe ends are inherited. Never put the model or credentials on argv.
-inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function<void()> exited, std::function<void()>* cancel = nullptr) {
+inline bool LaunchCore(const char* executable, const std::string& instanceId, WorkerPipe& parent, std::function<void()> exited, std::function<void()>* cancel = nullptr) {
+	const auto logDirectory=logger::SessionDirectory();
 #ifdef _WIN32
 	std::wstring exe(32768, L'\0');
 	auto length = GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size()));
@@ -33,6 +35,8 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 	std::wstring cmd = L"\"" + exe + L"\" headless=1 worker=" +
 		std::to_wstring(reinterpret_cast<uintptr_t>(handles[0])) + L"," +
 		std::to_wstring(reinterpret_cast<uintptr_t>(handles[1]));
+	if(!logDirectory.empty())cmd+=L" \"log_session="+logDirectory.wstring()+L"\"";
+	cmd+=L" log_instance="+std::wstring(instanceId.begin(),instanceId.end());
 	STARTUPINFOEXW si{};
 	si.StartupInfo.cb=sizeof(si);
 	SIZE_T size=0;
@@ -53,7 +57,7 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 		std::lock_guard lock(process->first);
 		if(process->second)TerminateProcess(process->second,1);
 	};
-	std::thread([process, exited] {
+	std::thread([process, exited,logDirectory,instanceId,pid=pi.dwProcessId] {
 		WaitForSingleObject(process->second, INFINITE);
 		{
 			std::lock_guard lock(process->first);
@@ -61,10 +65,12 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 			process->second=nullptr;
 		}
 		exited();
+		logger::WorkerExited(logDirectory,instanceId,pid);
 	}).detach();
 #else
 	std::string exe(executable), mode("headless=1"), address("worker=ipc");
-	char* argv[] = {exe.data(), mode.data(), address.data(), nullptr};
+	std::string logSession="log_session="+logDirectory.string(),logInstance="log_instance="+instanceId;
+	char* argv[] = {exe.data(), mode.data(), address.data(), logSession.data(),logInstance.data(),nullptr};
 	pid_t pid;
 	// Reserve 3 and 4 only in the child. Duplicate above both target FDs
 	// first so an existing descriptor cannot be clobbered by dup2.
@@ -92,9 +98,10 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 	posix_spawn_file_actions_destroy(&actions);
 	if(failed) return false;
 	if (!cancel) {
-		std::thread([pid, exited] {
+		std::thread([pid, exited,logDirectory,instanceId] {
 			while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {}
 			exited();
+			logger::WorkerExited(logDirectory,instanceId,static_cast<unsigned long>(pid));
 		}).detach();
 	} else {
 		auto child=std::make_shared<std::pair<std::mutex,pid_t>>();
@@ -103,7 +110,7 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 			std::lock_guard lock(child->first);
 			if(child->second>0)kill(child->second,SIGKILL);
 		};
-		std::thread([child,pid,exited] {
+		std::thread([child,pid,exited,logDirectory,instanceId] {
 			// Observe without reaping so the PID remains reserved until the
 			// cancellation handle is invalidated under the same lock.
 			siginfo_t info{};
@@ -114,6 +121,7 @@ inline bool LaunchCore(const char* executable, WorkerPipe& parent, std::function
 				while(waitpid(pid,nullptr,0)==-1 && errno==EINTR) {}
 			}
 			exited();
+			logger::WorkerExited(logDirectory,instanceId,static_cast<unsigned long>(pid));
 		}).detach();
 	}
 #endif

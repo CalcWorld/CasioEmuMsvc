@@ -1,4 +1,5 @@
 #include "Theme.h"
+#include "Desktop/DiagnosticsUi.hpp"
 #include "FileDialog.hpp"
 #ifndef CASIOEMU_CORE_WEB
 #include "SysDialog.h"
@@ -195,6 +196,11 @@ public:
 				DiscordRPC::UpdatePresence("");
 			}
 		}
+#endif
+
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+		UIHelpers::SectionHeader("Web.Diagnostics"_lc);
+		casioemu::desktop::DiagnosticButtons();
 #endif
 
 		UIHelpers::SectionHeader("Advanced Style Settings");

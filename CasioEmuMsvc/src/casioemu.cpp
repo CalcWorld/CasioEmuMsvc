@@ -10,6 +10,7 @@
 #include "Emulator.hpp"
 #include "Localization.h"
 #include "Logger.hpp"
+#include "Platform/Diagnostics.hpp"
 #include "SDL_events.h"
 #include "SDL_keyboard.h"
 #include "SDL_mouse.h"
@@ -194,11 +195,23 @@ int main(int argc, char* argv[]) {
 
 	auto argv_map = casioemu::ParseNativeArguments(argc, argv);
 	const bool headless = argv_map.contains("headless") && argv_map.at("headless") != "0";
+	const bool worker=headless && argv_map.contains("worker");
+	if(headless && !worker)logger::AttachHeadlessConsole();
+	std::filesystem::path logWorkingDirectory;
+#if defined(__APPLE__) && !defined(__ANDROID__)
+	if(!headless) {
+		std::error_code ec;
+		auto path=std::filesystem::absolute(argv[0],ec);
+		if(!ec)logWorkingDirectory=path.parent_path();
+	}
+#endif
+	logger::Session diagnostics(worker?logger::Process::Worker:headless?logger::Process::Headless:
+		logger::Process::Desktop,argv_map,logWorkingDirectory);
 	if (headless) {
 #if !defined(__ANDROID__) && !defined(CASIOEMU_NO_NATIVE_SERVER)
 		return RunWebServer(argv_map, argv[0]);
 #else
-		std::fprintf(stderr, "This desktop build does not include the native server.\n");
+		logger::Error("Startup","This desktop build does not include the native server.");
 		return 2;
 #endif
 	}
@@ -220,11 +233,28 @@ int main(int argc, char* argv[]) {
 	// https://docs.sentry.io/platforms/native/configuration/options/#database-path
 	sentry_options_set_database_path(options, ".sentry");
 	sentry_options_set_release(options, "CasioEmuMsvc@" EMULATOR_VERSION);
+#ifdef CASIOEMU_SENTRY_CRASH_LOG_CONTROL
 	sentry_options_set_debug(options, 1);
+	// Sentry may call its logger while processing a fatal crash. Never take
+	// ordinary logger or file locks in that context, nor export SDK arguments.
+	sentry_options_set_logger(options, [](sentry_level_t level,const char*,va_list,void*) {
+		using L=logger::Level;
+		const auto severity=level>=SENTRY_LEVEL_FATAL?L::Critical:level>=SENTRY_LEVEL_ERROR?L::Error:
+			level>=SENTRY_LEVEL_WARNING?L::Warn:level>=SENTRY_LEVEL_INFO?L::Info:L::Debug;
+		logger::Write(severity,"Sentry","SDK diagnostic (details omitted)");
+	},nullptr);
+	sentry_options_set_logger_enabled_when_crashed(options,0);
+#else
+	// The legacy VS project's Sentry 0.10 SDK cannot disable callbacks only
+	// during crashes. Leave upload behavior intact, but disable its own
+	// verbose diagnostics rather than risk locking in an exception handler.
+	sentry_options_set_debug(options,0);
+#endif
 #ifdef _WIN32
 	ConfigureSentryCrashHandler(options);
 #endif
 	sentry_init(options);
+	logger::Info("Sentry","Crash reporting initialized");
 #endif
 #ifdef __ANDROID__
 	chdir(SDL_AndroidGetExternalStoragePath());
@@ -251,7 +281,7 @@ int main(int argc, char* argv[]) {
 	if (previouslyCrashed) {
 		rendererDriver = NextRendererDriver(rendererDriver);
 		WriteRendererHint(rendererDriver);
-		printf("[Startup][Warn] Previous session crashed. Switching renderer to: %s\n", rendererDriver.c_str());
+		logger::Warn("Startup","Previous session crashed; switching renderer to %s",rendererDriver.c_str());
 
 		char msg[256];
 		snprintf(msg, sizeof(msg),
@@ -267,19 +297,19 @@ int main(int argc, char* argv[]) {
 	if (rendererDriver != "default") {
 		// SDL_RENDER_DRIVER is checked by SDL when creating a renderer
 		SDL_SetHint(SDL_HINT_RENDER_DRIVER, rendererDriver.c_str());
-		printf("[Startup][Info] Renderer hint set to: %s\n", rendererDriver.c_str());
+		logger::Info("Startup","Renderer hint set to %s",rendererDriver.c_str());
 	}
 #endif
 
 	std::shared_ptr<casioemu::ModelResourceStore> startup_resources;
 	int sdlFlags = SDL_INIT_VIDEO | SDL_INIT_TIMER;
 	if (SDL_Init(sdlFlags) != 0)
-		PANIC("SDL_Init failed: %s\n", SDL_GetError());
+		PANIC("SDL_Init failed");
 
 	struct SdlLifetime { ~SdlLifetime() { IMG_Quit(); SDL_Quit(); } } sdlLifetime;
 	int imgFlags = IMG_INIT_PNG;
 	if (IMG_Init(imgFlags) != imgFlags)
-		PANIC("IMG_Init failed: %s\n", IMG_GetError());
+		PANIC("IMG_Init failed");
 	if (argv_map["model"].empty()) {
 		auto selection = sui_loop();
 		argv_map["model"] = std::move(selection.model_path);
@@ -306,7 +336,7 @@ int main(int argc, char* argv[]) {
 	try {
 		instance = std::make_unique<Emulator>(argv_map, false, std::move(startup_resources), std::move(resourceRoot));
 	} catch (const std::exception& error) {
-		std::fprintf(stderr, "Cannot start model: %s\n", error.what());
+		logger::Error("Startup","Cannot start model");
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "CasioEmuMsvc", error.what(), nullptr);
 		DiscordRPC::Shutdown();
 		return 2;

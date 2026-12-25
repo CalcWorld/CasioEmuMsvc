@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="src\Gui\AddressWindow.cpp" />
     <ClCompile Include="src\casioemu.cpp" />
+    <ClCompile Include="src\Platform\Diagnostics.cpp" />
     <ClCompile Include="src\Chipset\Chipset.cpp" />
     <ClCompile Include="src\Chipset\CPU.cpp" />
     <ClCompile Include="src\Chipset\CPUArithmetic.cpp" />
@@ -164,6 +165,9 @@
     <ClInclude Include="src\Gui\Ui.hpp" />
     <ClInclude Include="src\Gui\WatchWindow.hpp" />
     <ClInclude Include="src\Ext\Logger.hpp" />
+    <ClInclude Include="src\Platform\Log.hpp" />
+    <ClInclude Include="src\Platform\Diagnostics.hpp" />
+    <ClInclude Include="src\Desktop\DiagnosticsUi.hpp" />
     <ClInclude Include="src\ModelConfig.h" />
     <ClInclude Include="src\ModelInfo.h" />
     <ClInclude Include="src\Models.h" />

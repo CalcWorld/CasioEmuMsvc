@@ -392,3 +392,6 @@ online_api.cfg
 online_device_*.bin
 online_token_*.bin
 update-check.json
+
+# Generated per-process diagnostic sessions (never commit runtime logs)
+logs/

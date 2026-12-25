@@ -284,6 +284,7 @@ if(NOT CASIOEMU_WEB)
         "${SOURCE_DIR}/Snapshot.cpp"
         "${SOURCE_DIR}/SvgBoardModelLoader.cpp"
         "${SOURCE_DIR}/Core/RuntimeState.cpp"
+        "${SOURCE_DIR}/Platform/Diagnostics.cpp"
         "${SOURCE_DIR}/Ext/Romu.cpp"
         "${SOURCE_DIR}/Ext/U8Disas.cpp"
         "${SOURCE_DIR}/Ext/ePSDisas.cpp"
@@ -294,6 +295,12 @@ if(NOT CASIOEMU_WEB)
     set_target_properties(CasioEmuNativeCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(CasioEmuNativeCore BEFORE PUBLIC "${ONLINE_GENERATED_DIR}")
     target_include_directories(CasioEmuNativeCore PUBLIC ${CORE_INCLUDE_DIRS})
+    # Pinned spdlog (v1.15.3) is header-only in one native implementation TU.
+    # Core callers see only the small facade, without SDL or spdlog headers.
+    if(NOT EXISTS "${THIRD_PARTY_DIR}/spdlog/include/spdlog/spdlog.h")
+        message(FATAL_ERROR "Missing spdlog. Run git submodule update --init --recursive.")
+    endif()
+    target_include_directories(CasioEmuNativeCore PRIVATE "${THIRD_PARTY_DIR}/spdlog/include")
     target_link_libraries(CasioEmuNativeCore PUBLIC asmjit::asmjit Threads::Threads)
     if(MSVC)
         target_compile_options(CasioEmuNativeCore PRIVATE /utf-8 /Zm200 /bigobj)
@@ -365,7 +372,8 @@ else()
 endif()
 
 if(CASIOEMU_WEB)
-    list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp")
+    list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp"
+        "${SOURCE_DIR}/Platform/Diagnostics.cpp")
 endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES
@@ -409,6 +417,16 @@ if(BUILD_EXECUTABLE)
         )
     else()
         add_executable(${TARGET_NAME} ${MAIN_SOURCES} ${WIN_RESOURCES})
+    endif()
+    if(WIN32 AND CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+        # SDL2main supplies the correct WinMain and console main entry points.
+        set_target_properties(${TARGET_NAME} PROPERTIES WIN32_EXECUTABLE "$<NOT:$<CONFIG:Debug>>")
+    endif()
+    if(WIN32 AND NOT CASIOEMU_WEB AND CASIOEMU_WITH_NATIVE_SERVER)
+        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_SOURCE_DIR}/CasioEmuHeadless.cmd" "$<TARGET_FILE_DIR:${TARGET_NAME}>/CasioEmuHeadless.cmd"
+            VERBATIM)
     endif()
 else()
     message(STATUS "Building shared library")
@@ -684,7 +702,7 @@ if(CASIOEMU_WEB)
     endif()
 elseif(NOT CASIOEMU_BUILD_DESKTOP)
     if(WIN32)
-        target_link_libraries(${TARGET_NAME} PRIVATE ws2_32 winmm)
+        target_link_libraries(${TARGET_NAME} PRIVATE ws2_32 winmm shell32 ole32)
     endif()
 elseif(BUILD_EXECUTABLE)
     target_link_libraries(${TARGET_NAME} PRIVATE
@@ -722,6 +740,8 @@ elseif(BUILD_EXECUTABLE)
             winmm
             dwmapi
             dbghelp
+            shell32
+            ole32
             imm32
             crypt32
             bcrypt
@@ -763,6 +783,9 @@ endif()
 if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
     target_include_directories(${TARGET_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/discord-rpc/include)
     target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc sentry::sentry)
+    # The vendored Sentry SDK (unlike the legacy VS NuGet 0.10.0) can
+    # explicitly suppress its logger callback after a crash.
+    target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SENTRY_CRASH_LOG_CONTROL)
 endif()
 
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")

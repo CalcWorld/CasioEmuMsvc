@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #include "Ui.hpp"
 #include "API/ExecutionTools.hpp"
 #include "API/DebugHardware.hpp"
@@ -309,7 +310,7 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 	if (!label_file.empty() && std::filesystem::exists(label_file))
 		g_labels = parseFile(label_file.string());
 	else if (!m_emu->IsMemoryModel())
-		std::cout << "[Warning] " << label_file.string() << " doesn't exist. You can consider create one for better debugging experiences. Format: address(0x1234),func name(can be quoted)\n";
+		casioemu::logger::Info("Debugger","No labels file; labels can be added for easier debugging");
 
 	if (m_emu->hardware_id == casioemu::HW_FX_5800P) {
 		windows.push_back(CreateFx5800FileSystem());
@@ -417,7 +418,7 @@ CodeViewer* test_gui(bool* guiCreated, SDL_Window* wnd, SDL_Renderer* rnd) {
 #endif
 
 	if (renderer == nullptr) {
-		SDL_Log("Error creating SDL_Renderer!");
+		casioemu::logger::Warn("UI","Error creating SDL_Renderer!");
 		return 0;
 	}
 

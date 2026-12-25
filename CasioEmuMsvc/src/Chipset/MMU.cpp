@@ -167,7 +167,7 @@ namespace casioemu {
 
 		MemoryByte* segment = segment_dispatch[segment_index];
 		if (!segment) {
-			printf("[MMU][Warn] Unmapped read: %x\n", (uint32_t)offset);
+			logger::Debug("MMU","Unmapped read: %x",(uint32_t)offset);
 			return 0;
 		}
 
@@ -175,7 +175,7 @@ namespace casioemu {
 		MMURegion* region = byte.region;
 
 		if (!region || !region->read) {
-			printf("[MMU][Warn] Unmapped read: %x\n", (uint32_t)offset);
+			logger::Debug("MMU","Unmapped read: %x",(uint32_t)offset);
 			return 0;
 		}
 		return region->read(region, offset);
@@ -213,7 +213,7 @@ namespace casioemu {
 
 		MemoryByte* segment = segment_dispatch[segment_index];
 		if (!segment) {
-			printf("[MMU][Warn] Unmapped write: %x <- %x\n", (uint32_t)offset, (uint32_t)data);
+			logger::Debug("MMU","Unmapped write: %x",(uint32_t)offset);
 			return;
 		}
 
@@ -221,7 +221,7 @@ namespace casioemu {
 		MMURegion* region = byte.region;
 		if (!region || !region->write) {
 #ifdef DBG
-			printf("[MMU][Warn] Unmapped write: %x <- %x\n", (uint32_t)offset, (uint32_t)data);
+			logger::Debug("MMU","Unmapped write: %x",(uint32_t)offset);
 #endif
 			return;
 		}

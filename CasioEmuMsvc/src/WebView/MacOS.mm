@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #include "../Server/Arguments.hpp"
 #include "Bridge.hpp"
 #include "WebKitHost.hpp"
@@ -439,10 +440,11 @@ int RunMacWebView(std::map<std::string,std::string> args,const char* executable)
             NSApp.delegate=nil;
             return 0;
         }
-        std::fprintf(stderr,"WebView requires macOS 11.3 or later. Use imgui=1.\n");
+        casioemu::logger::Error("WebView","WebView requires macOS 11.3 or later. Use imgui=1.");
         return 1;
     }
 } catch (const std::exception& e) {
+    casioemu::logger::Error("WebView","Cannot start macOS WebView");
     std::fprintf(stderr,"Cannot start macOS WebView: %s\n",e.what());
     return 1;
 }

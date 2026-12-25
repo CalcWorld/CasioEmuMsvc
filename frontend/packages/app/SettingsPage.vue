@@ -1,13 +1,35 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getLcdSettings, setLcdSettings, lcdFrameRates, type LcdSettings } from '../sdk/protocol'
+import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
+import { usesNativeWindows, openLogDirectory } from './host'
 
 const emit=defineEmits<{error:[key:string]}>()
 const lcd=ref<LcdSettings>()
 let saved:LcdSettings|undefined
 const busy=ref(false)
+const native=usesNativeWindows(), exporting=ref(false), opening=ref(false)
+async function openLogs() {
+  if(opening.value)return
+  opening.value=true
+  try { await openLogDirectory() }
+  catch { emit('error','Web.LogOpenFailed') }
+  finally { opening.value=false }
+}
+async function downloadLogs() {
+  if(exporting.value)return
+  exporting.value=true
+  try {
+    const url=URL.createObjectURL(await exportDiagnostics())
+    const link=document.createElement('a')
+    link.href=url
+    link.download='CasioEmu-diagnostics.txt'
+    link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+  } catch { emit('error','Web.LogExportFailed') }
+  finally { exporting.value=false }
+}
 async function syncLcd(next?:LcdSettings) {
   if(busy.value)return
   busy.value=true
@@ -69,6 +91,13 @@ onUnmounted(()=>window.removeEventListener('focus',refresh))
       {{ t('Web.StopOnClose') }}
       <input type="checkbox" role="switch" v-model="stopOnClose">
     </label>
+    <div class="diagnostics">
+      <span>{{ t('Web.Diagnostics') }}</span>
+      <div>
+        <button v-if="native" name="openLogs" class="tool-action" :disabled="opening" @click="openLogs">{{t('Web.OpenLogDirectory')}}</button>
+        <button name="exportLogs" class="tool-action" :disabled="exporting" @click="downloadLogs">{{t('Web.ExportDiagnostics')}}</button>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -77,6 +106,10 @@ onUnmounted(()=>window.removeEventListener('focus',refresh))
 label { justify-content:space-between; flex-wrap:wrap; gap:10px; width:100%; min-height:64px;
   border:0; border-radius:0; padding:12px 0; color:inherit; }
 label + label { border-top:1px solid var(--divider); }
+.diagnostics { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
+  min-height:64px; padding:12px 0; border-top:1px solid var(--divider); }
+.diagnostics > div { display:flex; flex-wrap:wrap; gap:8px; }
+.diagnostics .tool-action { white-space:normal; text-align:center; }
 select, span { width:min(100%,220px); }
 select { font:inherit; color:var(--secondary); background:var(--field); padding:7px 10px;
   border:1px solid var(--outline); border-radius:4px; min-height:38px; cursor:pointer; }

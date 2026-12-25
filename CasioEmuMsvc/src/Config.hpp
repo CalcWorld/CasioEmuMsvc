@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Containers/ConcurrentObject.h"
+#include "Platform/Log.hpp"
 #include <cstdint>
 #include <cstdio>
 #include <exception>
@@ -31,7 +32,7 @@
 #ifndef PANIC
 #define PANIC(...)           \
 	{                        \
-		printf(__VA_ARGS__); \
+		::casioemu::logger::Critical("Panic",__VA_ARGS__); \
 		__debugbreak();      \
 	}
 #endif

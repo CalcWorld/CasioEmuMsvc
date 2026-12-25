@@ -3,21 +3,21 @@
 
 #include <TlHelp32.h>
 #include <algorithm>
+#include <cstring>
+#include <cctype>
 #include <dbghelp.h>
-#include <fstream>
-#include <iostream>
 
 #pragma comment(lib, "dbghelp.lib")
 #include "CrashHandler.hpp"
 
-static const char* kCrashLockFile = ".crash.switch_renderer";
+static const wchar_t* kCrashLockFile = L".crash.switch_renderer";
 static void TouchCrashLock() {
-	std::ofstream f(kCrashLockFile, std::ios::trunc);
+	HANDLE f=CreateFileW(kCrashLockFile,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+	if(f!=INVALID_HANDLE_VALUE)CloseHandle(f);
 }
 
 void CreateMiniDump(EXCEPTION_POINTERS* pExceptionPointers);
 LONG WINAPI CustomUnhandledExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers);
-void PrintStackTrace(EXCEPTION_POINTERS* pExceptionPointers);
 
 // ============================================================
 // 检测崩溃堆栈中是否涉及 GPU ICD（显卡驱动模块）
@@ -141,8 +141,6 @@ static bool IsGpuDriverInvolved(EXCEPTION_POINTERS* pExceptionPointers) {
 		for (const char* prefix : kGpuModulePrefixes) {
 			if (strncmp(fileNameLower, prefix, strlen(prefix)) == 0) {
 				found = true;
-				std::cerr << "[CrashHandler] GPU driver module detected in stack: "
-						  << fileName << "\n";
 				break;
 			}
 		}
@@ -173,8 +171,6 @@ static bool IsGpuDriverInvolved(EXCEPTION_POINTERS* pExceptionPointers) {
 				for (const char* prefix : kGpuModulePrefixes) {
 					if (strncmp(fileNameLower, prefix, strlen(prefix)) == 0) {
 						found = true;
-						std::cerr << "[CrashHandler] GPU driver module at fault address: "
-								  << fileName << "\n";
 						break;
 					}
 				}
@@ -231,37 +227,11 @@ LONG WINAPI CustomUnhandledExceptionFilter(EXCEPTION_POINTERS* pExceptionPointer
 	CreateMiniDump(pExceptionPointers);
 #endif
 
-	std::cerr << "\n\n\n!!!\n\nCasioEmuMsvc crashed!\n";
-	std::cerr << "Exception code: 0x" << std::hex
-			  << pExceptionPointers->ExceptionRecord->ExceptionCode << "\n";
-	std::cerr << "Exception address: 0x" << std::hex
-			  << pExceptionPointers->ExceptionRecord->ExceptionAddress << "\n";
-
-	PrintStackTrace(pExceptionPointers);
-
-	// ====== 只有当 GPU 驱动参与崩溃时才切换渲染器 ======
-	if (IsGpuDriverInvolved(pExceptionPointers)) {
-		std::cerr << "[CrashHandler] GPU driver detected in crash stack. "
-					 "Will switch renderer on next launch.\n";
-		TouchCrashLock();
-	}
-	else {
-		std::cerr << "[CrashHandler] Crash does NOT appear to involve GPU drivers. "
-					 "Renderer will NOT be switched.\n";
-	}
+	// The crash hook must not acquire application/spdlog or stdio locks.
+	// Preserve the existing renderer-recovery marker and Crashpad/minidump.
+	if (IsGpuDriverInvolved(pExceptionPointers)) TouchCrashLock();
 
 #ifndef ENABLE_SENTRY
-	std::cerr << "Core dumped.\n";
-	std::cerr << "Tips: please send me these files: CasioEmuMsvc.exe, "
-				 "CasioEmuMsvc.pdb, and the crashdump.dmp.\n";
-	std::cerr << "Press any key to close...\n";
-#else
-	std::cerr << "Handing crash report to Sentry.\n";
-#endif
-	std::cerr.flush();
-
-#ifndef ENABLE_SENTRY
-	std::cin.get();
 	TerminateProcess(GetCurrentProcess(),
 		pExceptionPointers->ExceptionRecord->ExceptionCode);
 #endif
@@ -293,69 +263,4 @@ void CreateMiniDump(EXCEPTION_POINTERS* pExceptionPointers) {
 	}
 }
 
-void PrintStackTrace(EXCEPTION_POINTERS* pExceptionPointers) {
-	HANDLE hProcess = GetCurrentProcess();
-	HANDLE hThread = GetCurrentThread();
-
-	CONTEXT context = *pExceptionPointers->ContextRecord;
-
-	SymInitialize(hProcess, NULL, TRUE);
-
-	STACKFRAME64 stackFrame;
-	ZeroMemory(&stackFrame, sizeof(STACKFRAME64));
-
-	DWORD machineType = IMAGE_FILE_MACHINE_I386;
-#ifdef _M_X64
-	machineType = IMAGE_FILE_MACHINE_AMD64;
-	stackFrame.AddrPC.Offset = context.Rip;
-	stackFrame.AddrPC.Mode = AddrModeFlat;
-	stackFrame.AddrFrame.Offset = context.Rsp;
-	stackFrame.AddrFrame.Mode = AddrModeFlat;
-	stackFrame.AddrStack.Offset = context.Rsp;
-	stackFrame.AddrStack.Mode = AddrModeFlat;
-#elif _M_IX86
-	machineType = IMAGE_FILE_MACHINE_I386;
-	stackFrame.AddrPC.Offset = context.Eip;
-	stackFrame.AddrPC.Mode = AddrModeFlat;
-	stackFrame.AddrFrame.Offset = context.Ebp;
-	stackFrame.AddrFrame.Mode = AddrModeFlat;
-	stackFrame.AddrStack.Offset = context.Esp;
-	stackFrame.AddrStack.Mode = AddrModeFlat;
-#endif
-
-	while (StackWalk64(machineType, hProcess, hThread, &stackFrame, &context,
-		NULL, SymFunctionTableAccess64, SymGetModuleBase64, NULL)) {
-		DWORD64 address = stackFrame.AddrPC.Offset;
-
-		if (address == 0)
-			break;
-
-		DWORD64 displacementSym = 0;
-		DWORD64 displacementLine = 0;
-
-		char buffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME * sizeof(TCHAR)];
-		PSYMBOL_INFO pSymbol = (PSYMBOL_INFO)buffer;
-		pSymbol->SizeOfStruct = sizeof(SYMBOL_INFO);
-		pSymbol->MaxNameLen = MAX_SYM_NAME;
-
-		if (SymFromAddr(hProcess, address, &displacementSym, pSymbol)) {
-			std::cerr << " Function: " << pSymbol->Name << "(0x" << std::hex
-					  << address << ")" << std::dec;
-		}
-		else {
-			std::cerr << std::hex << address << std::dec;
-		}
-
-		IMAGEHLP_LINE64 line;
-		line.SizeOfStruct = sizeof(IMAGEHLP_LINE64);
-
-		if (SymGetLineFromAddr64(hProcess, address, (PDWORD)&displacementLine,
-				&line)) {
-			std::cerr << " (" << line.FileName << ":" << line.LineNumber << ")";
-		}
-		std::cerr << '\n';
-	}
-
-	SymCleanup(hProcess);
-}
 #endif

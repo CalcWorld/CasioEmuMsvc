@@ -1,3 +1,5 @@
+#include "Desktop/DiagnosticsUi.hpp"
+#include "Platform/Log.hpp"
 #include "Desktop/SdlGeometry.hpp"
 // ???
 #include <SDL_rect.h>
@@ -170,7 +172,7 @@ public:
 			LoadInterface();
 		}
 		catch (const std::exception& e) {
-			std::cerr << "Failed to load ModelEditor: " << e.what() << std::endl;
+			casioemu::logger::Warn("StartupUI","Failed to load model editor");
 			init_failed = true;
 		}
 	}
@@ -206,7 +208,7 @@ public:
 		SDL_Surface* surface = IMG_LoadSizedSVG_RW(rw, width, height);
 		SDL_RWclose(rw);
 		if (!surface)
-			SDL_Log("[StartupUI][Warn] IMG_LoadSizedSVG_RW failed for editor interface SVG: %s", IMG_GetError());
+			casioemu::logger::Warn("StartupUI","IMG_LoadSizedSVG_RW failed for editor interface SVG");
 		return surface;
 	}
 	void RenderSprite(const casioemu::SpriteInfo& sprite, ImTextureID texture_id, const ImVec2& texture_size, const ImVec2& render_size) {
@@ -596,20 +598,20 @@ using casioemu::desktop::CreateDesktopShortcut;
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
 	JNIEnv* env = nullptr;
 	if (!GetJNIEnv(&env)) {
-		std::cerr << "[Shortcut] Failed to get JNI environment\n";
+		casioemu::logger::Warn("Shortcut","Failed to get JNI environment");
 		return false;
 	}
 
 	jobject activity = (jobject)SDL_AndroidGetActivity();
 	if (!activity) {
-		std::cerr << "[Shortcut] Failed to get Android activity\n";
+		casioemu::logger::Warn("Shortcut","Failed to get Android activity");
 		return false;
 	}
 
 	jclass gameClass = env->FindClass("com/tele/u8emulator/Game");
 	if (!gameClass) {
 		env->DeleteLocalRef(activity);
-		std::cerr << "[Shortcut] Failed to find Game class\n";
+		casioemu::logger::Warn("Shortcut","Failed to find Game class");
 		return false;
 	}
 
@@ -618,7 +620,7 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 	if (!method) {
 		env->DeleteLocalRef(gameClass);
 		env->DeleteLocalRef(activity);
-		std::cerr << "[Shortcut] Failed to find createModelShortcut method\n";
+		casioemu::logger::Warn("Shortcut","Failed to find createModelShortcut method");
 		return false;
 	}
 
@@ -638,7 +640,7 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 }
 #elif defined(__APPLE__)
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {
-	std::cerr << "[Shortcut] macOS shortcut creation not implemented yet\n";
+	casioemu::logger::Warn("Shortcut","macOS shortcut creation not implemented yet");
 	return false;
 }
 #endif
@@ -718,11 +720,11 @@ namespace casioemu {
 					Binary::Read(ifs2, RomNames);
 				}
 				catch (const std::exception& e) {
-					std::cerr << "[StartupUI][Warn] Failed to read \"roms.db\": " << e.what() << ". Names may be inaccurate!\n";
+					casioemu::logger::Warn("StartupUI","Failed to read ROM model name database; names may be inaccurate");
 				}
 			}
 			else {
-				printf("[StartupUI][Warn] \"roms.db\" not found. Names may be inaccurate!\n");
+				casioemu::logger::Warn("StartupUI","ROM model name database not found; names may be inaccurate");
 			}
 			Reload();
 		}
@@ -735,12 +737,12 @@ namespace casioemu {
 					if (dir.path().filename() == ".online") continue;
 					if (dir.is_directory()) {
 						try {
-							printf("[StartupUI][Info] Checking %s\n", dir.path().string().c_str());
+							casioemu::logger::Debug("StartupUI","Checking model folder");
 							std::error_code ec;
 							std::string load_error;
 							ModelInfo mi{};
 							if (!LoadModelInfoFromFolder(dir.path(), mi, nullptr, &load_error)) {
-								printf("[StartupUI][Info] Unable to load model configuration for %s: %s\n", dir.path().string().c_str(), load_error.c_str());
+								casioemu::logger::Warn("StartupUI","Unable to load model configuration");
 								continue;
 							}
 							Model mod{};
@@ -816,15 +818,12 @@ namespace casioemu {
 								else {
 									mod.show_sum = false;
 								}
-								printf("[StartupUI][Debug] Model Summary\n"
-									   "[StartupUI][Debug] Name: %s\n"
-									   "[StartupUI][Debug] Type: %s\n",
-									mod.name.c_str(), mod.type.c_str());
+								casioemu::logger::Debug("StartupUI","Model metadata inspected");
 							}
 							models.push_back(mod);
 						}
 						catch (const std::exception& e) {
-							std::cerr << "[StartupUI][Error] Failed to load model from " << dir.path().string() << ": " << e.what() << std::endl;
+							casioemu::logger::Error("StartupUI","Failed to load model");
 							continue;
 						}
 					}
@@ -1379,7 +1378,7 @@ namespace casioemu {
 						}
 					}
 					catch (const std::exception& e) {
-						std::cerr << "Failed to import package: " << e.what() << std::endl;
+						casioemu::logger::Warn("StartupUI","Package import failed");
 						SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Import Error", "The selected file is not a valid or supported ROM package.", nullptr);
 					}
 				});
@@ -1437,7 +1436,7 @@ namespace casioemu {
 						}
 					}
 					catch (const std::exception& e) {
-						SDL_Log("Decryption failed: %s", e.what());
+						casioemu::logger::Warn("StartupUI","Decryption failed");
 						password_error = true;
 					}
 				}
@@ -1569,7 +1568,7 @@ namespace casioemu {
 							}
 						}
 						catch (const std::exception& e) {
-							std::cerr << "[Shortcut] Error: " << e.what() << std::endl;
+							casioemu::logger::Warn("Shortcut","Shortcut creation failed");
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,
 								"StartupUI.CreateShortcutTitle"_lc,
 								"StartupUI.ShortcutFailed"_lc, nullptr);
@@ -1584,6 +1583,9 @@ namespace casioemu {
 				ImGui::EndPopup();
 			}
 
+#if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
+			if(ImGui::CollapsingHeader("Web.Diagnostics"_lc))casioemu::desktop::DiagnosticButtons();
+#endif
 #ifdef __ANDROID__
 			ImGui::PopStyleVar(3);
 #endif
@@ -1622,7 +1624,6 @@ namespace casioemu {
 							}
 							else {
 								rp.Encrypt("0x0d000721");
-								std::cout << "Using default password 0x0d000721\n";
 							}
 							memset(password, 0, 60);
 
@@ -1630,7 +1631,7 @@ namespace casioemu {
 								[rp](std::filesystem::path fl) {
 									JNIEnv* env = nullptr;
 									if (!GetJNIEnv(&env)) {
-										std::cerr << "Failed to get JNI environment" << std::endl;
+										casioemu::logger::Warn("StartupUI","Failed to get JNI environment");
 										return;
 									}
 
@@ -1700,13 +1701,13 @@ namespace casioemu {
 										ImGui::CloseCurrentPopup();
 									}
 									catch (const std::exception& e) {
-										std::cerr << "Export failed: " << e.what() << std::endl;
+										casioemu::logger::Warn("StartupUI","Package export failed");
 										SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 									}
 								});
 						}
 						catch (const std::exception& e) {
-							std::cerr << "Export preparation failed: " << e.what() << std::endl;
+							casioemu::logger::Warn("StartupUI","Package export preparation failed");
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 						}
 					}
@@ -1720,7 +1721,6 @@ namespace casioemu {
 							}
 							else {
 								rp.Encrypt("0x0d000721");
-								std::cout << "Using default password 0x0d000721\n";
 							}
 							memset(password, 0, 60);
 
@@ -1735,13 +1735,13 @@ namespace casioemu {
 										ofs.close();
 									}
 									catch (const std::exception& e) {
-										std::cerr << "Export failed: " << e.what() << std::endl;
+										casioemu::logger::Warn("StartupUI","Package export failed");
 										SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 									}
 								});
 						}
 						catch (const std::exception& e) {
-							std::cerr << "Export preparation failed: " << e.what() << std::endl;
+							casioemu::logger::Warn("StartupUI","Package export preparation failed");
 							SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Export Error", e.what(), nullptr);
 						}
 					}
@@ -1876,11 +1876,11 @@ void HandleStartupEvent(const SDL_Event& event) {
 
 StartupSelection sui_loop() {
 	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
-		SDL_Log("SDL_Init failed in StartupUI: %s", SDL_GetError());
+		casioemu::logger::Warn("StartupUI","SDL_Init failed in StartupUI");
 		return {};
 	}
 	if (IMG_Init(IMG_INIT_PNG) != IMG_INIT_PNG) {
-		SDL_Log("IMG_Init failed in StartupUI: %s", IMG_GetError());
+		casioemu::logger::Warn("StartupUI","IMG_Init failed in StartupUI");
 		SDL_Quit();
 		return {};
 	}
@@ -1894,7 +1894,7 @@ StartupSelection sui_loop() {
 				Binary::Read(ifs1, ui.recently_used);
 			}
 			catch (const std::exception& e) {
-				std::cerr << "[StartupUI][Warn] Failed to read \"recent.bin\": " << e.what() << ". Starting with no recent files.\n";
+				casioemu::logger::Warn("StartupUI","Failed to read recent models; starting with no recent files");
 				ui.recently_used.clear();
 			}
 		}
@@ -1912,7 +1912,7 @@ StartupSelection sui_loop() {
 #endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "best");
 	if (renderer2 == nullptr) {
-		SDL_Log("Error creating SDL_Renderer!");
+		casioemu::logger::Warn("StartupUI","Error creating SDL_Renderer!");
 		if (window2)
 			SDL_DestroyWindow(window2);
 		IMG_Quit();
@@ -2078,7 +2078,7 @@ StartupSelection sui_loop() {
 	if (ofs)
 		Binary::Write(ofs, ui.recently_used);
 	else {
-		std::cout << "[Warn] Cannot write to recent.bin.\n";
+		casioemu::logger::Warn("StartupUI","Cannot write recent models");
 	}
 	IMG_Quit();
 	SDL_Quit();

@@ -4,6 +4,7 @@
 #include "InstanceManager.hpp"
 #include "PanelResource.hpp"
 #include "FrontendAssets.hpp"
+#include "Platform/Diagnostics.hpp"
 #include "Ext/3rd_licenses.h"
 #include "git_info.h"
 #include <regex>
@@ -215,6 +216,16 @@ private:
 	}
 
 	void instanceRoutes() {
+		route("GET","/api/settings/logs/export",[](const Request&,Response& res) {
+			try {
+				auto snapshot=logger::ExportLogs();
+				res.file=std::move(snapshot.file);
+				res.fileSize=snapshot.size;
+				res.set_header("Content-Type","text/plain; charset=utf-8");
+				res.set_header("Content-Disposition","attachment; filename=CasioEmu-diagnostics.txt");
+				res.set_header("Cache-Control","no-store");
+			} catch (...) { res.status=503;reply(res,{{"error","diagnostics-unavailable"}}); }
+		});
 		route("GET","/api/settings/lcd",[this](const Request&,Response& res) {
 			reply(res,instances.slots.displaySettings());
 		});

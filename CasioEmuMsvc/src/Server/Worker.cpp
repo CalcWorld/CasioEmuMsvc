@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Worker.hpp"
+#include "Platform/Log.hpp"
 #include "Peripheral/OrdinaryLcdHistory.hpp"
 #include "Plugins.hpp"
 #include "Platform/Clock.hpp"
@@ -101,6 +102,7 @@ struct Worker {
 #endif
 		if (!LoadModelInfoFromFolder(path, model, nullptr, &error)) throw std::runtime_error(error);
 		NativeSession core(model, path, std::move(resources));
+		logger::Info("Worker","Model initialized; hardware %d",model.hardware_id);
 		std::deque<Json> pending;
 		std::set<int> requestedKeys, scriptKeys, clientKeys;
 		Plugins plugins(executable,"instance",[&](const std::string& method,const Json& args,const CE_Stream*) -> Json {

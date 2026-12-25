@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #include "Desktop/SdlGeometry.hpp"
 #include "ScreenRenderSupport.hpp"
 
@@ -16,19 +17,19 @@ SDL_Texture* CreateSvgSpriteTexture(SDL_Renderer* renderer, const SpriteInfo& sp
 		*content_bounds = {0, 0, width, height};
 	SDL_RWops* rw = SDL_RWFromConstMem(sprite.svg_shape.data(), static_cast<int>(sprite.svg_shape.size()));
 	if (!rw) {
-		SDL_Log("[Screen][Warn] SDL_RWFromConstMem failed for SVG sprite: %s", SDL_GetError());
+		casioemu::logger::Warn("Screen","SDL_RWFromConstMem failed for SVG sprite");
 		return nullptr;
 	}
 	SDL_Surface* surface = IMG_LoadSizedSVG_RW(rw, width, height);
 	SDL_RWclose(rw);
 	if (!surface) {
-		SDL_Log("[Screen][Warn] IMG_LoadSizedSVG_RW failed for SVG sprite: %s", IMG_GetError());
+		casioemu::logger::Warn("Screen","IMG_LoadSizedSVG_RW failed for SVG sprite");
 		return nullptr;
 	}
 	SDL_Surface* converted = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0);
 	SDL_FreeSurface(surface);
 	if (!converted) {
-		SDL_Log("[Screen][Warn] SDL_ConvertSurfaceFormat failed for SVG sprite: %s", SDL_GetError());
+		casioemu::logger::Warn("Screen","SDL_ConvertSurfaceFormat failed for SVG sprite");
 		return nullptr;
 	}
 	if (content_bounds) {
@@ -60,7 +61,7 @@ SDL_Texture* CreateSvgSpriteTexture(SDL_Renderer* renderer, const SpriteInfo& sp
 	SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, converted);
 	SDL_FreeSurface(converted);
 	if (!texture) {
-		SDL_Log("[Screen][Warn] SDL_CreateTextureFromSurface failed for SVG sprite: %s", SDL_GetError());
+		casioemu::logger::Warn("Screen","SDL_CreateTextureFromSurface failed for SVG sprite");
 		return nullptr;
 	}
 	SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
@@ -199,7 +200,7 @@ void PixelScreenTexture::Render(SDL_Renderer* renderer, const SDL_Rect& dest, in
 		Reset();
 		texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, requested_width, requested_height);
 		if (!texture) {
-			SDL_Log("[Screen][Warn] SDL_CreateTexture failed for pixel screen: %s", SDL_GetError());
+			casioemu::logger::Warn("Screen","SDL_CreateTexture failed for pixel screen");
 			return;
 		}
 		SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
@@ -221,11 +222,11 @@ void PixelScreenTexture::Render(SDL_Renderer* renderer, const SDL_Rect& dest, in
 			pixels[offset + 3] = colour.a;
 		}
 	if (SDL_UpdateTexture(texture, nullptr, pixels.data(), width * 4) != 0) {
-		SDL_Log("[Screen][Warn] SDL_UpdateTexture failed for pixel screen: %s", SDL_GetError());
+		casioemu::logger::Warn("Screen","SDL_UpdateTexture failed for pixel screen");
 		return;
 	}
 	if (SDL_RenderCopy(renderer, texture, nullptr, &dest) != 0)
-		SDL_Log("[Screen][Warn] SDL_RenderCopy failed for pixel screen: %s", SDL_GetError());
+		casioemu::logger::Warn("Screen","SDL_RenderCopy failed for pixel screen");
 }
 
 SDL_Color ScreenPixelColour(const ColourInfo& ink_colour, float alpha_value) {

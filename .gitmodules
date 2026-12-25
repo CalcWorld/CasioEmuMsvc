@@ -22,3 +22,6 @@
 [submodule "CasioEmuMsvc/third_party/libuv"]
 	path = CasioEmuMsvc/third_party/libuv
 	url = https://github.com/libuv/libuv.git
+[submodule "CasioEmuMsvc/third_party/spdlog"]
+	path = CasioEmuMsvc/third_party/spdlog
+	url = https://github.com/gabime/spdlog.git

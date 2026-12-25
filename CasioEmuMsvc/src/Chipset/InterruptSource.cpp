@@ -28,7 +28,7 @@ namespace casioemu
 			PANIC("Setup not invoked\n");
 
 		if (!emulator) {
-			printf("[InterruptSource] emulator is nullptr. idk why this happens. just let it like this.");
+			logger::Warn("InterruptSource","Emulator pointer is null");
 			return;
 		}
 

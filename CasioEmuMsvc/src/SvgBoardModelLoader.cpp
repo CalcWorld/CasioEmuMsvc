@@ -334,7 +334,7 @@ namespace casioemu {
 				nsvgParse(xml.data(), "px", 96.0f), nsvgDelete);
 			if (!image || !std::isfinite(image->width) || !std::isfinite(image->height) ||
 				image->width <= 0.0f || image->height <= 0.0f) {
-				logger::Info("[ModelInfo][Warn] Could not parse SVG geometry\n");
+				logger::Warn("ModelInfo","Could not parse SVG geometry");
 				return false;
 			}
 			const auto scale = std::min(float(width) / image->width, float(height) / image->height);

@@ -192,10 +192,10 @@ inline void RebuildFont(float scale = 0.0f) {
 
 	if (!mono_font_path.empty()) {
 		io.Fonts->AddFontFromFileTTF(mono_font_path.c_str(), 15 * scale, &config, io.Fonts->GetGlyphRangesDefault());
-		printf("[Ui][Info] Loaded Monospace Font: %s\n", mono_font_path.c_str());
+		casioemu::logger::Info("UI","Loaded monospace font");
 	}
 	else {
-		printf("[Ui][Warn] No monospace font found! Falling back to ImGui Default (ProggyClean).\n");
+		casioemu::logger::Warn("UI","No monospace font found; using ImGui default");
 		// ImGui 自带的默认字体 (ProggyClean) 也是等宽的，是一个安全的最后防线
 		io.Fonts->AddFontDefault(&config);
 	}

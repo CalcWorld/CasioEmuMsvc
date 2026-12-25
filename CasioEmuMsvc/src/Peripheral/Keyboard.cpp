@@ -155,7 +155,7 @@ namespace casioemu {
 				factory_test = !factory_test;
 				emulator.chipset.tiDiagMode = factory_test;
 				emulator.chipset.tiKey = 0xfe;
-				printf("Factory test/Ti Diag status: %d\n", factory_test);
+				logger::Debug("Keyboard","Factory test/TI diagnostic status: %d",factory_test);
 			}
 		}
 

@@ -1,3 +1,4 @@
+#include "Platform/Diagnostics.hpp"
 #define NOMINMAX
 #include "Bridge.hpp"
 #include "../Desktop/ModelShortcut.hpp"
@@ -129,6 +130,13 @@ void Backend::enqueueControl(Task job) {
 }
 server::Selection Backend::selected() { return runtime.selected(true); }
 net::Response Backend::request(net::Request req) {
+    // This operation is deliberately native-only and resolves the fixed
+    // application log directory, never a path supplied by the caller.
+    if(req.method=="POST" && req.path=="/api/desktop/logs/open") {
+        if(!req.body.empty())return error(400,"invalid");
+        if(!logger::OpenLogDirectory())return error(503,"diagnostics-unavailable");
+        net::Response reply;reply.status=204;return reply;
+    }
     // Only IPC can invoke desktop actions. Resolve the launch target from the catalog.
     if (req.path=="/api/desktop/actions" && req.method=="GET") {
         Json actions=Json::array();

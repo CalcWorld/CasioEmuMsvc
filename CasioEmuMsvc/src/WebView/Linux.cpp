@@ -1,3 +1,4 @@
+#include "Platform/Log.hpp"
 #include "../Server/Arguments.hpp"
 #include "Bridge.hpp"
 #include "WindowManager.hpp"
@@ -401,11 +402,12 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
 
 int RunLinuxWebView(std::map<std::string,std::string> args,const char* executable) try {
     if (!gtk_init_check(nullptr,nullptr)) {
-        std::fprintf(stderr,"Cannot open the GTK display. Use headless=1 for the network service.\n");
+        casioemu::logger::Error("WebView","Cannot open GTK display. Use headless=1 for the network service.");
         return 1;
     }
     return Desktop(args,executable).run();
 } catch (const std::exception& e) {
+    casioemu::logger::Error("WebView","Cannot start Linux WebView");
     std::fprintf(stderr,"Cannot start Linux WebView: %s\n",e.what());
     return 1;
 }

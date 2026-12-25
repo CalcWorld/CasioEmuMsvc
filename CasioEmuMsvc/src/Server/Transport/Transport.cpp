@@ -97,7 +97,7 @@ struct Transfer : std::enable_shared_from_this<Transfer> {
 	Loop* loop=Loop::get();
 	Jobs* jobs;
 	std::shared_ptr<Pending> work;
-	std::shared_ptr<std::ifstream> file;
+	std::shared_ptr<std::istream> file;
 	size_t size;
 	std::string block;
 

@@ -12,7 +12,7 @@ cmake --build out/build/x64-Release --config Release --parallel
 ```powershell
 Push-Location .\out\build\x64-Release\CasioEmuMsvc\Release
 try {
-    .\CasioEmuMsvc.exe headless=1 port=8796
+    .\CasioEmuHeadless.cmd port=8796
 } finally {
     Pop-Location
 }
@@ -61,6 +61,15 @@ Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebVi
 - 可加 `"model=models/fx-991CN X_emu"` 预启动某个机型。不同机型目录分别启动同一个 EXE 的无窗口子进程。重复打开同一目录会连接到同一个实例。关闭页面后仍运行，在启动器点「停止」退出该实例。请避免同时用桌面端打开同一存档。
 - 默认绑定本机 8796 端口。通过 `host=<地址>`、`port=<端口>` 或 `webroot=<网页目录>` 覆盖默认值。显式指定的 `webroot` 必须是有效目录，仅应包含可公开读取的静态文件。
 - 开发时另开终端执行 `npm.cmd --prefix frontend run dev`。Vite 会将 API、面板和 WebSocket 代理至 8796。测试在线机型需直接打开 http://127.0.0.1:8796/ 。登录回调固定使用服务监听端口的 127.0.0.1 地址。反向代理请保留外部 Host 或设置 X-Forwarded-For，避免服务将本机代理误认为直连。
+
+## 诊断日志
+
+- Windows Release 桌面程序使用 GUI 子系统（无独立黑框）；Debug 桌面保留终端与文件。发布目录中的 `CasioEmuHeadless.cmd [参数...]` 默认传入 `headless=1`，保留所有用户参数、工作目录、重定向、等待和退出状态。Ctrl+C / Ctrl+Break 请求服务正常停止。
+- Headless 主服务默认输出至终端；加 `log_file=1` 同时保存宿主文件。无论是否启用宿主文件，模拟器 Worker 都独立写入会话目录中的 `worker-<实例ID>-<PID>.log`（PID 重用时加后缀）。桌面宿主写 `host.log`，每行含时间、级别、模块及实例。Release 为 Info，Debug 为 Debug；Android 使用 Logcat，WASM 仍为浏览器控制台。
+- 优先使用工作目录的 `logs/`。不可用时尝试 Windows LocalAppData/CasioEmu/logs、macOS Application Support/CasioEmu/logs、Linux XDG_STATE_HOME/casioemu/logs（默认 ~/.local/state/casioemu/logs）。每个宿主进程拥有独立 `session-...` 目录，Worker 使用该宿主实际的绝对路径。目录均不可用时仍可启动；给非特权服务账户一个可写的 `logs/` 即可启用文件日志。
+- 每个日志文件为 5 MiB、保留 3 个历史滚动文件。每个宿主会话保留最近 3 组已退出 Worker 日志，日志根目录保留最近 3 个已结束会话；活跃宿主、活跃 Worker 以及仍有活跃 Worker 的会话不会被清除。 正常完成或宿主等待到 Worker 退出时记录完成时间；无法直接观察的异常退出按首次确认已退出的时间排序，而不是启动时间。
+- 「系统设置」中可导出 `CasioEmu-diagnostics.txt`，原生桌面还可打开实际日志目录。导出仅包含本宿主会话和最近 3 个已结束会话，而非其他活跃宿主；不包含 ROM、RAM、配置原件、授权/包密码、令牌、原始插件输出或崩溃转储。Headless 的固定 `GET /api/settings/logs/export` 同样可匿名下载；该接口不接受文件路径。快照读取时不长时间阻塞日志写入，合并文本最多 8 MiB，截断或有缺失记录时在文件中标明。
+- 统一诊断使用固定 spdlog v1.15.3（MIT，附带 {fmt}），克隆后执行正常的 `git submodule update --init --recursive`。独立日志回归参见 `CasioEmuMsvc/tests/diagnostic_logging.py`。
 
 ## 多语言
 

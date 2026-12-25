@@ -461,13 +461,13 @@ namespace casioemu {
 		try {
 			std::ofstream stream(model_path / MODEL_CONFIG_BIN, std::ios::binary);
 			if (!stream) {
-				logger::Info("[ModelInfo][Warn] Cannot open config.bin for writing: %s", model_path.string().c_str());
+				logger::Warn("ModelInfo","Cannot open model cache for writing");
 				return;
 			}
 			model.Write(stream);
 		}
 		catch (const std::exception& ex) {
-			logger::Info("[ModelInfo][Warn] Failed to write config.bin cache for %s: %s", model_path.string().c_str(), ex.what());
+			logger::Warn("ModelInfo","Failed to write model cache");
 		}
 	}
 

@@ -96,7 +96,7 @@ namespace casioemu {
 						flash->flash_mode = 0;
 						return;
 					}
-					printf("[Flash][Warn] Unknown command: %05x = %02x\n", static_cast<int>(fo), data);
+					logger::Debug("Flash","Unknown command at %05x",static_cast<int>(fo));
 				},
 				emulator);
 
@@ -116,10 +116,10 @@ namespace casioemu {
 #ifndef CASIOEMU_DISABLE_RAM_IMAGE
 			try {
 				emulator.WriteModelSessionResource(FLASH_SAVE_PATH, emulator.chipset.flash_data);
-				logger::Info("[Flash2] Flash data saved to flash.dmp\n");
+				logger::Info("Flash","Flash image saved");
 			}
 			catch (...) {
-				logger::Info("[Flash2] Failed to save flash data to flash.dmp\n");
+				logger::Error("Flash","Failed to save flash image");
 			}
 #endif
 		}
@@ -128,10 +128,10 @@ namespace casioemu {
 			if (emulator.HasModelResource(FLASH_SAVE_PATH)) {
 				const auto data = emulator.ReadModelResource(FLASH_SAVE_PATH);
 				std::copy_n(data.begin(), std::min(data.size(), emulator.chipset.flash_data.size()), emulator.chipset.flash_data.begin());
-				logger::Info("[Flash2] Flash data loaded from flash.dmp\n");
+				logger::Info("Flash","Flash image loaded");
 			}
 			else {
-				logger::Info("[Flash2] Using default flash data\n");
+				logger::Info("Flash","Using default flash image");
 			}
 		}
 	};

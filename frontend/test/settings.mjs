@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+import {readFile} from 'node:fs/promises'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 const base=process.env.EMU_URL||'http://127.0.0.1:8796'
@@ -39,6 +40,18 @@ try {
     await ready()
   }
   await ready()
+  assert.equal(await settings.locator('[name=openLogs]').count(),0,'ordinary browser cannot open the server filesystem')
+  const savedDiagnostics=page.waitForEvent('download')
+  await settings.locator('[name=exportLogs]').click()
+  const diagnosticDownload=await savedDiagnostics
+  assert.equal(diagnosticDownload.suggestedFilename(),'CasioEmu-diagnostics.txt')
+  const diagnostic=await readFile(await diagnosticDownload.path(),'utf8')
+  assert.match(diagnostic,/^CasioEmuMsvc diagnostics\nVersion: /)
+  await page.route('**/api/settings/logs/export',r=>r.fulfill({status:503,json:{error:'diagnostics-unavailable'}}),{times:1})
+  await settings.locator('[name=exportLogs]').click()
+  await page.locator('.operation-toast [role=alert]').filter({hasText:'Could not export diagnostic logs'}).waitFor()
+  await page.locator('.operation-toast button').click()
+  console.log('PASS public diagnostic download and export failure toast; no system access in browser')
   assert.equal(await ghost.isChecked(),initial.ghosting)
   assert.equal(await fps.inputValue(),String(initial.fps))
   for(const bad of [{fps:0},{...initial,fps:60.5},{...initial,fps:145},{...initial,ghosting:1}]){

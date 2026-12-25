@@ -1,2 +1,5 @@
 Makefile linguist-vendored
 CasioEmuMsvc/icon.ico merge=ours
+
+CasioEmuMsvc/CasioEmuHeadless.cmd text eol=crlf
+.gitignore whitespace=cr-at-eol

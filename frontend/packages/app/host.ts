@@ -63,3 +63,9 @@ export async function modelAction(id:string,action:'shortcut'|'pick-icon'|'revea
   if(!response.ok)throw Error(action)
   return response.text()
 }
+
+export async function openLogDirectory() {
+  if(!usesNativeWindows())throw Error('No desktop host')
+  const reply=await request('/api/desktop/logs/open',{method:'POST'})
+  if(!reply.ok)throw Error('Log directory unavailable')
+}
