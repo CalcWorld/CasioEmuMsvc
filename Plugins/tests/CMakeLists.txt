@@ -18,6 +18,12 @@ add_executable(plugin_tests tests.cpp "${src}/Server/Plugins.cpp" "${src}/Platfo
 target_compile_features(plugin_tests PRIVATE cxx_std_20)
 target_include_directories(plugin_tests PRIVATE "${src}" "${spdlog_include}")
 target_link_libraries(plugin_tests PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+if(MSVC)
+    # Match CasioEmuNativeCore when compiling the same Diagnostics.cpp.
+    # spdlog's bundled fmt requires a UTF-8 execution character set.
+    target_compile_options(plugin_tests PRIVATE /utf-8 /Zm200 /bigobj)
+    target_compile_definitions(plugin_tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 if(WIN32)
     target_link_libraries(plugin_tests PRIVATE shell32 ole32)
 endif()
