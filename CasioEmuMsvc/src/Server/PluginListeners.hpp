@@ -1,5 +1,6 @@
 #pragma once
 #include "Plugins.hpp"
+#include "Platform/Log.hpp"
 #include "Transport/Transport.hpp"
 #include <future>
 #include <thread>
@@ -73,6 +74,7 @@ public:
     }
 
     int reload(const std::string& id) {
+        logger::Debug("Plugin","%s: service reload requested",id.c_str());
         std::lock_guard lock(mutex);
         std::unique_ptr<Listener> next;
         bool reuse=false, prepared=false;
@@ -82,20 +84,29 @@ public:
                 if (!port || port==mainPort) return;
                 auto it=active.find(id);
                 reuse=it!=active.end() && it->second->port==port && !it->second->stopping;
-                if (!reuse) next=bind(port);
+                if (!reuse) {
+                    logger::Debug("Plugin","%s: binding service listener on port %u",id.c_str(),port);
+                    next=bind(port);
+                    logger::Debug("Plugin","%s: service listener bound on port %u",id.c_str(),port);
+                }
             });
+            logger::Debug("Plugin","%s: service module reload returned %s",id.c_str(),loaded?"success":"failure");
             errors.erase(id);
             if (!loaded) {
                 if (prepared) active.erase(id);
                 return 400;
             }
         } catch (const std::exception& e) {
+            // The existing card exposes the failure text. Record the stage,
+            // not arbitrary new data from paths or third-party exceptions.
+            logger::Debug("Plugin","%s: service reload exception",id.c_str());
             errors[id]=e.what();
             return 503;
         }
         // Never join a listener while holding the plugin module lock.
         if (next) active[id]=std::move(next);
         else if (!reuse) active.erase(id);
+        logger::Debug("Plugin","%s: service reload complete",id.c_str());
         return 204;
     }
 

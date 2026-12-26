@@ -24,6 +24,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
@@ -70,13 +71,22 @@ public class AndroidRuntimeSmoke {
         if(!done.await(5,TimeUnit.SECONDS))throw new AssertionError("WebView evaluation timeout: "+js);
         return result.get();
     }
+    private String webState() {
+        // Capture only known controls/statuses in the synthetic fixture,
+        // never full page HTML, input values, or application data.
+        try {
+            return eval("(()=>{const q=s=>document.querySelector(s),text=e=>e?.textContent?.trim().slice(0,240),m=q('[data-plugin=MCP]');return {path:location.pathname,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({id:d.getAttribute('aria-labelledby'),heading:text(d.querySelector('h2')),busy:d.querySelector('[aria-busy=true]')!==null,buttons:[...d.querySelectorAll('button')].map(b=>({text:text(b),disabled:b.disabled}))})),mcp:m?{text:text(m),error:text(m.querySelector('[role=alert]')),pending:!!m.querySelector('.pending'),toggle:m.querySelector('.toggle')?.className}:null,toast:text(q('.operation-toast')),connection:text(q('.connection-message'))}})()");
+        } catch (Exception|AssertionError unavailable) {
+            return "WebView state unavailable: "+unavailable.getMessage();
+        }
+    }
     private void waitJs(String predicate) throws Exception {
         long deadline=SystemClock.elapsedRealtime()+30000;
         while(SystemClock.elapsedRealtime()<deadline){
             if("true".equals(eval("Boolean("+predicate+")")))return;
             SystemClock.sleep(120);
         }
-        throw new AssertionError("WebView did not satisfy: "+predicate+"; path="+eval("location.href"));
+        throw new AssertionError("WebView did not satisfy: "+predicate+"; state="+webState());
     }
     private void click(String selector) throws Exception {
         String q="document.querySelector("+JSONObject.quote(selector)+")";
@@ -258,16 +268,41 @@ public class AndroidRuntimeSmoke {
     private void waitPort(boolean open) {
         long deadline=SystemClock.elapsedRealtime()+10000;
         while(SystemClock.elapsedRealtime()<deadline){if(portOpen()==open)return;SystemClock.sleep(100);}
-        fail("MCP port should "+(open?"listen":"be closed"));
+        fail("MCP port should "+(open?"listen":"be closed")+"; state="+webState());
+    }
+    private void verifyOfflineLoopback() throws Exception {
+        // Check loopback from the actual target process in airplane mode,
+        // independently of the plugin/IPC, using an ephemeral port.
+        try(ServerSocket listener=new ServerSocket();Socket client=new Socket()){
+            listener.bind(new InetSocketAddress("127.0.0.1",0));
+            listener.setSoTimeout(2000);
+            client.connect(listener.getLocalSocketAddress(),2000);
+            try(Socket accepted=listener.accept()){
+                assertTrue(accepted.getInetAddress().isLoopbackAddress());
+            }
+        }
     }
     private void toggleMCP(boolean enabled) throws Exception {
-        click("[data-plugin='MCP'] .toggle."+(enabled?"primary":"stop"));
-        click("dialog[open][aria-labelledby=plugin-restart-title] .primary");
-        waitJs("!document.querySelector('dialog[open]')&&!document.querySelector('[data-plugin=MCP] [role=alert]')");
+        final String card="[data-plugin=MCP]";
+        final String restart="dialog[open][aria-labelledby=plugin-restart-title]";
+        waitJs("!document.querySelector('dialog[open]')");
+        click(card+" .toggle."+(enabled?"primary":"stop"));
+        // Configuration save, explicit restart, then native listener are
+        // separate steps. Report the actual card/modal state at each failure.
+        click(restart+" .primary");
+        android.util.Log.i("AndroidRuntimeSmoke","MCP restart requested: "+enabled);
+        waitJs("!document.querySelector("+JSONObject.quote(restart)+")");
+        assertEquals("MCP restart reported a plugin error; state="+webState(),
+            "false",eval("Boolean(document.querySelector('[data-plugin=MCP] [role=alert]'))"));
+        waitJs("!document.querySelector('dialog[open]')");
+        waitJs("document.querySelector('[data-plugin=MCP] .toggle."+(enabled?"stop":"primary")+"')"
+            +"&&!document.querySelector('[data-plugin=MCP] .pending')");
         waitPort(enabled);
+        android.util.Log.i("AndroidRuntimeSmoke","MCP listener verified: "+enabled);
     }
     private void mcp() throws Exception {
         assertFalse("Default Android host must not listen",portOpen());
+        verifyOfflineLoopback();
         click("nav button:nth-last-child(2)");
         waitJs("document.querySelector('[data-plugin=ExamplePlugin] .toggle.stop')&&document.querySelector('[data-plugin=MCP] .toggle.primary')&&!document.querySelector('[data-plugin=PythonPlugin]')");
         toggleMCP(true);
@@ -312,7 +347,10 @@ public class AndroidRuntimeSmoke {
         try {
             waitJs("location.origin==='https://appassets.androidplatform.net'&&"+card("fixture-browser"));
             waitJs("document.querySelector('.license-link')"); // startup metadata/notice is asynchronous
-            eval("document.querySelectorAll('dialog[open]').forEach(d=>d.close())");
+            // Only dismiss the startup notice, using its own controls.
+            // Do not silently close a plugin/settings dialog or a later error.
+            eval("(()=>{const notice=document.querySelector('.startup-dialog[open]');if(!notice)return;const hide=notice.querySelector('.skip input');if(hide&&!hide.checked)hide.click();notice.querySelector('button[autofocus]')?.click()})()");
+            waitJs("!document.querySelector('dialog[open]')");
             mcp();safCancel();nativePackageRoundtrip();
             // A warm legacy auth intent with no pending login is harmless and
             // must not initiate a provider request.

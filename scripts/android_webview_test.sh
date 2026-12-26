@@ -29,7 +29,15 @@ export ANDROID_AVD_HOME="$avd_home"
 export ANDROID_SERIAL=emulator-5554
 pid=
 cleanup() {
+    local result=$?
     if [ -n "$pid" ]; then
+        if (( result != 0 )); then
+            # Capture application/renderer/linker errors while this synthetic
+            # emulator still exists. Diagnostics must not mask the test error.
+            timeout 10 "$adb" logcat -d -v threadtime -s \
+                'CasioEmu:V' 'AndroidRuntimeSmoke:V' 'AndroidRuntime:E' \
+                'chromium:W' 'linker:W' 'libc:W' 'DEBUG:E' > android-logcat.log 2>&1 || true
+        fi
         # Signal only the emulator process this script started, never an
         # unrelated device that might already use the same ADB serial.
         kill "$pid" 2>/dev/null || true

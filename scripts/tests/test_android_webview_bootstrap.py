@@ -109,6 +109,14 @@ elif tool == "adb":
         record("instrument")
         print("INSTRUMENTATION_FAILED: fixture" if mode.startswith("instrument_failure") else "OK (1 test)")
         if mode == "instrument_failure_nonzero": sys.exit(9)
+    elif args[:1] == ["logcat"]:
+        assert ready.exists(), "logcat must be captured before stopping the owned emulator"
+        assert args[:5] == ["logcat", "-d", "-v", "threadtime", "-s"]
+        assert "CasioEmu:V" in args
+        record("adb-logcat")
+        print("Synthetic application log")
+        if mode == "instrument_failure_logcat":
+            sys.exit(8)
     elif args[:1] == ["shell"]:
         assert ready.exists()
         record("adb-shell")
@@ -147,6 +155,11 @@ class AndroidWebViewBootstrap(unittest.TestCase):
             trace = [json.loads(line) for line in (root / "trace").read_text().splitlines()]
             self.assertEqual([], list(runner.iterdir()), result.stdout)
             self.assertFalse((root / "emulator-ready").exists(), result.stdout)
+            logcat = root / "android-logcat.log"
+            if mode.startswith("instrument_failure"):
+                self.assertEqual("Synthetic application log\n", logcat.read_text())
+            elif mode == "success":
+                self.assertFalse(logcat.exists())
             return result, trace, (root / "android-emulator.log").read_text()
 
     def test_success_uses_shared_home_and_runs_instrumentation(self):
@@ -185,12 +198,16 @@ class AndroidWebViewBootstrap(unittest.TestCase):
         self.assertNotIn("emulator-launch", [r["event"] for r in trace])
 
     def test_instrumentation_failure_is_not_masked(self):
-        for mode in ("instrument_failure_no_ok", "instrument_failure_nonzero"):
+        for mode in ("instrument_failure_no_ok", "instrument_failure_nonzero", "instrument_failure_logcat"):
             with self.subTest(mode=mode):
                 result, trace, _ = self.run_case(mode)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("INSTRUMENTATION_FAILED", result.stdout)
-                self.assertEqual([r["event"] for r in trace][-2:], ["instrument", "emulator-stopped"])
+                self.assertEqual([r["event"] for r in trace][-3:],
+                                 ["instrument", "adb-logcat", "emulator-stopped"])
+                # The Java failure may appear either as an adb nonzero status
+                # or as a missing OK result; neither path may be masked.
+                self.assertEqual(result.returncode, 9 if mode.endswith("nonzero") else 1)
 
 
 if __name__ == "__main__":
