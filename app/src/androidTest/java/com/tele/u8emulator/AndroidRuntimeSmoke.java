@@ -262,17 +262,6 @@ public class AndroidRuntimeSmoke {
             android.util.Log.w("AndroidRuntimeSmoke","Could not capture test failure screenshot",diagnosticFailure);
         }
     }
-    private void tap(String selector) throws Exception {
-        String q="document.querySelector("+JSONObject.quote(selector)+")";
-        waitJs(q);
-        String pos=eval("(()=>{const e="+q+";e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2,devicePixelRatio]})()");
-        org.json.JSONArray coord=new org.json.JSONArray(pos);
-        int[] origin=new int[2];
-        instrument.runOnMainSync(()->findWeb(activity.getWindow().getDecorView()).getLocationOnScreen(origin));
-        int x=origin[0]+(int)Math.round(coord.getDouble(0)*coord.getDouble(2));
-        int y=origin[1]+(int)Math.round(coord.getDouble(1)*coord.getDouble(2));
-        shell("input tap "+x+" "+y);
-    }
     private void safCancel() throws Exception {
         String createPicker=documentPickerPackage(true);
         String openPicker=documentPickerPackage(false);
@@ -288,7 +277,10 @@ public class AndroidRuntimeSmoke {
         waitJs(card("fixture-browser")+"&&"+card("fixture-second"));
         String before=eval("document.querySelectorAll('article .folder').length");
         for(int i=0;i<2;i++){
-            tap(".package-picker");
+            // Invoke the enabled native-import button through its real Vue
+            // handler. A coordinate tap can be lost while Android restores
+            // insets/input focus after the previous picker closes.
+            click("button.package-picker");
             cancelDocumentPicker(openPicker,"OPEN_DOCUMENT #"+(i+1));
             waitJs("document.querySelector('button.package-picker:not(:disabled)')");
             assertEquals("Cancelled import displayed a password form","false",eval("Boolean(document.querySelector('.package-form'))"));
