@@ -108,12 +108,12 @@ inline bool LaunchCore(const char* executable, const std::string& instanceId, Wo
 	};
 	static std::mutex spawnMutex;
 	std::lock_guard spawnLock(spawnMutex);
-	WorkerPipe child;
-	if(!makePipe(child.input,parent.output)||!makePipe(parent.input,child.output)) return false;
+	WorkerPipe childPipe;
+	if(!makePipe(childPipe.input,parent.output)||!makePipe(parent.input,childPipe.output)) return false;
 	posix_spawn_file_actions_t actions;
 	if(posix_spawn_file_actions_init(&actions)) return false;
-	bool failed=posix_spawn_file_actions_adddup2(&actions,child.input.value,3) ||
-		posix_spawn_file_actions_adddup2(&actions,child.output.value,4) ||
+	bool failed=posix_spawn_file_actions_adddup2(&actions,childPipe.input.value,3) ||
+		posix_spawn_file_actions_adddup2(&actions,childPipe.output.value,4) ||
 		posix_spawnp(&pid,executable,&actions,nullptr,argv,environ);
 	posix_spawn_file_actions_destroy(&actions);
 	if(failed) return false;
