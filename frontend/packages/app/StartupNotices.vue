@@ -28,7 +28,7 @@ function show(kind:'notice'|'licenses'|'update') {
   showing.value=kind
   void nextTick(()=>{
     const modal=dialog.value
-    if(showing.value!==kind||!modal||!modal.isConnected)return
+    if(props.inactive||showing.value!==kind||!modal||!modal.isConnected)return
     if(!modal.open)modal.showModal()
     modal.querySelector<HTMLElement>('[autofocus]')?.focus()
   })
@@ -82,7 +82,13 @@ onMounted(async()=>{
     if(checkUpdates.value) void checkUpdate()
   }catch{/* Keep launcher usable offline or on an older native build. */}
 })
-watch(()=>props.inactive,inactive=>{if(!inactive){maybeNotice();maybeUpdate()}})
+watch(()=>props.inactive,inactive=>{
+  if(inactive)return
+  // A retained launcher can be hidden while a notice is pending. Reopen
+  // only an undismissed notice when the launcher becomes active again.
+  if(showing.value)show(showing.value)
+  else {maybeNotice();maybeUpdate()}
+})
 onUnmounted(()=>abort.abort())
 </script>
 
@@ -96,7 +102,8 @@ onUnmounted(()=>abort.abort())
       CasioEmuMsvc
     </a>
   </footer>
-  <dialog ref="dialog" class="startup-dialog" aria-labelledby="startup-heading" @close="closed">
+  <!-- Hiding an ancestor does not remove a modal from the browser top layer. -->
+  <dialog v-if="!inactive" ref="dialog" class="startup-dialog" aria-labelledby="startup-heading" @close="closed">
     <h2 id="startup-heading">{{ showing==='update'?(t('StartupUI.UpdateAvailableTitle')):(t('CopyrightWatermark.Licenses')) }}</h2>
     <template v-if="showing==='update' && release">
       <p class="release-tag"><strong>{{ release.tag }}</strong></p>

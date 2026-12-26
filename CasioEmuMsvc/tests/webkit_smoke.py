@@ -173,7 +173,8 @@ def run(exe, dist, logs):
                                        start_new_session=True)
             try:
                 deadline = time.monotonic() + 75
-                required = {"launcher", "diagnostics", "lcd", "debugger", "stopped"}
+                required = {"launcher", "diagnostics", "lcd", "debugger", "stop cancelled",
+                            "stop confirmation", "stopped", "launcher close confirmation"}
                 while not required.issubset(seen):
                     if process.poll() is not None or time.monotonic() >= deadline or any(
                             step.startswith("error ") for step in seen):

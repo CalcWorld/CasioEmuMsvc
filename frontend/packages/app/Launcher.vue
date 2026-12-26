@@ -20,6 +20,8 @@ import { usePackageManagement } from './launcher/usePackageManagement'
 import { nativeBridge } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
+defineProps<{inactive?:boolean}>()
+
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 const editor=ref<InstanceType<typeof ModelEditor>>()
 const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
@@ -333,7 +335,7 @@ onUnmounted(()=>{
         </div>
       </form>
     </dialog>
-    <StartupNotices :inactive="!!editing"/>
+    <StartupNotices :inactive="inactive||!!editing"/>
   </main>
   <Teleport to="body">
     <aside v-if="toast" class="operation-toast" :class="{success:toast.success}" :key="toast.id">

@@ -1,0 +1,148 @@
+// Run against a production Vite build with Playwright/Chromium installed:
+// node frontend/test/launcher-startup-mobile.mjs <dist>
+// A synthetic Android message adapter delays only the startup results. The
+// actual Vue app, router, dialogs, focus and pointer hit-testing run in Chromium.
+import assert from 'node:assert/strict'
+import {createRequire} from 'node:module'
+import {readFile} from 'node:fs/promises'
+import {resolve,extname,sep} from 'node:path'
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright')
+const dist=resolve(process.argv[2]||'frontend/dist')
+const origin='https://appassets.androidplatform.net'
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+try {
+  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update']){
+    const context=await browser.newContext({locale:'en-US',viewport:{width:390,height:844}})
+    await context.route('**/*',async route=>{
+      const url=new URL(route.request().url())
+      assert.equal(url.origin,origin)
+      const file=resolve(dist,'.'+(url.pathname==='/'?'/index.html':url.pathname))
+      assert.ok(file.startsWith(dist+sep))
+      const contentType={'.html':'text/html','.js':'text/javascript','.css':'text/css',
+        '.ico':'image/x-icon'}[extname(file)]||'application/octet-stream'
+      try{await route.fulfill({contentType,body:await readFile(file)})}
+      catch{await route.fulfill({status:404,body:''})}
+    })
+    await context.addInitScript(scenario=>{
+      const startup={notice:'Synthetic license notice',licenses:'Synthetic full licenses',tag:'fixture',commit:'fixture'}
+      const update={tag:'synthetic-release',title:'Synthetic newer release',notes:'Synthetic release notes',url:'https://example.invalid/'}
+      const waiting=new Map(),outgoing=new Map()
+      const state={startup:false,update:false,received:[]}
+      const host=window.casioAndroid={onmessage:null,postMessage(raw){
+        if(typeof raw!=='string'||!raw.startsWith('{'))return
+        const m=JSON.parse(raw)
+        if(m.type==='request'){
+          switch(m.path){
+            case '/api/startup':
+              if(scenario==='late-license')return hold(m.id,'startup',startup)
+              return reply(m.id,200,startup)
+            case '/api/startup/update':return hold(m.id,'update',update)
+            case '/api/local/models':return reply(m.id,200,{models:[],selected:'',modelTransfer:true,onlineModels:false})
+            case '/api/desktop/actions':return reply(m.id,200,['native-files'])
+            case '/api/settings/lcd':return reply(m.id,200,{fps:30,ghosting:false})
+            case '/api/instances':return reply(m.id,200,{instances:[]})
+            default:return reply(m.id,404)
+          }
+        }
+        if(m.type==='pull'){
+          const data=outgoing.get(m.id)
+          if(!data)throw Error('Unknown response')
+          outgoing.delete(m.id)
+          emit({type:'chunk',id:m.id,payload:btoa(String.fromCharCode(...data.bytes))},data.kind)
+        }
+        if(m.type==='cancel'){outgoing.delete(m.id);waiting.delete(m.id)}
+      }}
+      function emit(data,kind){setTimeout(()=>{
+        host.onmessage?.({data:JSON.stringify(data)})
+        // Publish the checkpoint after processing the actual bridge reply.
+        if(kind)setTimeout(()=>state.received.push(kind),0)
+      },0)}
+      function reply(id,status,data,kind){
+        const bytes=data===undefined?new Uint8Array():new TextEncoder().encode(JSON.stringify(data))
+        if(bytes.length)outgoing.set(id,{bytes,kind})
+        emit({type:'reply',id,status,length:bytes.length,headers:{'Content-Type':'application/json'}})
+      }
+      function hold(id,kind,data){waiting.set(id,{kind,data});state[kind]=true}
+      window.__startupQA={state,deliver(kind){
+        const found=[...waiting].find(([,value])=>value.kind===kind)
+        if(!found)throw Error('Expected pending '+kind)
+        const [id,value]=found;waiting.delete(id);reply(id,200,value.data,kind)
+      }}
+    },scenario)
+    const page=await context.newPage()
+    page.setDefaultTimeout(6000)
+    const errors=[];page.on('pageerror',error=>errors.push(error.message))
+    await page.goto(origin+'/')
+    const dialog=page.locator('.startup-dialog[open]')
+    const expected=name=>dialog.getByRole('heading',{name,exact:true}).waitFor()
+    const close=()=>dialog.locator('button[autofocus]').click()
+    const noDialog=()=>dialog.waitFor({state:'hidden'})
+    const pending=kind=>page.waitForFunction(kind=>window.__startupQA.state[kind],kind)
+    const deliver=async kind=>{
+      await page.evaluate(kind=>window.__startupQA.deliver(kind),kind)
+      await page.waitForFunction(kind=>window.__startupQA.state.received.includes(kind),kind)
+    }
+    const enter=async()=>{
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('emu-shortcut',{detail:'/emu/#?id=fixture'})))
+      await page.waitForURL('**/emu/**')
+      assert.equal(await page.locator('.launcher').isVisible(),false)
+    }
+    const returnHome=async()=>{
+      const back=page.locator('.device-bar button').first()
+      await back.waitFor()
+      assert.equal(await page.locator('dialog[open]').count(),0,'a hidden launcher owns an open modal')
+      await back.focus()
+      assert.equal(await back.evaluate(element=>element===document.activeElement),true)
+      await back.click()
+      await page.waitForURL(origin+'/')
+    }
+    if(scenario==='late-license')await pending('startup')
+    else {
+      await expected('Licenses');await pending('update')
+      if(scenario==='open-licenses'){
+        await dialog.getByRole('checkbox').check()
+        await dialog.getByRole('button',{name:'View licenses'}).click()
+        assert.equal(await dialog.locator('pre').textContent(),'Synthetic full licenses')
+      }else{
+        if(scenario==='disabled-update')await page.evaluate(()=>{
+          const key='casioemu.checkUpdates'
+          localStorage.setItem(key,'false');window.dispatchEvent(new StorageEvent('storage',{key,newValue:'false'}))
+        })
+        await close();await noDialog()
+      }
+    }
+    if(scenario==='disabled-update'){
+      await deliver('update')
+      assert.equal(await dialog.count(),0)
+      await enter();await returnHome();assert.equal(await dialog.count(),0)
+    }else{
+      if(scenario==='open-update'){await deliver('update');await expected('Update available')}
+      await enter()
+      if(scenario==='late-license'){await deliver('startup');await pending('update')}
+      if(scenario!=='open-update')await deliver('update')
+      await returnHome()
+      if(scenario==='late-license'||scenario==='open-licenses'){
+        await expected('Licenses')
+        if(scenario==='late-license'){
+          assert.equal(await dialog.locator('pre').textContent(),'Synthetic license notice')
+          await dialog.getByRole('checkbox').check()
+        }else{
+          assert.equal(await dialog.locator('pre').textContent(),'Synthetic full licenses')
+          assert.equal(await dialog.getByRole('checkbox').isChecked(),true)
+        }
+        await close()
+        assert.ok(await page.evaluate(()=>localStorage.getItem('casioemu.startup.license.day')))
+      }
+      await expected('Update available')
+      assert.equal(await dialog.locator('pre').textContent(),'Synthetic release notes')
+      await dialog.getByRole('button',{name:"Don't remind me again today"}).click()
+      await noDialog()
+      assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('casioemu.startup.upstream-dismissal.v1')).tag),'synthetic-release')
+      // Routing again cannot replay a notice the user has actually dismissed.
+      await enter();await returnHome();assert.equal(await dialog.count(),0)
+    }
+    assert.deepEqual(errors,[])
+    await context.close()
+    console.log('PASS startup notices on retained Android launcher:',scenario)
+  }
+}finally{await browser.close()}

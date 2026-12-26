@@ -40,6 +40,6 @@ onBeforeUnmount(()=>{
 </script>
 
 <template>
-  <div v-if="launched" v-show="!device"><Launcher/></div>
+  <div v-if="launched" v-show="!device"><Launcher :inactive="device"/></div>
   <Device v-if="device" :key="params.toString()" :id="params.get('id')!" :debug="debug"/>
 </template>

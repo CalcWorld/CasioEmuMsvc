@@ -508,6 +508,12 @@ public class AndroidRuntimeSmoke {
         try {
             waitJs("location.origin==='https://appassets.androidplatform.net'&&"+card("fixture-browser"));
             waitJs("document.querySelector('.license-link')"); // startup metadata/notice is asynchronous
+            // This synthetic smoke exercises emulator functionality, not the
+            // upstream updater. Disable its existing preference in this fresh
+            // WebView and notify the mounted Vue preference (same-document
+            // localStorage writes do not emit their own storage event). An
+            // already in-flight release response must not open a late modal.
+            assertEquals("true",eval("(()=>{const key='casioemu.checkUpdates';localStorage.setItem(key,'false');window.dispatchEvent(new StorageEvent('storage',{key,newValue:'false'}));return localStorage.getItem(key)==='false'})()"));
             // Only dismiss the startup notice, using its own controls.
             // Do not silently close a plugin/settings dialog or a later error.
             eval("(()=>{const notice=document.querySelector('.startup-dialog[open]');if(!notice)return;const hide=notice.querySelector('.skip input');if(hide&&!hide.checked)hide.click();notice.querySelector('button[autofocus]')?.click()})()");
