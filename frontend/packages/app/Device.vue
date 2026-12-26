@@ -407,15 +407,14 @@ onBeforeUnmount(() => {
       </section>
       <div v-if="menu" class="menu" @pointerdown.stop @click="menu=false">
         <a v-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
+        <button v-if="!debug" @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
         <button @click="input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
-          <button @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
-          <button @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
+          <button :aria-expanded="panelOpen" @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
           <button v-if="!singleWindowHost()" @click="separate">{{ t('Web.DebugWindow') }}</button>
         </template>
       </div>
       <div v-if="zooming" class="zoom-controls">
-        <button @click="changeZoom(100)">{{ t('Web.Reset') }}</button>
         <input type="range" min="90" max="130" :aria-label="t('Web.Zoom')" :value="zoom" @input="changeZoom(Number(($event.target as HTMLInputElement).value))">
         <output>{{zoom}}%</output>
         <button :aria-label="t('Web.CloseZoom')" @click="toggleZoom">✓</button>

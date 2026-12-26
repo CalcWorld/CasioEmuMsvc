@@ -97,14 +97,14 @@ article.running { border-color:#69a799 }
   .launcher article .tool-action { min-height: 38px; }
 }
 .workspace { background:#17191a; width:100%; height:100dvh; display:flex; overflow:hidden; user-select:none }
-.device-shell {display:flex;flex-direction:column;flex:1;position:relative;min-width:0;min-height:0}
+.device-shell {--bar-height:44px;display:flex;flex-direction:column;flex:1;position:relative;min-width:0;min-height:0}
 .device-bar,.zoom-controls {display:flex;align-items:center;background:var(--surface);gap:8px;flex:none}
-.device-bar {border-bottom:1px solid var(--line);height:44px;z-index:2}
+.device-bar {border-bottom:1px solid var(--line);height:var(--bar-height);z-index:2}
 .device-bar strong {display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
 .device-bar button,.zoom-controls button {display:grid;place-items:center;height:42px;min-width:44px;color:var(--primary)}
 .device-bar svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .device-bar button:hover,.zoom-controls button:hover {background:var(--hover)}
-.zoom-controls {position:absolute;bottom:8px;left:8px;right:8px;padding-left:8px;border-radius:8px;box-shadow:0 2px 14px #0003}
+.zoom-controls {position:absolute;top:calc(var(--bar-height) + 8px);left:8px;right:8px;padding-left:8px;border-radius:8px;overflow:hidden;box-shadow:0 2px 14px #0003}
 .zoom-controls input {flex:1;min-width:0}
 .zoom-controls output {font-variant-numeric:tabular-nums}
 .stage.zooming {touch-action:none}

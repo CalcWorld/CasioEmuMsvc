@@ -113,8 +113,22 @@ try{
     assert.equal(device.position,'absolute');assert.equal(device.anchored,true)
     assert.ok(Math.abs(device.top-46)<1&&Math.abs(device.right-5)<1,JSON.stringify(device))
     assert.ok(device.width<=260&&device.height<=device.shellHeight-50)
-    await menu.locator('button').nth(2).click()
-    await page.locator('.zoom-controls').waitFor();await menu.waitFor({state:'detached'})
+    await menu.locator('a + button').click()
+    const zoom=page.locator('.zoom-controls')
+    await zoom.waitFor();await menu.waitFor({state:'detached'})
+    assert.equal(await zoom.locator('button').count(),1)
+    for(const width of [1120,350]){
+      await page.setViewportSize({width,height:780})
+      const bar=await page.locator('.device-bar').boundingBox()
+      assert.equal((await zoom.boundingBox()).y,bar.y+bar.height+8)
+      await zoom.locator('button').hover()
+      assert.ok(await zoom.evaluate(node=>{
+        const r=node.getBoundingClientRect()
+        return !node.contains(document.elementFromPoint(r.right-1,r.top+1))
+      }))
+    }
+    await zoom.locator('button').click()
+    await zoom.waitFor({state:'detached'})
     console.log('PASS',native?'WebView2-shaped':'HTTP','device menu and Zoom action',JSON.stringify(device))
     assert.deepEqual(errors,[]);await context.close()
   }

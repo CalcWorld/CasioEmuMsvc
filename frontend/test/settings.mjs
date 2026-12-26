@@ -137,7 +137,7 @@ try {
       await page.locator('nav button').nth(1).click()
       console.log('PASS theme overrides, system changes, persistence and live window sync')
       await first.locator('.device-menu').click()
-      await first.locator('.menu button').nth(1).click()
+      await first.locator('.menu button[aria-expanded]').click()
       await first.locator('.debug-bar').getByRole('button',{name:'Dock',exact:true}).click()
       await first.locator('.debug.docked').waitFor()
       const id=new URLSearchParams(new URL(first.url()).hash.slice(2)).get('id')

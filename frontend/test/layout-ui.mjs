@@ -30,7 +30,7 @@ async function show(folder){
   assert.equal(await el('.menu > button').count(),4)
   assert.equal(await el('.machine').evaluate(node=>node.style.transform),'')
   if(folder==='fx-5800p'){
-    await el('.menu button').nth(2).click()
+    await el('.menu button').first().click()
     await el('.zoom-controls input').fill('110')
     assert.equal(await el('.machine').evaluate(node=>node.style.transform),'scale(1.1)')
     await page.reload()
@@ -38,7 +38,7 @@ async function show(folder){
     assert.equal(await el('.machine').evaluate(node=>node.style.transform),'scale(1.1)')
     await el('.device-menu').click()
   }
-  await el('.menu button').nth(1).click()
+  await el('.menu button[aria-expanded]').click()
   await el('#tab-hardware').waitFor()
   return el('[role=tab]').evaluateAll(items=>items.map(t=>t.id.slice(4)).filter(id=>!id.startsWith('plugin-')))
 }
