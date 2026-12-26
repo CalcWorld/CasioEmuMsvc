@@ -14,6 +14,8 @@ test('every native locale contains all UI strings used by the web app',()=>{
   }
   for (const status of ['match','mismatch','unsupported','unchecked','unavailable']) keys.add('Web.Checksum.'+status)
   for(const key of ['ScreenshotBtn','PopUpScreenBtn','RecordStartBtn','RecordStopBtn','RecordStatus'])keys.add(key)
+  const game=readFileSync(new URL('../../app/src/main/java/com/tele/u8emulator/Game.java',import.meta.url),'utf8')
+  for(const [,key] of game.matchAll(/RuntimeText\.get\(\w+,"([^"]+)"\)/g)) keys.add(key)
   assert.ok(keys.size > 30)
   for (const file of readdirSync(dir).filter(name=>name.endsWith('.lc'))) {
     const messages = parseLocale(readFileSync(new URL(file,dir),'utf8'))

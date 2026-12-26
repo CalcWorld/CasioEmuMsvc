@@ -431,7 +431,7 @@ public class Game extends Activity {
                     createWebView(lastUrl);
                     consumeIntent();
                 });
-            }catch(Exception failure){MAIN.post(()->showFatal(getString(R.string.runtime_failed)));}
+            }catch(Exception failure){MAIN.post(()->showFatal(RuntimeText.get(this,"StartupUI.RuntimeFailed")));}
         });
     }
     private void showFatal(String message) {
@@ -502,7 +502,7 @@ public class Game extends Activity {
     }
     private void createWebView(String url) {
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            showFatal(getString(R.string.webview_update));return;
+            showFatal(RuntimeText.get(this,"Android.WebViewUpdate"));return;
         }
         container.removeAllViews();
         web=new WebView(this);
@@ -528,6 +528,10 @@ public class Game extends Activity {
                 proxy=reply;
                 String content=message.getData();
                 if(content==null || content.length()>400000)return;
+                if(content.startsWith("android-locale:")) {
+                    RuntimeText.setLocale(this,content.substring("android-locale:".length()));
+                    return;
+                }
                 if(content.startsWith("android-packet:")) {
                     try {
                         String[] parts=content.substring(15).split(":",-1);
@@ -659,7 +663,7 @@ public class Game extends Activity {
                 MAIN.post(()->{
                     if(destroyed || web==null)return;
                     if(!id.isEmpty())web.loadUrl(ORIGIN+"/emu/#?id="+Uri.encode(id));
-                    else Toast.makeText(this,R.string.model_unavailable,Toast.LENGTH_SHORT).show();
+                    else Toast.makeText(this,RuntimeText.get(this,"StartupUI.ModelUnavailable"),Toast.LENGTH_SHORT).show();
                 });
             });
         }
@@ -738,7 +742,7 @@ public class Game extends Activity {
     }
     public static final class ShortcutPinned extends android.content.BroadcastReceiver {
         @Override public void onReceive(Context context,Intent intent) {
-            Toast.makeText(context,R.string.shortcut_created,Toast.LENGTH_SHORT).show();
+            Toast.makeText(context,RuntimeText.get(context,"StartupUI.ShortcutCreated"),Toast.LENGTH_SHORT).show();
         }
     }
     static boolean pinShortcutFromNative(byte[] folder,byte[] name,byte[] icon) {
@@ -790,7 +794,7 @@ public class Game extends Activity {
                         .putExtra("duplicate",false).putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
                             Intent.ShortcutIconResource.fromContext(game,game.getApplicationInfo().icon));
                     game.sendBroadcast(install);
-                    Toast.makeText(game,R.string.shortcut_requested,Toast.LENGTH_SHORT).show();
+                    Toast.makeText(game,RuntimeText.get(game,"StartupUI.ShortcutRequested"),Toast.LENGTH_SHORT).show();
                     result.complete(true);
                 }
             }catch(Exception failure){result.complete(false);}

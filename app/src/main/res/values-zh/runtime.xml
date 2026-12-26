@@ -1,7 +1,0 @@
-<resources>
-    <string name="runtime_failed">无法启动 CasioEmu。</string>
-    <string name="webview_update">请更新 Android 系统 WebView 后重试。</string>
-    <string name="model_unavailable">机型不可用</string>
-    <string name="shortcut_requested">已发送快捷方式创建请求</string>
-    <string name="shortcut_created">快捷方式创建成功！</string>
-</resources>

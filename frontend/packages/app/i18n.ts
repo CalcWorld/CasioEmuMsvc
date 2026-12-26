@@ -1,5 +1,6 @@
 import type { PluginTranslations } from '../sdk'
-import { watchEffect } from 'vue'
+import { computed, watchEffect } from 'vue'
+import { nativeBridge } from '../sdk/transport'
 import { preference } from './preferences'
 import { matchLocale, parseLocale } from './locale'
 
@@ -11,7 +12,11 @@ const messages = Object.fromEntries(Object.entries(files).map(([path,raw]) =>
 export const languages = Object.entries(messages).map(([id,dict])=>({
   id, name:dict['Localization.LanguageName'] || id
 }))
-export const locale=preference('locale',raw=>matchLocale(Object.keys(messages),[raw || '',...navigator.languages]))
+const choice=preference('locale',raw=>raw ?? '')
+export const locale=computed({
+  get:()=>matchLocale(Object.keys(messages),[choice.value,...navigator.languages]),
+  set:(id:string)=>{choice.value=id}
+})
 export function t(key:string) {
   return messages[locale.value][key] ?? messages.en_US[key] ?? key
 }
@@ -22,7 +27,11 @@ export function pluginText({locales}:PluginTranslations,key:string,fallback=key)
   }
   return fallback===key?t(key):fallback
 }
-watchEffect(()=>{ document.documentElement.lang = locale.value.replace('_','-') })
+watchEffect(()=>{
+  document.documentElement.lang = locale.value.replace('_','-')
+  const host=nativeBridge()
+  if(host?.mobile)host.send('android-locale:'+(choice.value ? locale.value : ''))
+})
 export function format(key:string,...args:(string|number)[]){
   let i=0
   return t(key).replace(/%(?:ll|z)?[sudi]/g,()=>String(args[i++]))

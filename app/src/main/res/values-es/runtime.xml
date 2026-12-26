@@ -1,7 +1,0 @@
-<resources>
-    <string name="runtime_failed">No se pudo iniciar CasioEmu.</string>
-    <string name="webview_update">Actualiza Android System WebView para continuar.</string>
-    <string name="model_unavailable">Modelo no disponible</string>
-    <string name="shortcut_requested">Solicitud de acceso directo enviada</string>
-    <string name="shortcut_created">¡Acceso directo creado con éxito!</string>
-</resources>

@@ -1,7 +1,0 @@
-<resources>
-    <string name="runtime_failed">Impossible de démarrer CasioEmu.</string>
-    <string name="webview_update">Mettez à jour Android System WebView pour continuer.</string>
-    <string name="model_unavailable">Modèle indisponible</string>
-    <string name="shortcut_requested">Demande de création de raccourci envoyée</string>
-    <string name="shortcut_created">Raccourci créé avec succès !</string>
-</resources>

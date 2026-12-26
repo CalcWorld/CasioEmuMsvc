@@ -438,6 +438,38 @@ public class AndroidRuntimeSmoke {
         try(FileInputStream in=new FileInputStream(file)){return in.read();}
         catch(Exception missing){return -1;}
     }
+    @Test public void runtimeTextUsesPackagedLocales() throws Exception {
+        android.content.SharedPreferences prefs=target.getSharedPreferences("frontend",Context.MODE_PRIVATE);
+        String saved=prefs.getString("locale",null);
+        try {
+            for(String file:target.getAssets().list("locales")) {
+                if(!file.endsWith(".lc"))continue;
+                RuntimeText.setLocale(target,file.substring(0,file.length()-3));
+                String key="StartupUI.ShortcutCreated";
+                try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                        target.getAssets().open("locales/"+file),StandardCharsets.UTF_8))) {
+                    String line;
+                    while((line=reader.readLine())!=null && !line.startsWith(key+"=")){}
+                    assertNotNull(file,line);
+                    assertEquals(file,line.substring(key.length()+1),RuntimeText.get(target,key));
+                }
+            }
+            String key="StartupUI.ModelUnavailable";
+            RuntimeText.setLocale(target,"ja_JP");
+            String ja=RuntimeText.get(target,key);
+            RuntimeText.setLocale(target,"en_US");
+            String en=RuntimeText.get(target,key);
+            assertNotEquals(ja,en);
+            RuntimeText.setLocale(target,"");
+            android.content.res.Configuration config=new android.content.res.Configuration(target.getResources().getConfiguration());
+            config.setLocale(java.util.Locale.JAPAN);
+            Context japanese=target.createConfigurationContext(config);
+            assertEquals(ja,RuntimeText.get(japanese,key));
+            RuntimeText.setLocale(target,"en_US");
+            assertEquals(en,RuntimeText.get(japanese,key));
+        } finally {prefs.edit().putString("locale",saved).commit();}
+    }
+
     // Start without an Activity so this test owns the native logger.
     @Test public void invalidWorkerLogsBeforeSessionCloses() throws Exception {
         File root=new File(target.getCacheDir(),"diagnostics-"+System.nanoTime());

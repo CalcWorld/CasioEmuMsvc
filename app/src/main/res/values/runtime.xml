@@ -1,7 +1,0 @@
-<resources>
-    <string name="runtime_failed">Could not start CasioEmu.</string>
-    <string name="webview_update">Update Android System WebView to continue.</string>
-    <string name="model_unavailable">Model unavailable</string>
-    <string name="shortcut_requested">Shortcut request sent</string>
-    <string name="shortcut_created">Shortcut created successfully!</string>
-</resources>

@@ -74,7 +74,7 @@ Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebVi
 
 ## 多语言
 
-首页右上角可切换语言。同源的模拟器和调试器窗口会同步更新。选择保存在浏览器中，首次访问按浏览器语言匹配，无匹配时使用英语。桌面端的 locale.txt 不受影响。
+在系统设置中可切换语言。同源的模拟器和调试器窗口会同步更新。选择保存在浏览器中，首次访问按浏览器语言匹配，无匹配时使用英语。Android 原生提示直接读取 APK 内的同一套 .lc 文件，记住手动选择的语言，以便在 WebView 尚未启动时使用。未手动选择时跟随系统语言。桌面端的 locale.txt 不受影响。
 
 Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsvc/icon.ico`。优先复用桌面端的键，网页特有文案放在每个文件的 `Web.*` 下，保持在末尾的 placeholder2 之前。Vue 组件从 `./i18n` 导入 `t`，例如 `t('CodeViewer.Pause')`。当前支持普通键值和原生转义，复数规则及 printf 格式化尚未接入。修改后运行 `node --test frontend/test/locale.mjs` 并重新构建前端。
 

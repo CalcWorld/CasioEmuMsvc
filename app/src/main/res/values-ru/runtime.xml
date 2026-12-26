@@ -1,7 +1,0 @@
-<resources>
-    <string name="runtime_failed">Не удалось запустить CasioEmu.</string>
-    <string name="webview_update">Обновите Android System WebView.</string>
-    <string name="model_unavailable">Модель недоступна</string>
-    <string name="shortcut_requested">Запрос на создание ярлыка отправлен</string>
-    <string name="shortcut_created">Ярлык успешно создан!</string>
-</resources>
