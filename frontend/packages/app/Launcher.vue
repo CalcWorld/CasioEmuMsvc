@@ -133,7 +133,7 @@ async function shortcutAction(action:'pick-icon'|'shortcut') {
       if(path)shortcut.value.icon=path
     } else {
       shortcutDialog.value?.close()
-      notify('StartupUI.ShortcutCreated',true)
+      if(path!=='pending')notify('StartupUI.ShortcutCreated',true)
     }
   } catch { shortcutError.value=true }
   finally { shortcutBusy.value=false }

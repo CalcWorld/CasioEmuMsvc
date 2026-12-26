@@ -354,7 +354,7 @@ struct WorkerExit {
 std::mutex workerMutex;
 std::map<uint64_t,WorkerExit> exits;
 uint64_t nextWorker=0;
-void workerGone(uint64_t token,unsigned long pid) {
+void workerGone(uint64_t token,unsigned long pid,int result) {
     std::optional<WorkerExit> state;
     {
         std::lock_guard lock(workerMutex);
@@ -362,6 +362,9 @@ void workerGone(uint64_t token,unsigned long pid) {
         if(item!=exits.end()){state=std::move(item->second);exits.erase(item);}
     }
     if(state){
+        if(result<0)logger::Warn("Worker","Instance %s PID %lu %s",state->instance.c_str(),pid,
+            result==-2?"termination requested by host":"connection lost without exit status");
+        else if(result)logger::Error("Worker","Instance %s PID %lu exited with code %d",state->instance.c_str(),pid,result);
         state->notify();
         if(pid)logger::WorkerExited(state->logs,state->instance,pid);
     }
@@ -515,21 +518,29 @@ extern "C" JNIEXPORT jobject JNICALL GAME_JNI(nativePanel)(JNIEnv* env,jclass,jb
         return result;
     }catch(...){return nullptr;}
 }
-extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWorkerExited)(JNIEnv*,jclass,jlong token,jint pid) {
-    workerGone(static_cast<uint64_t>(token),static_cast<unsigned long>(pid));
+extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWebError)(JNIEnv*,jclass,jboolean renderer,jboolean mainFrame,jint code) {
+    if(renderer)logger::Error("WebView","Android renderer exited (crash=%d), recreating view",int(code));
+    else logger::Warn("WebView","Android %s failed (code %d)",mainFrame?"navigation":"resource",int(code));
+}
+extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWorkerExited)(JNIEnv*,jclass,jlong token,jint pid,jint result) {
+    workerGone(static_cast<uint64_t>(token),static_cast<unsigned long>(pid),result);
 }
 extern "C" JNIEXPORT jint JNICALL GAME_JNI(nativeRunWorker)(JNIEnv* env,jclass,jint input,jint output,
     jbyteArray data,jbyteArray internal,jbyteArray plugins,jbyteArray id,jbyteArray logDirectory) {
     WorkerPipe link;link.input.value=input;link.output.value=output;
     try {
-        if(input<0||output<0||input==output)return 1;
-        fcntl(input,F_SETFD,FD_CLOEXEC);fcntl(output,F_SETFD,FD_CLOEXEC);
-        auto working=std::filesystem::path(read(env,data));
-        std::filesystem::current_path(working);pluginRoot=read(env,plugins);
         logger::Session logs(logger::Process::Worker,{{"log_instance",read(env,id)},
             {"log_session",read(env,logDirectory)}},read(env,internal));
-        return server::runWorker(std::move(link),(working/"casioemu").c_str());
-    }catch(...){logger::Error("Worker","Android worker failed");return 1;}
+        try {
+            if(input<0||output<0||input==output)throw std::runtime_error("invalid descriptors");
+            fcntl(input,F_SETFD,FD_CLOEXEC);fcntl(output,F_SETFD,FD_CLOEXEC);
+            auto working=std::filesystem::path(read(env,data));
+            std::filesystem::current_path(working);pluginRoot=read(env,plugins);
+            int result=server::runWorker(std::move(link),(working/"casioemu").c_str());
+            if(result)logger::Error("Worker","Worker stopped with status %d",result);
+            return result;
+        }catch(...){logger::Error("Worker","Android worker failed");return 1;}
+    }catch(...){logger::Error("Worker","Android worker initialization failed");return 1;}
 }
 
 extern "C" JNIEXPORT jstring JNICALL GAME_JNI(nativeAbi)(JNIEnv* env,jclass) {

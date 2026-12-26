@@ -12,7 +12,7 @@ cmake --build out/build/x64-Release --config Release --parallel
 ```powershell
 Push-Location .\out\build\x64-Release\CasioEmuMsvc\Release
 try {
-    .\CasioEmuHeadless.cmd port=8796
+    .\CasioEmuHeadless.ps1 port=8796
 } finally {
     Pop-Location
 }
@@ -64,8 +64,9 @@ Windows MSVC 使用固定版本的 WebView2 SDK，运行需 Microsoft Edge WebVi
 
 ## 诊断日志
 
-- Windows Release 桌面程序使用 GUI 子系统（无独立黑框）；Debug 桌面保留终端与文件。发布目录中的 `CasioEmuHeadless.cmd [参数...]` 默认传入 `headless=1`，保留所有用户参数、工作目录、重定向、等待和退出状态。Ctrl+C / Ctrl+Break 请求服务正常停止。
-- Headless 主服务默认输出至终端；加 `log_file=1` 同时保存宿主文件。无论是否启用宿主文件，模拟器 Worker 都独立写入会话目录中的 `worker-<实例ID>-<PID>.log`（PID 重用时加后缀）。桌面宿主写 `host.log`，每行含时间、级别、模块及实例。Release 为 Info，Debug 为 Debug；Android 使用 Logcat，WASM 仍为浏览器控制台。
+- Windows Release 桌面程序使用 GUI 子系统（无独立黑框）；Debug 桌面保留终端与文件。发布目录中的 `CasioEmuHeadless.ps1 [参数...]` 默认传入 `headless=1`，沿用调用者的工作目录并等待服务退出。按 Ctrl+C 时服务会正常保存并关闭。若中断后 10 秒内仍未退出，脚本会强制结束本次启动的服务进程树，未保存的数据可能丢失。
+- 宿主记录 WebView 导航失败、渲染进程退出、资源和 IPC 错误。工作进程异常退出时记录可获得的退出码或信号。Android 若仅收到 Binder 断开通知，会注明未收到退出状态。
+- Headless 主服务默认输出至终端；加 `log_file=1` 同时保存宿主文件。无论是否启用宿主文件，模拟器 Worker 都独立写入会话目录中的 `worker-<实例ID>-<PID>.log`（PID 重用时加后缀）。桌面宿主写 `host.log`，每行含时间、级别、模块及实例。Release 为 Info，Debug 为 Debug；Android 同时写入 Logcat 和应用内部日志目录，WASM 仍为浏览器控制台。
 - 优先使用工作目录的 `logs/`。不可用时尝试 Windows LocalAppData/CasioEmu/logs、macOS Application Support/CasioEmu/logs、Linux XDG_STATE_HOME/casioemu/logs（默认 ~/.local/state/casioemu/logs）。每个宿主进程拥有独立 `session-...` 目录，Worker 使用该宿主实际的绝对路径。目录均不可用时仍可启动；给非特权服务账户一个可写的 `logs/` 即可启用文件日志。
 - 每个日志文件为 5 MiB、保留 3 个历史滚动文件。每个宿主会话保留最近 3 组已退出 Worker 日志，日志根目录保留最近 3 个已结束会话；活跃宿主、活跃 Worker 以及仍有活跃 Worker 的会话不会被清除。 正常完成或宿主等待到 Worker 退出时记录完成时间；无法直接观察的异常退出按首次确认已退出的时间排序，而不是启动时间。
 - 「系统设置」中可导出 `CasioEmu-diagnostics.txt`，原生桌面还可打开实际日志目录。导出仅包含本宿主会话和最近 3 个已结束会话，而非其他活跃宿主；不包含 ROM、RAM、配置原件、授权/包密码、令牌、原始插件输出或崩溃转储。Headless 的固定 `GET /api/settings/logs/export` 同样可匿名下载；该接口不接受文件路径。快照读取时不长时间阻塞日志写入，合并文本最多 8 MiB，截断或有缺失记录时在文件中标明。

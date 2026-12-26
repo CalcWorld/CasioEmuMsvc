@@ -7,7 +7,7 @@ import android.os.Process;
 
 /** Non-exported private process, one emulator lifetime per process. */
 public final class WorkerService extends Service {
-    static final int RUN=1,ABORT=2,STARTED=3;
+    static final int RUN=1,ABORT=2,STARTED=3,FINISHED=4;
     private boolean running;
     private final Messenger control=new Messenger(new Handler(Looper.getMainLooper(),message->{
         if(message.what==ABORT){Process.killProcess(Process.myPid());return true;}
@@ -30,9 +30,16 @@ public final class WorkerService extends Service {
         int read=input.detachFd(),write=output.detachFd();
         // The receiver thread exits on stop/EOF; native destructors persist RAM
         // and Flash before this dedicated process terminates.
+        Messenger host=message.replyTo;
         new Thread(()->{
-            try{Game.nativeRunWorker(read,write,args.getByteArray("data"),args.getByteArray("internal"),
-                args.getByteArray("plugins"),args.getByteArray("id"),args.getByteArray("logs"));}
+            try{
+                int status=Game.nativeRunWorker(read,write,args.getByteArray("data"),args.getByteArray("internal"),
+                    args.getByteArray("plugins"),args.getByteArray("id"),args.getByteArray("logs"));
+                Message done=Message.obtain(null,FINISHED,status,0);
+                Bundle result=new Bundle();
+                result.putLong("token",args.getLong("token"));done.setData(result);
+                host.send(done);
+            }catch(RemoteException ignored){}
             finally{Process.killProcess(Process.myPid());}
         },"CasioEmu-worker").start();
         return true;

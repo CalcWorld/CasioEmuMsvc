@@ -327,7 +327,13 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
             gtk_window_resize(GTK_WINDOW(w.hwnd),std::clamp(rect.width,100,2560),std::clamp(rect.height,100,1700));
         activate(w.hwnd);
     }
-    static void failed(WebKitWebView* view,WebKitWebProcessTerminationReason,gpointer data) {
+    static gboolean loadFailed(WebKitWebView*,WebKitLoadEvent stage,const gchar*,GError* error,gpointer) {
+        if (!g_error_matches(error,WEBKIT_NETWORK_ERROR,WEBKIT_NETWORK_ERROR_CANCELLED))
+            casioemu::logger::Warn("WebView","WebKitGTK load failed (stage %d, code %d)",int(stage),error->code);
+        return FALSE;
+    }
+    static void failed(WebKitWebView* view,WebKitWebProcessTerminationReason reason,gpointer data) {
+        casioemu::logger::Error("WebView","WebKitGTK process terminated (reason %d)",int(reason));
         auto& w=*static_cast<Window*>(data);
         if (w.retryRenderer()) webkit_web_view_reload(view);
         else w.owner.close(w.shared_from_this(),CloseReason::Failure);
@@ -439,6 +445,7 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         g_signal_connect(w->view,"notify::title",G_CALLBACK(titled),w.get());
         g_signal_connect(w->view,"context-menu",G_CALLBACK(contextMenu),w.get());
         g_signal_connect(w->view,"decide-policy",G_CALLBACK(navigation),w.get());
+        g_signal_connect(w->view,"load-failed",G_CALLBACK(loadFailed),w.get());
         g_signal_connect(w->view,"load-changed",G_CALLBACK(loading),w.get());
         g_signal_connect(w->view,"web-process-terminated",G_CALLBACK(failed),w.get());
         if (!opener) {

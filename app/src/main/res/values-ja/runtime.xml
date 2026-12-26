@@ -1,0 +1,7 @@
+<resources>
+    <string name="runtime_failed">CasioEmu を起動できません。</string>
+    <string name="webview_update">Android システムの WebView を更新してください。</string>
+    <string name="model_unavailable">機種を利用できません</string>
+    <string name="shortcut_requested">ショートカットの作成をリクエストしました</string>
+    <string name="shortcut_created">ショートカットを作成しました！</string>
+</resources>

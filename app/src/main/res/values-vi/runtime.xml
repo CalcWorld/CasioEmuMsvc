@@ -1,0 +1,7 @@
+<resources>
+    <string name="runtime_failed">Không thể khởi động CasioEmu.</string>
+    <string name="webview_update">Hãy cập nhật Android System WebView để tiếp tục.</string>
+    <string name="model_unavailable">Không thể sử dụng mẫu máy này</string>
+    <string name="shortcut_requested">Đã gửi yêu cầu tạo lối tắt</string>
+    <string name="shortcut_created">Đã tạo lối tắt thành công!</string>
+</resources>

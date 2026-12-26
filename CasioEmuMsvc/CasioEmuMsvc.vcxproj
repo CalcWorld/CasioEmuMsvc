@@ -731,6 +731,6 @@
     <Error Condition="!Exists('..\packages\tencent.rapidjson.1.1.1\build\tencent.rapidjson.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\tencent.rapidjson.1.1.1\build\tencent.rapidjson.targets'))" />
   </Target>
   <Target Name="CopyHeadlessLauncher" AfterTargets="Build">
-    <Copy SourceFiles="$(ProjectDir)CasioEmuHeadless.cmd" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(ProjectDir)CasioEmuHeadless.ps1" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

@@ -105,6 +105,7 @@
             </intent-filter>
             -->
         </activity>
+        <receiver android:name=".Game$ShortcutPinned" android:exported="false" />
         <service android:name=".WorkerService" android:process=":emu_worker" android:exported="false" />
 
     

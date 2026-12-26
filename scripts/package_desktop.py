@@ -23,7 +23,7 @@ import zipfile
 ARCHES = {"windows": ("x86", "x64"), "linux": ("x64", "arm64"), "macos": ("universal",)}
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}\Z", re.ASCII)
 LEGACY_WINDOWS = ("CasioEmuMsvc.Plugin.McpPlugin.dll", "CasioEmuMsvc.Plugin.McpPlugin.pdb")
-WINDOWS_RUNTIME_SUFFIXES = {".exe", ".dll", ".cmd", ".pdb", ".lib", ".exp", ".manifest"}
+WINDOWS_RUNTIME_SUFFIXES = {".exe", ".dll", ".pdb", ".lib", ".exp", ".manifest"}
 PRODUCT = "CasioEmuMsvc"
 
 
@@ -185,7 +185,9 @@ def zip_host(destination, product, install, platform, arch):
         # legacy ImGui MCP DLL. Exclude CMake build dirs, optional plugin dirs,
         # user models, config and diagnostics, just as a clean installation should.
         for path in sorted(product.iterdir(), key=lambda item: item.name):
-            if path.is_file() and path.suffix.lower() in WINDOWS_RUNTIME_SUFFIXES:
+            if path.name.lower() in {"casioemuheadless.exe", "casioemuheadless.pdb"}:
+                continue  # Left over from older incremental builds.
+            if path.is_file() and (path.suffix.lower() in WINDOWS_RUNTIME_SUFFIXES or path.name == "CasioEmuHeadless.ps1"):
                 files[path.name] = regular(path, product)
         for name in LEGACY_WINDOWS:
             path = install / name

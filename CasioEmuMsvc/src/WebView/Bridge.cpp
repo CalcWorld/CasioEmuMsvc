@@ -176,7 +176,9 @@ net::Response Backend::request(net::Request req) {
         if (data["action"]!="shortcut" || !data["name"].is_string() || !data["icon"].is_string())
             return error(400,"invalid");
 #ifdef __ANDROID__
-        return android::CreateShortcut(folder,data["name"],data["icon"]) ? reply : error(400,"shortcut-failed");
+        if(!android::CreateShortcut(folder,data["name"],data["icon"]))return error(400,"shortcut-failed");
+        reply.set_content("pending","text/plain");
+        return reply;
 #else
         return CreateDesktopShortcut(folder,data["name"],data["icon"]) ? reply : error(400,"shortcut-failed");
 #endif
@@ -217,6 +219,7 @@ void Bridge::emit(const Json& value) {
 }
 void Bridge::response(unsigned id,net::Response value) {
     if (closed || !pending.erase(id)) return;
+    if(value.status>=500)logger::Warn("IPC","Request %u failed (status %d)",id,value.status);
     auto length=value.body.size();
     if (length) downloads.emplace(id,Download{std::move(value.body)});
     emit({{"type","reply"},{"id",id},{"status",value.status},{"headers",value.headers},{"length",length}});
@@ -559,6 +562,7 @@ void Bridge::message(std::string_view json) {
         if (type=="request" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
             if (pending.contains(id) || uploads.contains(id) || downloads.contains(id)) return;
             if (type!="file-release" && pending.size()+uploads.size()+downloads.size()>=maxInflight) {
+                logger::Warn("IPC","Request %u rejected (in-flight limit)",id);
                 emit({{"type","reply"},{"id",id},{"status",503},{"length",0}});
                 return;
             }
@@ -649,6 +653,7 @@ void Bridge::message(std::string_view json) {
             })) response(id,error(503,"busy"));
         }
     } catch (...) {
+        logger::Warn("IPC","Invalid bridge message (request %u)",id);
         if (type=="open" || type=="send") detach(true);
         else if (type=="request" || type=="upload" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
             cancelFile(id);
@@ -672,7 +677,11 @@ void Bridge::resource(std::string uri,Resource receive) {
             res.file.reset();
             res.staticBody={};
         } catch (...) {res=error(500,"internal");}
+        if(res.status>=400)logger::Warn("WebView","Local resource failed (status %d)",res.status);
         post([result,res=std::move(res)]() mutable {(*result)(std::move(res));});
-    })) (*result)(error(503,"busy"));
+    })) {
+        logger::Warn("WebView","Local resource rejected (URI too long or queue full)");
+        (*result)(error(503,"busy"));
+    }
 }
 }

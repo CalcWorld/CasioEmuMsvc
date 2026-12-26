@@ -205,7 +205,7 @@ androidComponents {
                 inputs.files(rootProject.file('CasioEmuMsvc/tests/android_webview_fixtures.py'),rootProject.file('CasioEmuMsvc/tests/native_server_smoke.py'))
                 doLast {
                     project.exec {
-                        commandLine 'python3',rootProject.file('CasioEmuMsvc/tests/android_webview_fixtures.py').absolutePath,outputDirectory.get().asFile.absolutePath
+                        commandLine (System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3'),rootProject.file('CasioEmuMsvc/tests/android_webview_fixtures.py').absolutePath,outputDirectory.get().asFile.absolutePath
                     }
                 }
             }

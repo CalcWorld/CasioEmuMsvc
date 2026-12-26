@@ -18,13 +18,15 @@ final class WorkerConnection implements ServiceConnection {
     private final AtomicBoolean finished=new AtomicBoolean();
     private volatile boolean sent=false, bound=false, abandoned=false;
     private volatile int pid=0;
+    private int exitStatus=-1; // Binder death alone carries no exit code.
     private IBinder binder;
     private Messenger remote;
     private final IBinder.DeathRecipient death=()->MAIN.post(this::gone);
     private final Messenger reply;
     private Messenger createReply(){return new Messenger(new Handler(Looper.getMainLooper(),message->{
-        if(message.what==WorkerService.STARTED && message.getData().getLong("token")==token)
-            pid=message.getData().getInt("pid");
+        if(message.getData().getLong("token")!=token)return true;
+        if(message.what==WorkerService.STARTED)pid=message.getData().getInt("pid");
+        if(message.what==WorkerService.FINISHED)exitStatus=message.arg1;
         return true;
     }));}
 
@@ -63,7 +65,10 @@ final class WorkerConnection implements ServiceConnection {
         MAIN.post(()->{
             WorkerConnection value=active;
             if(value==null||value.token!=token)return;
-            try{if(value.remote!=null)value.remote.send(Message.obtain(null,WorkerService.ABORT));else value.gone();}
+            try{if(value.remote!=null){
+                value.remote.send(Message.obtain(null,WorkerService.ABORT));
+                if(value.exitStatus==-1)value.exitStatus=-2;
+            }else value.gone();}
             catch(RemoteException failure){value.gone();}
         });
     }
@@ -99,6 +104,6 @@ final class WorkerConnection implements ServiceConnection {
         connected.countDown();
         // Native instance becomes off only when the service binder dies, not
         // merely when stop was requested or its last display frame was sent.
-        Game.nativeWorkerExited(token,pid);
+        Game.nativeWorkerExited(token,pid,exitStatus);
     }
 }

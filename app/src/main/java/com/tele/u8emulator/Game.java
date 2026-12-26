@@ -94,7 +94,8 @@ public class Game extends Activity {
     static native NativeResource nativePanel(byte[] path,byte[] revision);
     static native int nativeRunWorker(int input,int output,byte[] data,byte[] internal,
         byte[] plugins,byte[] id,byte[] logDirectory);
-    static native void nativeWorkerExited(long token,int pid);
+    static native void nativeWorkerExited(long token,int pid,int result);
+    static native void nativeWebError(boolean renderer,boolean mainFrame,int code);
 
     static byte[] utf8(String text){ return text.getBytes(StandardCharsets.UTF_8); }
     static String text(byte[] value){ return value==null?"":new String(value,StandardCharsets.UTF_8); }
@@ -430,7 +431,7 @@ public class Game extends Activity {
                     createWebView(lastUrl);
                     consumeIntent();
                 });
-            }catch(Exception failure){MAIN.post(()->showFatal("Unable to initialize CasioEmu."));}
+            }catch(Exception failure){MAIN.post(()->showFatal(getString(R.string.runtime_failed)));}
         });
     }
     private void showFatal(String message) {
@@ -501,7 +502,7 @@ public class Game extends Activity {
     }
     private void createWebView(String url) {
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            showFatal("The installed Android System WebView is too old. Please update it.");return;
+            showFatal(getString(R.string.webview_update));return;
         }
         container.removeAllViews();
         web=new WebView(this);
@@ -565,8 +566,15 @@ public class Game extends Activity {
             @Override public void onPageFinished(WebView view,String url) {
                 if(view==web && trusted(url))lastUrl=url;
             }
+            @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error) {
+                if(view==web)nativeWebError(false,request.isForMainFrame(),error.getErrorCode());
+            }
+            @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse response) {
+                if(view==web)nativeWebError(false,request.isForMainFrame(),response.getStatusCode());
+            }
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail gone) {
                 if(view!=web)return true;
+                nativeWebError(true,true,gone.didCrash()?1:0);
                 invalidateDocument();
                 container.removeView(view);view.destroy();web=null;
                 createWebView(lastUrl);return true;
@@ -651,7 +659,7 @@ public class Game extends Activity {
                 MAIN.post(()->{
                     if(destroyed || web==null)return;
                     if(!id.isEmpty())web.loadUrl(ORIGIN+"/emu/#?id="+Uri.encode(id));
-                    else Toast.makeText(this,"Model unavailable",Toast.LENGTH_SHORT).show();
+                    else Toast.makeText(this,R.string.model_unavailable,Toast.LENGTH_SHORT).show();
                 });
             });
         }
@@ -728,6 +736,11 @@ public class Game extends Activity {
         try{return utf8(result.get(100,TimeUnit.SECONDS));}
         catch(Exception failure){MAIN.post(()->{if(game.iconChoice==result)game.iconChoice=null;});return new byte[0];}
     }
+    public static final class ShortcutPinned extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context context,Intent intent) {
+            Toast.makeText(context,R.string.shortcut_created,Toast.LENGTH_SHORT).show();
+        }
+    }
     static boolean pinShortcutFromNative(byte[] folder,byte[] name,byte[] icon) {
         Game game=current.get();if(game==null||game.destroyed)return false;
         String modelPath=text(folder),label=text(name).trim(),image=text(icon);
@@ -763,14 +776,22 @@ public class Game extends Activity {
                     ShortcutManager manager=game.getSystemService(ShortcutManager.class);
                     if(manager==null||!manager.isRequestPinShortcutSupported()){result.complete(false);return;}
                     Icon selected=finalIcon!=null?finalIcon:Icon.createWithResource(game,game.getApplicationInfo().icon);
-                    result.complete(manager.requestPinShortcut(new ShortcutInfo.Builder(game,"model_"+modelPath.hashCode())
-                        .setShortLabel(label).setLongLabel(label).setIcon(selected).setIntent(launch).build(),null));
+                    // A true return only confirms dispatch. Only the launcher can confirm pinning.
+                    android.app.PendingIntent pinned=android.app.PendingIntent.getBroadcast(game,requestCode(),
+                        new Intent(game,ShortcutPinned.class),android.app.PendingIntent.FLAG_ONE_SHOT |
+                        android.app.PendingIntent.FLAG_IMMUTABLE);
+                    boolean accepted=manager.requestPinShortcut(new ShortcutInfo.Builder(game,"model_"+modelPath.hashCode())
+                        .setShortLabel(label).setLongLabel(label).setIcon(selected).setIntent(launch).build(),pinned.getIntentSender());
+                    if(!accepted)pinned.cancel();
+                    result.complete(accepted);
                 }else {
                     Intent install=new Intent("com.android.launcher.action.INSTALL_SHORTCUT")
                         .putExtra(Intent.EXTRA_SHORTCUT_NAME,label).putExtra(Intent.EXTRA_SHORTCUT_INTENT,launch)
                         .putExtra("duplicate",false).putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
                             Intent.ShortcutIconResource.fromContext(game,game.getApplicationInfo().icon));
-                    game.sendBroadcast(install);result.complete(true);
+                    game.sendBroadcast(install);
+                    Toast.makeText(game,R.string.shortcut_requested,Toast.LENGTH_SHORT).show();
+                    result.complete(true);
                 }
             }catch(Exception failure){result.complete(false);}
         });

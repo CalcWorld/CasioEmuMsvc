@@ -387,7 +387,16 @@ void menus() {
     if (view.title.length) view.window.title=view.title;
 }
 - (void)webViewDidClose:(WKWebView*)view { [view.window performClose:nil]; }
+- (void)webView:(WKWebView*)view didFailProvisionalNavigation:(WKNavigation*)navigation withError:(NSError*)error {
+    if (error.code!=NSURLErrorCancelled)
+        casioemu::logger::Warn("WebView","WKWebView provisional navigation failed (code %ld)",long(error.code));
+}
+- (void)webView:(WKWebView*)view didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error {
+    if (error.code!=NSURLErrorCancelled)
+        casioemu::logger::Warn("WebView","WKWebView navigation failed (code %ld)",long(error.code));
+}
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
+    casioemu::logger::Error("WebView","WKWebView content process terminated");
     auto w=[self find:view.window];
     if (!w) return;
     if (w->retryRenderer()) [view reload];

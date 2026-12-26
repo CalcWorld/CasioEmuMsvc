@@ -429,7 +429,7 @@ if(BUILD_EXECUTABLE)
     if(WIN32 AND NOT CASIOEMU_WEB AND CASIOEMU_WITH_NATIVE_SERVER)
         add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/CasioEmuHeadless.cmd" "$<TARGET_FILE_DIR:${TARGET_NAME}>/CasioEmuHeadless.cmd"
+                "${CMAKE_CURRENT_SOURCE_DIR}/CasioEmuHeadless.ps1" "$<TARGET_FILE_DIR:${TARGET_NAME}>/CasioEmuHeadless.ps1"
             VERBATIM)
     endif()
 else()

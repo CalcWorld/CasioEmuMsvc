@@ -117,7 +117,7 @@ def verify(exe,webroot,server_only):
             assert a.session!=b.session
             assert not (a.session/"host.log").exists()
             assert (b.session/"host.log").exists()
-            if sys.platform.startswith("linux"):
+            if os.name=="nt" or sys.platform.startswith("linux"):
                 # The actual host waiter observes this synthetic worker's
                 # abnormal exit. No later startup is needed to tag it.
                 other=b.launch()
@@ -126,14 +126,21 @@ def verify(exe,webroot,server_only):
                 wait(worker_log)
                 wait(lambda:"Model initialized" in worker_log()[0].read_text())
                 worker_pid=int(worker_log()[0].stem.split("-")[2])
-                fdpaths=[]
-                for fd in Path(f"/proc/{worker_pid}/fd").iterdir():
-                    try:fdpaths.append(os.readlink(fd))
-                    except OSError:pass
-                assert not any(str(b.session/"host.log") in path for path in fdpaths),fdpaths
-                os.kill(worker_pid,signal.SIGKILL)
+                if sys.platform.startswith("linux"):
+                    fdpaths=[]
+                    for fd in Path(f"/proc/{worker_pid}/fd").iterdir():
+                        try:fdpaths.append(os.readlink(fd))
+                        except OSError:pass
+                    assert not any(str(b.session/"host.log") in path for path in fdpaths),fdpaths
+                if os.name=="nt":
+                    os.kill(worker_pid,42)
+                    reason="exited with code 42"
+                else:
+                    os.kill(worker_pid,signal.SIGKILL)
+                    reason=f"terminated by signal {signal.SIGKILL.value}"
+                wait(lambda:f"Instance {other} PID {worker_pid} {reason}" in (b.session/"host.log").read_text())
                 wait(lambda:list(b.session.glob(f"worker-{other}-*.completed")))
-                print("PASS actual worker inherited no host log FD; waiter marked abnormal exit")
+                print("PASS host logged abnormal worker exit and marked worker completed")
             instance=a.launch()
             worker=lambda: list(a.session.glob(f"worker-{instance}-*.log"))
             wait(worker)

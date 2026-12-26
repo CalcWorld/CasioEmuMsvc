@@ -37,6 +37,7 @@ import static org.junit.Assert.*;
  * on an offline emulator; the MCP requests are loopback only.
  */
 @RunWith(AndroidJUnit4.class)
+@org.junit.FixMethodOrder(org.junit.runners.MethodSorters.NAME_ASCENDING)
 public class AndroidRuntimeSmoke {
     private final Instrumentation instrument=InstrumentationRegistry.getInstrumentation();
     private final Context target=instrument.getTargetContext();
@@ -437,6 +438,34 @@ public class AndroidRuntimeSmoke {
         try(FileInputStream in=new FileInputStream(file)){return in.read();}
         catch(Exception missing){return -1;}
     }
+    // Start without an Activity so this test owns the native logger.
+    @Test public void invalidWorkerLogsBeforeSessionCloses() throws Exception {
+        File root=new File(target.getCacheDir(),"diagnostics-"+System.nanoTime());
+        File logs=new File(root,"logs");
+        File session=new File(logs,"session-0000000000000001-1-0");
+        assertTrue(session.mkdirs());
+        assertTrue(new File(logs,".sessions").createNewFile());
+        assertTrue(new File(session,".active").createNewFile());
+        try {
+            byte[] path=Game.utf8(root.getAbsolutePath());
+            assertEquals(1,Game.nativeRunWorker(-1,-1,path,path,path,Game.utf8("42"),
+                Game.utf8(session.getAbsolutePath())));
+            File log=new File(session,"worker-42-"+android.os.Process.myPid()+".log");
+            StringBuilder contents=new StringBuilder();
+            try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.FileReader(log))) {
+                for(String line;(line=reader.readLine())!=null;)contents.append(line).append('\n');
+            }
+            int error=contents.indexOf("Android worker failed");
+            assertTrue(contents.toString(),error>=0 && error<contents.indexOf("Process shutting down"));
+        } finally {
+            for(File file:session.listFiles())file.delete();
+            session.delete();
+            for(File file:logs.listFiles())file.delete();
+            logs.delete();
+            root.delete();
+        }
+    }
+
     @Test public void nativeWebViewWorkerPluginsAndBackground() throws Exception {
         // Do not upload test traces/crashes to the project's real reporting
         // endpoint. The shipping application retains its existing reporting.

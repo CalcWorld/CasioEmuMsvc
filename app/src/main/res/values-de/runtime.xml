@@ -1,0 +1,7 @@
+<resources>
+    <string name="runtime_failed">CasioEmu konnte nicht gestartet werden.</string>
+    <string name="webview_update">Bitte Android System WebView aktualisieren.</string>
+    <string name="model_unavailable">Modell nicht verfügbar</string>
+    <string name="shortcut_requested">Verknüpfung angefordert</string>
+    <string name="shortcut_created">Verknüpfung erfolgreich erstellt!</string>
+</resources>

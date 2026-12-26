@@ -1,0 +1,7 @@
+<resources>
+    <string name="runtime_failed">CasioEmu를 시작할 수 없습니다.</string>
+    <string name="webview_update">Android 시스템 WebView를 업데이트하세요.</string>
+    <string name="model_unavailable">모델을 사용할 수 없습니다</string>
+    <string name="shortcut_requested">바로가기 생성 요청을 보냈습니다</string>
+    <string name="shortcut_created">바로 가기가 성공적으로 생성되었습니다!</string>
+</resources>

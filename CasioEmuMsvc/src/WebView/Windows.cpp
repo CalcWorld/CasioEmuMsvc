@@ -320,14 +320,27 @@ struct Desktop : WindowManager<HWND,Window> {
                 PostMessageW(hwnd,WM_CLOSE,0,0);
                 return S_OK;
             }).Get(),&token);
+        w->view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
+            [](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+                BOOL ok=FALSE;
+                COREWEBVIEW2_WEB_ERROR_STATUS code{};
+                if (SUCCEEDED(args->get_IsSuccess(&ok)) && !ok && SUCCEEDED(args->get_WebErrorStatus(&code))
+                    && code!=COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
+                    casioemu::logger::Warn("WebView","WebView2 navigation failed (WebErrorStatus %d)",int(code));
+                return S_OK;
+            }).Get(),&token);
         w->view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
             [weak=std::weak_ptr(w)](ICoreWebView2* view,ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
                 auto win=weak.lock();
                 if (!win) return S_OK;
                 COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
                 if (FAILED(args->get_ProcessFailedKind(&kind))) return S_OK;
+                casioemu::logger::Error("WebView","WebView2 process failure (kind %d)",int(kind));
                 if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
-                    if (win->retryRenderer() && SUCCEEDED(view->Reload())) return S_OK;
+                    if (win->retryRenderer() && SUCCEEDED(view->Reload())) {
+                        casioemu::logger::Info("WebView","Renderer recovery requested");
+                        return S_OK;
+                    }
                     PostMessageW(win->hwnd,rendererFailedMessage,0,0);
                 } else if (kind==COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED)
                     PostMessageW(win->hwnd,browserFailedMessage,0,0);

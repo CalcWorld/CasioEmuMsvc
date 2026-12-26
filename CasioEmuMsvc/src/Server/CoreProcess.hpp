@@ -59,18 +59,30 @@ inline bool LaunchCore(const char* executable, const std::string& instanceId, Wo
 	DeleteProcThreadAttributeList(si.lpAttributeList);
 	if(!created) return false;
 	CloseHandle(pi.hThread);
-	auto process=std::make_shared<std::pair<std::mutex,HANDLE>>();
-	process->second=pi.hProcess;
+	struct Process {
+		std::mutex mutex;
+		HANDLE handle;
+		bool terminated=false;
+	};
+	auto process=std::make_shared<Process>();
+	process->handle=pi.hProcess;
 	if(cancel)*cancel=[process]{
-		std::lock_guard lock(process->first);
-		if(process->second)TerminateProcess(process->second,1);
+		std::lock_guard lock(process->mutex);
+		if(process->handle && TerminateProcess(process->handle,1)) process->terminated=true;
 	};
 	std::thread([process, exited,logDirectory,instanceId,pid=pi.dwProcessId] {
-		WaitForSingleObject(process->second, INFINITE);
+		auto wait=WaitForSingleObject(process->handle, INFINITE);
+		DWORD code=0;
 		{
-			std::lock_guard lock(process->first);
-			CloseHandle(process->second);
-			process->second=nullptr;
+			std::lock_guard lock(process->mutex);
+			if(wait!=WAIT_OBJECT_0 || !GetExitCodeProcess(process->handle,&code))
+				logger::Warn("Worker","Instance %s PID %lu exit status unavailable (error %lu)",instanceId.c_str(),pid,GetLastError());
+			else if(process->terminated)
+				logger::Warn("Worker","Instance %s PID %lu terminated by host (code %lu)",instanceId.c_str(),pid,code);
+			else if(code)
+				logger::Error("Worker","Instance %s PID %lu exited with code %lu (0x%08lX)",instanceId.c_str(),pid,code,code);
+			CloseHandle(process->handle);
+			process->handle=nullptr;
 		}
 		exited();
 		logger::WorkerExited(logDirectory,instanceId,pid);
@@ -105,33 +117,43 @@ inline bool LaunchCore(const char* executable, const std::string& instanceId, Wo
 		posix_spawnp(&pid,executable,&actions,nullptr,argv,environ);
 	posix_spawn_file_actions_destroy(&actions);
 	if(failed) return false;
-	if (!cancel) {
-		std::thread([pid, exited,logDirectory,instanceId] {
-			while (waitpid(pid, nullptr, 0) == -1 && errno == EINTR) {}
-			exited();
-			logger::WorkerExited(logDirectory,instanceId,static_cast<unsigned long>(pid));
-		}).detach();
-	} else {
-		auto child=std::make_shared<std::pair<std::mutex,pid_t>>();
-		child->second=pid;
+	struct Child {
+		std::mutex mutex;
+		pid_t pid;
+		bool terminated=false;
+	};
+	std::shared_ptr<Child> child;
+	if (cancel) {
+		child=std::make_shared<Child>();
+		child->pid=pid;
 		*cancel=[child]{
-			std::lock_guard lock(child->first);
-			if(child->second>0)kill(child->second,SIGKILL);
+			std::lock_guard lock(child->mutex);
+			if(child->pid>0 && kill(child->pid,SIGKILL)==0) child->terminated=true;
 		};
-		std::thread([child,pid,exited,logDirectory,instanceId] {
-			// Observe without reaping so the PID remains reserved until the
-			// cancellation handle is invalidated under the same lock.
+	}
+	std::thread([child,pid,exited,logDirectory,instanceId] {
+		bool terminated=false;
+		if(child) {
+			// Keep the PID reserved until cancellation is disabled.
 			siginfo_t info{};
 			while(waitid(P_PID,pid,&info,WEXITED|WNOWAIT)==-1 && errno==EINTR) {}
-			{
-				std::lock_guard lock(child->first);
-				child->second=0;
-				while(waitpid(pid,nullptr,0)==-1 && errno==EINTR) {}
-			}
-			exited();
-			logger::WorkerExited(logDirectory,instanceId,static_cast<unsigned long>(pid));
-		}).detach();
-	}
+			std::lock_guard lock(child->mutex);
+			child->pid=0;
+			terminated=child->terminated;
+		}
+		int status=0;
+		pid_t result;
+		do {result=waitpid(pid,&status,0);} while(result==-1 && errno==EINTR);
+		if(result<0)
+			logger::Warn("Worker","Instance %s PID %d wait failed (errno %d)",instanceId.c_str(),int(pid),errno);
+		else if(WIFSIGNALED(status))
+			logger::Error("Worker","Instance %s PID %d terminated by signal %d%s",instanceId.c_str(),int(pid),
+				WTERMSIG(status),terminated && WTERMSIG(status)==SIGKILL?" (host requested)":"");
+		else if(WIFEXITED(status) && WEXITSTATUS(status))
+			logger::Error("Worker","Instance %s PID %d exited with code %d",instanceId.c_str(),int(pid),WEXITSTATUS(status));
+		exited();
+		logger::WorkerExited(logDirectory,instanceId,static_cast<unsigned long>(pid));
+	}).detach();
 #endif
 	return true;
 #endif
