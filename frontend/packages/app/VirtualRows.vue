@@ -92,7 +92,7 @@ function pan(e:TouchEvent){
   </div>
 </template>
 <style scoped>
-.tools .listing.virtual {position:relative;overflow:hidden;flex:1 1 0;min-height:72px;overscroll-behavior:contain}
+.tools .listing.virtual {position:relative;overflow:hidden;flex:1 1 0;min-height:72px}
 .virtual-window {position:absolute;inset:0 14px 0 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:none}
 .virtual-window::-webkit-scrollbar {display:none}
 .virtual-rows {width:max-content;min-width:100%}

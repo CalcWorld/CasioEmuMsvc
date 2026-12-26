@@ -1,4 +1,6 @@
 * { box-sizing:border-box }
+/* Include nested scroll areas where DivKit sets overscroll-behavior:contain. */
+* { overscroll-behavior:none !important }
 html:has(.launcher):not(:has(.workspace)) { scrollbar-gutter:stable }
 body { margin:0; color:var(--text); background:var(--page); font:14px system-ui,"Microsoft YaHei",sans-serif }
 button,input,a { color:inherit; font:inherit }
