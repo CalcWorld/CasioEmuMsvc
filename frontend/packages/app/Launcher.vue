@@ -8,7 +8,8 @@ import { consumeSamePageResult, type LaunchResult } from './launch'
 import PluginManager from './PluginManager.vue'
 import StartupNotices from './StartupNotices.vue'
 import ModelOptions from './launcher/ModelOptions.vue'
-import { desktopActions, modelAction } from './host'
+import CloseDialog from './CloseDialog.vue'
+import { desktopActions, finishNativeClose, modelAction } from './host'
 import ModelActions from './launcher/ModelActions.vue'
 import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
 import { useEmulatorWindows } from './launcher/useEmulatorWindows'
@@ -103,6 +104,7 @@ function restoreLauncher(event:PageTransitionEvent) {
   if(event.persisted) returnToLauncher()
 }
 function pollLauncher() {
+  if(location.pathname.startsWith('/emu'))return
   windows.poll()
   void remote.pollStops()
   if(!online.value) {
@@ -142,8 +144,23 @@ function reveal(id:string) {
   void modelAction(id,'reveal').catch(()=>notify('Web.RevealFailed'))
 }
 
+const exitDialog=ref<InstanceType<typeof CloseDialog>>()
+let quitApplication=false
+function confirmExit(event:Event) {
+  if(event.defaultPrevented)return
+  event.preventDefault()
+  if(editor.value?.isSaving())return
+  quitApplication=event.type==='emu-before-quit'
+  exitDialog.value?.open()
+}
+function exitConfirmed(){
+  if(editor.value?.isSaving())return
+  editor.value?.discardOnClose()
+  finishNativeClose(quitApplication)
+}
 function mobileBack(event:Event) {
-  if(event.defaultPrevented||!editing.value)return
+  if(event.defaultPrevented || location.pathname.startsWith('/emu'))return
+  if(!editing.value){confirmExit(event);return}
   event.preventDefault()
   editor.value?.requestBack()
 }
@@ -154,6 +171,9 @@ onMounted(()=>{
   window.addEventListener('casio-launch-result',nativeInstanceReady)
   window.addEventListener('pageshow',restoreLauncher)
   window.addEventListener('emu-back',mobileBack)
+  window.addEventListener('emu-return',returnToLauncher)
+  window.addEventListener('emu-before-quit',confirmExit)
+  window.addEventListener('emu-before-close',confirmExit)
   returnToLauncher()
   refreshTimer=window.setInterval(pollLauncher,2500)
 })
@@ -162,12 +182,16 @@ onUnmounted(()=>{
   window.removeEventListener('casio-launch-result',nativeInstanceReady)
   window.removeEventListener('pageshow',restoreLauncher)
   window.removeEventListener('emu-back',mobileBack)
+  window.removeEventListener('emu-return',returnToLauncher)
+  window.removeEventListener('emu-before-quit',confirmExit)
+  window.removeEventListener('emu-before-close',confirmExit)
   clearInterval(refreshTimer)
   clearTimeout(toastTimer)
 })
 </script>
 
 <template>
+  <CloseDialog ref="exitDialog" message="Web.ConfirmExit" :discard="editor?.isDirty()" @confirm="exitConfirmed"/>
   <main v-show="!editing" class="launcher">
     <header><strong><img :src="icon" width="34" height="34" alt="">CasioEmu</strong></header>
     <section class="library">

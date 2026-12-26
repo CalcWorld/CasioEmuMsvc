@@ -217,8 +217,6 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
 <style scoped>
 canvas {max-width:100%;max-height:32vh;object-fit:contain;image-rendering:pixelated;display:block}
 .sliders {display:grid;gap:8px;margin-bottom:8px}
-.tools .sliders label {display:grid;grid-template-columns:minmax(66px,1fr) minmax(60px,1.25fr) 105px;max-width:580px}
-.sliders input {width:100%;max-width:none}
-output {text-align:right;font-variant-numeric:tabular-nums}
+
 .tools input[type=color] {width:3em;padding:0}
 </style>

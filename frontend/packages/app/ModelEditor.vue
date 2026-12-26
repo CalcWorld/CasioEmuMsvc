@@ -5,7 +5,6 @@ import { normalizeBinding } from '../sdk/input'
 import { bindingName, kikoHex, loadEditorModel, ModelEditError, saveEditorModel, type EditorModel } from '../sdk/modelEditor'
 import EditorRect from './EditorRect.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
-import { guardDesktopClose } from './host'
 import { t } from './i18n'
 
 const props=defineProps<{id:string,running:boolean}>()
@@ -101,21 +100,16 @@ function confirmProceed() {
     saved.value=false
   }
 }
-const removeCloseGuard=guardDesktopClose(()=>{
-  if (saving.value || (dirty.value && !window.confirm(t('Web.Editor.DiscardHint')))) {
-    return false
-  }
-  // Closing may hide the launcher while an emulator is still open.
+function discardOnClose(){
+  // A desktop launcher may be hidden and later reopened.
   if (dirty.value && original.value) setData(original.value)
-  return true
-})
-onBeforeUnmount(removeCloseGuard)
+}
 function beforeUnload(event:BeforeUnloadEvent) {
   if (!dirty.value) return
   event.preventDefault()
   event.returnValue=''
 }
-defineExpose({isDirty:()=>dirty.value,requestBack:()=>confirm('back')})
+defineExpose({discardOnClose,isSaving:()=>saving.value,isDirty:()=>dirty.value,requestBack:()=>confirm('back')})
 onMounted(()=>{heading.value?.focus({preventScroll:true});void load()})
 watch(dirty,value=> {
   if (value) window.addEventListener('beforeunload',beforeUnload)

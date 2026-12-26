@@ -1,5 +1,5 @@
 import { stopOnClose } from '../preferences'
-import { pageParams, pageUrl } from '../navigation'
+import { navigateMobile, pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
 import { stopInstance, type Entry, type Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
@@ -7,7 +7,7 @@ import { singleWindowHost } from '../../sdk/transport'
 import { activatePopup, hostOwnsPopup, usesNativeWindows } from '../host'
 import { emulatorPopupFeatures } from '../windows'
 
-type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation>
+type Target = Pick<Entry,'id'|'width'|'height'|'state'> & Partial<Presentation> & {modelId?:string}
 type Popup = {popup:Window,attempt?:{token:string,online:boolean,deadline:number}}
 type OpenOptions = {online:boolean,ready:boolean,onReadyFocus?:()=>void}
 
@@ -102,7 +102,8 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       popup.focus()
     } else if(!usesNativeWindows()) {
       setSamePageLaunch(target)
-      location.assign(url)
+      if(singleWindowHost())navigateMobile(url)
+      else location.assign(url)
     }
   }
 

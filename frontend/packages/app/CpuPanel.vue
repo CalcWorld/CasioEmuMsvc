@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { activeOpacity, idleOpacity } from './preferences'
 import {singleWindowHost} from '../sdk/transport'
 import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
@@ -241,6 +242,10 @@ function finish(event:Event, [name,current,mask]:Register) {
           <dt>{{ t('Web.Frame') }}</dt><dd>{{ frame.seq }}</dd>
           <dt>{{ t('Web.Held') }}</dt><dd>{{ frame.held.join(', ') || '—' }}</dd>
         </dl>
+        <div v-if="!standalone" class="tools panel-opacity">
+          <label>{{ t('Web.OpacityActive') }}<input type="range" min="10" max="100" v-model.number="activeOpacity"><output>{{activeOpacity}}%</output></label>
+          <label>{{ t('Web.OpacityIdle') }}<input type="range" min="10" max="100" v-model.number="idleOpacity"><output>{{idleOpacity}}%</output></label>
+        </div>
         <button v-if="!standalone && !singleWindowHost()" @click="$emit('separate')">{{ t('Web.Separate') }}</button>
       </section>
     </div>

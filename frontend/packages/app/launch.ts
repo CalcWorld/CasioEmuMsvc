@@ -9,12 +9,12 @@ const resultKey='casioemu.same-page-launch-result'
 // A new popup inherits its opener's sessionStorage. Reloads and direct links
 // have no matching attempt and read the layout from the service instead.
 const previewKey='casioemu.panel-preview'
-type Preview=LaunchTarget & {presentation:Presentation}
-export function stagePreview(target:LaunchTarget,p:Partial<Presentation>) {
+type Preview=LaunchTarget & {presentation:Presentation,modelId?:string}
+export function stagePreview(target:LaunchTarget,p:Partial<Presentation> & {modelId?:string}) {
   if(!p.panelRevision || !p.face || !p.source) return
   const {panelRevision,face,source,board,name,width,height}=p
   try {
-    sessionStorage.setItem(previewKey,JSON.stringify({...target,presentation:{panelRevision,face,source,board,name,width,height}}))
+    sessionStorage.setItem(previewKey,JSON.stringify({...target,modelId:p.modelId,presentation:{panelRevision,face,source,board,name,width,height}}))
   } catch { /* Storage may be disabled. */ }
 }
 export function takePreview(id:string,token:string):Preview|undefined {

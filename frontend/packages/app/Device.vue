@@ -1,17 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, nextTick, watchEffect } from 'vue'
-import { ApiError, Client, transportReachable, watchConnectivity, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
+import { ApiError, Client, transportReachable, watchConnectivity, stopInstance, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
 import { singleWindowHost } from '../sdk/transport'
-import { activatePopup, setStopOnClose, usesNativeWindows } from './host'
+import CloseDialog from './CloseDialog.vue'
+import { activatePopup, finishNativeClose, setStopOnClose, usesNativeWindows } from './host'
 import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import CpuPanel from './CpuPanel.vue'
 import { t } from './i18n'
 import { panelPicture } from './panelPicture'
-import { finishAttempt, pageParams, pageUrl } from './navigation'
+import { navigateMobile, finishAttempt, pageParams, pageUrl } from './navigation'
 import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
 import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
@@ -19,7 +20,7 @@ const props = defineProps<{ id: string, debug: boolean }>()
 const client = new Client()
 if(!props.debug && usesNativeWindows()) watchEffect(()=>setStopOnClose(stopOnClose.value))
 function leavingEmulator() {
-  if(!props.debug && !usesNativeWindows() && stopOnClose.value && ready.value)
+  if(!approved && !props.debug && !usesNativeWindows() && stopOnClose.value && ready.value)
     window.opener?.postMessage({type:'emu-leaving',id:props.id},location.origin)
 }
 const launchAttempt=props.debug?'':pageParams().get('attempt')??''
@@ -48,7 +49,42 @@ const lcd = ref<HTMLCanvasElement>(), sprites = ref<HTMLCanvasElement>()
 const error = ref(''), ready = ref(false)
 const panelOpen = ref(pageParams().get('debug')==='docked')
 let debuggerWindow: Window | null = null
-const menu = ref<{left:string,top:string}>()
+const menu=ref(false)
+const zooming=ref(false)
+const modelId=ref(initial?.modelId ?? props.id)
+const zoom=ref(100)
+const zoomKey=computed(()=>'casioemu.zoom.'+modelId.value)
+watch(zoomKey,key=>{
+  try {zoom.value=Math.max(90,Math.min(130,Number(localStorage.getItem(key))||100))}catch{}
+},{immediate:true})
+function changeZoom(value:number) {
+  zoom.value=Math.max(90,Math.min(130,Math.round(value)))
+  try {localStorage.setItem(zoomKey.value,String(zoom.value))}catch{}
+}
+let pinch:{distance:number,scale:number}|undefined
+function gesture(e:TouchEvent) {
+  if(!zooming.value || e.touches.length!==2){pinch=undefined;return}
+  const [a,b]=e.touches
+  const distance=Math.hypot(a!.clientX-b!.clientX,a!.clientY-b!.clientY)
+  if(!distance)return
+  if(!pinch || e.type==='touchstart')pinch={distance,scale:zoom.value}
+  else changeZoom(pinch.scale*distance/pinch.distance)
+}
+function toggleZoom(){
+  input.release()
+  zooming.value=!zooming.value
+  pinch=undefined
+}
+const decoded=ref(false)
+watch(url,()=>{decoded.value=false})
+async function decodePanel(e:Event){
+  const image=e.target as HTMLImageElement
+  const src=image.src
+  try {await image.decode()}catch{if(!image.naturalWidth)return}
+  if(disposed || image!==panel.value || image.src!==src)return
+  loadFace()
+  decoded.value=true
+}
 const pressed = reactive(new Set<number>())
 const input = new InputState((code, down) => {
   if (down) pressed.add(code)
@@ -153,6 +189,7 @@ async function connect() {
       const current=(await instances()).find(m=>m.id===props.id)
       if(disposed) return
       if(current) {
+        modelId.value=current.modelId || props.id
         online.value=current.online
         preview.value=current
         if(!current.online && current.state==='starting') await launchLocal(props.id)
@@ -171,7 +208,7 @@ async function connect() {
   }
 }
 function press(e: PointerEvent, code: number) {
-  menu.value = undefined
+  menu.value = false
   if (!ready.value || frame.value?.paused) return
   if (e.button!==0) return
   if (input.locked(code)) { input.toggle(code); return }
@@ -187,9 +224,10 @@ function release(e: PointerEvent, code: number) {
   input.up('p'+e.pointerId)
 }
 function keyboard(e: KeyboardEvent) {
+  if (document.querySelector('.close-dialog[open]'))return
   if (e.target instanceof HTMLInputElement || (e.target as Element)?.closest?.('.debug')) return
-  if (e.key==='Escape' && menu.value) { menu.value=undefined; return }
-  if (e.key==='F10' && e.shiftKey) { e.preventDefault(); showMenu(12,12); return }
+  if (e.key==='Escape' && menu.value) { menu.value=false; return }
+  if(e.key==='Escape' && zooming.value){toggleZoom();return}
   if (e.target instanceof HTMLButtonElement && ['Enter',' '].includes(e.key)) return
   if (!ready.value || frame.value?.paused || menu.value || e.isComposing) return
   if(e.metaKey || e.getModifierState('AltGraph')) return
@@ -205,24 +243,46 @@ function keyboard(e: KeyboardEvent) {
 function keyup(e:KeyboardEvent) { input.up('k'+(e.code || e.key)) }
 function blur() { input.release(true) }
 function contextMenu(e:MouseEvent) {
-  // Resolve the key and the menu in a single event, even when the browser
-  // retargets contextmenu to an ancestor of the SVG path.
+  // Preserve right-click key locking when the browser retargets the SVG event.
   const hit = document.elementFromPoint(e.clientX,e.clientY)
   const key = hit?.closest('[data-key]') ?? (e.target as Element).closest('[data-key]')
-  if (key) {
-    menu.value = undefined
+  if (key && !zooming.value) {
+    menu.value = false
     if (e.button===2 && (e as PointerEvent).pointerType!=='touch' && ready.value && !frame.value?.paused)
       input.toggle(Number(key.getAttribute('data-key')))
     return
   }
-  showMenu(e.clientX,e.clientY)
 }
-function showMenu(x:number,y:number) {
-  menu.value={left:Math.max(4,Math.min(x,innerWidth-264))+'px',top:Math.max(4,y)+'px'}
-  nextTick(()=>{
-    const box=document.querySelector('.menu')?.getBoundingClientRect()
-    if(menu.value && box && box.bottom>innerHeight-4)menu.value.top=Math.max(4,innerHeight-box.height-4)+'px'
-  })
+let approved=false, leaving=false
+function needsStop(){
+  return !props.debug && stopOnClose.value && error.value!=='Web.Stopped' && error.value!=='Web.Stopping' && !!(model.value || ready.value)
+}
+const stopDialog=ref<InstanceType<typeof CloseDialog>>()
+function beforeUnload(event:BeforeUnloadEvent) {
+  if(!approved && needsStop()){event.preventDefault();event.returnValue=''}
+}
+function guardClose(event:Event){
+  if(!needsStop() || event.defaultPrevented)return
+  event.preventDefault()
+  stopDialog.value?.open()
+}
+function goBack(){
+  if(needsStop())stopDialog.value?.open()
+  else void leave()
+}
+async function leave(){
+  if(leaving)return
+  if(usesNativeWindows()){finishNativeClose();return}
+  approved=true
+  leaving=true
+  input.release()
+  if(needsStop()) {
+    try {await stopInstance(props.id)}
+    catch {approved=false;leaving=false;alert(t('Web.StopFailed'));return}
+  }
+  if(singleWindowHost())navigateMobile('/')
+  else if(window.opener && !window.opener.closed){window.opener.focus();window.close()}
+  else location.replace('/')
 }
 function pause() { input.release(); client.pause(!frame.value?.paused) }
 function reset() { input.release(); client.reset() }
@@ -245,8 +305,10 @@ function separate() {
 }
 function mobileBack(event:Event) {
   if(event.defaultPrevented)return
-  if(menu.value){menu.value=undefined;event.preventDefault()}
+  if(menu.value){menu.value=false;event.preventDefault()}
+  else if(zooming.value){toggleZoom();event.preventDefault()}
   else if(panelOpen.value){panelOpen.value=false;event.preventDefault()}
+  else {event.preventDefault();void goBack()}
 }
 function mobileBackground(){mobileVisible=false;input.release();stopBuzzer()}
 function mobileForeground(){mobileVisible=true;listenBuzzer()}
@@ -257,6 +319,8 @@ function closeDebugger() {
 }
 onMounted(() => {
   connect()
+  window.addEventListener('emu-before-close',guardClose)
+  if(!usesNativeWindows() && !singleWindowHost())window.addEventListener('beforeunload',beforeUnload)
   window.addEventListener('pagehide',leavingEmulator)
   window.addEventListener('pagehide',closeDebugger)
   window.addEventListener('pagehide',stopBuzzer)
@@ -274,6 +338,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed=true
+  window.removeEventListener('emu-before-close',guardClose)
+  window.removeEventListener('beforeunload',beforeUnload)
   clearTimeout(launchTimer)
   window.removeEventListener('pagehide',leavingEmulator)
   window.removeEventListener('pagehide',closeDebugger)
@@ -298,13 +364,26 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="workspace" @pointerdown="menu=undefined" @contextmenu.prevent="contextMenu">
+  <CloseDialog v-if="!debug" ref="stopDialog" message="Web.ConfirmStop" @confirm="leave"/>
+  <main class="workspace" @pointerdown="menu=false" @contextmenu.prevent="contextMenu">
     <div v-if="notice" class="message connection-message" role="status">
       {{ t(notice) }} <a v-if="error && !model" href="/" :target="usesNativeWindows()?'_blank':undefined">{{ t('Web.Models') }}</a>
     </div>
-    <section v-if="!debug && layout" class="stage" :style="{backgroundColor}">
-      <div class="machine" :style="{aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
-        <img ref="panel" :src="url || undefined" @load="loadFace" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
+    <div v-if="!debug" class="device-shell">
+      <div class="device-bar">
+        <button :aria-label="t('Files.Back')" @click="goBack">
+          <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+        </button>
+        <strong>{{layout?.name ?? 'CasioEmu'}}</strong>
+        <button class="device-menu" :aria-label="t('Web.Menu')" :aria-expanded="menu" :disabled="!model"
+          @pointerdown.stop @click="menu=!menu">
+          <svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
+        </button>
+      </div>
+      <section v-if="layout" class="stage" :style="{backgroundColor}" :class="{zooming}"
+        @touchstart="gesture" @touchmove="gesture" @touchend="gesture" @touchcancel="gesture">
+      <div class="machine" :style="{transform:zoom===100?undefined:'scale('+zoom/100+')',visibility:decoded?'visible':'hidden',aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
+        <img ref="panel" :src="url || undefined" @load="decodePanel" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
         <canvas v-if="!layout.board" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
         <template v-if="model">
           <canvas ref="lcd" v-show="display[2] && display[3]" class="lcd" :style="position(display,model.face)"
@@ -325,20 +404,28 @@ onBeforeUnmount(() => {
           </svg>
         </template>
       </div>
-    </section>
+      </section>
+      <div v-if="menu" class="menu" @pointerdown.stop @click="menu=false">
+        <a v-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
+        <button @click="input.release()">{{ t('Web.Release') }}</button>
+        <template v-if="!debug">
+          <button @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
+          <button @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
+          <button v-if="!singleWindowHost()" @click="separate">{{ t('Web.DebugWindow') }}</button>
+        </template>
+      </div>
+      <div v-if="zooming" class="zoom-controls">
+        <button @click="changeZoom(100)">{{ t('Web.Reset') }}</button>
+        <input type="range" min="90" max="130" :aria-label="t('Web.Zoom')" :value="zoom" @input="changeZoom(Number(($event.target as HTMLInputElement).value))">
+        <output>{{zoom}}%</output>
+        <button :aria-label="t('Web.CloseZoom')" @click="toggleZoom">✓</button>
+      </div>
+    </div>
     <template v-if="model">
       <DebugPanel v-if="debug || panelOpen" :standalone="debug" @close="panelOpen=false">
         <CpuPanel v-if="frame" :key="connection" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
           @pause="pause" @reset="reset" @separate="separate"/>
       </DebugPanel>
-      <div v-if="menu" class="menu" :style="menu" @pointerdown.stop @click="menu=undefined">
-        <a href="/" :target="singleWindowHost()?undefined:'_blank'">{{ t('Web.Models') }}</a>
-        <button @click="input.release()">{{ t('Web.Release') }}</button>
-        <template v-if="!debug">
-          <button @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
-          <button v-if="!singleWindowHost()" @click="separate">{{ t('Web.DebugWindow') }}</button>
-        </template>
-      </div>
     </template>
   </main>
 </template>

@@ -260,6 +260,9 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         const std::string_view cmd(text),uri=value(webkit_web_view_get_uri(w.view));
         if (cmd=="emu-activate" && (application(uri) || (w.target.kind==WindowKind::Child && uri=="about:blank")))
             activate(w.hwnd);
+        else if (cmd=="emu-close" && application(uri) &&
+                 (w.target.kind==WindowKind::Emulator || w.target.kind==WindowKind::Launcher))
+            w.owner.requested(source);
         else if (application(uri) && w.bridge) {
             dispatchMessage(w,*w.bridge,cmd,[&](const std::string& report) {
                 if (auto launcher=w.owner.findTarget({WindowKind::Launcher});launcher && launcher->view)
@@ -365,7 +368,7 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     }
     static gboolean topClose(GtkWidget*,GdkEvent*,gpointer data) {
         auto& w=*static_cast<Window*>(data);
-        if (w.target.kind==WindowKind::Launcher && application(value(webkit_web_view_get_uri(w.view)))) {
+        if ((w.target.kind==WindowKind::Launcher || w.target.kind==WindowKind::Emulator) && application(value(webkit_web_view_get_uri(w.view)))) {
             if (!w.checkingClose) {
                 w.checkingClose=true;
                 evaluate(w.view,"window.dispatchEvent(new Event('emu-before-close',{cancelable:true}))",

@@ -246,7 +246,7 @@ void menus() {
     auto w=[self find:sender];
     if (!w) return YES;
     if (w->checking) return NO;
-    if (w->target.kind!=WindowKind::Launcher || !appPage(w->view.URL)) {
+    if ((w->target.kind!=WindowKind::Launcher && w->target.kind!=WindowKind::Emulator) || !appPage(w->view.URL)) {
         [self closeWindow:w];
         return NO;
     }
@@ -292,7 +292,8 @@ void menus() {
     if (!home || !appPage(home->view.URL)) [self stopLoop];
     else if (!confirmingQuit) {
         confirmingQuit=YES;
-        [home->view evaluateJavaScript:@"window.dispatchEvent(new Event('emu-before-close',{cancelable:true}))"
+        [self show:home->window];
+        [home->view evaluateJavaScript:@"window.dispatchEvent(new Event('emu-before-quit',{cancelable:true}))"
             completionHandler:^(id result,NSError* error){
                 self->confirmingQuit=NO;
                 if (!result || [result boolValue]) [self stopLoop];
@@ -346,6 +347,11 @@ void menus() {
     auto cmd=utf8(message.body);
     if (cmd=="emu-activate" && (appPage(source) ||
         (w->target.kind==WindowKind::Child && [source.absoluteString isEqual:@"about:blank"]))) [self show:w->window];
+    else if (cmd=="emu-close" && appPage(source) &&
+             (w->target.kind==WindowKind::Emulator || w->target.kind==WindowKind::Launcher))
+        [self closeWindow:w];
+    else if (cmd=="emu-quit" && appPage(source) && w->target.kind==WindowKind::Launcher)
+        [self stopLoop];
     else if (appPage(source)) {
         webkit::dispatchMessage(*w,*w->bridge,cmd,[self](const std::string& report) {
             if (auto home=self->manager.findTarget({WindowKind::Launcher})) event(home->view,@"casio-launch-result",report);

@@ -1,5 +1,5 @@
 * { box-sizing:border-box }
-html:has(.launcher) { scrollbar-gutter:stable }
+html:has(.launcher):not(:has(.workspace)) { scrollbar-gutter:stable }
 body { margin:0; color:var(--text); background:var(--page); font:14px system-ui,"Microsoft YaHei",sans-serif }
 button,input,a { color:inherit; font:inherit }
 button,a { cursor:pointer; background:none; border:0; padding:0; text-decoration:none }
@@ -30,7 +30,7 @@ article.running { border-color:#69a799 }
 .info b { margin:9px 0 4px; font-size:17px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
 .launch { color:var(--accent); font-weight:600; margin-top:auto; overflow-wrap:anywhere }
 .running .launch { max-width:calc(100% - 78px) }
-:is(.launcher,.model-editor) .tool-action {
+:is(.launcher,.model-editor,.close-dialog) .tool-action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -42,25 +42,25 @@ article.running { border-color:#69a799 }
   background: var(--field);
   border: 1px solid var(--outline);
 }
-:is(.launcher,.model-editor) .tool-action.primary {
+:is(.launcher,.model-editor,.close-dialog) .tool-action.primary {
   color: white;
   background: var(--primary);
   border-color: var(--primary);
   --hover-bg: var(--primary-hover);
   --hover-border: var(--primary-hover);
 }
-:is(.launcher,.model-editor) .tool-action.stop {
+:is(.launcher,.model-editor,.close-dialog) .tool-action.stop {
   color: var(--danger);
   background: var(--danger-bg);
   border-color: var(--danger-line);
   --hover-bg: var(--danger-hover);
   --hover-border: var(--danger-line);
 }
-:is(.launcher,.model-editor) .tool-action:not(:disabled):hover {
+:is(.launcher,.model-editor,.close-dialog) .tool-action:not(:disabled):hover {
   background: var(--hover-bg, var(--hover));
   border-color: var(--hover-border, var(--outline-hover));
 }
-:is(.launcher,.model-editor) .tool-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.launcher,.model-editor,.close-dialog) .tool-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .launcher button:disabled { cursor: default; }
 .launcher-tools {
   display: flex;
@@ -76,7 +76,7 @@ article.running { border-color:#69a799 }
 .launcher-dialog {
   width: min(390px,92vw);
   border: 1px solid var(--outline);
-  border-radius: 10px;
+  border-radius: 6px;
   padding: 22px;
   color: inherit;
   box-shadow: 0 16px 60px #12332f22;
@@ -92,12 +92,24 @@ article.running { border-color:#69a799 }
 }
 .launcher article .tool-action { min-height: 34px; padding: 5px 9px; font-size: 13px; }
 @media (max-width: 520px) {
-  :is(.launcher,.model-editor) .tool-action { min-height: 42px; }
+  :is(.launcher,.model-editor,.close-dialog) .tool-action { min-height: 42px; }
   .launcher-tools { gap: 8px; }
   .launcher article .tool-action { min-height: 38px; }
 }
 .workspace { background:#17191a; width:100%; height:100dvh; display:flex; overflow:hidden; user-select:none }
-.stage { flex:1; min-width:0; min-height:0; container-type:size; display:grid; place-items:center }
+.device-shell {display:flex;flex-direction:column;flex:1;position:relative;min-width:0;min-height:0}
+.device-bar,.zoom-controls {display:flex;align-items:center;background:var(--surface);gap:8px;flex:none}
+.device-bar {border-bottom:1px solid var(--line);height:44px;z-index:2}
+.device-bar strong {display:block;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:16px}
+.device-bar button,.zoom-controls button {display:grid;place-items:center;height:42px;min-width:44px;color:var(--primary)}
+.device-bar svg {width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.device-bar button:hover,.zoom-controls button:hover {background:var(--hover)}
+.zoom-controls {position:absolute;bottom:8px;left:8px;right:8px;padding-left:8px;border-radius:8px;box-shadow:0 2px 14px #0003}
+.zoom-controls input {flex:1;min-width:0}
+.zoom-controls output {font-variant-numeric:tabular-nums}
+.stage.zooming {touch-action:none}
+.zooming .machine,.zooming .key {pointer-events:none}
+.stage { overflow:hidden;flex:1; min-width:0; min-height:0; container-type:size; display:grid; place-items:center }
 .machine { position:relative; isolation:isolate; touch-action:none }
 .machine>* { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .lcd { image-rendering:pixelated }
@@ -105,10 +117,10 @@ article.running { border-color:#69a799 }
 .key { fill:transparent; stroke:none; pointer-events:all; cursor:default; touch-action:none }
 .key[aria-pressed=true] { fill:white }
 .message { margin:auto; color:white }
-.connection-message { position:fixed; z-index:10; top:8px; left:50%; transform:translateX(-50%); padding:5px 12px; border-radius:6px; background:#17191ae6; font-size:13px; max-width:95vw; pointer-events:none }
+.connection-message { position:fixed; z-index:10; top:50px; left:50%; transform:translateX(-50%); padding:5px 12px; border-radius:6px; background:#17191ae6; font-size:13px; max-width:95vw; pointer-events:none }
 .connection-message a { pointer-events:auto }
 .message a { color:#8be5cf; padding:12px }
-.menu { z-index:2; position:fixed; background:var(--surface); border-radius:10px; padding:6px; box-shadow:0 4px 20px #0004; width:min(260px,100vw - 8px); max-height:min(282px,100dvh - 8px); overflow:auto }
+.menu { z-index:4;position:absolute;right:5px;top:46px; background:var(--surface); border-radius:10px; padding:6px; box-shadow:0 4px 20px #0004; width:min(260px,100% - 10px); max-height:calc(100% - 50px); overflow:auto }
 .menu>* { display:block; text-align:left; width:100%; padding:10px 14px; border-radius:6px }
 .menu>*:hover { background:var(--hover) }
 .debug { background:var(--field); width:min(330px,45%); display:flex; flex-direction:column; min-height:0 }

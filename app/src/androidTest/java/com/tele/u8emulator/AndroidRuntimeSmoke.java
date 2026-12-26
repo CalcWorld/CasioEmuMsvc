@@ -526,8 +526,8 @@ public class AndroidRuntimeSmoke {
             rendererRecovery();
             independentKeys();
             // The plugin's actual DivKit UI is backed by its loaded native .so.
-            eval("document.querySelector('.workspace').dispatchEvent(new MouseEvent('contextmenu',{clientX:5,clientY:5,bubbles:true}))");
-            click(".menu button:last-child");click("#tab-plugin-ExamplePlugin");
+            click(".device-menu");
+            click(".menu button:nth-of-type(2)");click("#tab-plugin-ExamplePlugin");
             waitJs("document.querySelector('#panel-plugin-ExamplePlugin select')&&!document.querySelector('#panel-plugin-ExamplePlugin [role=alert]')");
             click("#tab-watch");click("#panel-watch .cpu-controls button:first-child");
             waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");

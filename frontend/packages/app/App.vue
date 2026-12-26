@@ -1,17 +1,45 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
-import { pageParams } from './navigation'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { navigateMobile, pageParams } from './navigation'
+import { singleWindowHost } from '../sdk/transport'
 import Launcher from './Launcher.vue'
 import Device from './Device.vue'
+const mobile=singleWindowHost()
+const debug=location.pathname.startsWith('/debugger')
 const params=ref(pageParams())
-const debug = location.pathname.startsWith('/debugger')
-const device = debug || location.pathname.startsWith('/emu')
-function navigate() { params.value=pageParams() }
-if(device) window.addEventListener('hashchange',navigate)
-onBeforeUnmount(()=>window.removeEventListener('hashchange',navigate))
+const device=ref((debug || location.pathname.startsWith('/emu')) && !!params.value.get('id'))
+const launched=ref(!device.value)
+let scroll=0
+function navigate() {
+  const wasHome=!device.value
+  params.value=pageParams()
+  device.value=(debug || location.pathname.startsWith('/emu')) && !!params.value.get('id')
+  if(!mobile)return
+  if(device.value && wasHome){scroll=window.scrollY;window.scrollTo(0,0)}
+  if(!device.value) {
+    document.title='CasioEmu'
+    if(launched.value)window.dispatchEvent(new Event('emu-return'))
+    launched.value=true
+    void nextTick(()=>window.scrollTo(0,scroll))
+  }
+}
+function shortcut(event:Event) {
+  event.preventDefault()
+  navigateMobile((event as CustomEvent<string>).detail)
+}
+window.addEventListener('hashchange',navigate)
+if(mobile) {
+  window.addEventListener('emu-route',navigate)
+  window.addEventListener('emu-shortcut',shortcut)
+}
+onBeforeUnmount(()=>{
+  window.removeEventListener('hashchange',navigate)
+  window.removeEventListener('emu-route',navigate)
+  window.removeEventListener('emu-shortcut',shortcut)
+})
 </script>
 
 <template>
-  <Device v-if="device && params.get('id')" :key="params.toString()" :id="params.get('id')!" :debug="debug"/>
-  <Launcher v-else />
+  <div v-if="launched" v-show="!device"><Launcher/></div>
+  <Device v-if="device" :key="params.toString()" :id="params.get('id')!" :debug="debug"/>
 </template>

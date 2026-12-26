@@ -3,7 +3,6 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
-import { singleWindowHost } from '../sdk/transport'
 import { download } from '../renderer/capture'
 import { usesNativeWindows, openLogDirectory } from './host'
 
@@ -87,7 +86,7 @@ onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
         <output aria-hidden="true">{{ buzzerVolume }}%</output>
       </span>
     </label>
-    <label v-if="!singleWindowHost()">
+    <label>
       {{ t('Web.StopOnClose') }}
       <input type="checkbox" role="switch" v-model="stopOnClose">
     </label>

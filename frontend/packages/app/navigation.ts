@@ -1,3 +1,9 @@
+// A single Android document keeps the launcher, its scroll position and decoded images alive.
+export function navigateMobile(url:string) {
+  history.replaceState(null,'',url)
+  window.dispatchEvent(new Event('emu-route'))
+}
+
 // UI parameters stay out of HTTP cache keys. Accept previous bookmarked URLs.
 export function pageParams(url:Pick<Location,'hash'|'search'>=location) {
   return new URLSearchParams(url.hash.startsWith('#?')?url.hash.slice(2):url.search)

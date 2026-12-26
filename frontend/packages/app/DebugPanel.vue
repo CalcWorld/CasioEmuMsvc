@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { pageParams } from './navigation'
-import { floatingPanel } from './preferences'
+import { activeOpacity, idleOpacity, floatingPanel } from './preferences'
 import { computed, watch, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fitPanel } from './windows'
 import { t } from './i18n'
@@ -18,7 +18,20 @@ try {
 }catch{}
 const floating = ref(!props.standalone && pageParams().get('debug')!=='docked' && floatingPanel.value)
 const folded = ref(false)
-const rect = ref(fitPanel(layout,innerWidth,innerHeight,false))
+const panel=ref<HTMLElement>()
+const active=ref(true)
+function trackFocus(e:Event){
+  active.value=e.target instanceof Node && !!panel.value?.contains(e.target)
+}
+function unfocus(){active.value=false}
+function refocus(){active.value=!!panel.value?.contains(document.activeElement)}
+
+function fitFloating(value:typeof layout | ReturnType<typeof fitPanel>) {
+  const bar=44
+  const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,innerHeight-bar),folded.value)
+  return {...rect,top:rect.top+bar}
+}
+const rect = ref(fitFloating(layout))
 const side=ref(layout.side),below=ref(layout.below)
 function save(){
   try{localStorage.setItem(storageKey,JSON.stringify({...layout,side:side.value,below:below.value}))}catch{}
@@ -27,11 +40,11 @@ const style = computed(()=>{
   if (props.standalone) return
   if (!floating.value) return {'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value+'%'}
   const {left,top,width,height} = rect.value
-  return {left:left+'px',top:top+'px',width:width+'px',height:folded.value?'40px':height+'px'}
+  return {opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:folded.value?'40px':height+'px'}
 })
 function fit() {
   bottom.value=narrow.matches
-  rect.value = fitPanel(layout,innerWidth,innerHeight,folded.value)
+  rect.value = fitFloating(layout)
 }
 function setFloating(value:boolean) {
   if(props.standalone)return
@@ -69,7 +82,7 @@ function move(e:PointerEvent) {
   const next = mode==='resize'
     ? {...start,width:Math.min(innerWidth-start.left,start.width+dx),height:Math.min(innerHeight-start.top,start.height+dy)}
     : {...start,left:start.left+dx,top:start.top+dy}
-  rect.value = fitPanel(next,innerWidth,innerHeight,folded.value)
+  rect.value = fitFloating(next)
 }
 function end(e:PointerEvent) {
   if (drag?.id!==e.pointerId)return
@@ -77,12 +90,24 @@ function end(e:PointerEvent) {
   drag=undefined
   save()
 }
-onMounted(()=>window.addEventListener('resize',fit))
-onBeforeUnmount(()=>window.removeEventListener('resize',fit))
+onMounted(()=>{
+  window.addEventListener('resize',fit)
+  window.addEventListener('pointerdown',trackFocus,true)
+  window.addEventListener('focusin',trackFocus,true)
+  window.addEventListener('blur',unfocus)
+  window.addEventListener('focus',refocus)
+})
+onBeforeUnmount(()=>{
+  window.removeEventListener('resize',fit)
+  window.removeEventListener('pointerdown',trackFocus,true)
+  window.removeEventListener('focusin',trackFocus,true)
+  window.removeEventListener('blur',unfocus)
+  window.removeEventListener('focus',refocus)
+})
 </script>
 
 <template>
-  <aside class="debug" @contextmenu.stop :class="{floating,standalone,docked:!floating&&!standalone}" :style="style" :aria-label="t('Web.Debugger')"
+  <aside ref="panel" class="debug" @contextmenu.stop :class="{floating,standalone,docked:!floating&&!standalone}" :style="style" :aria-label="t('Web.Debugger')"
     @pointermove="move" @lostpointercapture="end" @pointerup="end" @pointercancel="end">
     <div v-if="!standalone && !floating" class="splitter" role="separator" :aria-orientation="bottom?'horizontal':'vertical'"
       :title="t('Web.Resize')" @pointerdown.prevent="begin($event,'dock')"></div>

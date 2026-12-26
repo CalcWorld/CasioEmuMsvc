@@ -14,12 +14,10 @@ export function activatePopup(popup:Window) {
   else popup.focus()
 }
 
-export function guardDesktopClose(guard:()=>boolean) {
-  function check(event:Event) {
-    if(!guard())event.preventDefault()
-  }
-  window.addEventListener('emu-before-close',check)
-  return ()=>window.removeEventListener('emu-before-close',check)
+// The first native close event is cancelled while the Vue dialog is open.
+// Only a confirmed action may complete the close without another prompt.
+export function finishNativeClose(quit=false) {
+  desktopHost(window)?.send(quit?'emu-quit':'emu-close')
 }
 
 export function setStopOnClose(enabled:boolean) {

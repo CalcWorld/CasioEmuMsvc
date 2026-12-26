@@ -142,7 +142,7 @@ struct Desktop : WindowManager<HWND,Window> {
         auto w=it->second;
         switch (msg) {
         case WM_CLOSE:
-            if (w->target.kind==WindowKind::Launcher && w->view) {
+            if ((w->target.kind==WindowKind::Launcher || w->target.kind==WindowKind::Emulator) && w->view) {
                 if (w->checkingClose) return 0;
                 w->checkingClose=true;
                 auto check=Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
@@ -386,7 +386,9 @@ struct Desktop : WindowManager<HWND,Window> {
                     (win->target.kind==WindowKind::Child && url==L"about:blank"))) activate(win->hwnd);
                 else if (application(url)) {
                     auto cmd=utf8(message);
-                    if (!win->setClosePreference(cmd)) win->bridge->message(cmd);
+                    if (cmd=="emu-close" && (win->target.kind==WindowKind::Emulator || win->target.kind==WindowKind::Launcher))
+                        PostMessageW(win->hwnd,closeMessage,0,0);
+                    else if (!win->setClosePreference(cmd)) win->bridge->message(cmd);
                 }
                 return S_OK;
             }).Get(),&token);

@@ -1,5 +1,6 @@
 import { createApp, watchEffect } from 'vue'
-import { darkMode } from './preferences'
+import { darkMode, theme } from './preferences'
+import { nativeBridge } from '../sdk/transport'
 import './theme.css'
 import App from './App.vue'
 import './style.css'
@@ -16,4 +17,6 @@ window.addEventListener('emu-back',event=>{
   event.preventDefault()
   if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close()
 },true)
+const host=nativeBridge()
+if(host?.mobile)watchEffect(()=>host.send('android-theme:'+theme.value))
 createApp(App).mount('#app')

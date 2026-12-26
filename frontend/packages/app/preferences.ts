@@ -24,6 +24,9 @@ export function preference<T extends string|number|boolean>(name:string,parse:(r
 export const theme=preference('theme',raw=>raw==='light'||raw==='dark'?raw:'system' as const)
 const systemDark=window.matchMedia('(prefers-color-scheme: dark)')
 const prefersDark=shallowRef(systemDark.matches)
+window.addEventListener('emu-system-theme',event=>{
+  prefersDark.value=(event as CustomEvent<boolean>).detail
+})
 systemDark.addEventListener('change',event=>{prefersDark.value=event.matches})
 export const darkMode=computed(()=>theme.value==='system'?prefersDark.value:theme.value==='dark')
 
@@ -34,3 +37,9 @@ export const buzzerVolume=preference('buzzerVolume',raw=>{
   const n=Number(raw)
   return raw?.trim() && Number.isInteger(n) && n>=0 && n<=100 ? n : 100
 })
+
+function opacity(name:string) {
+  return preference('debug.opacity.'+name,raw=>Math.max(10,Math.min(100,Number(raw)||100)))
+}
+export const activeOpacity=opacity('active')
+export const idleOpacity=opacity('idle')

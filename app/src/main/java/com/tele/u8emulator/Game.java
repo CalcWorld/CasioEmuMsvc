@@ -402,11 +402,11 @@ public class Game extends Activity {
             view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
             return insets;
         });
-        immersive();
         ProgressBar progress=new ProgressBar(this);
         FrameLayout.LayoutParams center=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,android.view.Gravity.CENTER);
         container.addView(progress,center);
+        applyAppearance();
         if(saved!=null && trusted(Uri.parse(saved.getString("page",""))))lastUrl=saved.getString("page");
         readIntent(getIntent());
         HOST.execute(()->{
@@ -439,17 +439,37 @@ public class Game extends Activity {
         container.removeAllViews();
         TextView explanation=new TextView(this);
         explanation.setText(message);explanation.setGravity(android.view.Gravity.CENTER);
+        explanation.setTextColor(darkAppearance()?0xffffffff:0xff172624);
         container.addView(explanation,new FrameLayout.LayoutParams(-1,-1));
     }
-    private void immersive() {
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+    }
+    private boolean darkAppearance() {
+        String theme=getSharedPreferences("frontend",MODE_PRIVATE).getString("theme","system");
+        return theme.equals("dark") || (theme.equals("system") && systemDark());
+    }
+    private void applyAppearance() {
+        boolean dark=darkAppearance();
+        int background=dark?0xff111816:0xfff5f7f6;
+        container.setBackgroundColor(background);
+        if(web!=null)web.setBackgroundColor(background);
+        if(container.getChildAt(0) instanceof ProgressBar)
+            ((ProgressBar)container.getChildAt(0)).setIndeterminateTintList(
+                android.content.res.ColorStateList.valueOf(dark?0xff75d8c4:0xff176f61));
         WindowInsetsControllerCompat controller=WindowCompat.getInsetsController(getWindow(),container);
-        controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        controller.hide(WindowInsetsCompat.Type.systemBars());
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        if(Build.VERSION.SDK_INT>=26)getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        controller.setAppearanceLightStatusBars(!dark);
+        controller.setAppearanceLightNavigationBars(!dark);
+        controller.show(WindowInsetsCompat.Type.systemBars());
     }
-    @Override public void onWindowFocusChanged(boolean focus) {
-        super.onWindowFocusChanged(focus);
-        if(focus&&container!=null)immersive();
+    private void sendSystemTheme() {
+        if(web!=null)web.evaluateJavascript("window.dispatchEvent(new CustomEvent('emu-system-theme',{detail:"+systemDark()+"}))",null);
     }
+    private final android.util.LruCache<String,NativeResource> panels=new android.util.LruCache<String,NativeResource>(12*1024*1024) {
+        @Override protected int sizeOf(String key,NativeResource image){return image.body.length;}
+    };
     private static boolean trusted(Uri uri) {
         return uri!=null && "https".equals(uri.getScheme()) &&
             "appassets.androidplatform.net".equals(uri.getHost()) && uri.getUserInfo()==null &&
@@ -507,6 +527,7 @@ public class Game extends Activity {
         container.removeAllViews();
         web=new WebView(this);
         container.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        applyAppearance();
         WebSettings settings=web.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -528,6 +549,16 @@ public class Game extends Activity {
                 proxy=reply;
                 String content=message.getData();
                 if(content==null || content.length()>400000)return;
+                if(content.equals("emu-close")){finish();return;}
+                if(content.startsWith("android-theme:")) {
+                    String theme=content.substring("android-theme:".length());
+                    if(theme.equals("dark") || theme.equals("light") || theme.equals("system")) {
+                        getSharedPreferences("frontend",MODE_PRIVATE).edit().putString("theme",theme).apply();
+                        applyAppearance();
+                        sendSystemTheme();
+                    }
+                    return;
+                }
                 if(content.startsWith("android-locale:")) {
                     RuntimeText.setLocale(this,content.substring("android-locale:".length()));
                     return;
@@ -556,9 +587,17 @@ public class Game extends Activity {
                 String path=uri.getPath();
                 if(path==null)return missing(404);
                 if(path.startsWith("/api/")) {
-                    NativeResource resource=nativePanel(utf8(path),utf8(Optional.ofNullable(uri.getQueryParameter("v")).orElse("")));
+                    String revision=Optional.ofNullable(uri.getQueryParameter("v")).orElse("");
+                    boolean local=path.startsWith("/api/local/models/") && path.endsWith("/panel") && !revision.isEmpty();
+                    String key=path+"?v="+revision;
+                    NativeResource resource=local?panels.get(key):null;
+                    if(resource==null){
+                        resource=nativePanel(utf8(path),utf8(revision));
+                        if(local && resource!=null && resource.status==200 && resource.body.length<=panels.maxSize())
+                            panels.put(key,resource);
+                    }
                     if(resource==null || resource.status!=200)return missing(resource!=null&&resource.status==403?403:404);
-                    return new WebResourceResponse(resource.mime,null,200,"OK",Collections.singletonMap("Cache-Control","no-cache"),
+                    return new WebResourceResponse(resource.mime,null,200,"OK",Collections.singletonMap("Cache-Control",local?"private, max-age=31536000, immutable":"no-store"),
                         new ByteArrayInputStream(resource.body));
                 }
                 WebResourceResponse response=loader.shouldInterceptRequest(uri);
@@ -566,6 +605,9 @@ public class Game extends Activity {
             }
             @Override public void onPageStarted(WebView view,String url,Bitmap favicon) {
                 if(view==web && trusted(url)){lastUrl=url;invalidateDocument();}
+            }
+            @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload) {
+                if(view==web && trusted(url))lastUrl=url;
             }
             @Override public void onPageFinished(WebView view,String url) {
                 if(view==web && trusted(url))lastUrl=url;
@@ -585,6 +627,16 @@ public class Game extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
+            @Override public boolean onJsConfirm(WebView view,String url,String message,JsResult result) {
+                if(view!=web || destroyed || !trusted(url)){result.cancel();return true;}
+                new android.app.AlertDialog.Builder(Game.this,darkAppearance()
+                    ?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setMessage(message)
+                    .setPositiveButton(android.R.string.ok,(dialog,which)->result.confirm())
+                    .setNegativeButton(android.R.string.cancel,(dialog,which)->result.cancel())
+                    .setOnCancelListener(dialog->result.cancel()).show();
+                return true;
+            }
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params) {
                 if(chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
                 chooser=callback;chooserRequest=requestCode();
@@ -662,7 +714,11 @@ public class Game extends Activity {
                 String id=text(nativeShortcut(utf8(path.getAbsolutePath())));
                 MAIN.post(()->{
                     if(destroyed || web==null)return;
-                    if(!id.isEmpty())web.loadUrl(ORIGIN+"/emu/#?id="+Uri.encode(id));
+                    if(!id.isEmpty()) {
+                        String url="/emu/#?id="+Uri.encode(id);
+                        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('emu-shortcut',{cancelable:true,detail:"+JSONObject.quote(url)+"}))",
+                            result->{if("true".equals(result)&&web!=null)web.loadUrl(ORIGIN+url);});
+                    }
                     else Toast.makeText(this,RuntimeText.get(this,"StartupUI.ModelUnavailable"),Toast.LENGTH_SHORT).show();
                 });
             });
@@ -677,7 +733,7 @@ public class Game extends Activity {
     @Override protected void onResume() {
         super.onResume();foreground=true;nativeForeground(true);
         if(web!=null){web.onResume();web.evaluateJavascript("window.dispatchEvent(new Event('emu-foreground'))",null);}
-        if(container!=null)immersive();
+        if(container!=null){applyAppearance();sendSystemTheme();}
     }
     @Override protected void onPause() {
         foreground=false;nativeForeground(false);
@@ -690,7 +746,7 @@ public class Game extends Activity {
         }
         super.onPause();
     }
-    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);immersive();}
+    @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);applyAppearance();sendSystemTheme();}
     @Override public void onBackPressed() {
         if(web==null){finish();return;}
         web.evaluateJavascript("window.dispatchEvent(new Event('emu-back',{cancelable:true}))",result->{

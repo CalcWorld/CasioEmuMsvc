@@ -73,3 +73,14 @@
 .analysis-table :is(th,td) {text-align:left;padding:6px 10px;border-bottom:1px solid var(--line)}
 .analysis-table tbody tr:nth-child(odd) {background:var(--surface)}
 .tools .analysis-table button {padding:2px 5px}
+
+.tools .sliders.sub,.panel-opacity,.tools .bar.sliders {container-type:inline-size}
+.tools .sliders.sub label,.tools.panel-opacity label {display:grid;grid-template-columns:minmax(66px,1fr) minmax(60px,1.4fr) 8em;max-width:580px}
+.tools .sliders.sub input[type=range],.tools.panel-opacity input {width:100%;max-width:none;min-width:0;margin:0}
+.panel-opacity {display:grid;gap:8px;margin-bottom:12px}
+.sliders output,.panel-opacity output {text-align:right;font-variant-numeric:tabular-nums}
+@container (max-width:370px) {
+  .tools .sliders.sub label,.tools.panel-opacity label,.tools .bar.sliders label:has(input[type=range]) {grid-template-columns:minmax(0,1fr) auto;row-gap:0}
+  .tools .sliders label input[type=range],.tools.panel-opacity label input {grid-column:1/-1;grid-row:2}
+  .tools .sliders label output,.tools.panel-opacity label output,.tools .sliders label input[type=number] {grid-column:2;grid-row:1;justify-self:end}
+}
