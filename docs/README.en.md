@@ -6,9 +6,9 @@
 
 **A high-performance emulator and developer toolkit for the nX-U8/100 & nX-U16/100 MCU series.**
 
-[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-blue?style=flat-square)](#-platform-support)
-[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
+[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-platform-support)
+[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [中文](README.zh-CN.md) · [Tiếng Việt](README.vi.md)
@@ -30,7 +30,7 @@
 |---|---|
 | **Full Emulation** | Full instruction-set support for both nX-U16/100 and nX-U8/100 |
 | **Accurate Peripherals** | Emulates keyboard, LCD, timers, RTC, UART, and more |
-| **SDL2 Rendering** | Hardware-accelerated display with cross-platform graphics |
+| **WebView** | Desktop and Android use WebView by default. Browsers can connect to a headless server. |
 
 ### 🔬 Developer & Debugging Tools
 | Feature | Description |
@@ -77,7 +77,8 @@
 |---|---|---|
 | **Windows** | ✅ Full | Primary platform, Visual Studio 2022 |
 | **Linux** | ✅ Supported | CMake + Clang/Ninja via `build-linux.sh` |
-| **Android** | ✅ Supported | Gradle + NDK via Android Studio |
+| **macOS** | ✅ Supported | Xcode + CMake · WKWebView |
+| **Android** | ✅ Supported | Gradle + NDK · Android System WebView |
 
 ---
 
@@ -85,8 +86,9 @@
 
 ### Prerequisites
 
+- **WebView** · Node.js 22.12+ / npm
 - **Windows**: Visual Studio 2022 (Community or higher) with the **"Desktop development with C++"** workload
-- **Linux**: `cmake`, `clang`, `ninja-build`, `libx11-dev`, `libgl1-mesa-dev`, `libcurl4-openssl-dev`, `zlib1g-dev`
+- **Linux**: `cmake`, `clang`, `ninja-build`, `libx11-dev`, `libgl1-mesa-dev`, `libcurl4-openssl-dev`, `zlib1g-dev`, `pkg-config`, `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`
 - **Android**: Android Studio with NDK
 
 ### Build on Windows
@@ -95,7 +97,7 @@
 
 1. Clone the repository (with submodules):
    ```bash
-   git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
    ```
 2. Open `CasioEmuMsvc.sln` in Visual Studio 2022.
 3. Select the **Release / x64** configuration.
@@ -104,7 +106,7 @@
 **Option B — MSBuild (command line)**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 ```
@@ -112,7 +114,7 @@ msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 **Option C — CMake (Windows)**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
@@ -125,7 +127,7 @@ cmake --build build --config Release
 The provided script automatically installs missing dependencies (requires `apt`/`sudo`) and builds with Clang + Ninja:
 
 ```bash
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh          # interactive (prompts before installing packages)
@@ -138,7 +140,7 @@ To build manually with CMake:
 ```bash
 # Install dependencies (Debian/Ubuntu)
 sudo apt-get install build-essential cmake clang ninja-build \
-    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev
+    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 
 cmake -S . -B build \
     -G Ninja \
@@ -155,8 +157,10 @@ cmake --build build -- -j$(nproc)
 Open the project root in **Android Studio** and run the standard Gradle build, or use the command line:
 
 ```bash
-./gradlew assembleRelease
+./gradlew :app:assembleRelease :android-plugins:assembleRelease
 ```
+
+Install optional plugins as separate APKs.
 
 ---
 
@@ -168,7 +172,7 @@ If you experience crashes or display glitches, force the OpenGL renderer:
 
 ```bat
 set SDL_RENDER_DRIVER=opengl
-CasioEmuMsvc.exe
+CasioEmuMsvc.exe imgui=1
 ```
 
 > **Tip:** Updating your GPU drivers should be your first step before trying this workaround.
@@ -191,4 +195,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)

@@ -40,7 +40,7 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 
 现代插件使用 `CasioEmuMsvc-Plugin-<id>-<platform>-<arch>-<shortsha>.zip` 独立 ZIP，直接解压到宿主 EXE 所在目录（macOS 解压到 .app 同级目录）。主包不含现代可选插件；Windows 原来的桌面 MCP DLL 仍随主包分发。GitHub Actions 自动枚举安装成功的插件，不需为每个插件添加 workflow；Actions 每平台/架构的插件组包含独立 ZIP，Release 逐个发布实际文件。
 
-Android 插件独立 APK 由 Gradle 自动发现。插件在 `ServerPlugins/<id>/` 有自己的 CMakeLists.txt、plugin.json，且清单声明 `"android": true`。见 [ServerPlugins 插件开发说明](../ServerPlugins/README.md) 和 [Android 宿主说明](../docs/android-webview.zh-CN.md)。
+Android 插件独立 APK 由 Gradle 自动发现。插件在 `ServerPlugins/<id>/` 有自己的 CMakeLists.txt、plugin.json，且清单声明 `"android": true`。见 [ServerPlugins 插件开发说明](../ServerPlugins/README.md) 和 [Android 宿主说明](../docs/native-frontend.zh-CN.md#android-webview-宿主)。
 
 ## 回归测试
 

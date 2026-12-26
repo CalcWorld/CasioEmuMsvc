@@ -1,6 +1,6 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-浏览器和桌面 WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，桌面 WebView 通过 IPC 连接宿主。两种模式都由原生 C++ 工作进程执行模拟。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。Android 当前仍使用 SDLActivity 和 ImGui，接入方案见 [Android WebView 评估](android-webview.zh-CN.md)。
+浏览器、桌面 WebView 和 Android WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，WebView 通过 IPC 连接宿主。模拟由原生 C++ 工作进程执行。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。
 
 ## 一个原生程序，多种启动方式
 
@@ -32,6 +32,21 @@
 - TI MathPrint 的等待按键调用在没有输入时让出执行批次，最多等待 500 ms。期间服务仍能响应输入和调试请求。重置或恢复快照时清除本机等待期限，沿用原有快照格式。
 - [Core](../CasioEmuMsvc/src/Core/) 提供调试事件、变量解析和进程级共享状态。机型内存标记只描述位置、长度和名称，显示颜色由各前端确定。旧的 Gui 头文件保留兼容入口。共享状态仍依靠每机型独立进程隔离。
 - [无图形头文件测试](../CasioEmuMsvc/tests/core_boundary_smoke.cpp)可用 C++20 仅指定 `CasioEmuMsvc/src` 包含路径编译。运行 [蜂鸣器协议测试](../frontend/test/headless.mjs)需一个空闲 ClassWiz II 机型，测试会启动该实例、暂停、验证并恢复相关寄存器，最后停止实例。
+
+## 共享调试工具
+
+ImGui 与原生服务直接调用相同的工具逻辑。窗口和浏览器标签页只持有视图状态。
+
+| 功能 | 共用逻辑 | 留在前端 |
+| --- | --- | --- |
+| CPU、代码、栈、断点、地址锁和调用记录 | 寄存器写入规则；按架构解释程序地址及字/字节；断点计数、调试停止、锁和调用历史；ROM 更新时使缓存失效 | 表格、滚动、着色、快捷键、显示和导出格式 |
+| RAM、ROM、位图、机型内存区域 | 使用绝对地址观察，不走来宾 CPU 的 DSR 和总线钩子；显式编辑走单独路径；共享机型内存尺寸与 ePS 字节序投影 | 十六进制编辑器、写入高亮和位图绘制 |
+| Hardware Controller | 原始 Hz、指数换算、亮度范围、缓冲、PD、调试 IRQ 向量和 ROM 重新加载 | 滑杆、提示与截图/录制/投屏触发按钮 |
+| Variables、5800P、QR、TI/ePS | 共用变量定位和格式、5800P 目录解析、QR 状态读取、TI/ePS 调试能力和 trace；仅 CW/CW II 声明 QR 捕获支持 | 预览、选项、链接/复制和专用呈现 |
+| Snapshot | 每实例共用一棵持久树；共享兼容格式、导入 ID 重映射、恢复和失效通知 | 预览渲染、标签输入、文件选择和网络分片 |
+| 生命周期 | 事件、调试会话、快照、调用记录和反汇编状态归属于模拟器，不归窗格或浏览器标签页 | 配色、窗口布局和编辑器高亮；部分旧设备状态仍以进程为边界 |
+
+旧插件按低字节优先写入 ePS 字节，ImGui 和 HTML 内存编辑器按高字节优先显示。
 
 ## 原生宿主与服务端模块
 
@@ -67,6 +82,33 @@
 - 每个工作进程继承命令管道的读端和数据管道的写端。每条记录以四字节小端长度开头。首条命令携带本地目录或在线机型包，之后沿用 MessagePack 和内部回复通道标识。管道不压缩。工作进程在收到停止命令或读到 EOF 后退出。
 - 管道读写分别在独立线程中运行，浏览器连接只由 uWS 事件循环操作。HTTP 请求交给后台线程处理，响应通过事件循环发回。连接提前关闭时丢弃未发出的响应。
 - 对外连接的压缩和阈值见[协议说明](protocol/native-v1.md#websocket-数据)。网页和 SDK 仍处理普通的 MessagePack 消息。
+
+## Android WebView 宿主
+
+原生 `Game` Activity 使用系统 WebView。要求 Android 7.0（API 24）及以上，系统 WebView 需支持 AndroidX WebKit 消息监听。
+
+```text
+Game Activity / WebView
+    │ AndroidX WebMessage + JNI（虚拟 HTTPS 本地资源）
+    ▼
+AppRuntime / Bridge / Catalog（宿主进程）
+    │ Binder 只传递控制信息和两个 ParcelFileDescriptor
+    ▼
+WorkerService :emu_worker（非导出，独立进程）
+    │ 已有匿名管道及 MessagePack Worker
+    ▼
+NativeSession / 原生模拟核心
+```
+
+- WebViewAssetLoader 提供 `https://appassets.androidplatform.net/`，仅处理应用内静态资源与原生面板资源。管理接口使用现有 Bridge；实际帧使用 AndroidX ArrayBuffer（二进制 API 不支持或读取失败时走现有 Base64 回退），每个读取请求有独立编号。Vue 组件复用同一 SDK，不需要 HTTP/WS 或 WASM。
+- 默认没有监听端口。已安装的 MCP 服务插件默认关闭；只有在插件管理器显式启用且确认生效后才会监听其配置的环回端口。现有插件端口/冲突行为保持一致。
+- 启动器和模拟器共用一个 WebView 文档。返回时保留启动器滚动位置和筛选条件，更新实例状态。带版本号的本地机型面板可复用应用内最多 12 MiB 的图片字节缓存，在线机型不经过该缓存。
+- 外观支持系统、浅色和深色。启动等待界面和状态栏使用已保存的外观偏好。
+- 单个模拟实例，默认返回启动器可继续进入或停止，停止完成后再启动另一机型。调试器内嵌同一页面。后台/失焦释放按键；后台暂停模拟、立即保存持久存储（RAM/PRAM/Flash），恢复时尊重进入后台前的暂停状态。普通停止等待核心正常退出并保存，不把超时当成正常完成。进程被系统强制杀死不保证最后一个尚未完成的写入。
+- 视图旋转/渲染进程重建不等同于停止模拟。旧的 `com.tele.u8emulator.Game` component、`model_path` 快捷方式参数以及 `u8emu://online-auth` 授权回跳仍使用原有应用入口；在线授权继续原有 Android HTTPS/设备凭据及 Keystore 实现，不需要额外 callback 端口。
+- 生产 APK 的 applicationId、签名配置、外部 app-specific files 目录保持原样。正常覆盖安装不应清除旧 `models`、RAM/Flash/快照或配置；请保留原签名并备份机型。独立 debug 包使用原有 `.debug` 后缀，数据目录与正式版不同。Debug 插件 APK 同样使用独立的发现 action，不会与正式 APK 的同名插件冲突。
+- 渲染进程退出后自动重建一次，10 秒内再次退出会显示错误并停止重试。恢复时若找不到实例且本地目录中没有对应机型，则返回启动器。
+- 原生提示从 APK 的 `assets/locales` 读取翻译，网页使用构建时打包的翻译。升级时无需覆盖或清理外部目录的旧语言文件。
 
 ## 连接与状态
 

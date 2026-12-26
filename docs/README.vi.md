@@ -6,9 +6,9 @@
 
 **Trình giả lập hiệu suất cao và bộ công cụ phát triển cho dòng MCU nX-U8/100 & nX-U16/100.**
 
-[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-blue?style=flat-square)](#-h%E1%BB%97-tr%E1%BB%A3-n%E1%BB%81n-t%E1%BA%A3ng)
-[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
+[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-h%E1%BB%97-tr%E1%BB%A3-n%E1%BB%81n-t%E1%BA%A3ng)
+[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [English](README.en.md) · [中文](README.zh-CN.md)
@@ -30,7 +30,7 @@
 |---|---|
 | **Hỗ trợ đa kiến trúc** | Hỗ trợ đầy đủ tập lệnh nX-U16/100 và nX-U8/100 |
 | **Ngoại vi chính xác** | Mô phỏng bàn phím, LCD, timer, RTC, UART và nhiều hơn |
-| **Kết xuất SDL2** | Đồ họa tăng tốc phần cứng, đa nền tảng |
+| **WebView** | Máy tính và Android mặc định dùng WebView. Trình duyệt có thể kết nối với máy chủ không giao diện. |
 
 ### 🔬 Công cụ phát triển & gỡ lỗi
 | Tính năng | Mô tả |
@@ -77,7 +77,8 @@
 |---|---|---|
 | **Windows** | ✅ Đầy đủ | Nền tảng chính, Visual Studio 2022 |
 | **Linux** | ✅ Hỗ trợ | CMake + Clang/Ninja qua `build-linux.sh` |
-| **Android** | ✅ Hỗ trợ | Gradle + NDK qua Android Studio |
+| **macOS** | ✅ Hỗ trợ | Xcode + CMake · WKWebView |
+| **Android** | ✅ Hỗ trợ | Gradle + NDK · Android System WebView |
 
 ---
 
@@ -85,8 +86,9 @@
 
 ### Yêu cầu hệ thống
 
+- **WebView** · Node.js 22.12+ / npm
 - **Windows**: Visual Studio 2022 (Community trở lên) với workload **"Desktop development with C++"**
-- **Linux**: `cmake`, `clang`, `ninja-build`, `libx11-dev`, `libgl1-mesa-dev`, `libcurl4-openssl-dev`, `zlib1g-dev`
+- **Linux**: `cmake`, `clang`, `ninja-build`, `libx11-dev`, `libgl1-mesa-dev`, `libcurl4-openssl-dev`, `zlib1g-dev`, `pkg-config`, `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`
 - **Android**: Android Studio + NDK
 
 ### Build trên Windows
@@ -95,7 +97,7 @@
 
 1. Clone repository (bao gồm submodule):
    ```bash
-   git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
    ```
 2. Mở `CasioEmuMsvc.sln` bằng Visual Studio 2022.
 3. Chọn cấu hình **Release / x64**, nhấn **Build → Rebuild Solution**.
@@ -103,7 +105,7 @@
 **Cách B — MSBuild (dòng lệnh)**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 ```
@@ -111,7 +113,7 @@ msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 **Cách C — CMake**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
@@ -124,7 +126,7 @@ cmake --build build --config Release
 Dùng script tự động cài đặt dependencies và build:
 
 ```bash
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh        # chế độ tương tác (hỏi trước khi cài)
@@ -136,7 +138,7 @@ Build thủ công với CMake:
 ```bash
 # Cài dependencies (Debian/Ubuntu)
 sudo apt-get install build-essential cmake clang ninja-build \
-    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev
+    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 
 cmake -S . -B build \
     -G Ninja \
@@ -153,8 +155,10 @@ cmake --build build -- -j$(nproc)
 Mở thư mục gốc dự án bằng **Android Studio** và chạy build Gradle, hoặc dùng lệnh:
 
 ```bash
-./gradlew assembleRelease
+./gradlew :app:assembleRelease :android-plugins:assembleRelease
 ```
+
+Cài đặt từng plugin tùy chọn bằng APK riêng.
 
 ---
 
@@ -166,7 +170,7 @@ Buộc dùng renderer OpenGL:
 
 ```bat
 set SDL_RENDER_DRIVER=opengl
-CasioEmuMsvc.exe
+CasioEmuMsvc.exe imgui=1
 ```
 
 > **Lưu ý**: Khuyến nghị cập nhật driver GPU trước khi thử giải pháp trên.
@@ -189,4 +193,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)

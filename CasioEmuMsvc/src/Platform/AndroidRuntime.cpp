@@ -66,7 +66,20 @@ void deliver(long long document,std::string_view message) {
 void deliverPacket(long long document,unsigned id,unsigned nonce,const net::Packet& packet) {
     auto env=Env();if(!env)return;
     auto fn=method(env,"deliverNativePacket","(JII[B)V");if(!fn)return;
-    auto data=packet?bytes(env,*packet):nullptr;
+    // Build the WebView envelope directly in the Java array, off the UI thread.
+    jbyteArray data=nullptr;
+    if(packet && packet->size()<=INT32_MAX-8) {
+        data=env->NewByteArray(static_cast<jsize>(packet->size()+8));
+        if(!data) {exception(env);return;}
+        jbyte header[8];
+        for(unsigned i=0;i<4;++i) {
+            header[i]=static_cast<jbyte>(id>>(8*i));
+            header[i+4]=static_cast<jbyte>(nonce>>(8*i));
+        }
+        env->SetByteArrayRegion(data,0,8,header);
+        if(!packet->empty())env->SetByteArrayRegion(data,8,static_cast<jsize>(packet->size()),
+            reinterpret_cast<const jbyte*>(packet->data()));
+    }
     env->CallStaticVoidMethod(gameClass,fn,jlong(document),jint(id),jint(nonce),data);
     if(data)env->DeleteLocalRef(data);exception(env);
 }

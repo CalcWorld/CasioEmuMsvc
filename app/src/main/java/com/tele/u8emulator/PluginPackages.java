@@ -19,6 +19,11 @@ final class PluginPackages {
     static File discover(Context app) throws IOException {
         File base=new File(app.getCacheDir(),"server-plugins-v1");
         if(!base.isDirectory()&&!base.mkdirs())throw new IOException("Plugin cache unavailable");
+        // Discovery runs on HOST before nativeCreate, never during a live session.
+        if(WorkerConnection.idle()) {
+            File[] stale=base.listFiles((dir,name)->name.matches("installed-[0-9a-f-]{36}"));
+            if(stale!=null)for(File dir:stale)deleteGenerated(dir);
+        }
         File root=new File(base,"installed-"+UUID.randomUUID());
         if(!root.mkdir())throw new IOException("Plugin cache unavailable");
         PackageManager pm=app.getPackageManager();

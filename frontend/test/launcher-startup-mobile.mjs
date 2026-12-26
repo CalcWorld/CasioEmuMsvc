@@ -11,7 +11,7 @@ const dist=resolve(process.argv[2]||'frontend/dist')
 const origin='https://appassets.androidplatform.net'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
-  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update']){
+  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance']){
     const context=await browser.newContext({locale:'en-US',viewport:{width:390,height:844}})
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url())
@@ -27,7 +27,8 @@ try {
       const startup={notice:'Synthetic license notice',licenses:'Synthetic full licenses',tag:'fixture',commit:'fixture'}
       const update={tag:'synthetic-release',title:'Synthetic newer release',notes:'Synthetic release notes',url:'https://example.invalid/'}
       const waiting=new Map(),outgoing=new Map()
-      const state={startup:false,update:false,received:[]}
+      const state={startup:false,update:false,received:[],launches:0,stops:0}
+      if(scenario==='close-loading')localStorage.setItem('casioemu.stopOnClose','true')
       const host=window.casioAndroid={onmessage:null,postMessage(raw){
         if(typeof raw!=='string'||!raw.startsWith('{'))return
         const m=JSON.parse(raw)
@@ -37,7 +38,14 @@ try {
               if(scenario==='late-license')return hold(m.id,'startup',startup)
               return reply(m.id,200,startup)
             case '/api/startup/update':return hold(m.id,'update',update)
-            case '/api/local/models':return reply(m.id,200,{models:[],selected:'',modelTransfer:true,onlineModels:false})
+            case '/api/local/models':return reply(m.id,200,{models:scenario==='missing-instance'?[]:[
+              {id:'fixture',name:'fixture',folder:'fixture',family:'ClassWiz',state:'off',face:[0,0,20,40],source:[0,0,20,40]}
+            ],selected:'',modelTransfer:true,onlineModels:false})
+            case '/api/local/launch':
+              state.launches++
+              if(scenario==='close-loading')return hold(m.id,'launch',{})
+              return reply(m.id,204)
+            case '/api/instances/fixture':state.stops++;return reply(m.id,204)
             case '/api/desktop/actions':return reply(m.id,200,['native-files'])
             case '/api/settings/lcd':return reply(m.id,200,{fps:30,ghosting:false})
             case '/api/instances':return reply(m.id,200,{instances:[]})
@@ -111,7 +119,23 @@ try {
         await close();await noDialog()
       }
     }
-    if(scenario==='disabled-update'){
+    if(scenario==='missing-instance'){
+      await page.evaluate(()=>window.dispatchEvent(new CustomEvent('emu-shortcut',{detail:'/emu/#?id=missing'})))
+      await page.waitForURL(origin+'/')
+      assert.equal(await page.evaluate(()=>window.__startupQA.state.launches),0)
+    }else if(scenario==='close-loading'){
+      await enter();await pending('launch')
+      const back=page.locator('.device-bar button').first()
+      const confirm=page.locator('.close-dialog[open]')
+      await back.click()
+      await confirm.locator('button[autofocus]').click()
+      await back.click()
+      await confirm.locator('.primary').click()
+      assert.equal(await page.evaluate(()=>window.__startupQA.state.stops),0)
+      await deliver('launch')
+      await page.waitForURL(origin+'/')
+      assert.equal(await page.evaluate(()=>window.__startupQA.state.stops),1)
+    }else if(scenario==='disabled-update'){
       await deliver('update')
       assert.equal(await dialog.count(),0)
       await enter();await returnHome();assert.equal(await dialog.count(),0)

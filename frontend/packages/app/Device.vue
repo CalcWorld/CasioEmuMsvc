@@ -20,7 +20,7 @@ const props = defineProps<{ id: string, debug: boolean }>()
 const client = new Client()
 if(!props.debug && usesNativeWindows()) watchEffect(()=>setStopOnClose(stopOnClose.value))
 function leavingEmulator() {
-  if(!approved && !props.debug && !usesNativeWindows() && stopOnClose.value && ready.value)
+  if(!approved && !usesNativeWindows() && needsStop())
     window.opener?.postMessage({type:'emu-leaving',id:props.id},location.origin)
 }
 const launchAttempt=props.debug?'':pageParams().get('attempt')??''
@@ -31,6 +31,8 @@ const panelPath=computed(()=>preview.value?.panelRevision
   ?panelUrl(props.id,preview.value.panelRevision,online.value):panelUrl(props.id))
 const {url,failed:panelFailed}=panelPicture(panelPath)
 let disposed=false
+let connecting:Promise<void>
+let launchFailed=false
 let reportedLaunch=false, launchTimer=0
 function settleLaunch(ready:boolean,limited=false) {
   if(disposed||reportedLaunch||!launchAttempt) return
@@ -193,6 +195,18 @@ async function connect() {
         online.value=current.online
         preview.value=current
         if(!current.online && current.state==='starting') await launchLocal(props.id)
+      } else if(singleWindowHost()) {
+        // A restored online instance may no longer exist after process death.
+        const {models}=await catalog()
+        if(disposed)return
+        preview.value=models.find(m=>m.id===props.id)
+        if(!preview.value) {
+          error.value='Web.Stopped'
+          settleLaunch(false)
+          navigateMobile('/')
+          return
+        }
+        await launchLocal(props.id)
       } else {
         const metadata=catalog().then(({models})=>{
           preview.value=models.find(m=>m.id===props.id)
@@ -202,6 +216,7 @@ async function connect() {
     }
     if(!disposed) client.connect(props.id)
   } catch (err) {
+    launchFailed=true
     const limited=err instanceof ApiError && err.code==='instance-limit'
     error.value=limited?'Web.InstanceLimit':'Web.StartFailed'
     settleLaunch(false,limited)
@@ -218,7 +233,7 @@ function press(e: PointerEvent, code: number) {
 }
 function release(e: PointerEvent, code: number) {
   const el = e.currentTarget as SVGElement
-  if (!el.hasPointerCapture(e.pointerId)) return
+  if (!el.hasPointerCapture(e.pointerId) || !input.hasSource('p'+e.pointerId)) return
   if (!el.contains(document.elementFromPoint(e.clientX,e.clientY)) && !input.locked(code))
     input.toggle(code)
   input.up('p'+e.pointerId)
@@ -255,7 +270,7 @@ function contextMenu(e:MouseEvent) {
 }
 let approved=false, leaving=false
 function needsStop(){
-  return !props.debug && stopOnClose.value && error.value!=='Web.Stopped' && error.value!=='Web.Stopping' && !!(model.value || ready.value)
+  return !props.debug && stopOnClose.value && !launchFailed && error.value!=='Web.Stopped' && error.value!=='Web.Stopping'
 }
 const stopDialog=ref<InstanceType<typeof CloseDialog>>()
 function beforeUnload(event:BeforeUnloadEvent) {
@@ -277,7 +292,8 @@ async function leave(){
   leaving=true
   input.release()
   if(needsStop()) {
-    try {await stopInstance(props.id)}
+    await connecting
+    try {if(needsStop())await stopInstance(props.id)}
     catch {approved=false;leaving=false;alert(t('Web.StopFailed'));return}
   }
   if(singleWindowHost())navigateMobile('/')
@@ -318,7 +334,7 @@ function closeDebugger() {
   debuggerWindow = null
 }
 onMounted(() => {
-  connect()
+  connecting=connect()
   window.addEventListener('emu-before-close',guardClose)
   if(!usesNativeWindows() && !singleWindowHost())window.addEventListener('beforeunload',beforeUnload)
   window.addEventListener('pagehide',leavingEmulator)

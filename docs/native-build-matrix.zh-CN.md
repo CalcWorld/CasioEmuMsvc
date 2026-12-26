@@ -9,7 +9,7 @@
 |`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|
-|Android|构建原生共享库，使用 SDLActivity 和 ImGui，不编原生服务。参见 [Android WebView 评估](android-webview.zh-CN.md)|
+|Android|Gradle 打包原生共享库与网页资源，使用[系统 WebView](native-frontend.zh-CN.md#android-webview-宿主) 和独立工作进程，不编译 SDL 或 ImGui|
 |现有两种 Emscripten 目标|不编原生服务。保留 WASM 键盘 C ABI，由适配器映射到机型键码|
 
 启用原生服务时，CMake 默认使用 Node.js 22.12+ 和 npm 构建并嵌入网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可取消此依赖，运行时仍可显式指定 `webroot`。
@@ -69,3 +69,31 @@ python3 CasioEmuMsvc/tests/webkit_smoke.py build/CasioEmuMsvc/CasioEmuMsvc.app/C
 ```
 
 失败时请检查 `webkit-logs/host.log` 和可用的桌面截图。测试程序与临时页面不参与打包。
+
+## Android 构建与分发
+
+需要 JDK 21、Node.js 22/npm、Python 3（测试/打包）、Android SDK 35、Build Tools 35.0.1、NDK 27.3.13750724（r27d）和 CMake 4.1.2。Gradle 自动构建 Vite 页面与资源。Debug 原生代码保留调试符号并启用 `-O2`，便于验证实时输入。
+
+```sh
+./gradlew :app:assembleRelease :android-plugins:assembleRelease
+python3 scripts/package_android.py --sha "$(git rev-parse --short HEAD)" \
+  --sdk "$ANDROID_HOME" --host-output app/build/outputs/apk/release \
+  --plugin-output android-plugins/build/outputs/apk --output packages
+```
+
+主 APK 提供 ARM64、ARMv7 和两种 ABI 的 universal 版本；不内置新版可选插件。打包脚本核对 APK 签名、各 ABI、资源、ELF 及 ZIP 的 16 KiB 对齐。每个支持 Android 的插件是单独的 universal APK。安装插件后重新启动模拟器，在插件管理器中查看/设置。原 ImGui 插件 APK 的 `fPluginLoad` ABI 与新版不兼容，但不会删除原 APK 或用户数据。
+
+### Android 验证
+
+`scripts/android_webview_test.sh` 在具有 KVM 的全新 Android 35 x86_64 模拟器上构建、安装 Debug 宿主、所有声明支持 Android 的插件和 instrumentation APK。这个测试 ABI 不进入生产 APK。测试使用生成的合成模型、真实 Activity/WebView、真实二进制 IPC、LCD/按键、DivKit、MCP 监听启停、后台存档和跨机型 Worker 重建。物理 ARM64/ARMv7 真机仍需检查升级、快捷方式、外部浏览器真实授权、系统文档提供者、录屏、多点触控、输入法和各厂商 WebView/后台行为；实际运行不能由静态 APK 检查替代。
+
+## 共享调试工具回归
+
+用 Linux Ninja Release 构建时加 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`。以下测试会生成临时机型数据，不读取用户 ROM：
+
+```sh
+python3 -B CasioEmuMsvc/tests/desktop_render_smoke.py BUILD
+python3 -B CasioEmuMsvc/tests/d1_local_regression.py BUILD
+python3 -B CasioEmuMsvc/tests/native_server_smoke.py SERVER_BUILD/CasioEmuMsvc/CasioEmuMsvc --server-only
+python3 -B CasioEmuMsvc/tests/d1_native_regression.py SERVER_BUILD/CasioEmuMsvc/CasioEmuMsvc
+```

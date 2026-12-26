@@ -6,9 +6,9 @@
 
 **面向 nX-U8/100 & nX-U16/100 MCU 系列的高性能模拟器与开发工具平台。**
 
-[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android-blue?style=flat-square)](#-平台支持)
-[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
+[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-平台支持)
+[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [English](README.en.md) · [Tiếng Việt](README.vi.md)
@@ -30,7 +30,7 @@
 |---|---|
 | **完整模拟** | 完整支持 nX-U16/100 和 nX-U8/100 指令集 |
 | **精确外设模拟** | 键盘、LCD、定时器、RTC、UART 等一应俱全 |
-| **SDL2 渲染** | 硬件加速显示，跨平台图形支持 |
+| **WebView** | 桌面和 Android 默认使用 WebView，浏览器可连接无界面服务 |
 
 ### 🔬 开发与调试工具
 | 功能 | 说明 |
@@ -77,7 +77,8 @@
 |---|---|---|
 | **Windows** | ✅ 完整支持 | 主要平台，Visual Studio 2022 |
 | **Linux** | ✅ 已支持 | CMake + Clang/Ninja，使用 `build-linux.sh` |
-| **Android** | ✅ 已支持 | Gradle + NDK，通过 Android Studio 构建 |
+| **macOS** | ✅ 已支持 | Xcode + CMake · WKWebView |
+| **Android** | ✅ 已支持 | Gradle + NDK · Android System WebView |
 
 ---
 
@@ -85,8 +86,9 @@
 
 ### 环境准备
 
+- **WebView** · Node.js 22.12+ / npm
 - **Windows**：Visual Studio 2022（Community 或更高版本），需安装 **"使用 C++ 的桌面开发"** 工作负载
-- **Linux**：`cmake`、`clang`、`ninja-build`、`libx11-dev`、`libgl1-mesa-dev`、`libcurl4-openssl-dev`、`zlib1g-dev`
+- **Linux**：`cmake`、`clang`、`ninja-build`、`libx11-dev`、`libgl1-mesa-dev`、`libcurl4-openssl-dev`、`zlib1g-dev`, `pkg-config`, `libgtk-3-dev`, `libwebkit2gtk-4.1-dev`
 - **Android**：Android Studio + NDK
 
 ### Windows 构建
@@ -95,7 +97,7 @@
 
 1. 克隆仓库（含子模块）：
    ```bash
-   git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
    ```
 2. 用 Visual Studio 2022 打开 `CasioEmuMsvc.sln`。
 3. 选择 **Release / x64** 配置，点击 **生成 → 重新生成解决方案**。
@@ -103,7 +105,7 @@
 **方式 B — MSBuild 命令行**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 ```
@@ -111,7 +113,7 @@ msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
 **方式 C — CMake**
 
 ```bat
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
@@ -124,7 +126,7 @@ cmake --build build --config Release
 使用脚本自动安装依赖并构建（需要 `apt`/`sudo`）：
 
 ```bash
-git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh        # 交互模式（安装前询问确认）
@@ -136,7 +138,7 @@ chmod +x build-linux.sh
 ```bash
 # 安装依赖（Debian/Ubuntu）
 sudo apt-get install build-essential cmake clang ninja-build \
-    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev
+    libx11-dev libxext-dev libgl1-mesa-dev libcurl4-openssl-dev zlib1g-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
 
 cmake -S . -B build \
     -G Ninja \
@@ -153,8 +155,10 @@ cmake --build build -- -j$(nproc)
 用 **Android Studio** 打开项目根目录执行 Gradle 构建，或命令行：
 
 ```bash
-./gradlew assembleRelease
+./gradlew :app:assembleRelease :android-plugins:assembleRelease
 ```
+
+可选插件单独安装 APK。
 
 ---
 
@@ -166,7 +170,7 @@ cmake --build build -- -j$(nproc)
 
 ```bat
 set SDL_RENDER_DRIVER=opengl
-CasioEmuMsvc.exe
+CasioEmuMsvc.exe imgui=1
 ```
 
 > **提示**：建议优先更新 GPU 驱动程序。
@@ -189,4 +193,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord 社区**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **邮件**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)

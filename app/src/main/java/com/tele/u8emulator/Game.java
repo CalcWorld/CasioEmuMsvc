@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.content.res.Configuration;
@@ -67,7 +66,6 @@ public class Game extends Activity {
     private static final String TAG = "CasioEmu";
     static final String ORIGIN = "https://appassets.androidplatform.net";
     private static final int MAX_ONLINE_RESPONSE_SIZE = 40 * 1024 * 1024;
-    private static final String ASSET_VERSION_FILE = "locales_asset_version.txt";
     private static final String ONLINE_KEY_ALIAS = "CasioEmuMsvcOnlineDeviceKey";
     private static final String ONLINE_PREFS = "casioemu_online_device";
     static { System.loadLibrary("main"); }
@@ -109,7 +107,8 @@ public class Game extends Activity {
     private String lastUrl=ORIGIN+"/";
     private JavaScriptReplyProxy proxy;
     private final Set<JavaScriptReplyProxy> retired=Collections.newSetFromMap(new WeakHashMap<>());
-    private boolean foreground, destroyed;
+    private boolean foreground, destroyed, binaryMessages;
+    private long lastRendererLoss=-1;
     private String pendingGrant;
     private String pendingModel;
     private ValueCallback<Uri[]> chooser;
@@ -278,94 +277,6 @@ public class Game extends Activity {
             if (connection != null) connection.disconnect();
         }
     }
-    private void copyAsset(String assetName, File outputFile) throws IOException {
-        File parent = outputFile.getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
-        }
-        try (InputStream in = getAssets().open(assetName);
-             FileOutputStream out = new FileOutputStream(outputFile)) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-        }
-    }
-    private String getAssetVersionTag() {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-            long versionCode = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
-            return versionCode + ":" + info.lastUpdateTime;
-        } catch (Exception e) {
-            return String.valueOf(System.currentTimeMillis());
-        }
-    }
-    private String readTextFile(File file) throws IOException {
-        try (InputStream in = new java.io.FileInputStream(file);
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[1024];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-            return out.toString(StandardCharsets.UTF_8.name());
-        }
-    }
-    private void writeTextFile(File file, String value) throws IOException {
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) {
-            parent.mkdirs();
-        }
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(value.getBytes(StandardCharsets.UTF_8));
-        }
-    }
-    private void extractAssets() {
-        File externalDir = dataDirectory;
-        try {
-            File localesDir = new File(externalDir, "locales");
-            if (!localesDir.exists()) {
-                localesDir.mkdirs();
-            }
-            File versionFile = new File(externalDir, ASSET_VERSION_FILE);
-            String assetVersion = getAssetVersionTag();
-            boolean refreshLocales = true;
-            if (versionFile.exists()) {
-                try {
-                    refreshLocales = !assetVersion.equals(readTextFile(versionFile));
-                } catch (IOException ignored) {
-                    refreshLocales = true;
-                }
-            }
-            String[] locales = getAssets().list("locales");
-            if (locales != null) {
-                LinkedHashSet<String> packagedLocales = new LinkedHashSet<>();
-                for (String locale : locales) {
-                    packagedLocales.add(locale);
-                    File localeFile = new File(localesDir, locale);
-                    if (refreshLocales || !localeFile.exists()) {
-                        copyAsset("locales/" + locale, localeFile);
-                    }
-                }
-                if (refreshLocales) {
-                    File[] existingLocales = localesDir.listFiles();
-                    if (existingLocales != null) {
-                        for (File localeFile : existingLocales) {
-                            String name = localeFile.getName();
-                            if (localeFile.isFile() && name.endsWith(".lc") && !packagedLocales.contains(name)) {
-                                localeFile.delete();
-                            }
-                        }
-                    }
-                }
-                writeTextFile(versionFile, assetVersion);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to extract locales: " + e.getMessage());
-        }
-    }
-
     // Keep API 33 callback types out of the Activity's field descriptors so
     // loading Game itself remains compatible with Android 7–12.
     private Object backCallback;
@@ -400,6 +311,7 @@ public class Game extends Activity {
         container.addView(progress,center);
         applyAppearance();
         if(saved!=null && trusted(Uri.parse(saved.getString("page",""))))lastUrl=saved.getString("page");
+        if(saved!=null)REQUESTS.accumulateAndGet(saved.getInt("nextRequest",100),Math::max);
         readIntent(getIntent());
         HOST.execute(()->{
             try {
@@ -410,7 +322,6 @@ public class Game extends Activity {
                     if(!dataDirectory.isDirectory()&&!dataDirectory.mkdirs())throw new IOException("Storage unavailable");
                     File models=new File(dataDirectory,"models");
                     if(!models.isDirectory()&&!models.mkdirs())throw new IOException("Models unavailable");
-                    extractAssets();
                     pluginDirectory=PluginPackages.discover(appContext);
                     android.system.Os.setenv("TMPDIR",getCacheDir().getAbsolutePath(),true);
                     nativeRunning=nativeCreate(utf8(dataDirectory.getAbsolutePath()),utf8(internalDirectory.getAbsolutePath()),
@@ -518,6 +429,7 @@ public class Game extends Activity {
         }
         container.removeAllViews();
         web=new WebView(this);
+        binaryMessages=WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         container.addView(web,new FrameLayout.LayoutParams(-1,-1));
         applyAppearance();
@@ -616,7 +528,15 @@ public class Game extends Activity {
                 nativeWebError(true,true,gone.didCrash()?1:0);
                 invalidateDocument();
                 container.removeView(view);view.destroy();web=null;
-                createWebView(lastUrl);return true;
+                if(destroyed || isFinishing())return true;
+                long now=android.os.SystemClock.elapsedRealtime();
+                if(lastRendererLoss>=0 && now-lastRendererLoss<10_000) {
+                    showFatal(RuntimeText.get(Game.this,"StartupUI.RuntimeFailed"));
+                } else {
+                    lastRendererLoss=now;
+                    createWebView(lastUrl);
+                }
+                return true;
             }
         });
         web.setWebChromeClient(new WebChromeClient(){
@@ -631,7 +551,7 @@ public class Game extends Activity {
                 return true;
             }
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params) {
-                if(chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
+                if(view!=web||destroyed||chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
                 chooser=callback;chooserRequest=requestCode();
                 Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -647,6 +567,7 @@ public class Game extends Activity {
         });
         invalidateDocument();
         web.loadUrl(trusted(url)?url:ORIGIN+"/");
+        if(!foreground)web.onPause();
     }
     static void deliverNative(long id,byte[] value) {
         MAIN.post(()->{
@@ -660,11 +581,8 @@ public class Game extends Activity {
             Game game=current.get();
             if(game==null || game.document!=id || game.proxy==null || game.destroyed)return;
             try {
-                if(value!=null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
-                    byte[] packet=new byte[value.length+8];
-                    for(int i=0;i<4;i++){packet[i]=(byte)(channel>>>(i*8));packet[i+4]=(byte)(nonce>>>(i*8));}
-                    System.arraycopy(value,0,packet,8,value.length);
-                    game.proxy.postMessage(packet);return;
+                if(value!=null && game.binaryMessages) {
+                    game.proxy.postMessage(value);return;
                 }
             }catch(RuntimeException ignored){}
             game.proxy.postMessage("{\"type\":\"android-packet-unavailable\",\"id\":"+Integer.toUnsignedString(channel)+",\"nonce\":"+Integer.toUnsignedString(nonce)+"}");
@@ -722,6 +640,7 @@ public class Game extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);out.putString("page",lastUrl);
+        out.putInt("nextRequest",REQUESTS.get());
     }
     @Override protected void onResume() {
         super.onResume();foreground=true;nativeForeground(true);
@@ -742,8 +661,9 @@ public class Game extends Activity {
     @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);applyAppearance();sendSystemTheme();}
     @Override public void onBackPressed() {
         if(web==null){finish();return;}
-        web.evaluateJavascript("window.dispatchEvent(new Event('emu-back',{cancelable:true}))",result->{
-            if(!"true".equals(result)||destroyed)return;
+        WebView source=web;
+        source.evaluateJavascript("window.dispatchEvent(new Event('emu-back',{cancelable:true}))",result->{
+            if(!"true".equals(result)||destroyed||web!=source)return;
             if(Uri.parse(lastUrl).getPath().startsWith("/emu")||Uri.parse(lastUrl).getPath().startsWith("/debugger"))
                 web.loadUrl(ORIGIN+"/");
             else finish();
@@ -833,7 +753,7 @@ public class Game extends Activity {
                     android.app.PendingIntent pinned=android.app.PendingIntent.getBroadcast(game,requestCode(),
                         new Intent(game,ShortcutPinned.class),android.app.PendingIntent.FLAG_ONE_SHOT |
                         android.app.PendingIntent.FLAG_IMMUTABLE);
-                    boolean accepted=manager.requestPinShortcut(new ShortcutInfo.Builder(game,"model_"+modelPath.hashCode())
+                    boolean accepted=manager.requestPinShortcut(new ShortcutInfo.Builder(game,"model_"+UUID.nameUUIDFromBytes(utf8(modelPath)))
                         .setShortLabel(label).setLongLabel(label).setIcon(selected).setIntent(launch).build(),pinned.getIntentSender());
                     if(!accepted)pinned.cancel();
                     result.complete(accepted);
@@ -1073,6 +993,7 @@ public class Game extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(destroyed || request<0)return;
         if(request==nativePickerRequest) {
             finishNativePicker(result,data);
         }else if(request==chooserRequest) {

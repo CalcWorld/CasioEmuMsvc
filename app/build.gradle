@@ -91,7 +91,6 @@ android {
         release {
             signingConfig signingConfigs.release
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
         debug {
             // Keep the emulator fast enough for real-time input with debug symbols enabled.
@@ -114,7 +113,6 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
 
-    sourceSets.main.java.exclude 'org/libsdl/**','com/tele/u8emulator/SystemDialogs.java','com/tele/u8emulator/PermissionManager.java','com/tele/u8emulator/FileUtils.java'
     // Only package generated host assets. Older builds left copies in src/main/assets.
     sourceSets.main.assets.srcDirs = []
     packagingOptions { jniLibs { useLegacyPackaging false } }
