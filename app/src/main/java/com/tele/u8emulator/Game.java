@@ -526,6 +526,7 @@ public class Game extends Activity {
         }
         container.removeAllViews();
         web=new WebView(this);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         container.addView(web,new FrameLayout.LayoutParams(-1,-1));
         applyAppearance();
         WebSettings settings=web.getSettings();
