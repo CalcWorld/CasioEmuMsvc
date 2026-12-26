@@ -111,6 +111,15 @@ wait_for_android() {
 wait_for_android 'ADB device' adb_device_ready
 wait_for_android 'Android boot' adb_boot_finished
 "$adb" shell input keyevent 82
+# Like Android's own CTS window tests, acknowledge the OS's first-use
+# immersive-navigation tutorial on this freshly wiped, script-owned AVD.
+# It otherwise takes focus from Game during the real background/return test.
+"$adb" shell settings put secure immersive_mode_confirmations confirmed ||
+    emulator_failure "Could not acknowledge Android immersive-mode tutorial"
+immersive_confirmation=$("$adb" shell settings get secure immersive_mode_confirmations) ||
+    emulator_failure "Could not verify Android immersive-mode tutorial setting"
+[ "${immersive_confirmation//$'\r'/}" = confirmed ] ||
+    emulator_failure "Android immersive-mode tutorial was not acknowledged"
 # Fresh synthetic test device, no live model provider or public updater traffic.
 # The explicitly enabled plugin is exercised over loopback, which stays available.
 "$adb" shell cmd connectivity airplane-mode enable

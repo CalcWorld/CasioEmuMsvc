@@ -100,6 +100,17 @@ elif tool == "adb":
         assert ready.exists()
         record("adb-boot")
         print("1\r")
+    elif args == ["shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed"]:
+        assert ready.exists()
+        record("immersive-confirm")
+        if mode == "immersive_put_failure": sys.exit(5)
+        (root / "immersive-confirmed").touch()
+    elif args == ["shell", "settings", "get", "secure", "immersive_mode_confirmations"]:
+        assert ready.exists()
+        record("immersive-readback")
+        if mode == "immersive_get_failure": sys.exit(6)
+        assert (root / "immersive-confirmed").exists()
+        print("null" if mode == "immersive_not_confirmed" else "confirmed\r")
     elif args[:2] == ["install", "-r"]:
         assert ready.exists() and pathlib.Path(args[2]).is_file()
         record("adb-install")
@@ -182,6 +193,9 @@ class AndroidWebViewBootstrap(unittest.TestCase):
         self.assertEqual(events[:5], ["sdk-install", "avd-create", "avd-list", "accel-check", "build-apks"])
         self.assertLess(events.index("adb-list"), events.index("emulator-launch"))
         self.assertEqual(events.count("adb-install"), 4)
+        self.assertLess(events.index("adb-boot"), events.index("immersive-confirm"))
+        self.assertLess(events.index("immersive-confirm"), events.index("immersive-readback"))
+        self.assertLess(events.index("immersive-readback"), events.index("adb-install"))
         self.assertEqual(events[-2:], ["instrument", "emulator-stopped"])
         self.assertEqual(len({r["home"] for r in trace if r["event"] in
                               ("avd-create", "avd-list", "emulator-launch")}), 1)
@@ -209,6 +223,19 @@ class AndroidWebViewBootstrap(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already in use", result.stdout)
         self.assertNotIn("emulator-launch", [r["event"] for r in trace])
+
+    def test_immersive_tutorial_setup_failure_stops_before_instrumentation(self):
+        for mode, message in (("immersive_put_failure", "Could not acknowledge"),
+                              ("immersive_get_failure", "Could not verify"),
+                              ("immersive_not_confirmed", "was not acknowledged")):
+            with self.subTest(mode=mode):
+                result, trace, _ = self.run_case(mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stdout)
+                events = [r["event"] for r in trace]
+                self.assertNotIn("adb-install", events)
+                self.assertNotIn("instrument", events)
+                self.assertEqual(events[-3:], ["adb-logcat", "adb-screenshot", "emulator-stopped"])
 
     def test_instrumentation_failure_is_not_masked(self):
         for mode in ("instrument_failure_no_ok", "instrument_failure_nonzero", "instrument_failure_logcat"):
