@@ -219,7 +219,7 @@ function press(e: PointerEvent, code: number) {
 function release(e: PointerEvent, code: number) {
   const el = e.currentTarget as SVGElement
   if (!el.hasPointerCapture(e.pointerId)) return
-  if (e.pointerType==='mouse' && !el.contains(document.elementFromPoint(e.clientX,e.clientY)) && !input.locked(code))
+  if (!el.contains(document.elementFromPoint(e.clientX,e.clientY)) && !input.locked(code))
     input.toggle(code)
   input.up('p'+e.pointerId)
 }
