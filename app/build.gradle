@@ -94,6 +94,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
         debug {
+            // Keep the emulator fast enough for real-time input with debug symbols enabled.
+            externalNativeBuild {
+                cmake {
+                    cFlags "-O2"
+                    cppFlags "-O2"
+                }
+            }
             signingConfig signingConfigs.release
             applicationIdSuffix '.debug'
             manifestPlaceholders = [serverPluginAction: 'com.tele.u8emulator.SERVER_PLUGIN.debug']
