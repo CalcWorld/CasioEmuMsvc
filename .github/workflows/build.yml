@@ -206,6 +206,7 @@ jobs:
           android-emulator.log
           android-instrumentation.log
           android-logcat.log
+          android-failure.png
         if-no-files-found: ignore
         retention-days: 5
 

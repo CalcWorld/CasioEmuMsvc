@@ -148,15 +148,119 @@ public class AndroidRuntimeSmoke {
         String result=shell("am start -W -n "+gameComponent());
         assertTrue(result,result.contains("Status: ok"));
     }
-    private void waitFocus(boolean focused) throws Exception {
-        long deadline=SystemClock.elapsedRealtime()+10000;
-        while(SystemClock.elapsedRealtime()<deadline){
-            AtomicReference<Boolean> state=new AtomicReference<>();
-            instrument.runOnMainSync(()->state.set(activity.hasWindowFocus()));
-            if(state.get()==focused)return;
+    private boolean gameFocused() {
+        AtomicReference<Boolean> state=new AtomicReference<>();
+        instrument.runOnMainSync(()->state.set(activity.hasWindowFocus()));
+        return Boolean.TRUE.equals(state.get());
+    }
+    private boolean focusWithin(boolean focused,long milliseconds) {
+        long deadline=SystemClock.elapsedRealtime()+milliseconds;
+        do {
+            if(gameFocused()==focused)return true;
             SystemClock.sleep(100);
+        }while(SystemClock.elapsedRealtime()<deadline);
+        return false;
+    }
+    private String focusLines(String report,int limit,String... markers) {
+        // UiAutomation.executeShellCommand calls Runtime.exec: shell pipes,
+        // quotes and globbing are not interpreted. Filter diagnostic text here.
+        StringBuilder selected=new StringBuilder();
+        int count=0;
+        for(String line:report.split("\\R")){
+            for(String marker:markers)if(line.contains(marker)){
+                if(count++>0)selected.append("; ");
+                selected.append(line.trim());
+                if(count>=limit)return selected.toString();
+                break;
+            }
         }
-        fail("Activity focus did not change");
+        return selected.toString();
+    }
+    private String currentWindow() throws Exception {
+        return focusLines(shell("dumpsys window"),1,"mCurrentFocus=");
+    }
+    private String resumedActivities() throws Exception {
+        return focusLines(shell("dumpsys activity activities"),4,"topResumedActivity","mResumedActivity");
+    }
+    private String activeUiPackage() {
+        try{
+            android.view.accessibility.AccessibilityNodeInfo root=instrument.getUiAutomation().getRootInActiveWindow();
+            if(root==null)return "<none>";
+            try{return String.valueOf(root.getPackageName());}
+            finally{root.recycle();}
+        }catch(Exception failure){return "<unavailable>";}
+    }
+    private String focusState() {
+        try {
+            return "Game focus="+gameFocused()+"; window="+currentWindow()+"; accessibility="+activeUiPackage()
+                +"; resumed="+resumedActivities();
+        }catch(Exception failure){return "focus diagnostics unavailable: "+failure.getMessage();}
+    }
+    private void waitFocus(boolean focused) throws Exception {
+        if(!focusWithin(focused,10000))fail("Expected Game focus="+focused+"; "+focusState());
+    }
+    private String documentPickerPackage(boolean save) throws Exception {
+        // Resolve the same action/MIME as Game, from the test shell (which
+        // does not have the target app's package-visibility filtering).
+        String resolved=shell("cmd package resolve-activity --brief --query-flags 65536 -a "
+            +(save?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+            +" -c "+Intent.CATEGORY_OPENABLE+" -t "+(save?"text/plain":"*/*"));
+        for(String line:resolved.split("\\R")) {
+            String component=line.trim();
+            if(component.matches("[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+")){
+                String packageName=component.substring(0,component.indexOf('/'));
+                if(!packageName.equals("android"))return packageName;
+                throw new AssertionError("SAF intent resolved to an ambiguous system resolver: "+component);
+            }
+        }
+        throw new AssertionError("No system document picker resolved: "+resolved);
+    }
+    private boolean pickerFocused(String packageName) throws Exception {
+        if(gameFocused())return false;
+        String window=currentWindow();
+        if(!window.isEmpty())return window.contains(" "+packageName+"/");
+        // Android diagnostic formatting may vary. Require agreement between
+        // actual accessibility root and resumed app if the window line is absent.
+        return activeUiPackage().equals(packageName)&&
+            resumedActivities().contains(" "+packageName+"/");
+    }
+    private void cancelDocumentPicker(String packageName,String phase) throws Exception {
+        waitFocus(false);
+        // Losing the old window's focus does not mean the new DocumentsUI
+        // has finished its transition, so a premature Back can miss it.
+        long deadline=SystemClock.elapsedRealtime()+10000;
+        while(!pickerFocused(packageName)&&SystemClock.elapsedRealtime()<deadline)
+            SystemClock.sleep(150);
+        assertTrue(phase+" did not open the resolved document picker; "+focusState(),pickerFocused(packageName));
+        for(int attempt=1;attempt<=4;attempt++){
+            // Back may hide the IME or navigate inside DocumentsUI. Send
+            // another real Back only while that same picker still owns focus;
+            // never force Game to the foreground or Back out of Game itself.
+            android.util.Log.i("AndroidRuntimeSmoke",phase+" picker Back "+attempt+"; "+focusState());
+            // Recheck immediately before injecting, after gathering diagnostics.
+            if(!pickerFocused(packageName)){
+                if(attempt>1&&focusWithin(true,2000))return;
+                fail(phase+" left the picker before the expected Back/return; "+focusState());
+            }
+            shell("input keyevent 4");
+            if(focusWithin(true,2000)){
+                android.util.Log.i("AndroidRuntimeSmoke",phase+" returned to Game");
+                return;
+            }
+        }
+        fail(phase+" did not cancel after four picker Back actions; "+focusState());
+    }
+    private void saveFailureScreenshot() {
+        try{
+            android.graphics.Bitmap screenshot=instrument.getUiAutomation().takeScreenshot();
+            if(screenshot!=null){
+                try(FileOutputStream out=new FileOutputStream(new File(target.getFilesDir(),"android-ci-failure.png"))){
+                    screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                }finally{screenshot.recycle();}
+            }
+        }catch(Exception|AssertionError diagnosticFailure){
+            android.util.Log.w("AndroidRuntimeSmoke","Could not capture test failure screenshot",diagnosticFailure);
+        }
     }
     private void tap(String selector) throws Exception {
         String q="document.querySelector("+JSONObject.quote(selector)+")";
@@ -170,21 +274,25 @@ public class AndroidRuntimeSmoke {
         shell("input tap "+x+" "+y);
     }
     private void safCancel() throws Exception {
+        String createPicker=documentPickerPackage(true);
+        String openPicker=documentPickerPackage(false);
         click("nav button:last-child");
         for(int i=0;i<2;i++){
             click(".settings [name=exportLogs]");
-            waitFocus(false); // actual system CREATE_DOCUMENT picker
-            shell("input keyevent 4");
-            waitFocus(true);
+            cancelDocumentPicker(createPicker,"CREATE_DOCUMENT #"+(i+1));
             waitJs("document.querySelector('.settings [name=exportLogs]:not(:disabled)')");
+            assertEquals("Cancelled export reported an error; "+webState(),"false",
+                eval("Boolean(document.querySelector('.operation-toast [role=alert]'))"));
         }
         click("nav button:nth-child(2)");
+        waitJs(card("fixture-browser")+"&&"+card("fixture-second"));
+        String before=eval("document.querySelectorAll('article .folder').length");
         for(int i=0;i<2;i++){
             tap(".package-picker");
-            waitFocus(false); // actual OPEN_DOCUMENT chooser, no import on cancel
-            shell("input keyevent 4");
-            waitFocus(true);
+            cancelDocumentPicker(openPicker,"OPEN_DOCUMENT #"+(i+1));
             waitJs("document.querySelector('button.package-picker:not(:disabled)')");
+            assertEquals("Cancelled import displayed a password form","false",eval("Boolean(document.querySelector('.package-form'))"));
+            assertEquals("Cancelled import changed model list",before,eval("document.querySelectorAll('article .folder').length"));
         }
     }
     private Instrumentation.ActivityMonitor fixturePicker(String action,String uri) throws Exception {
@@ -354,7 +462,7 @@ public class AndroidRuntimeSmoke {
             mcp();safCancel();nativePackageRoundtrip();
             // A warm legacy auth intent with no pending login is harmless and
             // must not initiate a provider request.
-            String callback=shell("am start -W -n "+gameComponent()+" -a android.intent.action.VIEW -d 'u8emu://online-auth?approval_grant=fixture'");
+            String callback=shell("am start -W -n "+gameComponent()+" -a android.intent.action.VIEW -d u8emu://online-auth?approval_grant=fixture");
             assertTrue(callback,callback.contains("Status: ok"));
             waitJs("location.pathname==='/'&&"+card("fixture-browser"));
             launch("fixture-browser");
@@ -398,6 +506,10 @@ public class AndroidRuntimeSmoke {
             back();stop("fixture-second");
             launch("fixture-browser");back();stop("fixture-browser");
             assertFalse("No default listener after worker restart",portOpen());
+        } catch(Exception|AssertionError failure) {
+            // Capture the actual synthetic AVD window before finishing Game.
+            saveFailureScreenshot();
+            throw failure;
         } finally {instrument.runOnMainSync(activity::finish);}
     }
 }

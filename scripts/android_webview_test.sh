@@ -36,7 +36,15 @@ cleanup() {
             # emulator still exists. Diagnostics must not mask the test error.
             timeout 10 "$adb" logcat -d -v threadtime -s \
                 'CasioEmu:V' 'AndroidRuntimeSmoke:V' 'AndroidRuntime:E' \
-                'chromium:W' 'linker:W' 'libc:W' 'DEBUG:E' > android-logcat.log 2>&1 || true
+                'chromium:W' 'linker:W' 'libc:W' 'DEBUG:E' 'ActivityTaskManager:I' 'DocumentsUI:D' \
+                > android-logcat.log 2>&1 || true
+            # Instrumentation saves the screen before restoring/finishing Game.
+            # It exists solely in the fresh, synthetic debug app, not user data.
+            if ! timeout 10 "$adb" exec-out run-as com.tele.u8emulator.debug \
+                    cat files/android-ci-failure.png > android-failure.png 2>/dev/null ||
+                    [ ! -s android-failure.png ]; then
+                rm -f android-failure.png
+            fi
         fi
         # Signal only the emulator process this script started, never an
         # unrelated device that might already use the same ADB serial.
