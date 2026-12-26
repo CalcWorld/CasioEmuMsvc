@@ -531,9 +531,12 @@ extern "C" JNIEXPORT jobject JNICALL GAME_JNI(nativePanel)(JNIEnv* env,jclass,jb
         return result;
     }catch(...){return nullptr;}
 }
-extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWebError)(JNIEnv*,jclass,jboolean renderer,jboolean mainFrame,jint code) {
-    if(renderer)logger::Error("WebView","Android renderer exited (crash=%d), recreating view",int(code));
-    else logger::Warn("WebView","Android %s failed (code %d)",mainFrame?"navigation":"resource",int(code));
+extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWebError)(JNIEnv*,jclass,jboolean mainFrame,jint code) {
+    logger::Warn("WebView","Android %s failed (code %d)",mainFrame?"navigation":"resource",int(code));
+}
+extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeRendererExited)(JNIEnv*,jclass,jboolean crashed,jboolean closing,jboolean repeated) {
+    const char* action=closing?"activity closing":repeated?"repeated exit, automatic recovery stopped":"recreating view";
+    logger::Error("WebView","Android renderer exited (crash=%d), %s",int(crashed),action);
 }
 extern "C" JNIEXPORT void JNICALL GAME_JNI(nativeWorkerExited)(JNIEnv*,jclass,jlong token,jint pid,jint result) {
     workerGone(static_cast<uint64_t>(token),static_cast<unsigned long>(pid),result);

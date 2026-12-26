@@ -93,7 +93,8 @@ public class Game extends Activity {
     static native int nativeRunWorker(int input,int output,byte[] data,byte[] internal,
         byte[] plugins,byte[] id,byte[] logDirectory);
     static native void nativeWorkerExited(long token,int pid,int result);
-    static native void nativeWebError(boolean renderer,boolean mainFrame,int code);
+    static native void nativeWebError(boolean mainFrame,int code);
+    static native void nativeRendererExited(boolean crashed,boolean closing,boolean repeated);
 
     static byte[] utf8(String text){ return text.getBytes(StandardCharsets.UTF_8); }
     static String text(byte[] value){ return value==null?"":new String(value,StandardCharsets.UTF_8); }
@@ -518,19 +519,21 @@ public class Game extends Activity {
                 if(view==web && trusted(url))lastUrl=url;
             }
             @Override public void onReceivedError(WebView view,WebResourceRequest request,WebResourceError error) {
-                if(view==web)nativeWebError(false,request.isForMainFrame(),error.getErrorCode());
+                if(view==web)nativeWebError(request.isForMainFrame(),error.getErrorCode());
             }
             @Override public void onReceivedHttpError(WebView view,WebResourceRequest request,WebResourceResponse response) {
-                if(view==web)nativeWebError(false,request.isForMainFrame(),response.getStatusCode());
+                if(view==web)nativeWebError(request.isForMainFrame(),response.getStatusCode());
             }
             @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail gone) {
                 if(view!=web)return true;
-                nativeWebError(true,true,gone.didCrash()?1:0);
                 invalidateDocument();
                 container.removeView(view);view.destroy();web=null;
-                if(destroyed || isFinishing())return true;
                 long now=android.os.SystemClock.elapsedRealtime();
-                if(lastRendererLoss>=0 && now-lastRendererLoss<10_000) {
+                boolean closing=destroyed || isFinishing();
+                boolean repeated=lastRendererLoss>=0 && now-lastRendererLoss<10_000;
+                nativeRendererExited(gone.didCrash(),closing,repeated);
+                if(closing)return true;
+                if(repeated) {
                     showFatal(RuntimeText.get(Game.this,"StartupUI.RuntimeFailed"));
                 } else {
                     lastRendererLoss=now;
