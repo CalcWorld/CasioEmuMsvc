@@ -594,6 +594,7 @@ Web.Checksum.unsupported=no compatible
 Web.Checksum.unchecked=sin verificar
 Web.Checksum.unavailable=no disponible
 
+Web.Editor.UseRomName=Usar nombre detectado
 Web.Editor.Title=Editar modelo
 Web.Editor.Loading=Cargando la configuración…
 Web.Editor.Changed=Cambios sin guardar

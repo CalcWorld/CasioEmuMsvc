@@ -1,6 +1,8 @@
 #define NOMINMAX
 #include "ModelLibrary.hpp"
 #include "LocalModelEditor.hpp"
+#include "Binary.h"
+#include <array>
 #include "API/NativeSession.hpp"
 #include "Chipset/ModelFirmware.hpp"
 #include "Peripheral/EpsScreen.hpp"
@@ -50,8 +52,36 @@ static void validateEditedResources(const fs::path& folder, const ModelInfo& m) 
 }
 
 // Computed once per catalogue entry, never on the status poll.
+static std::vector<std::string> romNames(const std::string& version) {
+	// The database stores six-byte firmware IDs padded to eight bytes.
+	// Read records individually because several models can share one ID.
+	static const auto names = [] {
+		static constexpr unsigned char data[] = {
+#include "RomDatabase.inc"
+		};
+		std::istringstream stream(std::string(reinterpret_cast<const char*>(data), sizeof(data)));
+		std::map<std::string, std::vector<std::string>> result;
+		uint64_t count{};
+		Binary::Read(stream, count);
+		for (uint64_t i = 0; i < count; ++i) {
+			std::array<char, 8> id{};
+			std::string name;
+			Binary::Read(stream, id);
+			Binary::Read(stream, name);
+			name.erase(name.find_last_not_of(' ') + 1);
+			auto& aliases = result[std::string(id.data(), 6)];
+			if (!name.empty() && std::find(aliases.begin(), aliases.end(), name) == aliases.end())
+				aliases.push_back(name);
+		}
+		return result;
+	}();
+	auto it = names.find(version.substr(0, 6));
+	if (it == names.end()) return {};
+	return it->second;
+}
+
 Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
-	Json result = {{"version",nullptr},{"checksum",{{"status","unavailable"},{"actual",nullptr},{"expected",nullptr}}}};
+	Json result = {{"version",nullptr},{"romNames",Json::array()},{"checksum",{{"status","unavailable"},{"actual",nullptr},{"expected",nullptr}}}};
 	auto& sum = result["checksum"];
 	auto read = [&](const fs::path& relative, std::vector<byte>& bytes) {
 		if (relative.empty()) return false;
@@ -70,8 +100,10 @@ Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
 	auto ri = rom_info(rom,flash,m.real_hardware);
 	if (ri.ok) {
 		std::string version(ri.ver, std::find(ri.ver,ri.ver+8,'\0'));
-		if (!version.empty() && std::all_of(version.begin(),version.end(),[](unsigned char c){return c>=32 && c<127;}))
+		if (!version.empty() && std::all_of(version.begin(),version.end(),[](unsigned char c){return c>=32 && c<127;})) {
 			result["version"] = version;
+			result["romNames"] = romNames(version);
+		}
 	}
 	if (!ri.ok || ri.type==RomInfo::ES) sum["status"]="unsupported";
 	else if (!m.real_hardware) sum["status"]="unchecked";

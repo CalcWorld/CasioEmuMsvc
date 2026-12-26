@@ -324,14 +324,6 @@ public class Game extends Activity {
     private void extractAssets() {
         File externalDir = dataDirectory;
         try {
-            File romsDb = new File(externalDir, "roms.db");
-            if (!romsDb.exists()) {
-                copyAsset("roms.db", romsDb);
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "Failed to extract roms.db: " + e.getMessage());
-        }
-        try {
             File localesDir = new File(externalDir, "locales");
             if (!localesDir.exists()) {
                 localesDir.mkdirs();

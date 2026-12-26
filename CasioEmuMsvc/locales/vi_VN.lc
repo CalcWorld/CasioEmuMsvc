@@ -596,6 +596,7 @@ Web.Checksum.unsupported=không hỗ trợ
 Web.Checksum.unchecked=chưa kiểm tra
 Web.Checksum.unavailable=không khả dụng
 
+Web.Editor.UseRomName=Dùng tên nhận diện được
 Web.Editor.Title=Chỉnh sửa mẫu máy
 Web.Editor.Loading=Đang tải cấu hình mẫu máy…
 Web.Editor.Changed=Có thay đổi chưa lưu

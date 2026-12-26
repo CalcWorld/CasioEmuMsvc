@@ -20,7 +20,7 @@ export function filterLocalModels(models:Entry[], filters:ModelFilters, tab:Laun
   }
   const order=(m:Entry)=>ready.has(m.id)?0:m.id===selected?1:m.name.startsWith('fx-')?2:3
   return models.filter(m=>(tab==='all'||recent.includes(m.id)) &&
-    matches(filters,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version]))
+    matches(filters,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version,...(m.romNames??[])]))
     .sort((a,b)=>{
       const byState=runningFirst(a.state,b.state)
       if(byState) return byState

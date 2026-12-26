@@ -7,7 +7,7 @@ import EditorRect from './EditorRect.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
 import { t } from './i18n'
 
-const props=defineProps<{id:string,running:boolean}>()
+const props=defineProps<{id:string,running:boolean,romNames?:string[]}>()
 const emit=defineEmits<{back:[],saved:[]}>()
 type Tab='general'|'keys'|'sprites'|'status'
 const tab=ref<Tab>('general'), model=ref<EditorModel>(), original=shallowRef<EditorModel>()
@@ -252,6 +252,11 @@ const fieldLabel:Record<string,string> = {
                 </select>
               </label>
             </div>
+            <div v-if="romNames?.length && model.general.romPath===original?.general.romPath && model.general.flashPath===original?.general.flashPath" class="rom-names">
+              {{ t('Web.Editor.UseRomName') }}
+              <a v-for="name in romNames" :key="name" href="#"
+                @click.prevent="!saving && (model.general.name=name)">{{ name }}</a>
+            </div>
             <fieldset class="asset-fields">
               <legend>{{ t('Web.Editor.Files') }}</legend>
               <label v-for="[field,key] in pathFields" :key="field" class="field">{{ t('ModelEditor.'+key) }}
@@ -415,6 +420,8 @@ const fieldLabel:Record<string,string> = {
 .panel-intro { display:flex; min-width:0; align-items:center; justify-content:space-between; gap:8px; }
 .type-note,.key-badge { color:var(--muted); font-size:12px; padding:4px 7px; border-radius:3px; background:var(--subtle); }
 .key-badge { font:13px ui-monospace,monospace; color:var(--accent); }
+.rom-names { display:flex; flex-wrap:wrap; align-items:center; gap:6px; color:var(--secondary); }
+.rom-names a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .field { display:block; width:100%; min-width:0; max-width:none; margin:0; border:0; border-radius:0; background:none; padding:0; color:var(--secondary); font-weight:600; }
 .field input,.field select,.binding-row input { display:block; margin-top:5px; width:100%; min-width:0; min-height:41px; padding:7px 10px; border:1px solid var(--outline); border-radius:4px; background:var(--surface); font:inherit; color:var(--text); }

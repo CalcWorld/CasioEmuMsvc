@@ -18,7 +18,7 @@
 | GET / PUT `/api/settings/lcd` | GET 返回 `{"ghosting":true,"fps":60}` 形式的当前配置。PUT 提交完整配置，ghosting 为布尔值，fps 为 15、30、60、90、120 或 144。持久化并排队通知所有实例后返回 204，参数不合法返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
-| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、checksum |
+| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、romNames、checksum |
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
@@ -40,6 +40,8 @@
 在线机型要求构建支持，且对端为 127.0.0.1，Host 为 127.0.0.1 或 localhost 加监听端口，不带代理转发头。在线 POST 需同源 HTTP Origin 和 `X-CasioEmu-Local-Manager: 1`。登录无需请求体，授权回调固定为 `http://127.0.0.1:<port>/online-approval/<state>`。在线实例的停止、重启和 WebSocket 握手也要求同源 Origin。代理访问时 onlineModels 为 false，实例列表、插件诊断和 MCP 仅提供本地实例，在线接口和在线面板返回 403。
 
 ### 本地编辑与包管理
+
+`name` 保留配置名称。`romNames` 是按 ROM 内部版本号前 6 字节匹配的候选机型名称数组，按数据库顺序去重。尚未识别或没有匹配时返回空数组。替换 ROM 后可调用 `POST /api/local/refresh` 重新识别。
 
 编辑快照 PUT 的 JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 提供启动时的 name、width、height、face、source、board 和 panelRevision。运行中的在线机型、实例列表也提供这组字段。编辑快照中的 revision 用于检查保存冲突，panelRevision 仅标识图片内容。
 

@@ -596,6 +596,7 @@ Web.Checksum.unsupported=未対応
 Web.Checksum.unchecked=未確認
 Web.Checksum.unavailable=取得不可
 
+Web.Editor.UseRomName=認識した機種名を使用
 Web.Editor.Title=モデル編集
 Web.Editor.Loading=モデル設定を読み込んでいます…
 Web.Editor.Changed=未保存の変更

@@ -594,6 +594,7 @@ Web.Checksum.unsupported=nicht unterstützt
 Web.Checksum.unchecked=ungeprüft
 Web.Checksum.unavailable=nicht verfügbar
 
+Web.Editor.UseRomName=Erkannten Namen verwenden
 Web.Editor.Title=Modell bearbeiten
 Web.Editor.Loading=Modellkonfiguration wird geladen…
 Web.Editor.Changed=Ungespeicherte Änderungen

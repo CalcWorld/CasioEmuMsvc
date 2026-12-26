@@ -89,13 +89,11 @@ def verify_apk(path, expected, tools, plugin=False, plugin_source=None, debug=Fa
         host_package="com.tele.u8emulator"+(".debug" if debug else "")
         require(f"package: name='{host_package}'" in badging, "Unexpected host package")
         require(all("libmain.so" in libset for libset in libs.values()), "Host native library missing")
+        require("assets/roms.db" not in names, "ROM metadata is already embedded in libmain.so")
         require("assets/web/index.html" in names and any(n.startswith("assets/web/assets/") for n in names),
                 "Host WebView frontend not packaged")
         for locale in Path("CasioEmuMsvc/locales").glob("*.lc"):
             require(apk.read("assets/locales/" + locale.name) == locale.read_bytes(), f"Missing/incorrect locale: {locale.name}")
-        database=Path("CasioEmuMsvc/roms.db")
-        if database.is_file():
-            require(apk.read("assets/roms.db") == database.read_bytes(), "Missing/incorrect ROM metadata database")
         require(not any(n == "assets/plugin.json" or n.startswith("assets/plugins/") for n in names),
                 "Host APK contains a separately distributed plugin")
 

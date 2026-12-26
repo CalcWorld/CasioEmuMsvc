@@ -48,9 +48,8 @@ def smoke(build):
             env.pop(v,None)
         runtime = build / "CasioEmuMsvc"
         # Locales and other resources still come from the isolated compiled app.
-        for resource in ("locales", "roms.db"):
-            if (runtime / resource).exists():
-                (tmp / resource).symlink_to(runtime / resource)
+        if (runtime / "locales").exists():
+            (tmp / "locales").symlink_to(runtime / "locales")
         try:
             result = subprocess.run([str(output), "imgui=1", f"model={models / 'fixture-cwii'}"],
                                     env=env, cwd=tmp, capture_output=True, text=True, timeout=25)

@@ -594,6 +594,7 @@ Web.Checksum.unsupported=不支持
 Web.Checksum.unchecked=未校验
 Web.Checksum.unavailable=无法读取
 
+Web.Editor.UseRomName=使用识别名称
 Web.Editor.Title=机型编辑
 Web.Editor.Loading=正在读取机型配置…
 Web.Editor.Changed=有未保存的更改

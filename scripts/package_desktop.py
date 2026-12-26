@@ -203,11 +203,8 @@ def zip_host(destination, product, install, platform, arch):
         if crashpad.exists():
             files[crashpad.name] = regular(crashpad, product)
             architecture(files[crashpad.name], platform, arch)
-    # The actual desktop CMake post-build stages locales and roms.db here.
-    for name in ("locales", "roms.db"):
-        path = product / name
-        if path.exists():
-            files[name] = path
+    if (product / "locales").exists():
+        files["locales"] = product / "locales"
     with zipfile.ZipFile(destination, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, path in sorted(files.items()):
             root = install if path.parent == install and name in LEGACY_WINDOWS else product

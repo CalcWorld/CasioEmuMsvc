@@ -594,6 +594,7 @@ Web.Checksum.unsupported=не поддерживается
 Web.Checksum.unchecked=не проверено
 Web.Checksum.unavailable=недоступно
 
+Web.Editor.UseRomName=Использовать распознанное имя
 Web.Editor.Title=Редактор модели
 Web.Editor.Loading=Загрузка конфигурации модели…
 Web.Editor.Changed=Есть несохранённые изменения

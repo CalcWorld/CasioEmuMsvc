@@ -115,6 +115,8 @@ android {
     }
 
     sourceSets.main.java.exclude 'org/libsdl/**','com/tele/u8emulator/SystemDialogs.java','com/tele/u8emulator/PermissionManager.java','com/tele/u8emulator/FileUtils.java'
+    // Only package generated host assets. Older builds left copies in src/main/assets.
+    sourceSets.main.assets.srcDirs = []
     packagingOptions { jniLibs { useLegacyPackaging false } }
 
     
@@ -196,12 +198,11 @@ androidComponents {
         def hostAssets=tasks.register("generate${cap}HostAssets",GeneratedAndroidAssets) {
             dependsOn(buildWebAssets)
             inputs.dir(generatedWebAssetsRoot)
-            inputs.files(rootProject.fileTree('CasioEmuMsvc/locales') {include '*.lc'}, rootProject.file('CasioEmuMsvc/roms.db'))
+            inputs.files(rootProject.fileTree('CasioEmuMsvc/locales') {include '*.lc'})
             doLast {
                 project.sync {
                     from(generatedWebAssetsRoot)
                     from(rootProject.fileTree('CasioEmuMsvc/locales') {include '*.lc'}) {into 'locales'}
-                    from(rootProject.file('CasioEmuMsvc/roms.db'))
                     into(outputDirectory.get().asFile)
                 }
             }

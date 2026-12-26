@@ -42,6 +42,7 @@ const online=computed(()=>filter.value==='online')
 const localFilters=ref(emptyFilters())
 const currentFilters=computed(()=>online.value?onlineFilters.value:localFilters.value)
 const familyOptions=computed(()=>[...new Set(models.value.map(m=>m.hardware))].sort((a,b)=>a-b))
+const romLabel=(m:Entry)=>[m.version, m.romNames?.join(' / ')].filter(Boolean).join(' · ')
 const sumText=(n:number|null)=>n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus=(status:string)=>status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
 function cropThumbnail(event:Event,model:Entry) {
@@ -283,7 +284,7 @@ onUnmounted(()=>{
               <small>{{ families[m.hardware] }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
               <b>{{ m.name }}</b>
               <span class="folder">{{ m.folder }}</span>
-              <small v-if="m.version">{{ m.version }}</small>
+              <small v-if="m.version" :title="romLabel(m)">{{ romLabel(m) }}</small>
               <small v-if="m.checksum" :class="{warning:m.checksum.status==='mismatch'}">
                 {{ t('StartupUI.RomSum') }}: {{ sumStatus(m.checksum.status) }}
                 <template v-if="m.checksum.actual!==null">({{ sumText(m.checksum.actual) }}<template v-if="m.checksum.actual!==m.checksum.expected"> / {{ sumText(m.checksum.expected) }}</template>)</template>
@@ -344,7 +345,8 @@ onUnmounted(()=>{
     </aside>
   </Teleport>
   <ModelEditor v-if="editing" :key="editing" ref="editor"
-    :id="editing" :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh"/>
+    :id="editing" :rom-names="models.find(m=>m.id===editing)?.romNames"
+    :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh"/>
 </template>
 
 <style scoped>

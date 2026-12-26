@@ -15,6 +15,7 @@ export type Entry = Presentation & {
   instanceId: string|null,
   activePresentation: Presentation|null,
   version?: string | null,
+  romNames?: string[],
   checksum?: {status: string, actual: number|null, expected: number|null},
   id: string, folder: string,
   hardware: number, real: boolean, state: 'off'|'starting'|'closing'|'running'

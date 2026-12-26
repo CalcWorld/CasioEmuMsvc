@@ -373,6 +373,20 @@ def model_transfer_smoke(executable, use_classic_entry=True):
 
         with service("model_transfer=0") as request:
             model_id = model(request, False)
+            # Replacing a ROM must refresh aliases without renaming the configuration.
+            firmware = models / "fixture-svg" / "zero.bin"
+            original = firmware.read_bytes()
+            for version, names in ((b"LY727X01", ["fx-115ES PLUS", "fx-991ES PLUS C"]),
+                                   (b"LY712X02", ["fx-100AU PLUS"]), (b"LY000Z03", [])):
+                data = bytearray(original)
+                data[0x1fff4:0x1fffc] = version
+                firmware.write_bytes(data)
+                assert request("/api/local/refresh", "POST", b"")[0] == 204
+                rows = json.loads(request("/api/local/models")[1])["models"]
+                row = next(m for m in rows if m["folder"] == "fixture-svg")
+                assert row["name"] == "fixture-svg" and row["version"] == version.decode(), row
+                assert row["romNames"] == names, row
+            firmware.write_bytes(original)
             before = snapshot()
             for code, body in (request("/api/local/export/" + model_id, "POST", b""),
                                import_package(request, package, "transfer-blocked")):

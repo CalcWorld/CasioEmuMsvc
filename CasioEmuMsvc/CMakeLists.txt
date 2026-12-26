@@ -378,6 +378,11 @@ if(CASIOEMU_WEB)
         "${SOURCE_DIR}/Platform/Diagnostics.cpp")
 endif()
 if(CASIOEMU_WITH_NATIVE_SERVER)
+    set(rom_db "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rom_db}")
+    file(READ "${rom_db}" rom_bytes HEX)
+    string(REGEX REPLACE "(..)" "0x\\1," rom_bytes "${rom_bytes}")
+    file(GENERATE OUTPUT "${ONLINE_GENERATED_DIR}/RomDatabase.inc" CONTENT "${rom_bytes}\n")
     list(APPEND MAIN_SOURCES
         "${SOURCE_DIR}/Server/AppRuntime.cpp"
         "${SOURCE_DIR}/WebView/Bridge.cpp"
@@ -668,7 +673,6 @@ if(CASIOEMU_WEB)
             "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_casioemu_core_set_status_indicators','_casioemu_core_set_eps_config','_casioemu_core_set_ti_dram_banks','_casioemu_core_set_model_id','_casioemu_core_init_real_rom','_casioemu_core_init_real_rom_with_flash','_casioemu_core_init_sim_rom','_casioemu_core_shutdown','_casioemu_core_start','_casioemu_core_stop','_casioemu_core_reset','_casioemu_core_is_running','_casioemu_core_cpu_time','_casioemu_core_qr_update','_casioemu_core_qr_active','_casioemu_core_qr_version','_casioemu_core_qr_revision','_casioemu_core_qr_data','_casioemu_core_button_event','_casioemu_core_sdl_key_event','_casioemu_core_bind_sdl_key','_casioemu_core_set_display_color','_casioemu_core_set_screen_shadow','_casioemu_core_set_lcd_ghosting','_casioemu_core_update_frame','_casioemu_core_frame_ptr','_casioemu_core_frame_width','_casioemu_core_frame_height','_casioemu_core_status_alpha_ptr','_casioemu_core_status_alpha_len','_casioemu_core_set_solar_voltage','_casioemu_core_set_battery_voltage','_casioemu_core_persistent_ram_size','_casioemu_core_save_persistent_ram','_casioemu_core_load_persistent_ram','_casioemu_core_snapshot_ptr','_casioemu_core_snapshot_len','_casioemu_core_save_snapshot','_casioemu_core_load_snapshot','_casioemu_core_rom_version','_casioemu_core_gui_supported','_casioemu_core_gui_attach','_casioemu_core_gui_detach','_casioemu_core_gui_is_attached','_casioemu_core_gui_frame','_casioemu_core_gui_frame_ptr','_casioemu_core_gui_frame_len','_casioemu_core_gui_width','_casioemu_core_gui_height','_casioemu_core_gui_set_locale','_casioemu_core_gui_pointer','_casioemu_core_gui_wheel','_casioemu_core_gui_key','_casioemu_core_gui_text','_casioemu_core_gui_want_text_input','_casioemu_core_gui_ime_visible','_casioemu_core_gui_ime_x','_casioemu_core_gui_ime_y','_casioemu_core_gui_ime_line_height','_casioemu_core_gui_set_clipboard_text','_casioemu_core_gui_clipboard_write_pending','_casioemu_core_gui_clipboard_write_text','_casioemu_core_gui_clipboard_write_revision','_casioemu_core_gui_clipboard_write_ack','_casioemu_core_gui_file_request_pending','_casioemu_core_gui_file_request_kind','_casioemu_core_gui_file_request_path','_casioemu_core_gui_file_request_name','_casioemu_core_gui_file_request_ack','_casioemu_core_gui_file_request_complete']"
             "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/locales@/locales"
             "SHELL:--preload-file ${GUI_FONT_SUBSET}@/fonts/CasioEmuGuiCJKSubset.otf"
-            "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/roms.db@/roms.db"
             -lidbfs.js
         )
         if(CASIOEMU_WEB_DEBUG_INFO)
@@ -701,7 +705,6 @@ if(CASIOEMU_WEB)
             --shell-file
             "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
             "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/locales@/locales"
-            "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/roms.db@/roms.db"
             -lidbfs.js
         )
         set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".html")
@@ -808,12 +811,7 @@ if(NOT ANDROID AND CASIOEMU_BUILD_DESKTOP AND BUILD_EXECUTABLE AND NOT CASIOEMU_
             ${FILE_PATH}
             $<TARGET_FILE_DIR:${TARGET_NAME}>/locales/)
     endforeach()
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${CMAKE_CURRENT_SOURCE_DIR}/roms.db
-            $<TARGET_FILE_DIR:${TARGET_NAME}>/roms.db)
-    endif()
+
 endif()
 
 

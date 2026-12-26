@@ -103,7 +103,7 @@ class TestDesktopPackaging(unittest.TestCase):
         self.assertEqual(items[None]["name"], "CasioEmuMsvc-linux-x64-04ea907")
         self.assertEqual(items[None]["file"], "CasioEmuMsvc-linux-x64-04ea907.zip")
         host = set(self.names(items[None]))
-        self.assertEqual(host, {"CasioEmuMsvc", "crashpad_handler", "locales/", "locales/en_US.lc", "roms.db"})
+        self.assertEqual(host, {"CasioEmuMsvc", "crashpad_handler", "locales/", "locales/en_US.lc"})
         with zipfile.ZipFile(self.out / items[None]["file"]) as archive:
             self.assertTrue((archive.getinfo("CasioEmuMsvc").external_attr >> 16) & stat.S_IXUSR)
         for plugin_id in set(items) - {None}:

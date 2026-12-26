@@ -8,12 +8,13 @@ const online=(id,name,state='off',extra={})=>({id,name,state,family:'CW II',real
 const ids=models=>models.map(m=>m.id)
 
 test('local filters cover name, folder, family, firmware and version',()=>{
-  const rows=[local('fixture-a','First', 'off',{version:'Release Q1'}),
+  const rows=[local('fixture-a','First', 'off',{version:'Release Q1',romNames:['fx-115ES PLUS','fx-991ES PLUS C']}),
     local('fixture-b','Second','off',{hardware:3,real:false,version:'Release Q2'})]
   const filtered=(filters)=>ids(filterLocalModels(rows,filters,'all',[],new Set(),''))
   assert.deepEqual(filtered({family:'5',kind:'real',search:'  classWiz II  '}),['fixture-a'])
   assert.deepEqual(filtered({family:'3',kind:'emu',search:'Q2'}),['fixture-b'])
   assert.deepEqual(filtered({...emptyFilters(),search:'fixture-A'}),['fixture-a'])
+  assert.deepEqual(filtered({...emptyFilters(),search:'991es plus c'}),['fixture-a'])
   assert.deepEqual(filtered({family:'5',kind:'emu',search:''}),[])
 })
 

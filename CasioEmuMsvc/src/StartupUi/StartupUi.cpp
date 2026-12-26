@@ -648,7 +648,6 @@ static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const
 namespace casioemu {
 	class StartupUi {
 	public:
-		std::map<std::array<char, 8>, std::string> RomNames;
 		struct Model {
 		public:
 			std::filesystem::path path;
@@ -713,18 +712,6 @@ namespace casioemu {
 			}
 			catch (...) {
 				online_access_token.clear();
-			}
-			std::ifstream ifs2{"roms.db", std::ifstream::binary};
-			if (ifs2) {
-				try {
-					Binary::Read(ifs2, RomNames);
-				}
-				catch (const std::exception& e) {
-					casioemu::logger::Warn("StartupUI","Failed to read roms.db: %s. Names may be inaccurate!",casioemu::ModelErrorForLog(e).c_str());
-				}
-			}
-			else {
-				casioemu::logger::Warn("StartupUI","roms.db not found. Names may be inaccurate!");
 			}
 			Reload();
 		}
@@ -797,18 +784,9 @@ namespace casioemu {
 								}
 								if (ri.ok) {
 									mod.version = ri.ver;
-									std::array<char, 8> key{};
-									memcpy(key.data(), mod.version.data(), 6);
-									auto iter = RomNames.find(key);
-									if (iter != RomNames.end())
-										mod.name = iter->second;
 									mod.checksum = tohex(ri.real_sum, 4);
 									mod.checksum2 = tohex(ri.desired_sum, 4);
 									mod.sum_good = ri.real_sum == ri.desired_sum ? "OK" : "NG";
-									// Safely form version key and id
-									std::array<char, 8> key2{};
-									std::memset(key2.data(), 0, key2.size());
-									std::memcpy(key2.data(), mod.version.data(), std::min<std::size_t>(6, mod.version.size()));
 									mod.id = tohex(rom_calc_id(ri), 8);
 									if (ri.type == RomInfo::ES) {
 										auto a = get_pd(mi.pd_value);
