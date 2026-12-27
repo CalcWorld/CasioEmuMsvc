@@ -123,6 +123,7 @@ RecordStartBtn=Aufnahme starten
 RecordStopBtn=Aufnahme stoppen
 RecordStatus=Aufnahme: %u Frames
 
+HwController.FactoryTest=Werkstestmodus
 HwController.CaptureScale=Aufnahmeskalierung
 HwController.CaptureBackground=Aufnahmehintergrund
 HwController.Value1=Flimmerschwelle

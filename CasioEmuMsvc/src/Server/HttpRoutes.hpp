@@ -11,7 +11,7 @@
 #include <regex>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "OnlineModels.hpp"
-#include "StartupUi/UpdateChecker.h"
+#include "Online/UpdateChecker.h"
 #endif
 
 namespace casioemu::server {

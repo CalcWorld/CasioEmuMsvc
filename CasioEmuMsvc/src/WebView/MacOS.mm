@@ -485,7 +485,7 @@ int RunMacWebView(std::map<std::string,std::string> args,const char* executable)
             NSApp.delegate=nil;
             return 0;
         }
-        casioemu::logger::Error("WebView","WebView requires macOS 11.3 or later. Use imgui=1.");
+        casioemu::logger::Error("WebView","WebView requires macOS 11.3 or later.");
         return 1;
     }
 } catch (const std::exception& e) {

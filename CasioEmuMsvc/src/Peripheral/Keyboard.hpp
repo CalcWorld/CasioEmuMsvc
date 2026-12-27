@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <optional>
 
 namespace casioemu {
 	struct CalculatorKeyState {
@@ -22,7 +23,8 @@ namespace casioemu {
 		// calculator key code. Owner identifies a press, not a platform key.
 		virtual void ApplyKey(uint8_t code, bool down, bool latch, std::int64_t owner, bool matchOwner) = 0;
 		virtual CalculatorKeyState StateOf(uint8_t code) const = 0;
-		virtual void ToggleDiagnostics(bool reset) = 0;
+		virtual std::optional<bool> Diagnostics() const = 0;
+		virtual bool SetDiagnostics(bool enabled) = 0;
 		virtual ~IKeyboardAutomation() = default;
 	};
 } // namespace casioemu

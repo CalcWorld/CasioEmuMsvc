@@ -3,7 +3,7 @@
 #include "Chipset/CPU.hpp"
 #include "Chipset/ePSCpu.h"
 #include "Chipset/T4xCore.hpp"
-#include "Plugin/DebuggerTypes.h"
+#include "API/DebuggerTypes.h"
 #include <optional>
 #include <algorithm>
 

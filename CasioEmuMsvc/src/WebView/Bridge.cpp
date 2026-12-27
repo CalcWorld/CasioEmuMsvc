@@ -1,7 +1,7 @@
 #include "Platform/Diagnostics.hpp"
 #define NOMINMAX
 #include "Bridge.hpp"
-#include "../Desktop/ModelShortcut.hpp"
+#include "../Platform/ModelShortcut.hpp"
 #include "../Server/Protocol.hpp"
 #include "../Server/Base64.hpp"
 #ifdef __ANDROID__

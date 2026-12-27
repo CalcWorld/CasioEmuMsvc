@@ -8,8 +8,8 @@
 #include "Peripheral/LcdPlatform.hpp"
 #include <thread>
 #ifdef CASIOEMU_SERVER_ONLINE
-#include "StartupUi/OnlineModelPackage.h"
-#include "StartupUi/OnlineModelClient.h"
+#include "Online/OnlineModelPackage.h"
+#include "Online/OnlineModelClient.h"
 #endif
 
 namespace casioemu::server {

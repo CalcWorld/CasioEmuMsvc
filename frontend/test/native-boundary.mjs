@@ -62,6 +62,15 @@ try {
   assert.ok(!s.frame[5].includes(0x11))
   b.ws.close()
   await until(() => !a.frame[5].includes(0x11))
+  const ki=await peek(a,'All',0xf040)
+  assert.ok((await a.debug('tool','configure','factory_test',2)).error)
+  for(let i=0;i<2;i++){
+    assert.equal((await tool(a,'configure','factory_test',1)).factory_test,true)
+    assert.equal(await peek(a,'All',0xf040),0xe7)
+  }
+  assert.equal((await tool(s,'hardware')).factory_test,false)
+  assert.equal((await tool(a,'configure','factory_test',0)).factory_test,false)
+  assert.equal(await peek(a,'All',0xf040),ki)
   const x = 0x9010
   const old = await peek(a, 'Ram', x)
   const outside = await peek(s, 'Ram', x)

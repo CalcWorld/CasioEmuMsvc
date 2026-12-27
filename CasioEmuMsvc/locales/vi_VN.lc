@@ -124,6 +124,7 @@ RecordStartBtn=Bắt đầu quay
 RecordStopBtn=Dừng quay
 RecordStatus=Đang quay: %u khung
 
+HwController.FactoryTest=Chế độ kiểm tra tại nhà máy
 HwController.CaptureScale=Tỷ lệ chụp
 HwController.CaptureBackground=Nền ảnh chụp
 HwController.Value1=Ngưỡng nháy màn hình

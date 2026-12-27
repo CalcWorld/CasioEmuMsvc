@@ -6,7 +6,8 @@ include(FetchContent)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 # Web CI configures this source directory directly, without the root options.
-option(CASIOEMU_BUILD_DESKTOP "Include SDL desktop presentation adapters" ON)
+option(CASIOEMU_BUILD_DESKTOP "Build desktop application" ON)
+option(CASIOEMU_BUILD_IMGUI "Include legacy SDL/ImGui desktop UI" ON)
 option(CASIOEMU_WEB "Build the Emscripten/WebAssembly version" OFF)
 option(CASIOEMU_CORE_WEB "Build the Emscripten/WebAssembly core API" OFF)
 option(CASIOEMU_WEB_DEBUG_INFO "Enable heavier Emscripten runtime and source-map diagnostics" OFF)
@@ -166,7 +167,7 @@ if(NOT CASIOEMU_GIT_COMMIT_DATE)
 endif()
 if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
     configure_file(
-        "${SOURCE_DIR}/StartupUi/OnlineBuildConfig.h.in"
+        "${SOURCE_DIR}/Online/OnlineBuildConfig.h.in"
         "${ONLINE_GENERATED_DIR}/OnlineBuildConfig.h"
         @ONLY
     )
@@ -231,12 +232,12 @@ set(CORE_INCLUDE_DIRS
     "${MINIZ_DIR}"
 )
 set(PROJECT_INCLUDE_DIRS ${CORE_INCLUDE_DIRS})
-if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
+if(CASIOEMU_BUILD_DESKTOP AND CASIOEMU_BUILD_IMGUI AND NOT CASIOEMU_WEB)
     list(APPEND PROJECT_INCLUDE_DIRS
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${SOURCE_DIR}/CrashHandler" "${SOURCE_DIR}/Ext/cam"
         "${SOURCE_DIR}/Gui" "${SOURCE_DIR}/Gui/imgui"
-        "${SOURCE_DIR}/Plugin" "${SOURCE_DIR}/StartupUi" "${SOURCE_DIR}/locales"
+        "${SOURCE_DIR}/Plugin" "${SOURCE_DIR}/Online" "${SOURCE_DIR}/StartupUi" "${SOURCE_DIR}/locales"
     )
 endif()
 
@@ -310,20 +311,22 @@ endif()
 if(CASIOEMU_WEB)
     set(MAIN_SOURCES ${CORE_SOURCES} "${SOURCE_DIR}/Web/core_api.cpp")
 elseif(CASIOEMU_BUILD_DESKTOP)
-    list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "(Romu|U8Disas|ePSDisas)\\.cpp$")
     set(MAIN_SOURCES
         "${SOURCE_DIR}/casioemu.cpp"
-        "${SOURCE_DIR}/sdl_win32_extra.cpp"
+        "${SOURCE_DIR}/Platform/ModelShortcut.cpp"
         ${MAIN_SOURCES_CRASH}
-        ${MAIN_SOURCES_EXT}
-        ${MAIN_SOURCES_EXT_CAM}
-        ${MAIN_SOURCES_GUI}
-        ${MAIN_SOURCES_ROP}
-        ${MAIN_SOURCES_IMGUI}
-        ${MAIN_SOURCES_PLUGIN}
-        ${MAIN_SOURCES_STARTUP}
-        ${MAIN_SOURCES_DESKTOP}
     )
+    if(CASIOEMU_BUILD_IMGUI)
+        list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "(Romu|U8Disas|ePSDisas)\\.cpp$")
+        list(APPEND MAIN_SOURCES
+            "${SOURCE_DIR}/sdl_win32_extra.cpp"
+            ${MAIN_SOURCES_EXT} ${MAIN_SOURCES_EXT_CAM}
+            ${MAIN_SOURCES_GUI} ${MAIN_SOURCES_ROP} ${MAIN_SOURCES_IMGUI}
+            ${MAIN_SOURCES_PLUGIN} ${MAIN_SOURCES_STARTUP} ${MAIN_SOURCES_DESKTOP}
+        )
+    else()
+        list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Ext/SysDialog.cpp" ${MAIN_SOURCES_APPLE})
+    endif()
 elseif(ANDROID)
     set(MAIN_SOURCES "${SOURCE_DIR}/Platform/AndroidRuntime.cpp")
 else()
@@ -361,6 +364,10 @@ if(BUILD_EXECUTABLE)
     
     if(WIN32 AND CASIOEMU_BUILD_DESKTOP)
         set(WIN_RESOURCES ${CMAKE_CURRENT_SOURCE_DIR}/Resource.rc)
+        if(MSVC)
+            # SDL2main and the WebView-only entry both pass UTF-8 to filesystem APIs.
+            list(APPEND WIN_RESOURCES "${CMAKE_CURRENT_SOURCE_DIR}/Desktop.manifest")
+        endif()
     endif()
 
     if(APPLE AND CASIOEMU_BUILD_DESKTOP)
@@ -381,7 +388,7 @@ if(BUILD_EXECUTABLE)
         add_executable(${TARGET_NAME} ${MAIN_SOURCES} ${WIN_RESOURCES})
     endif()
     if(WIN32 AND CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
-        # SDL2main supplies the correct WinMain and console main entry points.
+        # SDL2main or the UTF-8 Windows shim supplies both entry points.
         set_target_properties(${TARGET_NAME} PROPERTIES WIN32_EXECUTABLE "$<NOT:$<CONFIG:Debug>>")
     endif()
     if(WIN32 AND NOT CASIOEMU_WEB AND CASIOEMU_WITH_NATIVE_SERVER)
@@ -463,6 +470,13 @@ endif()
 if(CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER AND ((WIN32 AND MSVC) OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
     option(CASIOEMU_BUILD_WEBVIEW "Include the native WebView desktop host" ON)
 endif()
+if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB AND NOT CASIOEMU_BUILD_IMGUI)
+    if(NOT BUILD_EXECUTABLE OR NOT CASIOEMU_BUILD_WEBVIEW OR NOT CASIOEMU_WITH_NATIVE_SERVER OR
+       NOT ((WIN32 AND MSVC) OR CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$"))
+        message(FATAL_ERROR "Desktop without ImGui requires a supported WebView host and native server")
+    endif()
+    target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_NO_IMGUI)
+endif()
 if(WIN32 AND MSVC AND CASIOEMU_BUILD_DESKTOP AND CASIOEMU_WITH_NATIVE_SERVER)
     if(CASIOEMU_BUILD_WEBVIEW)
         FetchContent_Declare(webview2sdk
@@ -500,6 +514,14 @@ target_include_directories(${TARGET_NAME} PRIVATE ${PROJECT_INCLUDE_DIRS})
 target_include_directories(${TARGET_NAME} BEFORE PRIVATE "${ONLINE_GENERATED_DIR}")
 
 if((CASIOEMU_BUILD_DESKTOP OR CASIOEMU_USE_SERVER_ONLINE) AND NOT CASIOEMU_WEB)
+    target_sources(${TARGET_NAME} PRIVATE
+        "${SOURCE_DIR}/Online/OnlineModelClient.cpp"
+        "${SOURCE_DIR}/Online/OnlineDeviceIdentity.cpp"
+        "${SOURCE_DIR}/Online/OnlineModelPackage.cpp"
+        "${SOURCE_DIR}/Online/UpdateChecker.cpp")
+    if(NOT ANDROID)
+        target_sources(${TARGET_NAME} PRIVATE "${SOURCE_DIR}/Online/OnlineLoopbackServer.cpp")
+    endif()
     FetchContent_Declare(monocypher
         GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
         GIT_TAG ab2b16dd619ad5f6979a4fbe69cfa324a6fcc35f
@@ -529,14 +551,8 @@ endif()
 if(CASIOEMU_USE_SERVER_ONLINE)
     target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SERVER_ONLINE)
     if(NOT CASIOEMU_BUILD_DESKTOP)
-        target_sources(${TARGET_NAME} PRIVATE
-            "${SOURCE_DIR}/StartupUi/OnlineModelClient.cpp"
-            "${SOURCE_DIR}/StartupUi/OnlineDeviceIdentity.cpp"
-            "${SOURCE_DIR}/StartupUi/OnlineModelPackage.cpp"
-            "${SOURCE_DIR}/StartupUi/UpdateChecker.cpp")
         if(NOT ANDROID)
             find_package(CURL REQUIRED)
-            target_sources(${TARGET_NAME} PRIVATE "${SOURCE_DIR}/StartupUi/OnlineLoopbackServer.cpp")
             target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
         endif()
         if(WIN32)
@@ -616,8 +632,8 @@ elseif(NOT CASIOEMU_BUILD_DESKTOP)
     endif()
 elseif(BUILD_EXECUTABLE)
     target_link_libraries(${TARGET_NAME} PRIVATE
-        SDL2::SDL2
-        SDL2_image::SDL2_image-static
+        $<$<BOOL:${CASIOEMU_BUILD_IMGUI}>:SDL2::SDL2>
+        $<$<BOOL:${CASIOEMU_BUILD_IMGUI}>:SDL2_image::SDL2_image-static>
         #CpuFeatures::cpu_features
         asmjit::asmjit
     )
@@ -646,7 +662,7 @@ elseif(BUILD_EXECUTABLE)
     target_link_libraries(${TARGET_NAME} PRIVATE CURL::libcurl)
     if(WIN32)
         target_link_libraries(${TARGET_NAME} PRIVATE
-            SDL2::SDL2main
+            $<$<BOOL:${CASIOEMU_BUILD_IMGUI}>:SDL2::SDL2main>
             winmm
             dwmapi
             dbghelp
@@ -680,7 +696,7 @@ elseif(BUILD_EXECUTABLE)
     endif()
 else()
     target_link_libraries(${TARGET_NAME} PRIVATE
-        SDL2::SDL2
+        $<$<BOOL:${CASIOEMU_BUILD_IMGUI}>:SDL2::SDL2>
         SDL2_image::SDL2_image
         #CpuFeatures::cpu_features
         asmjit::asmjit
@@ -691,8 +707,11 @@ else()
 endif()
 
 if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
-    target_include_directories(${TARGET_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/discord-rpc/include)
-    target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc sentry::sentry)
+    if(CASIOEMU_BUILD_IMGUI)
+        target_include_directories(${TARGET_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/discord-rpc/include)
+        target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc)
+    endif()
+    target_link_libraries(${TARGET_NAME} PRIVATE sentry::sentry)
     # The vendored Sentry SDK (unlike the legacy VS NuGet 0.10.0) can
     # explicitly suppress its logger callback after a crash.
     target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SENTRY_CRASH_LOG_CONTROL)

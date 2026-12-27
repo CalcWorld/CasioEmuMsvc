@@ -65,8 +65,6 @@ namespace casioemu {
 	public:
 		using Peripheral::Peripheral;
 
-		bool factory_test = false;
-
 		void Initialise();
 		void Reset();
 		void Tick();
@@ -148,15 +146,24 @@ namespace casioemu {
 			const auto* button = FindButton(code);
 			return button ? CalculatorKeyState{true, button->pressed, button->stuck, button->pressingFingerId} : CalculatorKeyState{};
 		}
-		void ToggleDiagnostics(bool reset) override {
+		std::optional<bool> Diagnostics() const override {
 			const std::lock_guard lock(emulator.access_mx);
-			if (reset) emulator.chipset.Reset();
-			else {
-				factory_test = !factory_test;
-				emulator.chipset.tiDiagMode = factory_test;
-				emulator.chipset.tiKey = 0xfe;
-				logger::Debug("Keyboard","Factory test/TI diagnostic status: %d",factory_test);
+			const auto id = emulator.hardware_id;
+			if (IsEpsFamily(id) || id == HW_TI_MULTI_VIEW ||
+				(id == HW_TI_MATH_PRINT && !emulator.ModelDefinition.real_hardware))
+				return std::nullopt;
+			return emulator.chipset.tiDiagMode;
+		}
+		bool SetDiagnostics(bool enabled) override {
+			const std::lock_guard lock(emulator.access_mx);
+			auto current = Diagnostics();
+			if (!current) return false;
+			if (*current != enabled) {
+				emulator.chipset.tiDiagMode = enabled;
+				if (emulator.hardware_id == HW_TI_MATH_PRINT) emulator.chipset.tiKey = 0xfe;
+				logger::Debug("Keyboard","Factory test/TI diagnostic status: %d",enabled);
 			}
+			return true;
 		}
 
 	private:
@@ -279,7 +286,9 @@ namespace casioemu {
 		}
 		region_ki.Setup(0xF040, 1, "Keyboard/KI", this,
 			[](MMURegion* region, size_t) {
-				return ((Keyboard*)region->userdata)->keyboard_in;
+				auto* keyboard = static_cast<Keyboard*>(region->userdata);
+				// Overlay KI3/KI4 without overwriting the live matrix or saved input.
+				return keyboard->emulator.chipset.tiDiagMode ? uint8_t{0xe7} : keyboard->keyboard_in;
 			},
 			[](MMURegion* region, size_t, uint8_t data) {
 #ifdef CASIOEMU_ENABLE_KEYBOARD_KI_WRITE
@@ -493,10 +502,7 @@ namespace casioemu {
 			IsEpsFamily(emulator.ModelDefinition.hardware_id)) {
 			return;
 		}
-		if (factory_test) {
-			keyboard_in = (uint8_t)~0b00011000; // KI 3 KI 4 enabled xD
-			return;
-		}
+		if (emulator.chipset.tiDiagMode) return;
 		if (keyboard_in_override) {
 			keyboard_in = keyboard_in_override;
 			return;

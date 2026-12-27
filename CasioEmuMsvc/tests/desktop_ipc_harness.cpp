@@ -2,7 +2,7 @@
 // the pure-server objects, replacing only Server/main.cpp. Test input/output
 // use stdio so this fake window host never needs a network listener.
 #include "WebView/Bridge.hpp"
-#include "StartupUi/OnlineLoopbackServer.h"
+#include "Online/OnlineLoopbackServer.h"
 #include <iostream>
 #include <cstdio>
 #ifdef _WIN32

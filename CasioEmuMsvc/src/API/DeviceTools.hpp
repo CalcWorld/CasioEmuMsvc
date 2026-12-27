@@ -1,4 +1,5 @@
 #pragma once
+#include "Peripheral/Keyboard.hpp"
 #include "Emulator.hpp"
 #include "Chipset/Chipset.hpp"
 #include "Peripheral/ScreenGate.hpp"
@@ -232,6 +233,8 @@ public:
 		const auto state=ReadDebugHardware(emu);
 		J d={{"cps",state.cycles_per_second},{"reference",state.reference_speed},
 		     {"battery_voltage",emu.BatteryVoltage},{"solar_voltage",emu.SolarPanelVoltage}};
+		if (auto* keyboard=emu.chipset.QueryInterface<IKeyboardAutomation>())
+			if (auto mode=keyboard->Diagnostics()) d["factory_test"]=*mode;
 		if(state.nx_controls){
 			d["threshold"]=state.display.threshold;
 			d["brightness"]=state.display.brightness;
@@ -262,6 +265,11 @@ public:
 			{"residual_alpha_scale",d.residual_alpha},{"audio_enabled",d.audio}};
 	}
 	void configure(const std::string& name,uint32_t value) {
+		if(name=="factory_test"){
+			auto* keyboard=emu.chipset.QueryInterface<IKeyboardAutomation>();
+			check(value<=1 && keyboard && keyboard->SetDiagnostics(value!=0));
+			return;
+		}
 		if(name=="hz"){
 			check(value && value<=268435456);
 			SetDebugClockHz(emu,value);

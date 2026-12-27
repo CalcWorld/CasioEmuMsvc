@@ -122,6 +122,7 @@ RecordStartBtn=开始录像
 RecordStopBtn=停止录像
 RecordStatus=正在录像：%u 帧
 
+HwController.FactoryTest=工厂测试模式
 HwController.CaptureScale=缩放倍数
 HwController.CaptureBackground=背景颜色
 HwController.Value1=屏幕闪烁阈值

@@ -20,7 +20,9 @@ try {
 
 ### 桌面窗口
 
-Windows MSVC、Linux 和 macOS 的默认桌面构建使用 HTML 启动器。可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。未编入 WebView 的桌面构建使用 ImGui。
+Windows MSVC、Linux 和 macOS 的默认桌面构建使用 HTML 启动器。可加 `"model=models/fx-991CN X_emu"` 直接打开机型，或用 `imgui=1` 进入原生 ImGui。未编入 WebView 的桌面构建使用 ImGui。关闭 `CASIOEMU_BUILD_IMGUI` 的桌面构建仅支持 WebView 与服务模式。
+
+调试器「硬件」页的「工厂测试模式」复选框读写 `hardware.factory_test`，调用 `configure("factory_test", 0 或 1)`。普通键盘模拟 KI3 与 KI4，真实硬件模式的 TI MathPrint 切换诊断并发送 0xfe。EPS、TI MultiView 和已固定使用模拟按键的非真实硬件 TI MathPrint 省略该字段。TI MathPrint 快照恢复诊断状态，普通机型保留当前开关。网页 F11 仍用于代码调试。
 
 「本地机型」和「最近使用」的机型卡片通过「选项」菜单进入编辑和导出。Windows 和 Linux 桌面窗口还可以创建快捷方式，名称默认取自机型，可自行指定图标路径。同名快捷方式不会被覆盖。Windows 另支持在资源管理器中显示机型目录。普通浏览器不提供这些系统操作。
 

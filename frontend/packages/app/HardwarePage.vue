@@ -191,6 +191,8 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
   <canvas ref="canvas" v-show="draw"/>
   <p v-if="error" role="alert">{{t(error)}}</p>
   <template v-if="hw">
+    <label v-if="hw.factory_test!==undefined"><input type="checkbox" :checked="hw.factory_test"
+      @change="set('factory_test',Number(($event.target as HTMLInputElement).checked))"> {{t('HwController.FactoryTest')}}</label>
     <div class="sliders sub" v-memo="[hw,sliderDraft]">
       <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="sliderDraft.cps??Math.log2(hw.cps)" @input="sliderInput('cps',$event)" @change="sliderCommit('cps',$event)" @pointercancel="sliderCancel('cps')">
         <output :title="shownCps()+' CPS'">{{hw.reference?(shownCps()/1e6).toFixed(3)+'×':(shownCps()/1048576).toFixed(6)+' MHz'}}</output>

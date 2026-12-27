@@ -50,9 +50,27 @@ for(const [i,dir] of models.entries()){
   }
   const id=tool('snapshotSave',0,'smoke')
   assert(id>0)
+  const mode=tool('hardware').factory_test
+  const supported=info.hardware<9 && (info.hardware!==7 || info.real)
+  assert.equal(mode!==undefined,supported)
+  const ki=()=>tool('memory','All',0xf040,1).data[0]
+  const matrix=supported && info.hardware!==7
+  const before=matrix && ki()
+  if(mode!==undefined){
+    assert.equal(typeof mode,'boolean')
+    assert.equal(tool('configure','factory_test',Number(!mode)).factory_test,!mode)
+    if(matrix && !mode)assert.equal(ki(),0xe7)
+  }else{
+    assert.ok(request(2,'debug',4,'tool','configure','factory_test',1)[0][2])
+  }
   assert.deepEqual(Array.from(tool('snapshotPreview',id).slice(0,4)),[76,67,68,1])
   request(2,'debug',2,'step')
   tool('snapshotLoad',id)
+  assert.equal(tool('hardware').factory_test,matrix?!mode:mode)
+  if(matrix){
+    tool('configure','factory_test',Number(mode))
+    assert.equal(ki(),before)
+  }
   tool('snapshotDelete',id)
   assert(request(2,'pause',false).some(([op,,paused])=>op==='frame'&&!paused))
   request(2,'detach')

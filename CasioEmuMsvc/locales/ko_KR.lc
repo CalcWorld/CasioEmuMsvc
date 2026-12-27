@@ -123,6 +123,7 @@ RecordStartBtn=녹화 시작
 RecordStopBtn=녹화 중지
 RecordStatus=녹화 중: %u 프레임
 
+HwController.FactoryTest=공장 테스트 모드
 HwController.CaptureScale=캡처 배율
 HwController.CaptureBackground=캡처 배경
 HwController.Value1=플리커 임계값

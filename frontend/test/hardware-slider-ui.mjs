@@ -127,6 +127,12 @@ async function sliders(mobile){
     }
     assert.equal(commands,4)
     assert.equal(stale,4)
+    const factory=panel.getByRole('checkbox',{name:mobile?'工厂测试模式':'Factory test mode'})
+    for(const enabled of [true,false]){
+      await factory.setChecked(enabled)
+      await until(()=>latest.factory_test===enabled,'factory test worker state')
+      await until(async()=>await factory.isChecked()===enabled,'factory test checkbox')
+    }
     console.log('PASS',mobile?'touch':'mouse','four realtime slider labels, one command on release, stale sample rejected, actual native hardware values')
   }finally{
     await ctx.close()

@@ -122,6 +122,7 @@ RecordStartBtn=録画開始
 RecordStopBtn=録画停止
 RecordStatus=録画中: %u フレーム
 
+HwController.FactoryTest=工場テストモード
 HwController.CaptureScale=キャプチャ倍率
 HwController.CaptureBackground=キャプチャ背景
 HwController.Value1=画面のちらつきしきい値

@@ -5,5 +5,6 @@
 #if defined(_WIN32) && defined(ENABLE_SENTRY)
 #include <sentry.h>
 
+void RestoreLocalCrashHandler();
 void ConfigureSentryCrashHandler(sentry_options_t* options);
 #endif

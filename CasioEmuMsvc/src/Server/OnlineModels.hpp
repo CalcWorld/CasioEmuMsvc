@@ -1,7 +1,7 @@
 #pragma once
 #include "InstanceManager.hpp"
 #ifndef __ANDROID__
-#include "StartupUi/OnlineLoopbackServer.h"
+#include "Online/OnlineLoopbackServer.h"
 #endif
 #include <charconv>
 #include <fstream>

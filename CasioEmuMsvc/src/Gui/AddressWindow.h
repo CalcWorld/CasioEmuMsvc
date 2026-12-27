@@ -1,5 +1,5 @@
 #pragma once
-#include "Plugin/DebuggerTypes.h"
+#include "API/DebuggerTypes.h"
 #include <Ui.hpp>
 #include <vector>
 

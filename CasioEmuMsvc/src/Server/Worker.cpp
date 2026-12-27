@@ -16,7 +16,7 @@
 #include "Platform/AndroidPlatform.hpp"
 #endif
 #ifdef CASIOEMU_SERVER_ONLINE
-#include "StartupUi/OnlineModelPackage.h"
+#include "Online/OnlineModelPackage.h"
 #endif
 
 namespace casioemu::server {

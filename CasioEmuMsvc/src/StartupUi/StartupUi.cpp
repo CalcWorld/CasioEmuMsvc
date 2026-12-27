@@ -592,7 +592,7 @@ inline std::string sanitize_path(const std::string& input) {
 	return result;
 }
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
-#include "../Desktop/ModelShortcut.hpp"
+#include "../Platform/ModelShortcut.hpp"
 using casioemu::desktop::CreateDesktopShortcut;
 #elif defined(__ANDROID__)
 static bool CreateDesktopShortcut(const std::filesystem::path& model_path, const std::string& shortcut_name, const std::string& icon_path_str) {

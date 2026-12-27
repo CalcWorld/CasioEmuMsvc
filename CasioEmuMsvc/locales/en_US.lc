@@ -123,6 +123,7 @@ RecordStartBtn=Start Recording
 RecordStopBtn=Stop Recording
 RecordStatus=Recording: %u frames
 
+HwController.FactoryTest=Factory test mode
 HwController.CaptureScale=Capture scale
 HwController.CaptureBackground=Capture background
 HwController.Value1=Flicker Threshold

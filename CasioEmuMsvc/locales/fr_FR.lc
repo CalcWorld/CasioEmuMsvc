@@ -123,6 +123,7 @@ RecordStartBtn=Démarrer l'enregistrement
 RecordStopBtn=Arrêter l'enregistrement
 RecordStatus=Enregistrement : %u images
 
+HwController.FactoryTest=Mode de test en usine
 HwController.CaptureScale=Échelle de capture
 HwController.CaptureBackground=Arrière-plan de capture
 HwController.Value1=Seuil de scintillement

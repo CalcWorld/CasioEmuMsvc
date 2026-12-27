@@ -570,7 +570,10 @@ std::vector<uint8_t> DesktopFrontend::CaptureSnapshotPreview() const {
 				break;
 			}
 			if (down && key == SDLK_F11) {
-				keyboard->ToggleDiagnostics((event.key.keysym.mod & KMOD_LCTRL) != 0);
+				if (event.key.keysym.mod & KMOD_LCTRL) {
+					const std::lock_guard lock(emu.access_mx);
+					emu.chipset.Reset();
+				} else if (auto mode = keyboard->Diagnostics()) keyboard->SetDiagnostics(!*mode);
 				break;
 			}
 			if (const auto it = keymap.find(key); it != keymap.end())

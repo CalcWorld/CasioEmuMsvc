@@ -3,6 +3,7 @@
   <ItemGroup>
     <ClCompile Include="src\Gui\AddressWindow.cpp" />
     <ClCompile Include="src\casioemu.cpp" />
+    <ClCompile Include="src\Desktop\ImGuiMain.cpp" />
     <ClCompile Include="src\Platform\Diagnostics.cpp" />
     <ClCompile Include="src\Chipset\Chipset.cpp" />
     <ClCompile Include="src\Chipset\CPU.cpp" />
@@ -31,6 +32,12 @@
     <ClCompile Include="src\Peripheral\Uart.cpp" />
     <ClCompile Include="src\Peripheral\Spi.cpp" />
     <ClCompile Include="src\StartupUi\StartupUi.cpp" />
+    <ClCompile Include="src\Online\OnlineDeviceIdentity.cpp" />
+    <ClCompile Include="src\Online\OnlineLoopbackServer.cpp" />
+    <ClCompile Include="src\Online\OnlineModelClient.cpp" />
+    <ClCompile Include="src\Online\OnlineModelPackage.cpp" />
+    <ClCompile Include="src\Online\UpdateChecker.cpp" />
+    <ClCompile Include="src\Platform\ModelShortcut.cpp" />
     <ClCompile Include="src\Gui\CodeViewer.cpp" />
     <ClCompile Include="src\Gui\imgui\imgui.cpp" />
     <ClCompile Include="src\Gui\imgui\imgui_draw.cpp" />
@@ -207,6 +214,14 @@
     <ClInclude Include="src\Peripheral\WatchdogTimer.hpp" />
     <ClInclude Include="src\Ext\Romu.h" />
     <ClInclude Include="src\StartupUi\StartupUi.h" />
+    <ClInclude Include="src\API\DebuggerTypes.h" />
+    <ClInclude Include="src\Online\OnlineBuildConfig.h" />
+    <ClInclude Include="src\Online\OnlineDeviceIdentity.h" />
+    <ClInclude Include="src\Online\OnlineLoopbackServer.h" />
+    <ClInclude Include="src\Online\OnlineModelClient.h" />
+    <ClInclude Include="src\Online\OnlineModelPackage.h" />
+    <ClInclude Include="src\Online\UpdateChecker.h" />
+    <ClInclude Include="src\Platform\ModelShortcut.hpp" />
     <ClInclude Include="src\Ext\U8Disas.h" />
     <ClInclude Include="src\Peripheral\VoltageLevelSupervisor.h" />
     <ClInclude Include="src\Ext\vibration.h" />
@@ -248,6 +263,7 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Resource.rc" />
+    <Manifest Include="Desktop.manifest" />
   </ItemGroup>
   <ItemGroup>
     <Image Include="icon.ico" />

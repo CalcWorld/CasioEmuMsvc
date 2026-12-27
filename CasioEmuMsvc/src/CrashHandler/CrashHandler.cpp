@@ -182,6 +182,8 @@ static bool IsGpuDriverInvolved(EXCEPTION_POINTERS* pExceptionPointers) {
 	return found;
 }
 
+static LONG ReportCrash(EXCEPTION_POINTERS*, bool);
+
 class GlobalCrashHandler {
 public:
 	GlobalCrashHandler() {
@@ -193,10 +195,12 @@ public:
 } g_crashhandler;
 
 #ifdef ENABLE_SENTRY
+void RestoreLocalCrashHandler() { SetUnhandledExceptionFilter(CustomUnhandledExceptionFilter); }
+
 static sentry_value_t OnSentryCrash(const sentry_ucontext_t* context, sentry_value_t event, void*) {
 	if (context) {
 		auto exception_pointers = context->exception_ptrs;
-		CustomUnhandledExceptionFilter(&exception_pointers);
+		ReportCrash(&exception_pointers, true);
 	}
 	// Keep the event so Crashpad can finish capturing and reporting the crash.
 	return event;
@@ -210,6 +214,10 @@ void ConfigureSentryCrashHandler(sentry_options_t* options) {
 #endif
 
 LONG WINAPI CustomUnhandledExceptionFilter(EXCEPTION_POINTERS* pExceptionPointers) {
+	return ReportCrash(pExceptionPointers, false);
+}
+
+static LONG ReportCrash(EXCEPTION_POINTERS* pExceptionPointers, bool crashpad) {
 	if (IsDebuggerPresent())
 		return EXCEPTION_CONTINUE_SEARCH;
 
@@ -223,18 +231,14 @@ LONG WINAPI CustomUnhandledExceptionFilter(EXCEPTION_POINTERS* pExceptionPointer
 	if (InterlockedCompareExchange(&reporting, 1, 0) != 0)
 		return EXCEPTION_CONTINUE_SEARCH;
 
-#ifndef ENABLE_SENTRY
-	CreateMiniDump(pExceptionPointers);
-#endif
+	if (!crashpad) CreateMiniDump(pExceptionPointers);
 
 	// The crash hook must not acquire application/spdlog or stdio locks.
 	// Preserve the existing renderer-recovery marker and Crashpad/minidump.
 	if (IsGpuDriverInvolved(pExceptionPointers)) TouchCrashLock();
 
-#ifndef ENABLE_SENTRY
-	TerminateProcess(GetCurrentProcess(),
+	if (!crashpad) TerminateProcess(GetCurrentProcess(),
 		pExceptionPointers->ExceptionRecord->ExceptionCode);
-#endif
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
