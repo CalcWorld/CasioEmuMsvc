@@ -22,7 +22,7 @@ namespace casioemu {
 			nextSave = now + SAVE_INTERVAL_MS;
 			SaveFlashData();
 		}
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         void PersistStorage() override {
             SaveFlashData();
             if (nextSave) nextSave=platform::Milliseconds()+SAVE_INTERVAL_MS;
@@ -106,20 +106,16 @@ namespace casioemu {
 				},
 				emulator);
 
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
 			nextSave = platform::Milliseconds() + SAVE_INTERVAL_MS;
-#endif
 		}
 
 		void Uninitialise() override {
 			nextSave = 0;
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
 			SaveFlashData();
-#endif
 		}
 
 		void SaveFlashData() {
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
+			if (emulator.storage == Emulator::Storage::Host) return;
 			try {
 				emulator.WriteModelSessionResource(FLASH_SAVE_PATH, emulator.chipset.flash_data);
 				logger::Info("Flash","Flash image saved to flash.dmp");
@@ -127,11 +123,10 @@ namespace casioemu {
 			catch (...) {
 				logger::Error("Flash","Failed to save flash image to flash.dmp");
 			}
-#endif
 		}
 
 		void LoadFlashData() {
-			if (emulator.HasModelResource(FLASH_SAVE_PATH)) {
+			if (emulator.storage == Emulator::Storage::ModelFiles && emulator.HasModelResource(FLASH_SAVE_PATH)) {
 				const auto data = emulator.ReadModelResource(FLASH_SAVE_PATH);
 				std::copy_n(data.begin(), std::min(data.size(), emulator.chipset.flash_data.size()), emulator.chipset.flash_data.begin());
 				logger::Info("Flash","Flash image loaded from flash.dmp");

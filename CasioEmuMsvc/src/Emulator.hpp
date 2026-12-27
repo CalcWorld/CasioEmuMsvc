@@ -80,10 +80,13 @@ namespace casioemu {
 		void StopScheduler();
 
 	public:
+		// A host supplying raw ROM bytes owns persistence through the RAM API.
+		enum class Storage { ModelFiles, Host };
+		const Storage storage = Storage::ModelFiles;
 		ModelInfo ModelDefinition{};
 		Emulator(std::map<std::string, std::string>& argv_map, bool Paused = false,
 			std::shared_ptr<ModelResourceStore> resources = {}, std::filesystem::path resourceRoot = {});
-		Emulator(ModelInfo def, bool paused = false, bool headless = true, std::string modelPath = "", std::shared_ptr<ModelResourceStore> resources = {});
+		Emulator(ModelInfo def, bool paused = false, bool headless = true, std::string modelPath = "", std::shared_ptr<ModelResourceStore> resources = {}, Storage storage = Storage::ModelFiles);
 		~Emulator();
 
 		// Serializes execution with snapshot save/restore, including rollback.

@@ -206,7 +206,7 @@ namespace casioemu {
 		bool RunEpsFrame(uint32_t idle_timer_cycles = 0);
 		void EmulatorTick();
 		void HostTick(std::uint64_t now);
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         void PersistStorage();
 #endif
 		void SaveStateAll(std::ostream& os);

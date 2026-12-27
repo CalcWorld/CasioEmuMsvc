@@ -32,7 +32,7 @@ namespace casioemu {
 		virtual void Tick() {}
 		virtual void TickAfterInterrupts() {}
 		virtual void HostTick(std::uint64_t now) {}
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         virtual void PersistStorage() {}
 #endif
 		virtual void Reset() {}

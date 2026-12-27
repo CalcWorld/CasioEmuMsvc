@@ -2,7 +2,7 @@
 #include "API/NativeSession.hpp"
 #include <map>
 #include "Protocol.hpp"
-#include "Plugins.hpp"
+
 
 namespace casioemu {
 // Owned and serviced only by the worker thread, between CPU batches.
@@ -18,7 +18,8 @@ class Subscriptions {
 	};
 	std::map<Key, Stream> streams;
 
-	static J sample(NativeSession& core, server::Plugins& plugins, const J& query, uint64_t now) {
+	template<class Plugins>
+	static J sample(NativeSession& core, Plugins& plugins, const J& query, uint64_t now) {
 		const auto& name = query.at(3);
 		if (name=="plugin" && query.size()==7 && query[4].is_string() && query[5].is_string())
 			return plugins.sample(query[4],query[5],now);
@@ -72,8 +73,8 @@ public:
 		streams.insert_or_assign(key,Stream{cmd[2].get<uint32_t>(),cmd[3].get<unsigned>(),std::move(query)});
 	}
 
-	template<class Send>
-	bool publish(NativeSession& core, server::Plugins& plugins, uint64_t now, Send send) {
+	template<class Plugins,class Send>
+	bool publish(NativeSession& core, Plugins& plugins, uint64_t now, Send send) {
 		// Align sampling ticks across clients. A stall skips missed ticks.
 		std::map<J,J> samples;
 		const bool paused=core.paused();

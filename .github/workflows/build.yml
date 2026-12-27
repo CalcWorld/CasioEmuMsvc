@@ -348,32 +348,23 @@ jobs:
         cmake --build CasioEmuMsvc/build-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
     - name: Package CASIOEMU_WEB
-      id: legacy-web-package
+      id: web-package
       run: |
         package="$PWD/CasioEmuMsvc-web-casioemu-web-$(git rev-parse --short HEAD).zip"
-        (cd CasioEmuMsvc/build-web && zip "$package" CasioEmuWeb.*)
+        (cd CasioEmuMsvc/build-web/site && zip -r "$package" .)
         echo "file=$package" >> "$GITHUB_OUTPUT"
 
     - name: Upload CASIOEMU_WEB Artifact
       uses: actions/upload-artifact@v7
       with:
-        path: ${{ steps.legacy-web-package.outputs.file }}
+        path: ${{ steps.web-package.outputs.file }}
         archive: false
-
-    - name: Build CASIOEMU_CORE_WEB
-      run: |
-        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-        emcmake cmake -S CasioEmuMsvc -B CasioEmuMsvc/build-core-web -G Ninja \
-          -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIGURATION }} \
-          -DCASIOEMU_CORE_WEB=ON \
-          -DBUILD_EXECUTABLE=ON
-        cmake --build CasioEmuMsvc/build-core-web --config ${{ env.BUILD_CONFIGURATION }} --parallel
 
     - name: Package CASIOEMU_CORE_WEB
       id: core-web-package
       run: |
         package="$PWD/CasioEmuMsvc-web-casioemu-core-web-$(git rev-parse --short HEAD).zip"
-        (cd CasioEmuMsvc/build-core-web && zip "$package" CasioEmuCore.*)
+        (cd CasioEmuMsvc/build-web && zip -r "$package" CasioEmuCore.js CasioEmuCore.wasm debugger)
         echo "file=$package" >> "$GITHUB_OUTPUT"
 
     - name: Upload CASIOEMU_CORE_WEB Artifact

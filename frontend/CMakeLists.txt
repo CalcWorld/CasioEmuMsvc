@@ -15,6 +15,27 @@ add_custom_command(OUTPUT "${installed}"
 file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "packages/*" "public/*" "../CasioEmuMsvc/locales/*.lc")
 # A removed source no longer appears in DEPENDS. Track the list itself as well.
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/frontend-inputs.txt" CONTENT "${inputs}")
+if(CASIOEMU_WEB)
+    set(ui "${CMAKE_BINARY_DIR}/debugger")
+    add_custom_command(OUTPUT "${ui}/index.html"
+        COMMAND "${NPM_EXECUTABLE}" run build -- --mode wasm --base ./ --outDir "${ui}" --emptyOutDir
+        DEPENDS "${installed}" "${CMAKE_CURRENT_BINARY_DIR}/frontend-inputs.txt"
+                ${inputs} index.html vite.config.ts tsconfig.json ../CasioEmuMsvc/icon.ico
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Building the WASM frontend and debugger" VERBATIM)
+    add_custom_target(CasioFrontend ALL DEPENDS "${ui}/index.html")
+    if(NOT CASIOEMU_CORE_WEB)
+        set(site "${CMAKE_BINARY_DIR}/site")
+        add_custom_target(CasioEmuWeb ALL
+            COMMAND "${CMAKE_COMMAND}" -E remove_directory "${site}"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${ui}" "${site}"
+            COMMAND "${CMAKE_COMMAND}" -E copy "${ui}/index.html" "${site}/CasioEmuWeb.html"
+            COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:CasioEmuCore>" "${CMAKE_BINARY_DIR}/CasioEmuCore.wasm" "${site}"
+            DEPENDS CasioFrontend CasioEmuCore VERBATIM)
+    endif()
+    return()
+endif()
+
 add_custom_command(OUTPUT "${bundle}"
     COMMAND "${NPM_EXECUTABLE}" run build -- --outDir "${dist}" --emptyOutDir
     COMMAND "${NODE_EXECUTABLE}" embed.mjs "${dist}" "${bundle}"

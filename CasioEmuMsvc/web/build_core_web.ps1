@@ -3,7 +3,8 @@ param(
     [string]$Config = "Release",
     [string]$EmsdkPath = "C:\Users\Administrator\emsdk",
     [string]$CopyTo = "",
-    [switch]$DebugInfo
+    [switch]$DebugInfo,
+    [switch]$Standalone
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,10 +43,11 @@ if (Test-Path $PythonScripts) {
 New-Item -ItemType Directory -Force $BuildPath | Out-Null
 New-Item -ItemType Directory -Force $env:EM_CACHE | Out-Null
 
-& $CMakeExe --fresh -S $ProjectRoot -B $BuildPath -G Ninja `
+& $CMakeExe -S $ProjectRoot -B $BuildPath -G Ninja `
     "-DCMAKE_TOOLCHAIN_FILE=$ToolchainFile" `
     "-DCMAKE_BUILD_TYPE=$Config" `
-    "-DCASIOEMU_CORE_WEB=ON" `
+    "-DCASIOEMU_WEB=ON" `
+    "-DCASIOEMU_CORE_WEB=$(if ($Standalone) { 'OFF' } else { 'ON' })" `
     "-DBUILD_EXECUTABLE=ON" `
     "-DCASIOEMU_WEB_DEBUG_INFO=$(if ($DebugInfo) { 'ON' } else { 'OFF' })"
 if ($LASTEXITCODE -ne 0) {
@@ -63,8 +65,14 @@ if ($CopyTo) {
     New-Item -ItemType Directory -Force $CopyTo | Out-Null
     Copy-Item (Join-Path $BuildPath "CasioEmuCore.js") $CopyTo -Force
     Copy-Item (Join-Path $BuildPath "CasioEmuCore.wasm") $CopyTo -Force
-    if (Test-Path (Join-Path $BuildPath "CasioEmuCore.data")) {
-        Copy-Item (Join-Path $BuildPath "CasioEmuCore.data") $CopyTo -Force
+    Copy-Item (Join-Path $BuildPath "debugger") $CopyTo -Recurse -Force
+    # Only prune obsolete Vite outputs. Different chunks may share a basename.
+    $assets = Join-Path $BuildPath "debugger/assets"
+    Get-ChildItem -LiteralPath (Join-Path $CopyTo "debugger/assets") -File | ForEach-Object {
+        if ($_.Name -match '-[\w-]{8}\.(js|css|ico)$' -and
+            !(Test-Path -LiteralPath (Join-Path $assets $_.Name))) {
+            Remove-Item -LiteralPath $_.FullName
+        }
     }
     Write-Host "Copied core artifacts to $CopyTo"
 }

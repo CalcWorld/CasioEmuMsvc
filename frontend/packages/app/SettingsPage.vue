@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localBackend } from '../sdk/transport'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
@@ -63,7 +64,7 @@ onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
         <option value="dark">{{ t('Web.ThemeDark') }}</option>
       </select>
     </label>
-    <label>
+    <label v-if="!localBackend">
       {{ t('Web.CheckUpdates') }}
       <input type="checkbox" role="switch" v-model="checkUpdates">
     </label>
@@ -90,7 +91,7 @@ onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
       {{ t('Web.StopOnClose') }}
       <input type="checkbox" role="switch" v-model="stopOnClose">
     </label>
-    <div class="diagnostics">
+    <div v-if="!localBackend" class="diagnostics">
       <span>{{ t('Web.Diagnostics') }}</span>
       <div>
         <button v-if="native" name="openLogs" class="tool-action" :disabled="opening" @click="openLogs">{{t('Web.OpenLogDirectory')}}</button>

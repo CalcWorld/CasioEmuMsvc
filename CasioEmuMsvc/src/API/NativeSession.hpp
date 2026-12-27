@@ -43,8 +43,9 @@ public:
 			&& (epsSegments || (width <= ScreenAlphaFrame::Stride && frameHeight <= ScreenAlphaFrame::Rows));
 	}
 
-	NativeSession(const ModelInfo& model, const std::string& path, std::shared_ptr<ModelResourceStore> resources = {})
-		: emu(model, false, true, path, std::move(resources)) {
+	NativeSession(const ModelInfo& model, const std::string& path, std::shared_ptr<ModelResourceStore> resources = {},
+		Emulator::Storage storage = Emulator::Storage::ModelFiles)
+		: emu(model, false, true, path, std::move(resources), storage) {
 		keyboard = emu.chipset.QueryInterface<IKeyboardAutomation>();
 		buzzer = emu.chipset.QueryInterface<IBuzzer>();
 		screen = emu.chipset.QueryInterface<IScreenFrameProvider>();
@@ -65,6 +66,7 @@ public:
 		cpuTime = peripheralTime = casioemu::platform::Milliseconds();
 	}
 
+	Emulator& emulator() { return emu; }
 	DebugEventBus& events() { return emu.debugEvents; }
 
     bool cpuDue(uint64_t now) {
@@ -168,9 +170,9 @@ public:
 
 	void key(uint8_t code, bool down) { keyboard->PressCode(code, down); }
     bool keyPressed(uint8_t code) const { return keyboard->StateOf(code).pressed; }
+    void releaseAll() { keyboard->ReleaseAll(); }
 #ifdef __ANDROID__
     void setVibration(std::function<void(unsigned)> callback) { emu.vibration=std::move(callback); }
-    void releaseAll() { keyboard->ReleaseAll(); }
     void persistStorage() { emu.chipset.PersistStorage(); }
 #endif
 	bool paused() { return emu.GetPaused(); }

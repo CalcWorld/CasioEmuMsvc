@@ -1,3 +1,4 @@
+import type { Model } from './protocol.ts'
 type SharedEvent={additionalData:number,getBuffer():ArrayBuffer}
 type Bridge = { mobile?:boolean, shared?:boolean, readPacket?:(id:number)=>Promise<ArrayBuffer|null>, send: (message:string) => void, listen?: (receive:(data:unknown)=>void)=>void }
 export function nativeBridge(target?:Window):Bridge|undefined {
@@ -73,7 +74,18 @@ function readAndroidPacket(host:{postMessage(message:string):void},id:number):Pr
     try {host.postMessage('android-packet:'+id+':'+nonce)}catch{finish(null)}
   })
 }
-export function singleWindowHost(){return Boolean(nativeBridge()?.mobile)}
+export type DisplayLayout=Pick<Model,'pixel'|'icons'|'ink'>
+export interface LocalBackend {
+  display?():DisplayLayout
+  request(path:string, options?:RequestInit):Promise<Response>
+  connect(id:string):BinaryConnection
+  panel(id:string):string
+  importModel(files:File[]):Promise<void>
+  save():Promise<void>
+}
+export let localBackend:LocalBackend|undefined
+export function useLocalBackend(backend:LocalBackend){localBackend=backend}
+export function singleWindowHost(){return !!localBackend || Boolean(nativeBridge()?.mobile)}
 
 // WebKit's isolated world relays a transferable buffer back to this document.
 // A missing or incompatible relay must not stall the channel.
@@ -255,6 +267,7 @@ export function saveAndroidFile(blob:Blob,name:string):Promise<boolean> {
 }
 
 export async function request(path:string,options?:RequestInit) {
+  if(localBackend)return localBackend.request(path,options)
   if(!nativeBridge())return fetch(path,options)
   const present=new Headers(options?.headers)
   const forwarded=Object.fromEntries(headers.flatMap(name=>{
@@ -270,7 +283,7 @@ export async function openNativeAuthorization(url:string) {
 }
 
 export interface BinaryConnection {
-  onmessage: ((event:{data:ArrayBuffer})=>void)|null
+  onmessage: ((event:{data:ArrayBuffer|unknown[]})=>void)|null
   onclose: (()=>void)|null
   readonly readyState:number
   send(data:Uint8Array):void
@@ -278,6 +291,7 @@ export interface BinaryConnection {
 }
 
 export function openConnection(instance:string):BinaryConnection {
+  if(localBackend)return localBackend.connect(instance)
   const bridge=nativeBridge()
   if(!bridge){
     const ws=new WebSocket(/^wss?:\/\//.test(instance)?instance:location.origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(instance))
@@ -335,7 +349,7 @@ export function openConnection(instance:string):BinaryConnection {
   return connection
 }
 
-export function transportReachable(){return !!nativeBridge() || navigator.onLine}
+export function transportReachable(){return !!localBackend || !!nativeBridge() || navigator.onLine}
 export function watchConnectivity(on:()=>void,off:()=>void) {
   if(nativeBridge())return ()=>{}
   window.addEventListener('offline',off)

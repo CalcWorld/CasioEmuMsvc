@@ -1,5 +1,5 @@
 import { apiFetch, panelUrl } from '../sdk'
-import { panelBlobNeeded, singleWindowHost, saveAndroidFile } from '../sdk/transport'
+import { panelBlobNeeded, nativeBridge, localBackend, saveAndroidFile } from '../sdk/transport'
 import type {Frame,Model,Rect} from '../sdk'
 import {displayRect,drawLcd,prepareSprites,statusImage} from './index'
 
@@ -15,8 +15,13 @@ async function image(src:string){
 
 // Compose only the LCD bounds. Segmented machines may consist entirely of icons.
 export async function prepareDisplay(m:Model,id:string){
-  const face=await image(m.panelUrl??panelUrl(id))
-  const sprites=prepareSprites(face,m)
+  // A ROM-only host owns the panel. Apply its geometry to the supplied
+  // frame, including historical snapshots, without sampling the live screen.
+  const layout=localBackend?.display?.()
+  if(layout)m={...m,...layout,board:true}
+  else if(!m.panelUrl && !m.face[2])m={...m,board:true,pixel:[0,0,m.width,m.height]}
+  const sprites=m.icons.some(icon=>icon && !icon[2])
+    ?prepareSprites(await image(m.panelUrl??panelUrl(id)),m):[]
   const icons=await Promise.all(m.icons.map(async(icon,i)=>{
     if(!icon?.[2])return sprites[i]
     return image(statusImage(icon[2]))
@@ -54,7 +59,7 @@ export async function prepareDisplay(m:Model,id:string){
   }
 }
 export async function download(blob:Blob,name:string):Promise<boolean>{
-  if(singleWindowHost())return saveAndroidFile(blob,name)
+  if(nativeBridge()?.mobile)return saveAndroidFile(blob,name)
   const a=document.createElement('a')
   a.href=URL.createObjectURL(blob)
   a.download=name

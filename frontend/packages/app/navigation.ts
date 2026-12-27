@@ -1,6 +1,7 @@
+import { localBackend } from '../sdk/transport.ts'
 // A single Android document keeps the launcher, its scroll position and decoded images alive.
 export function navigateMobile(url:string) {
-  history.replaceState(null,'',url)
+  history.replaceState(null,'',localBackend?location.pathname+new URL(url,location.href).hash:url)
   window.dispatchEvent(new Event('emu-route'))
 }
 

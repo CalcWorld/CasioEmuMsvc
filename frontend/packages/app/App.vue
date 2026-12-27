@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { navigateMobile, pageParams } from './navigation'
-import { singleWindowHost } from '../sdk/transport'
+import { localBackend, singleWindowHost } from '../sdk/transport'
 import Launcher from './Launcher.vue'
 import Device from './Device.vue'
 const mobile=singleWindowHost()
-const debug=location.pathname.startsWith('/debugger')
+const debug=localBackend?pageParams().has('debugger'):location.pathname.startsWith('/debugger')
 const params=ref(pageParams())
-const device=ref((debug || location.pathname.startsWith('/emu')) && !!params.value.get('id'))
+const device=ref((localBackend || debug || location.pathname.startsWith('/emu')) && !!params.value.get('id'))
 const launched=ref(!device.value)
 let scroll=0
 function navigate() {
   const wasHome=!device.value
   params.value=pageParams()
-  device.value=(debug || location.pathname.startsWith('/emu')) && !!params.value.get('id')
+  device.value=(localBackend || debug || location.pathname.startsWith('/emu')) && !!params.value.get('id')
   if(!mobile)return
   if(device.value && wasHome){scroll=window.scrollY;window.scrollTo(0,0)}
   if(!device.value) {

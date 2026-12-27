@@ -526,35 +526,9 @@ SVG board 模型按键会保存 SVG shape 和 defs：
 - 不消费主窗口事件队列。
 - 内容来自当前渲染结果中的屏幕/status 捕获区域。
 
-## 普通 Web GUI
+## Web
 
-普通 Web GUI 支持：
-
-- 读取模型目录中的 `config.bin` 或 `config.json`。
-- 在只有 `config.json` 时生成 `config.bin`。
-- SVG board 模型。
-- SVG interface。
-- PNG/JPEG interface。
-
-Emscripten SDL_image 格式包含：
-
-```text
-png, svg
-```
-
-## Core Web
-
-`CASIOEMU_CORE_WEB` 是 core API 导出，不包含完整 GUI 的以下功能入口：
-
-- 截屏。
-- 弹出屏幕。
-- 开始录像。
-
-Core Web 的 SDL_image 格式保持：
-
-```text
-png
-```
+[独立版和嵌入版](../CasioEmuMsvc/web/README.md) 共用 WASM 核心和 Vue 调试器。独立版可导入 JSON 或二进制配置，面板由浏览器渲染。嵌入版由宿主提供 ROM 和面板。
 
 ## 平台
 
@@ -581,19 +555,6 @@ png
 - 模型列表扫描使用统一模型目录加载逻辑。
 - 只放 `config.json` 时可以生成 `config.bin`。
 - interface 尺寸由 `sprites.rsd_interface.src` 提供。
-
-### 普通 Web
-
-- 支持 JSON 模型。
-- 支持 SVG board。
-- 支持 SVG interface。
-- SDL_image 开启 `png,svg`。
-
-### Core Web
-
-- 支持 core API 所需的模型加载。
-- SDL_image 使用 `png`。
-- 完整 GUI 的截屏、弹出屏幕、录像入口不编译进该目标。
 
 ## GitHub Actions
 
@@ -654,7 +615,7 @@ SVG board 模型目录应满足：
 - `CasioEmuMsvc/src/Gui/HwController.cpp`
 - `CasioEmuMsvc/src/Gui/PopUpDisplay.h`
 - `CasioEmuMsvc/src/RendererBackend.h`
-- `CasioEmuMsvc/src/Web/web_main.cpp`
+- `frontend/packages/wasm/worker.js`
 - `CasioEmuMsvc/src/Web/core_api.cpp`
 - `CasioEmuMsvc/CMakeLists.txt`
 - `CasioEmuMsvc/CasioEmuMsvc.vcxproj`

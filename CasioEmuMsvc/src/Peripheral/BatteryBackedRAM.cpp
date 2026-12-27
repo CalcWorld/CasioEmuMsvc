@@ -42,12 +42,10 @@ namespace casioemu {
 			SaveRAMImage();
 		}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
         void PersistStorage() override {
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
             if (emulator.hardware_id!=HW_SOLARII) SaveRAMImage();
             if (nextSave) nextSave=platform::Milliseconds()+SAVE_INTERVAL_MS;
-#endif
         }
 #endif
         void Initialise() override;
@@ -100,11 +98,6 @@ namespace casioemu {
 				CLASSWIZ_II_SIM_RAM_SIZE);
 		}
 
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
-		if (emulator.hardware_id != HW_SOLARII)
-			LoadRAMImage();
-#endif
-
 		if (emulator.hardware_id == HW_SOLARII) {
 			region.Setup(
 				0xE000, 0x0800, "BatteryBackedRAM", ram_buffer,
@@ -148,14 +141,15 @@ namespace casioemu {
 				emulator);
 		}
 
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
-		if (emulator.hardware_id != HW_SOLARII)
+		if (emulator.storage == Emulator::Storage::ModelFiles && emulator.hardware_id != HW_SOLARII) {
+			LoadRAMImage();
 			nextSave = platform::Milliseconds() + SAVE_INTERVAL_MS;
-#endif
+		}
 		n_ram_buffer = (char*)ram_buffer;
 	}
 
 	void BatteryBackedRAM::SaveRAMImage() {
+		if (emulator.storage == Emulator::Storage::Host) return;
 		try {
 			emulator.WriteModelSessionResource("ram.dmp", std::vector<std::uint8_t>(ram_buffer, ram_buffer + ram_size));
 			logger::Info("RAM","RAM image saved to ram.dmp");
@@ -198,11 +192,9 @@ namespace casioemu {
 	}
 
 	void BatteryBackedRAM::Uninitialise() {
-#ifndef CASIOEMU_DISABLE_RAM_IMAGE
 		if (emulator.hardware_id != HW_SOLARII)
 			SaveRAMImage();
 		nextSave = 0;
-#endif
 		delete[] ram_buffer;
 		delete[] pram_buffer;
 	}

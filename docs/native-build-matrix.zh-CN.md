@@ -10,7 +10,7 @@
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|
 |Android|Gradle 打包原生共享库与网页资源，使用[系统 WebView](native-frontend.zh-CN.md#android-webview-宿主) 和独立工作进程，不编译 SDL 或 ImGui|
-|现有两种 Emscripten 目标|不编原生服务。保留 WASM 键盘 C ABI，由适配器映射到机型键码|
+|Emscripten|[WEB 和 CORE_WEB](../CasioEmuMsvc/web/README.md) 共享 WASM 核心和 Vue 调试器，不编译原生服务、SDL 或 ImGui|
 
 启用原生服务时，CMake 默认使用 Node.js 22.12+ 和 npm 构建并嵌入网页。配置 `-DCASIOEMU_EMBED_FRONTEND=OFF` 可取消此依赖，运行时仍可显式指定 `webroot`。
 

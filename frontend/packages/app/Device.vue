@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localBackend } from '../sdk/transport'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
 import { ApiError, Client, transportReachable, watchConnectivity, stopInstance, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
@@ -101,7 +102,15 @@ const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? st
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
-const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
+const storageNotice=ref('')
+let storageTimer=0
+async function saveStorage(){
+  try{await localBackend!.save();storageNotice.value='Web.Editor.Saved'}
+  catch{storageNotice.value='Web.SaveFailed'}
+  clearTimeout(storageTimer)
+  storageTimer=window.setTimeout(()=>storageNotice.value='',2000)
+}
+const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':storageNotice.value))
 function render() {
   if (!frame.value || !model.value || !lcd.value) return
   drawLcd(lcd.value,model.value,frame.value)
@@ -181,6 +190,7 @@ client.onDisconnect = async () => {
   } catch { /* retry when the service returns */ }
 }
 async function connect() {
+  if(localBackend && props.debug){client.connect(props.id);return}
   if(launchAttempt) launchTimer=window.setTimeout(()=>{
     if(!ready.value) { error.value='Web.StartFailed'; settleLaunch(false) }
   },launchReadyTimeout)
@@ -366,6 +376,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup',unlockAudio,true)
   window.removeEventListener('keydown',unlockAudio,true)
   stopBuzzer()
+  clearTimeout(storageTimer)
   buzzer.close()
   closeDebugger()
   input.release()
@@ -424,6 +435,7 @@ onBeforeUnmount(() => {
       <div v-if="menu" class="menu" @pointerdown.stop @click="menu=false">
         <a v-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
         <button v-if="!debug" @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
+        <button v-if="localBackend && !debug" @click="saveStorage">{{ t('Files.Save') }}</button>
         <button @click="input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
           <button :aria-expanded="panelOpen" @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>

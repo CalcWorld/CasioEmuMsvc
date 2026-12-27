@@ -17,7 +17,7 @@ import { useLocalModels } from './launcher/useLocalModels'
 import { useOnlineModels } from './launcher/useOnlineModels'
 import { useEditorNavigation } from './launcher/useEditorNavigation'
 import { usePackageManagement } from './launcher/usePackageManagement'
-import { nativeBridge } from '../sdk/transport'
+import { localBackend, nativeBridge } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 defineProps<{inactive?:boolean}>()
@@ -59,7 +59,8 @@ const filters=computed(()=>{
     ['all',t('Web.LocalModels'),models.value.length]
   ]
   if(onlineEnabled.value) tabs.push(['online',t('Web.OnlineModels'),null])
-  tabs.push(['plugins',t('Web.Plugins'),null],['settings',t('Web.Settings'),null])
+  if(!localBackend)tabs.push(['plugins',t('Web.Plugins'),null])
+  tabs.push(['settings',t('Web.Settings'),null])
   return tabs
 })
 const visible=computed(()=>filterLocalModels(models.value,localFilters.value,filter.value,recent.value,
@@ -76,6 +77,17 @@ let toastTimer=0, toastId=0
 function dismissToast() {
   clearTimeout(toastTimer)
   toast.value=undefined
+}
+async function importFolder(event:Event) {
+  const input=event.target as HTMLInputElement
+  const files=Array.from(input.files??[])
+  input.value=''
+  if(!localBackend || !files.length)return
+  try {
+    await localBackend.importModel(files)
+    await refresh()
+    notify('Web.ImportComplete',true)
+  } catch(error) {console.error(error);notify('Web.ImportFailed')}
 }
 function notify(key:string,success=false,status?:number) {
   toast.value={key,id:++toastId,success,status}
@@ -231,6 +243,10 @@ onUnmounted(()=>{
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
+          <template v-if="localBackend">
+            <label class="package-picker">{{ t('Web.ImportFolder') }}<input type="file" multiple webkitdirectory @change="importFolder"/></label>
+            <label class="package-picker">{{ t('Web.ImportFiles') }}<input type="file" multiple @change="importFolder"/></label>
+          </template>
           <button v-if="modelTransferEnabled && nativePicker" class="package-picker" type="button"
             :disabled="managementBusy||!filePickerReady" @click="chooseNativePackage">{{ t('Web.Import') }}</button>
           <label v-else-if="modelTransferEnabled" class="package-picker">
@@ -292,7 +308,7 @@ onUnmounted(()=>{
             </span>
           </div>
           <div class="card-actions">
-            <ModelOptions :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
+            <ModelOptions v-if="!localBackend" :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
               @export="openExport(m)" @shortcut="openShortcut(m)" @reveal="reveal(m.id)"/>
             <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
               @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>

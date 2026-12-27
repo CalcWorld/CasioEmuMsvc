@@ -1,6 +1,6 @@
 import { apiFetch, routes, wire, requestLimit, type IncomingPacket } from './protocol.ts'
 export * from './protocol.ts'
-import { openConnection, type BinaryConnection } from './transport.ts'
+import { localBackend, openConnection, type BinaryConnection } from './transport.ts'
 export { transportReachable, watchConnectivity } from './transport.ts'
 import { decode, encode } from '@msgpack/msgpack'
 
@@ -11,6 +11,7 @@ export async function catalog(): Promise<{models: Entry[], selected: string, onl
   return res.json()
 }
 export const panelUrl = (id:string,revision?:string,online=true) => {
+  if(localBackend)return localBackend.panel(id)
   const base=online?routes.instance(id):routes.catalog+'/'+encodeURIComponent(id)
   return base+'/panel'+(revision?'?v='+encodeURIComponent(revision):'')
 }
@@ -69,7 +70,7 @@ export class Client {
     this.close()
     const ws = this.socket = openConnection(id)
     ws.onmessage = ({ data }) => {
-      const msg = decode(data) as IncomingPacket
+      const msg = (Array.isArray(data)?data:decode(data)) as IncomingPacket
       if (msg[0] === wire.model) {
         const [, version, name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink, features] = msg
         if (version !== wire.version) { this.close(); this.onDisconnect?.(); return }

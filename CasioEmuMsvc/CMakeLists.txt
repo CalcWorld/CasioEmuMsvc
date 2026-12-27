@@ -6,7 +6,7 @@ include(FetchContent)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 # Web CI configures this source directory directly, without the root options.
-option(CASIOEMU_BUILD_DESKTOP "Include SDL desktop/WASM presentation adapters" ON)
+option(CASIOEMU_BUILD_DESKTOP "Include SDL desktop presentation adapters" ON)
 option(CASIOEMU_WEB "Build the Emscripten/WebAssembly version" OFF)
 option(CASIOEMU_CORE_WEB "Build the Emscripten/WebAssembly core API" OFF)
 option(CASIOEMU_WEB_DEBUG_INFO "Enable heavier Emscripten runtime and source-map diagnostics" OFF)
@@ -28,8 +28,6 @@ set(ASMJIT_DIR "${THIRD_PARTY_DIR}/asmjit")
 set(MINIZ_DIR "${THIRD_PARTY_DIR}/miniz")
 set(TINYXML2_DIR "${THIRD_PARTY_DIR}/tinyxml2")
 set(TEMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/temp")
-set(GUI_FONT_SUBSET "${TEMP_DIR}/generated/fonts/CasioEmuGuiCJKSubset.otf")
-file(GLOB GUI_FONT_LOCALE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")
 
 if(NOT DEFINED CASIOEMU_ONLINE_BUILD_KEY_ID AND DEFINED ENV{CASIOEMU_ONLINE_BUILD_KEY_ID})
     set(CASIOEMU_ONLINE_BUILD_KEY_ID "$ENV{CASIOEMU_ONLINE_BUILD_KEY_ID}")
@@ -233,7 +231,7 @@ set(CORE_INCLUDE_DIRS
     "${MINIZ_DIR}"
 )
 set(PROJECT_INCLUDE_DIRS ${CORE_INCLUDE_DIRS})
-if(CASIOEMU_BUILD_DESKTOP)
+if(CASIOEMU_BUILD_DESKTOP AND NOT CASIOEMU_WEB)
     list(APPEND PROJECT_INCLUDE_DIRS
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${SOURCE_DIR}/CrashHandler" "${SOURCE_DIR}/Ext/cam"
@@ -274,9 +272,7 @@ file(GLOB MAIN_SOURCES_STARTUP CONFIGURE_DEPENDS "${SOURCE_DIR}/StartupUi/*.cpp"
 file(GLOB MAIN_SOURCES_WEB "${SOURCE_DIR}/Web/*.cpp")
 
 file(GLOB MAIN_SOURCES_DESKTOP CONFIGURE_DEPENDS "${SOURCE_DIR}/Desktop/*.cpp")
-if(NOT CASIOEMU_WEB)
-    find_package(Threads REQUIRED)
-    add_library(CasioEmuNativeCore STATIC
+set(CORE_SOURCES
         "${SOURCE_DIR}/Emulator.cpp"
         "${SOURCE_DIR}/ModelConfig.cpp"
         "${SOURCE_DIR}/ModelResourceStore.cpp"
@@ -289,9 +285,12 @@ if(NOT CASIOEMU_WEB)
         "${SOURCE_DIR}/Ext/U8Disas.cpp"
         "${SOURCE_DIR}/Ext/ePSDisas.cpp"
         ${MAIN_SOURCES_CHIPSET} ${MAIN_SOURCES_EPS6800_CORE}
-        ${MAIN_SOURCES_PERIPHERAL} ${MAIN_SOURCES_JIT}
+        ${MAIN_SOURCES_PERIPHERAL}
         ${MAIN_SOURCES_MINIZ} ${MAIN_SOURCES_TINYXML2}
     )
+if(NOT CASIOEMU_WEB)
+    find_package(Threads REQUIRED)
+    add_library(CasioEmuNativeCore STATIC ${CORE_SOURCES} ${MAIN_SOURCES_JIT})
     set_target_properties(CasioEmuNativeCore PROPERTIES POSITION_INDEPENDENT_CODE ON)
     target_include_directories(CasioEmuNativeCore BEFORE PUBLIC "${ONLINE_GENERATED_DIR}")
     target_include_directories(CasioEmuNativeCore PUBLIC ${CORE_INCLUDE_DIRS})
@@ -309,49 +308,7 @@ if(NOT CASIOEMU_WEB)
 endif()
 
 if(CASIOEMU_WEB)
-    list(FILTER MAIN_SOURCES_ROOT EXCLUDE REGEX "casioemu\\.cpp$")
-    list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "SysDialog\\.cpp$")
-    list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "DiscordRPC\\.cpp$")
-    if(CASIOEMU_CORE_WEB)
-        list(FILTER MAIN_SOURCES_WEB EXCLUDE REGEX "web_main\\.cpp$")
-    else()
-        list(FILTER MAIN_SOURCES_WEB EXCLUDE REGEX "core_api\\.cpp$")
-    endif()
-    set(MAIN_SOURCES
-        ${MAIN_SOURCES_ROOT}
-        ${MAIN_SOURCES_MINIZ}
-        ${MAIN_SOURCES_TINYXML2}
-        ${MAIN_SOURCES_CHIPSET}
-        ${MAIN_SOURCES_EXT}
-        ${MAIN_SOURCES_EXT_CAM}
-        ${MAIN_SOURCES_PERIPHERAL}
-        ${MAIN_SOURCES_WEB}
-        ${MAIN_SOURCES_DESKTOP}
-    )
-    if(CASIOEMU_CORE_WEB)
-        list(APPEND MAIN_SOURCES
-            ${MAIN_SOURCES_IMGUI}
-            ${SOURCE_DIR}/Gui/5800FileSystem.cpp
-            ${SOURCE_DIR}/Gui/AddressWindow.cpp
-            ${SOURCE_DIR}/Gui/BitmapViewer.cpp
-            ${SOURCE_DIR}/Gui/CallAnalysis.cpp
-            ${SOURCE_DIR}/Gui/CodeViewer.cpp
-            ${SOURCE_DIR}/Gui/Editors.cpp
-            ${SOURCE_DIR}/Gui/FileDialog.cpp
-            ${SOURCE_DIR}/Gui/HwController.cpp
-            ${SOURCE_DIR}/Gui/Injector.cpp
-            ${SOURCE_DIR}/Gui/LabelViewer.cpp
-            ${SOURCE_DIR}/Gui/MemBreakPoint.cpp
-            ${SOURCE_DIR}/Gui/SnapshotWindow.cpp
-            ${SOURCE_DIR}/Gui/Theme.cpp
-            ${SOURCE_DIR}/Gui/ThemeManager.cpp
-            ${SOURCE_DIR}/Gui/Ui.cpp
-            ${SOURCE_DIR}/Gui/VariableWindow.cpp
-            ${SOURCE_DIR}/Gui/WatchWindow.cpp
-            ${SOURCE_DIR}/Gui/Localization.cpp
-            ${MAIN_SOURCES_ROP}
-        )
-    endif()
+    set(MAIN_SOURCES ${CORE_SOURCES} "${SOURCE_DIR}/Web/core_api.cpp")
 elseif(CASIOEMU_BUILD_DESKTOP)
     list(FILTER MAIN_SOURCES_EXT EXCLUDE REGEX "(Romu|U8Disas|ePSDisas)\\.cpp$")
     set(MAIN_SOURCES
@@ -373,22 +330,20 @@ else()
     set(MAIN_SOURCES "${SOURCE_DIR}/Server/main.cpp")
 endif()
 
-if(CASIOEMU_WEB)
-    list(APPEND MAIN_SOURCES ${MAIN_SOURCES_EPS6800_CORE} "${SOURCE_DIR}/Core/RuntimeState.cpp"
-        "${SOURCE_DIR}/Platform/Diagnostics.cpp")
-endif()
-if(CASIOEMU_WITH_NATIVE_SERVER)
+if(CASIOEMU_WITH_NATIVE_SERVER OR CASIOEMU_WEB)
     set(rom_db "${CMAKE_CURRENT_SOURCE_DIR}/roms.db")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rom_db}")
     file(READ "${rom_db}" rom_bytes HEX)
     string(REGEX REPLACE "(..)" "0x\\1," rom_bytes "${rom_bytes}")
     file(GENERATE OUTPUT "${ONLINE_GENERATED_DIR}/RomDatabase.inc" CONTENT "${rom_bytes}\n")
+    list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Models/ModelLibrary.cpp")
+endif()
+if(CASIOEMU_WITH_NATIVE_SERVER)
     list(APPEND MAIN_SOURCES
         "${SOURCE_DIR}/Server/AppRuntime.cpp"
         "${SOURCE_DIR}/WebView/Bridge.cpp"
         "${SOURCE_DIR}/Server/Plugins.cpp"
-        "${SOURCE_DIR}/Server/Worker.cpp"
-        "${SOURCE_DIR}/Models/ModelLibrary.cpp")
+        "${SOURCE_DIR}/Server/Worker.cpp")
     if(NOT ANDROID)
         list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Server/WebServer.cpp")
     endif()
@@ -398,10 +353,8 @@ endif()
 
 if(BUILD_EXECUTABLE)
     message(STATUS "Building executable")
-    if(CASIOEMU_CORE_WEB)
+    if(CASIOEMU_WEB)
         set(TARGET_NAME "CasioEmuCore")
-    elseif(CASIOEMU_WEB)
-        set(TARGET_NAME "CasioEmuWeb")
     else()
         set(TARGET_NAME "CasioEmuMsvc")
     endif()
@@ -447,28 +400,6 @@ if(CMAKE_OBJCXX_COMPILER_LOADED)
     # SysDialog.mm is also built when the macOS WebView host is disabled.
     set_target_properties(${TARGET_NAME} PROPERTIES
         OBJCXX_STANDARD ${CMAKE_CXX_STANDARD} OBJCXX_STANDARD_REQUIRED ON)
-endif()
-
-if(CASIOEMU_CORE_WEB)
-    find_package(Python3 COMPONENTS Interpreter)
-    if(NOT Python3_Interpreter_FOUND)
-        message(FATAL_ERROR "Python3 is required to build the web GUI font subset")
-    endif()
-    add_custom_command(
-        OUTPUT "${GUI_FONT_SUBSET}"
-        COMMAND ${Python3_EXECUTABLE}
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_gui_font_subset.py"
-            "--project-root" "${CMAKE_CURRENT_SOURCE_DIR}"
-            "--output" "${GUI_FONT_SUBSET}"
-            "--python" "${Python3_EXECUTABLE}"
-        DEPENDS
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_gui_font_subset.py"
-            ${GUI_FONT_LOCALE_SOURCES}
-        COMMENT "Building bundled ImGui CJK fallback font subset"
-        VERBATIM
-    )
-    add_custom_target(CasioEmuGuiFontSubset DEPENDS "${GUI_FONT_SUBSET}")
-    add_dependencies(${TARGET_NAME} CasioEmuGuiFontSubset)
 endif()
 
 if(NOT CASIOEMU_WEB)
@@ -642,73 +573,40 @@ if(MSVC)
 endif()
 
 if(CASIOEMU_WEB)
-    target_compile_options(${TARGET_NAME} PRIVATE
+    target_compile_options(${TARGET_NAME} PRIVATE -fexceptions)
+    target_include_directories(${TARGET_NAME} PRIVATE "${ONLINE_GENERATED_DIR}" "${THIRD_PARTY_DIR}/spdlog/include")
+    target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_ENABLE_KEYBOARD_KI_WRITE)
+    target_link_options(${TARGET_NAME} PRIVATE
         -fexceptions
-        -sUSE_SDL=2
-        -sUSE_SDL_IMAGE=2
+        -sDISABLE_EXCEPTION_CATCHING=0
+        -sALLOW_MEMORY_GROWTH=1
+        -sINITIAL_MEMORY=134217728
+        -sSTACK_SIZE=8388608
+        "SHELL:--post-js '${CMAKE_CURRENT_SOURCE_DIR}/web/bridge.js'"
+        -sEXIT_RUNTIME=0
+        -sFORCE_FILESYSTEM=1
+        -sMODULARIZE=1
+        -sEXPORT_NAME=CasioEmuCoreModule
+        "SHELL:-sEXPORTED_RUNTIME_METHODS=['FS','IDBFS','ccall','cwrap','HEAPU8']"
+        "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_casioemu_core_set_status_indicators','_casioemu_core_set_eps_config','_casioemu_core_set_ti_dram_banks','_casioemu_core_set_model_id','_casioemu_core_init_real_rom','_casioemu_core_init_real_rom_with_flash','_casioemu_core_init_sim_rom','_casioemu_core_shutdown','_casioemu_core_start','_casioemu_core_stop','_casioemu_core_reset','_casioemu_core_is_running','_casioemu_core_cpu_time','_casioemu_core_qr_update','_casioemu_core_qr_active','_casioemu_core_qr_version','_casioemu_core_qr_revision','_casioemu_core_qr_data','_casioemu_core_button_event','_casioemu_core_sdl_key_event','_casioemu_core_bind_sdl_key','_casioemu_core_set_display_color','_casioemu_core_set_screen_shadow','_casioemu_core_set_lcd_ghosting','_casioemu_core_update_frame','_casioemu_core_frame_ptr','_casioemu_core_frame_width','_casioemu_core_frame_height','_casioemu_core_status_alpha_ptr','_casioemu_core_status_alpha_len','_casioemu_core_set_solar_voltage','_casioemu_core_set_battery_voltage','_casioemu_core_persistent_ram_size','_casioemu_core_save_persistent_ram','_casioemu_core_load_persistent_ram','_casioemu_core_snapshot_ptr','_casioemu_core_snapshot_len','_casioemu_core_save_snapshot','_casioemu_core_load_snapshot','_casioemu_core_rom_version']"
+        -lidbfs.js
     )
-    if(CASIOEMU_CORE_WEB)
+    set_property(TARGET ${TARGET_NAME} APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/bridge.js")
+    if(CASIOEMU_WEB_DEBUG_INFO)
         target_compile_options(${TARGET_NAME} PRIVATE
-            -pthread
+            -gsource-map
+            -fno-omit-frame-pointer
         )
-        target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_CORE_WEB CASIOEMU_DISABLE_RAM_IMAGE CASIOEMU_ENABLE_KEYBOARD_KI_WRITE)
         target_link_options(${TARGET_NAME} PRIVATE
-            -pthread
-            -fexceptions
-            -sDISABLE_EXCEPTION_CATCHING=0
-            -sUSE_PTHREADS=1
-            -sPTHREAD_POOL_SIZE=4
-            -sDEFAULT_PTHREAD_STACK_SIZE=8388608
-            -sUSE_SDL=2
-            -sUSE_SDL_IMAGE=2
-            "SHELL:-sSDL2_IMAGE_FORMATS=[\"png\"]"
-            -sALLOW_MEMORY_GROWTH=1
-            -sINITIAL_MEMORY=134217728
-            -sSTACK_SIZE=8388608
-            -sEXIT_RUNTIME=0
-            -sFORCE_FILESYSTEM=1
-            -sMODULARIZE=1
-            -sEXPORT_NAME=CasioEmuCoreModule
-            "SHELL:-sEXPORTED_RUNTIME_METHODS=['FS','IDBFS','ccall','cwrap','HEAPU8']"
-            "SHELL:-sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_casioemu_core_set_status_indicators','_casioemu_core_set_eps_config','_casioemu_core_set_ti_dram_banks','_casioemu_core_set_model_id','_casioemu_core_init_real_rom','_casioemu_core_init_real_rom_with_flash','_casioemu_core_init_sim_rom','_casioemu_core_shutdown','_casioemu_core_start','_casioemu_core_stop','_casioemu_core_reset','_casioemu_core_is_running','_casioemu_core_cpu_time','_casioemu_core_qr_update','_casioemu_core_qr_active','_casioemu_core_qr_version','_casioemu_core_qr_revision','_casioemu_core_qr_data','_casioemu_core_button_event','_casioemu_core_sdl_key_event','_casioemu_core_bind_sdl_key','_casioemu_core_set_display_color','_casioemu_core_set_screen_shadow','_casioemu_core_set_lcd_ghosting','_casioemu_core_update_frame','_casioemu_core_frame_ptr','_casioemu_core_frame_width','_casioemu_core_frame_height','_casioemu_core_status_alpha_ptr','_casioemu_core_status_alpha_len','_casioemu_core_set_solar_voltage','_casioemu_core_set_battery_voltage','_casioemu_core_persistent_ram_size','_casioemu_core_save_persistent_ram','_casioemu_core_load_persistent_ram','_casioemu_core_snapshot_ptr','_casioemu_core_snapshot_len','_casioemu_core_save_snapshot','_casioemu_core_load_snapshot','_casioemu_core_rom_version','_casioemu_core_gui_supported','_casioemu_core_gui_attach','_casioemu_core_gui_detach','_casioemu_core_gui_is_attached','_casioemu_core_gui_frame','_casioemu_core_gui_frame_ptr','_casioemu_core_gui_frame_len','_casioemu_core_gui_width','_casioemu_core_gui_height','_casioemu_core_gui_set_locale','_casioemu_core_gui_pointer','_casioemu_core_gui_wheel','_casioemu_core_gui_key','_casioemu_core_gui_text','_casioemu_core_gui_want_text_input','_casioemu_core_gui_ime_visible','_casioemu_core_gui_ime_x','_casioemu_core_gui_ime_y','_casioemu_core_gui_ime_line_height','_casioemu_core_gui_set_clipboard_text','_casioemu_core_gui_clipboard_write_pending','_casioemu_core_gui_clipboard_write_text','_casioemu_core_gui_clipboard_write_revision','_casioemu_core_gui_clipboard_write_ack','_casioemu_core_gui_file_request_pending','_casioemu_core_gui_file_request_kind','_casioemu_core_gui_file_request_path','_casioemu_core_gui_file_request_name','_casioemu_core_gui_file_request_ack','_casioemu_core_gui_file_request_complete']"
-            "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/locales@/locales"
-            "SHELL:--preload-file ${GUI_FONT_SUBSET}@/fonts/CasioEmuGuiCJKSubset.otf"
-            -lidbfs.js
+            -gsource-map
+            --profiling-funcs
+            -sASSERTIONS=2
+            -sSAFE_HEAP=1
+            -sSTACK_OVERFLOW_CHECK=2
         )
-        if(CASIOEMU_WEB_DEBUG_INFO)
-            target_compile_options(${TARGET_NAME} PRIVATE
-                -gsource-map
-                -fno-omit-frame-pointer
-            )
-            target_link_options(${TARGET_NAME} PRIVATE
-                -gsource-map
-                --profiling-funcs
-                -sASSERTIONS=2
-                -sSAFE_HEAP=1
-                -sSTACK_OVERFLOW_CHECK=2
-            )
-        endif()
-        set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".js")
-    else()
-        target_link_options(${TARGET_NAME} PRIVATE
-            -fexceptions
-            -sDISABLE_EXCEPTION_CATCHING=0
-            -sUSE_SDL=2
-            -sUSE_SDL_IMAGE=2
-            "SHELL:-sSDL2_IMAGE_FORMATS=[\"png\",\"svg\"]"
-            -sALLOW_MEMORY_GROWTH=1
-            -sINITIAL_MEMORY=134217728
-            -sEXIT_RUNTIME=0
-            -sFORCE_FILESYSTEM=1
-            "SHELL:-sEXPORTED_RUNTIME_METHODS=['FS','IDBFS','ccall','cwrap','UTF8ToString']"
-            "SHELL:-sEXPORTED_FUNCTIONS=['_main','_casioemu_web_start','_casioemu_web_stop','_casioemu_web_pause','_casioemu_web_reset','_casioemu_web_resize','_casioemu_web_syncfs']"
-            --shell-file
-            "${CMAKE_CURRENT_SOURCE_DIR}/web/shell.html"
-            "SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/locales@/locales"
-            -lidbfs.js
-        )
-        set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".html")
     endif()
+    set_target_properties(${TARGET_NAME} PROPERTIES SUFFIX ".js")
+    add_subdirectory(../frontend "${CMAKE_CURRENT_BINARY_DIR}/frontend")
 elseif(ANDROID)
     target_link_libraries(${TARGET_NAME} PRIVATE log android)
     target_link_options(${TARGET_NAME} PRIVATE "-Wl,-z,max-page-size=16384")

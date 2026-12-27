@@ -219,9 +219,7 @@ namespace casioemu {
 	}
 
 	void Chipset::PersistEpsRam() {
-	#ifdef CASIOEMU_DISABLE_RAM_IMAGE
-		return;
-	#else
+		if (emulator.storage == Emulator::Storage::Host) return;
 		const std::lock_guard lock(eps_ram_save_mutex);
 		if (!epscpu)
 			return;
@@ -232,7 +230,6 @@ namespace casioemu {
 		catch (const std::exception& error) {
 			logger::Warn("EPS","Failed to save RAM image: %s",ModelErrorForLog(error).c_str());
 		}
-	#endif
 	}
 
 	bool Chipset::ReloadRom(std::string& error) {
@@ -771,8 +768,7 @@ namespace casioemu {
 				if (!epscpu->LoadFlash(flash_data))
 					PANIC("Failed to load EPS flash image\n");
 			}
-		#ifndef CASIOEMU_DISABLE_RAM_IMAGE
-			if (emulator.HasModelResource("ram.dmp")) {
+			if (emulator.storage == Emulator::Storage::ModelFiles && emulator.HasModelResource("ram.dmp")) {
 				try {
 					const auto saved_ram = emulator.ReadModelResource("ram.dmp");
 					if (!epscpu->ImportRam(saved_ram))
@@ -784,6 +780,7 @@ namespace casioemu {
 					logger::Warn("EPS","Failed to load RAM image: %s",ModelErrorForLog(error).c_str());
 				}
 			}
+#ifndef __EMSCRIPTEN__
 			eps_ram_save_thread_stop = false;
 			eps_ram_save_thread = std::thread([this] {
 				std::unique_lock lock(eps_ram_save_thread_mutex);
@@ -1355,7 +1352,7 @@ namespace casioemu {
 			peripheral->HostTick(now);
 	}
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
     void Chipset::PersistStorage() {
         const std::lock_guard execution_lock(emulator.access_mx);
         for (auto* peripheral:peripherals) peripheral->PersistStorage();

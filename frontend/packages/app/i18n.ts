@@ -1,5 +1,5 @@
 import type { PluginTranslations } from '../sdk'
-import { computed, watchEffect } from 'vue'
+import { computed, ref, watchEffect } from 'vue'
 import { nativeBridge } from '../sdk/transport'
 import { preference } from './preferences'
 import { matchLocale, parseLocale } from './locale'
@@ -13,8 +13,10 @@ export const languages = Object.entries(messages).map(([id,dict])=>({
   id, name:dict['Localization.LanguageName'] || id
 }))
 const choice=preference('locale',raw=>raw ?? '')
+// The embedded debugger follows the host without changing the standalone preference.
+export const hostLocale=ref('')
 export const locale=computed({
-  get:()=>matchLocale(Object.keys(messages),[choice.value,...navigator.languages]),
+  get:()=>matchLocale(Object.keys(messages),hostLocale.value?[hostLocale.value]:[choice.value,...navigator.languages]),
   set:(id:string)=>{choice.value=id}
 })
 export function t(key:string) {

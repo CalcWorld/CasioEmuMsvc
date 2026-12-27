@@ -19,4 +19,6 @@ window.addEventListener('emu-back',event=>{
 },true)
 const host=nativeBridge()
 if(host?.mobile)watchEffect(()=>host.send('android-theme:'+theme.value))
-createApp(App).mount('#app')
+function mount(){createApp(App).mount('#app')}
+if(import.meta.env.MODE==='wasm')void import('../wasm/backend').then(m=>{m.install();mount()})
+else mount()

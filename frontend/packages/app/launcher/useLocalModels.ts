@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { catalog, refreshModels, stopInstance, type Entry } from '../../sdk'
 import { readRecent, rememberRecent } from '../launch'
+import { localBackend } from '../../sdk/transport'
 import type { EmulatorWindows } from './useEmulatorWindows'
 
 export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void) {
@@ -63,6 +64,10 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   }
   function open(m:Entry) {
     if(windows.isOpening(m.id)||state(m)==='closing') return
+    if(localBackend && m.state==='off' && models.value.some(other=>other.state==='running')){
+      notify('Web.InstanceLimit')
+      return
+    }
     windows.open(m.activePresentation?{...m,...m.activePresentation}:m,{
       online:false,ready:ready.value.has(m.id),onReadyFocus:()=>{recent.value=rememberRecent(m.id)}
     })
