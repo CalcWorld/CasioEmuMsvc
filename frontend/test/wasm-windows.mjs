@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {createRequire} from 'node:module'
+import {resolve,sep} from 'node:path'
+
+const {chromium}=createRequire(import.meta.url)('playwright')
+const [site,...models]=process.argv.slice(2)
+assert(site && models.length===2,'Expected site directory and two model folders')
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+try{
+  const context=await browser.newContext({locale:'en-US'})
+  const url='http://localhost/standalone/'
+  await context.route(url+'**',route=>{
+    const file=resolve(site,decodeURIComponent(new URL(route.request().url()).pathname.slice('/standalone/'.length))||'index.html')
+    assert(file.startsWith(resolve(site)+sep))
+    return route.fulfill({path:file})
+  })
+  context.setDefaultTimeout(8000)
+  const page=await context.newPage()
+  const button=(p,name)=>p.getByRole('button',{name,exact:true})
+  const popup=async(p,action)=>{
+    const [child]=await Promise.all([p.waitForEvent('popup'),action.click()])
+    return child
+  }
+  async function launch(){
+    const child=await popup(page,button(page,'Launch').first())
+    await child.locator('.key').first().waitFor({state:'attached'})
+    return child
+  }
+  await page.goto(url)
+  const folder=page.locator('input[webkitdirectory]')
+  await folder.setInputFiles(resolve(models[0]))
+  const first=await launch()
+  await folder.setInputFiles(resolve(models[1]))
+  const second=await launch()
+  await button(page,'Enter').nth(1).waitFor()
+  await button(page,'Enter').first().click()
+  assert.equal(context.pages().length,3)
+  await first.locator('.device-menu').click()
+  const debug=await popup(first,button(first,'Open debugger window'))
+  await debug.getByRole('tab',{name:'Hardware',exact:true}).click()
+  const lcd=await popup(debug,button(debug,'Pop-up Screen'))
+  await lcd.locator('canvas').waitFor()
+  const save=p=>p.evaluate(()=>window.casioEmuCoreTools.save())
+  const readRam=p=>page.evaluate(async id=>{
+    const db=await new Promise((ok,fail)=>{
+      const req=indexedDB.open('/library/'+id)
+      req.onsuccess=()=>ok(req.result)
+      req.onerror=()=>fail(req.error)
+    })
+    const req=db.transaction('FILE_DATA').objectStore('FILE_DATA').get('/library/'+id+'/ram.dmp')
+    db.close()
+    return new Promise((ok,fail)=>{
+      req.onerror=()=>fail(req.error)
+      req.onsuccess=()=>ok(req.result?.timestamp.getTime())
+    })
+  },new URLSearchParams(new URL(p.url()).hash.slice(2)).get('id'))
+  await save(first)
+  const stamp=await readRam(first)
+  assert(stamp)
+  await save(second)
+  assert(await readRam(second))
+  assert.equal(await readRam(first),stamp)
+  const closed=[first,second,debug,lcd].map(p=>p.waitForEvent('close'))
+  await page.reload()
+  await Promise.all(closed)
+  await button(page,'Launch').nth(1).waitFor()
+  const restarted=await launch()
+  const current=page.locator('article').filter({has:button(page,'Stop')})
+  await current.locator('.model-options').click()
+  assert(await current.locator('.model-menu .remove').isDisabled())
+  await current.locator('.model-options').click()
+  await Promise.all([restarted.waitForEvent('close'),button(page,'Stop').click()])
+  console.log('PASS independent model windows, storage, debugger, LCD and launcher lifecycle')
+  const source=page.locator('article').first()
+  await source.locator('.model-options').click()
+  await button(source,'Export').click()
+  const password='中文Test'
+  await page.locator('.export-dialog[open] input').fill(password)
+  const [download]=await Promise.all([
+    page.waitForEvent('download'),page.locator('.export-dialog[open] button[type=submit]').click()
+  ])
+  await page.locator('input[accept=".package"]').setInputFiles({
+    name:'WasmCopy.package',mimeType:'application/octet-stream',buffer:await readFile(await download.path())
+  })
+  await page.locator('.package-form input').fill(password)
+  await page.locator('.package-form button.primary').click()
+  const copy=page.locator('article').filter({hasText:'WasmCopy'})
+  await copy.locator('.model-options').click()
+  await copy.locator('[data-editor-open]').click()
+  await page.locator('.form-grid input[type=text]').first().fill('Edited model')
+  await page.locator('.editor-actions .save').click()
+  await page.locator('.editor-back').click()
+  await copy.getByText('Edited model',{exact:true}).waitFor()
+  await page.reload()
+  await copy.getByText('Edited model',{exact:true}).waitFor()
+  await copy.locator('.model-options').click()
+  await copy.locator('.model-menu .remove').click()
+  const dialog=page.locator('dialog[open]')
+  const submit=dialog.locator('button[type=submit]')
+  await dialog.locator('input').fill('wasmcopy')
+  assert(await submit.isDisabled())
+  await dialog.locator('input').fill('WasmCopy')
+  await submit.click()
+  await copy.waitFor({state:'detached'})
+  await page.reload()
+  await button(page,'Launch').nth(1).waitFor()
+  assert.equal(await page.locator('article').count(),2)
+  console.log('PASS encrypted package, editor, persistence and deletion')
+}finally{await browser.close()}

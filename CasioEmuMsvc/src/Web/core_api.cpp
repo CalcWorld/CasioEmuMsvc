@@ -977,6 +977,30 @@ namespace {
 	Bytes output;
 	Json exchangePackets(const Json &cmd, unsigned channel) {
 		const auto &op = cmd.at(0);
+		if (!channel && op == "library") {
+			// The worker stages large input files in MEMFS, outside the command stack.
+			const auto action = cmd.at(1).get<std::string>();
+			const auto path = cmd.at(2).get<std::string>();
+			if (action == "editor") return library::readEditor(path);
+			if (action == "save") {
+				std::ifstream input("/tmp/editor.json");
+				auto updated = library::saveEditor(path, Json::parse(input));
+				return library::editorSnapshot(path, updated);
+			}
+			if (action == "export") {
+				const auto bytes = library::exportPackage(path, cmd.at(3).get<std::string>());
+				return Json::binary(Bytes(bytes.begin(), bytes.end()));
+			}
+			if (action == "import") {
+				std::ifstream input("/tmp/import.package", std::ios::binary);
+				std::string bytes{std::istreambuf_iterator<char>(input), {}};
+				std::string folder;
+				library::importPackage("/tmp", bytes, path, cmd.at(3).get<std::string>(),
+					[&](const auto &dest) { folder = dest.filename().string(); });
+				return folder;
+			}
+			throw std::invalid_argument("Unknown library operation");
+		}
 		if (op == "inspect" || op == "load") {
 			std::string path = cmd.at(1);
 			ModelInfo m{};
@@ -1087,9 +1111,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE const uint8_t *casioemu_core_exchange(unsigned c
 																	  int length) {
 	try {
 		auto cmd = Json::from_msgpack(data, data + length);
-		if (!wire::validSize(cmd, length))
+		if (!(channel == 0 && length <= 8192 && cmd.is_array() && !cmd.empty() && cmd[0] == "library") &&
+			!wire::validSize(cmd, length))
 			throw std::invalid_argument("Invalid command");
 		output = Json::to_msgpack(exchangePackets(cmd, channel));
+	} catch (const library::ServiceError &e) {
+		output = Json::to_msgpack(Json{{"error",e.what()},{"field",e.field},{"detail",e.detail},
+			{"status",e.kind==library::Failure::conflict?409:e.kind==library::Failure::rejected?422:400}});
 	} catch (const std::exception &e) {
 		output = Json::to_msgpack(Json{{"error", e.what()}});
 	}

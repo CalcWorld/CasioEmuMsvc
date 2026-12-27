@@ -1,3 +1,4 @@
+import { localBackend } from '../../sdk/transport'
 import { pageParams, pageUrl } from '../navigation'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { t } from '../i18n'
@@ -7,7 +8,7 @@ export function useEditorNavigation(isDirty:()=>boolean|undefined) {
   // scroll, focus or local instance windows.
   function editParam() {
     const id=pageParams().get('edit')
-    return id && /^[0-9]{1,20}$/.test(id)?id:null
+    return id && (localBackend?/^\d+-\d+$/:/^[0-9]{1,20}$/).test(id)?id:null
   }
   const editing=ref(editParam())
   let editorScroll=0, editorTrigger:HTMLElement|undefined, skipLeaveConfirmation=false

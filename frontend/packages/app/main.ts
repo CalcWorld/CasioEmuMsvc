@@ -3,6 +3,7 @@ import { darkMode, theme } from './preferences'
 import { nativeBridge } from '../sdk/transport'
 import './theme.css'
 import App from './App.vue'
+import { t } from './i18n'
 import './style.css'
 import './debug.css'
 import icon from '../../../CasioEmuMsvc/icon.ico'
@@ -20,5 +21,8 @@ window.addEventListener('emu-back',event=>{
 const host=nativeBridge()
 if(host?.mobile)watchEffect(()=>host.send('android-theme:'+theme.value))
 function mount(){createApp(App).mount('#app')}
-if(import.meta.env.MODE==='wasm')void import('../wasm/backend').then(m=>{m.install();mount()})
+if(import.meta.env.MODE==='wasm')void import('../wasm/backend').then(m=>{
+  if(m.install())mount()
+  else document.getElementById('app')!.textContent=t('Web.Offline')
+})
 else mount()

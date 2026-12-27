@@ -1,27 +1,22 @@
-import { encode, decode } from '@msgpack/msgpack'
-import { hostLocale } from '../app/i18n'
+import { connect, attachDebugger, type Host, type Peer } from './connection'
+import { shallowReactive } from 'vue'
 import { routes, type Entry, type LcdSettings } from '../sdk/protocol'
-import { useLocalBackend, type BinaryConnection, type DisplayLayout } from '../sdk/transport'
+import { localBackend, useLocalBackend } from '../sdk/transport'
 
-type Host={
-  info?():{language?:string}
-  display?():DisplayLayout
-  exchange(channel:number,packet:Uint8Array):Promise<Uint8Array>
-}
-type Peer=Window & {casioEmuCoreTools?:Host}
 const params=new URLSearchParams(location.hash.slice(2))
 const embedded=params.has('debugger')
-const panels=new Map<string,string>()
+const modelId=params.get('id')
+const panels=shallowReactive(new Map<string,string>())
 let lcd:LcdSettings=JSON.parse(localStorage.getItem('wasm.lcd')||'null')??{ghosting:false,fps:60}
 
 function startWorker(){
   const worker=new Worker(new URL('./worker.js',import.meta.url))
   let id=0
   const pending=new Map<number,{resolve:(data:any)=>void,reject:(reason:unknown)=>void}>()
-  worker.onmessage=({data:{id,result,error}})=>{
+  worker.onmessage=({data:{id,result,error,status,field,detail}})=>{
     const call=pending.get(id)
     pending.delete(id)
-    if(error)call?.reject(Error(error))
+    if(error)call?.reject(Object.assign(Error(error),{status,field,detail}))
     else call?.resolve(result)
   }
   let failed:Error|undefined
@@ -37,84 +32,91 @@ function startWorker(){
       pending.set(id,{resolve,reject})
     })
   }
-  const ready=call('init',new URL('./CasioEmuCore.js',location.href).href,lcd)
+  const ready=call('init',new URL('./CasioEmuCore.js',location.href).href,lcd,modelId)
   const request=(op:string,...args:unknown[])=>ready.then(()=>call(op,...args))
   const save=()=>void request('save').catch(console.error)
+  if(!modelId)return request
+  window.addEventListener('storage',event=>{
+    if(event.key!=='wasm.lcd'||!event.newValue)return
+    lcd=JSON.parse(event.newValue)
+    void request('settings',lcd).catch(console.error)
+  })
   window.addEventListener('pagehide',save)
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save()})
   return request
 }
 
-function connect(host:Host):BinaryConnection {
-  const channel=crypto.getRandomValues(new Uint32Array(1))[0] || 1
-  let open=true, timer=0
-  async function send(packet:Uint8Array){
-    try {
-      const batch=decode(await host.exchange(channel,packet)) as unknown[][]|{error:string}
-      if(!Array.isArray(batch))throw Error(batch.error)
-      for(const message of batch)if(open)socket.onmessage?.({data:message})
-    }catch(error){
-      if(!open)return
-      console.error(error)
-      socket.close()
-      socket.onclose?.()
-    }
-  }
-  const socket:BinaryConnection={
-    onmessage:null,onclose:null,get readyState(){return open?1:3},send,
-    close(){
-      if(!open)return
-      open=false
-      clearTimeout(timer)
-      window.removeEventListener('pagehide',hide)
-      void send(encode(['detach']))
-    }
-  }
-  function hide(event:PageTransitionEvent){if(!event.persisted)socket.close()}
-  window.addEventListener('pagehide',hide)
-  async function poll(first=false){
-    const start=performance.now()
-    await send(encode([first?'attach':'poll']))
-    if(open)timer=window.setTimeout(poll,1000/(embedded?30:lcd.fps)-(performance.now()-start))
-  }
-  void poll(true)
-  return socket
-}
-
 export function install(){
-  const call=embedded?null:startWorker()
-  const peer:Peer|null=embedded?(window.parent===window?window.opener:window.parent):null
-  if(peer?.casioEmuCoreTools?.info){
-    const sync=()=>{hostLocale.value=peer.casioEmuCoreTools?.info?.().language || 'en'}
-    sync()
-    peer.addEventListener('emu-language-change',sync)
-    window.addEventListener('pagehide',event=>{
-      if(!event.persisted)peer.removeEventListener('emu-language-change',sync)
-    })
+  if(embedded)return attachDebugger()
+  const call=startWorker()
+  const host:Host={exchange:(channel,packet)=>call('exchange',channel,packet)}
+  if(modelId){
+    // The debugger attaches to this window's worker, including its panel URL.
+    host.panel=id=>panels.get(id)??''
+    host.save=()=>call('save')
+    host.manage=(action,value)=>call('manage',modelId,action,value)
+    ;(window as Peer).casioEmuCoreTools=host
   }
-  const host:Host=call?{exchange:(channel,packet)=>call('exchange',channel,packet)}
-    :peer?.casioEmuCoreTools!
   async function catalog(){
-    const models:Entry[]=await call!('list')
+    const models:Entry[]=await call('list')
     for(const m of models){
-      if(!panels.has(m.id))panels.set(m.id,URL.createObjectURL(await call!('panel',m.id)))
+      if(!panels.has(m.id))panels.set(m.id,URL.createObjectURL(await call('panel',m.id)))
     }
     return models
   }
+  function dropPanel(id:string){
+    const url=panels.get(id)
+    if(url)URL.revokeObjectURL(url)
+    panels.delete(id)
+  }
+  async function libraryRequest(path:string,options?:RequestInit){
+    const headers=new Headers(options?.headers)
+    const password=new TextDecoder().decode(Uint8Array.from(headers.get('X-CasioEmu-Package-Password')??'',c=>c.charCodeAt(0)))
+    if(path===routes.importPackage){
+      const file=options?.body
+      if(!(file instanceof Blob) || !file.size || file.size>16*1024*1024)return new Response(null,{status:413})
+      const bytes=new Uint8Array(await file.arrayBuffer())
+      await call('import',null,{bytes,password,name:headers.get('X-CasioEmu-Package-Name')??'model'})
+      return new Response(null,{status:201})
+    }
+    const id=path.match(/\/(\d+-\d+)$/)?.[1]
+    if(!id)return new Response(null,{status:404})
+    const owner=localBackend?.modelWindow?.(id) as Peer|undefined
+    if(path===routes.deleteModel(id) && options?.method==='DELETE'){
+      if(owner)return Response.json({error:'running'},{status:409})
+      await call('remove',id)
+      dropPanel(id)
+      return done()
+    }
+    if(path!==routes.editor(id) && path!==routes.exportPackage(id))return new Response(null,{status:404})
+    const action=path===routes.exportPackage(id)?'export':options?.method==='PUT'?'save':'editor'
+    const value=action==='save'?String(options?.body):password
+    // A running worker owns the latest filesystem. Saving a stale launcher
+    // mount would roll back any RAM and snapshots created since startup.
+    const result=owner?await owner.casioEmuCoreTools!.manage!(action,value):await call('manage',id,action,value)
+    if(action==='export')return new Response(result,{headers:{'Content-Type':'application/octet-stream'}})
+    if(action==='save'){
+      if(owner)await call('manage',id,'refresh','')
+      dropPanel(id)
+      await catalog()
+    }
+    return Response.json(result)
+  }
   const done=()=>new Response(null,{status:204})
   useLocalBackend({
-    display:host?.display?.bind(host),
-    connect:()=>connect(host),
+    connect:()=>connect(host,()=>lcd.fps),
     panel:id=>panels.get(id)??'',
-    async save(){await call!('save')},
-    async importModel(files){await call!('import',files)},
+    async save(){await call('save')},
+    async importModel(files){await call('import',files)},
     async request(path,options){
-      if(!call)return Response.json({instances:[]})
-      if(path===routes.catalog)return Response.json({models:await catalog(),selected:'',onlineModels:false,modelTransfer:false})
+      if(path===routes.catalog)return Response.json({models:await catalog(),selected:'',onlineModels:false,modelTransfer:true})
       if(path===routes.refresh){await call('refresh');return done()}
       if(path===routes.instances)return Response.json({instances:(await catalog()).filter(m=>m.state==='running').map(m=>({...m,modelId:m.id,online:false}))})
       if(path===routes.launch){
-        try{await call('launch',options?.body);return done()}
+        try{
+          await Promise.all([catalog(),call('launch',options?.body)])
+          return done()
+        }
         catch(error){
           if(error instanceof Error && error.message==='instance-limit')
             return Response.json({error:error.message},{status:409})
@@ -133,7 +135,12 @@ export function install(){
         }
         return Response.json(lcd)
       }
-      return new Response(null,{status:404})
+      try{return await libraryRequest(path,options)}
+      catch(err){
+        const e=err as Error & {status?:number,field?:string,detail?:string}
+        return Response.json({error:e.message,field:e.field,detail:e.detail},{status:e.status||400})
+      }
     }
   })
+  return true
 }

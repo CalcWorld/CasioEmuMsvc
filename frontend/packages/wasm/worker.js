@@ -2,51 +2,92 @@ import { encode, decode } from '@msgpack/msgpack'
 
 let core, fs, active, lcd
 const models=new Map()
-const sync=populate=>new Promise((resolve,reject)=>fs.syncfs(populate,error=>error?reject(error):resolve()))
+// Each mount is a separate IndexedDB database. Never flush all mounts from
+// the launcher: the running windows may have newer RAM or snapshots.
+const library=id=>'/library/'+id
+function mount(path){
+  fs.mkdirTree(path)
+  fs.mount(core.IDBFS,{},path)
+}
+function sync(path,populate){
+  const volume=fs.lookupPath(path).node.mount
+  return new Promise((resolve,reject)=>volume.type.syncfs(volume,populate,error=>error?reject(error):resolve()))
+}
+const names=path=>fs.readdir(path).filter(name=>name!=='.' && name!=='..')
+function copyTree(from,to){
+  for(const file of names(from)){
+    const source=from+'/'+file,target=to+'/'+file
+    if(fs.isDir(fs.lstat(source).mode)){
+      fs.mkdir(target)
+      copyTree(source,target)
+    }else fs.writeFile(target,fs.readFile(source))
+  }
+}
+async function openModel(id,launcher){
+  if(!/^\d+-\d+$/.test(id))throw Error('Invalid model ID')
+  const path=library(id)
+  mount(path)
+  await sync(path,true)
+  if(launcher && !names(path).length){
+    // Older builds kept the actual files in the index. Leave the old copy intact.
+    copyTree('/models/'+id,path)
+    inspect(id)
+    await sync(path,false)
+  }else inspect(id)
+}
 function command(...args){
   const result=decode(core.exchange(0,encode(args)))
-  if(result.error)throw Error(result.error)
+  if(result.error)throw Object.assign(Error(result.error),result)
   return result
 }
 
 function inspect(id){
-  const path='/models/'+id
+  const path=library(id)
   const model=command('inspect',path)
   const label=path+'/.folder'
-  model.folder=fs.analyzePath(label).exists?fs.readFile(label,{encoding:'utf8'}):model.name
+  model.folder=fs.analyzePath(label).exists?fs.readFile(label,{encoding:'utf8'}):model.name||id
   models.set(id,{...model,id,panelRevision:id})
 }
 
 function refresh(){
-  for(const id of fs.readdir('/models')){
-    if(id.startsWith('.'))continue
+  for(const id of models.keys()){
     try{inspect(id)}catch(error){console.warn(id,error)}
   }
 }
 
-async function importModel(files){
+async function importModel(files,packageInfo){
   const id=crypto.getRandomValues(new Uint32Array(2)).join('-')
-  const root='/models/'+id
+  const root=library(id)
+  mount(root)
   try{
-    await writeModel(root,files)
+    if(packageInfo){
+      const {name,password,bytes}=packageInfo
+      fs.writeFile('/tmp/import.package',bytes)
+      let folder
+      try{
+        folder=command('library','import',name,password)
+        copyTree('/tmp/'+folder,root)
+        fs.writeFile(root+'/.folder',folder)
+      }finally{
+        fs.unlink('/tmp/import.package')
+        if(folder)removeTree('/tmp/'+folder)
+      }
+    }else await writeModel(root,files)
     inspect(id)
-    await sync(false)
+    fs.writeFile(root+'/.folder',models.get(id).folder)
+    await sync(root,false)
+    fs.mkdir('/models/'+id)
+    await sync('/models',false)
   }catch(error){
     models.delete(id)
-    if(fs.analyzePath(root).exists)removeTree(root)
+    fs.unmount(root)
+    fs.rmdir(root)
+    if(fs.analyzePath('/models/'+id).exists)fs.rmdir('/models/'+id)
     throw error
   }
 }
 
-function removeTree(path){
-  const mode=fs.lstat(path).mode
-  if(!fs.isDir(mode))return fs.unlink(path)
-  for(const name of fs.readdir(path))if(name!=='.' && name!=='..')removeTree(path+'/'+name)
-  fs.rmdir(path)
-}
-
 async function writeModel(root,files){
-  fs.mkdir(root)
   const folder=files[0].webkitRelativePath.split('/')[0]
   for(const file of files){
     const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(1):[file.name]
@@ -56,12 +97,63 @@ async function writeModel(root,files){
     fs.writeFile(path,new Uint8Array(await file.arrayBuffer()))
   }
   if(folder)fs.writeFile(root+'/.folder',folder)
+  else if(fs.analyzePath(root+'/.folder').exists)fs.unlink(root+'/.folder')
+}
+
+function removeTree(path){
+  for(const name of names(path)){
+    const child=path+'/'+name
+    if(fs.isDir(fs.lstat(child).mode))removeTree(child)
+    else fs.unlink(child)
+  }
+  fs.rmdir(path)
+}
+
+async function remove(id){
+  if(!models.has(id))throw Error('not-found')
+  if(active===id)throw Error('running')
+  const path=library(id)
+  // Retire the index entry first so an old import cannot be migrated again.
+  removeTree('/models/'+id)
+  await sync('/models',false)
+  models.delete(id)
+  fs.unmount(path)
+  fs.rmdir(path)
+  core.IDBFS.dbs[path]?.close()
+  delete core.IDBFS.dbs[path]
+  await new Promise((resolve,reject)=>{
+    const request=indexedDB.deleteDatabase(path)
+    request.onsuccess=resolve
+    request.onerror=()=>reject(request.error)
+  })
+}
+
+async function manage(id,action,value){
+  if(!models.has(id))throw Error('not-found')
+  const path=library(id)
+  if(!active)await sync(path,true)
+  if(action==='refresh'){
+    inspect(id)
+    return
+  }
+  if(action==='export')return command('library','export',path,value)
+  let result
+  if(action==='save'){
+    fs.writeFile('/tmp/editor.json',value)
+    try{result=command('library','save',path)}
+    finally{fs.unlink('/tmp/editor.json')}
+    await sync(path,false)
+    inspect(id)
+  }else result=command('library','editor',path)
+  result.folder=models.get(id).folder
+  result.panelRevision=id
+  return result
 }
 
 async function save(){
   if(!active)return
   command('save')
-  await sync(false)
+  await sync(library(active),false)
 }
 async function stop(id){
   if(!active || id!==active)return
@@ -73,7 +165,7 @@ async function launch(id){
   if(active===id)return
   if(!models.has(id))throw Error('Unknown model')
   if(active)throw Error("instance-limit")
-  const path='/models/'+id
+  const path=library(id)
   command('load',path)
   active=id
   core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)
@@ -81,25 +173,30 @@ async function launch(id){
 }
 
 const operations={
-  async init(url,settings){
+  async init(url,settings,id){
     lcd=settings
     self.importScripts(url)
     core=await self.CasioEmuCoreModule({locateFile:file=>new URL(file,url).href})
     fs=core.FS
-    fs.mkdirTree('/models')
-    fs.mount(core.IDBFS,{},'/models')
-    await sync(true)
-    refresh()
-    setInterval(()=>enqueue(save),15000)
+    if(id){
+      await openModel(id,false)
+      setInterval(()=>enqueue(save).catch(console.error),15000)
+    }else{
+      mount('/models')
+      await sync('/models',true)
+      for(const key of names('/models')){
+        try{await openModel(key,true)}catch(error){console.warn(key,error)}
+      }
+    }
   },
   list:()=>Array.from(models.values(),model=>({...model,state:model.id===active?'running':'off',
     instanceId:model.id===active?active:null,activePresentation:null})),
   panel(id){
     const file=models.get(id).panel
-    return new Blob([fs.readFile('/models/'+id+'/'+file)],{type:/\.svg$/i.test(file)?'image/svg+xml':'image/png'})
+    return new Blob([fs.readFile(library(id)+'/'+file)],{type:/\.svg$/i.test(file)?'image/svg+xml':'image/png'})
   },
   settings(value){lcd=value;if(active)core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)},
-  refresh,import:importModel,launch,stop,save,
+  refresh,import:importModel,launch,stop,save,manage,remove,
   exchange:(channel,packet)=>core.exchange(channel,packet)
 }
 
@@ -107,11 +204,11 @@ const operations={
 let queue=Promise.resolve()
 function enqueue(fn){
   const next=queue.then(fn)
-  queue=next.catch(console.error)
+  queue=next.catch(()=>{})
   return next
 }
 self.onmessage=({data:{op,args,id}})=>{
   enqueue(()=>operations[op](...args)).then(result=>{
     self.postMessage({id,result},result instanceof Uint8Array?[result.buffer]:[])
-  },error=>self.postMessage({id,error:error.message||String(error)}))
+  },error=>self.postMessage({id,error:error.message||String(error),status:error.status,field:error.field,detail:error.detail}))
 }

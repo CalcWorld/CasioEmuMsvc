@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { modelPanelUrl, type Entry } from '../sdk'
+import { apiFetch, routes, modelPanelUrl, type Entry } from '../sdk'
 import { position } from '../renderer'
 import { t } from './i18n'
 import SettingsPage from './SettingsPage.vue'
-import { consumeSamePageResult, type LaunchResult } from './launch'
-import PluginManager from './PluginManager.vue'
+import { forgetRecent, consumeSamePageResult, type LaunchResult } from './launch'
 import StartupNotices from './StartupNotices.vue'
 import ModelOptions from './launcher/ModelOptions.vue'
 import CloseDialog from './CloseDialog.vue'
@@ -22,6 +21,7 @@ import icon from '../../../CasioEmuMsvc/icon.ico'
 
 defineProps<{inactive?:boolean}>()
 
+const PluginManager=import.meta.env.MODE==='wasm'?null:defineAsyncComponent(()=>import('./PluginManager.vue'))
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 const editor=ref<InstanceType<typeof ModelEditor>>()
 const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
@@ -35,6 +35,32 @@ const actions=ref<string[]>([])
 const filePickerReady=ref(!nativeBridge())
 const {pendingPackage,password,managementStatus,managementBusy,nativePicker,chooseNativePackage,choosePackage,cancelPackage,importPackage,
   exportDialog,exportTarget,exportPassword,exporting,openExport,exportPackage,clearExport}=usePackageManagement(refresh,notify,()=>actions.value.includes('native-files'))
+
+const deleteDialog=ref<HTMLDialogElement>()
+const deleting=ref(false),confirmation=ref('')
+const deleteTarget=ref<Entry>()
+const canDelete=computed(()=>{
+  const target=deleteTarget.value
+  return target && !deleting.value && !!target.folder && confirmation.value===target.folder &&
+    models.value.some(m=>m.id===target.id && m.folder===target.folder && local.state(m)==='off' && !windows.isOpening(m.id))
+})
+function askDelete(m:Entry){
+  confirmation.value=''
+  deleteTarget.value=m
+  deleteDialog.value?.showModal()
+}
+async function deleteModel(){
+  const target=deleteTarget.value
+  if(!target || !canDelete.value)return
+  deleting.value=true
+  try{
+    await apiFetch(routes.deleteModel(target.id),{method:'DELETE'})
+    recent.value=forgetRecent(target.id)
+    deleteDialog.value?.close()
+    notify('Web.ModelDeleted',true)
+  }catch{deleteDialog.value?.close();notify('Web.DeleteFailed')}
+  finally{deleting.value=false;await refresh()}
+}
 
 const filter=ref<LauncherTab>('all')
 const browsing=computed(()=>filter.value!=='plugins' && filter.value!=='settings')
@@ -82,7 +108,7 @@ async function importFolder(event:Event) {
   const input=event.target as HTMLInputElement
   const files=Array.from(input.files??[])
   input.value=''
-  if(!localBackend || !files.length)return
+  if(!localBackend?.importModel || !files.length)return
   try {
     await localBackend.importModel(files)
     await refresh()
@@ -119,7 +145,7 @@ function restoreLauncher(event:PageTransitionEvent) {
   if(event.persisted) returnToLauncher()
 }
 function pollLauncher() {
-  if(location.pathname.startsWith('/emu'))return
+  if(!localBackend && location.pathname.startsWith('/emu'))return
   windows.poll()
   void remote.pollStops()
   if(!online.value) {
@@ -239,7 +265,7 @@ onUnmounted(()=>{
         <nav><button v-for="[key,text,count] in filters" :key="key" :class="{chosen:filter===key}" @click="selectTab(key)">{{ text }} <small v-if="count!==null">{{ count }}</small></button></nav>
       </div>
       <SettingsPage v-if="filter==='settings'" :native-files="nativePicker" :file-picker-ready="filePickerReady" @error="notify"/>
-      <PluginManager v-else-if="filter==='plugins'" @notify="notify"/>
+      <PluginManager v-else-if="PluginManager && filter==='plugins'" @notify="notify"/>
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
@@ -308,7 +334,7 @@ onUnmounted(()=>{
             </span>
           </div>
           <div class="card-actions">
-            <ModelOptions v-if="!localBackend" :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
+            <ModelOptions :running="local.state(m)!=='off'||windows.isOpening(m.id)" @remove="askDelete(m)" :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
               @export="openExport(m)" @shortcut="openShortcut(m)" @reveal="reveal(m.id)"/>
             <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
               @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>
@@ -333,6 +359,20 @@ onUnmounted(()=>{
         <div>
           <button type="button" class="tool-action" :disabled="shortcutBusy" @click="shortcutDialog?.close()">{{t('Button.Negative')}}</button>
           <button type="submit" class="tool-action primary" :disabled="shortcutBusy||!shortcut.name.trim()">{{t('Button.Positive')}}</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog ref="deleteDialog" class="model-dialog launcher-dialog export-dialog" aria-labelledby="delete-title"
+      @cancel="deleting && $event.preventDefault()" @close="deleteTarget=undefined">
+      <form @submit.prevent="deleteModel">
+        <h2 id="delete-title">{{t('Web.DeleteModel')}}</h2>
+        <label>{{t(localBackend?'Web.DeleteStoredHint':'Web.DeleteFolderHint')}}
+          <strong class="package-name confirm-folder">{{deleteTarget?.folder}}</strong>
+          <input v-model="confirmation" name="confirmFolder" autofocus autocomplete="off" spellcheck="false" :disabled="deleting">
+        </label>
+        <div>
+          <button class="tool-action" type="button" :disabled="deleting" @click="deleteDialog?.close()">{{t('Button.Negative')}}</button>
+          <button class="tool-action stop" type="submit" :disabled="!canDelete">{{t('SnapshotWindow.Delete')}}</button>
         </div>
       </form>
     </dialog>
@@ -432,6 +472,7 @@ onUnmounted(()=>{
 .package-form { flex: 1 1 100%; }
 .package-form input { flex: 0 1 190px; }
 .package-name { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.confirm-folder { display:block; margin-top:10px; white-space:pre-wrap; user-select:text; }
 .package-status { flex: 1 1 100%; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
 .model-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: var(--secondary); }
 .model-dialog input { display: block; padding: 9px 10px; border: 1px solid var(--outline); border-radius: 4px; margin-top: 6px; }

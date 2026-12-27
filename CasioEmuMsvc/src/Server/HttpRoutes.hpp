@@ -1,5 +1,6 @@
 #pragma once
 #include "LocalModels.hpp"
+#include "Base64.hpp"
 #include "PluginListeners.hpp"
 #include "InstanceManager.hpp"
 #include "PanelResource.hpp"
@@ -17,6 +18,12 @@ namespace casioemu::server {
 class HttpRoutes {
 	using Request=net::Request;
 	using Response=net::Response;
+	static std::string packagePassword(const Request& req) {
+		const auto encoded=req.headers.find("x-casioemu-package-password-base64");
+		if(encoded==req.headers.end())return req.get_header_value("X-CasioEmu-Package-Password");
+		try { return base64::fromBase64(encoded->second,2048); }
+		catch(const std::invalid_argument&) { throw ServiceError(Failure::invalid,"password-invalid"); }
+	}
 	struct Route {
 		std::string method;
 		std::regex path;
@@ -192,13 +199,17 @@ private:
 			if (!modelTransfer) {res.status=403;return;}
 			if (req.body.empty() || req.body.size()>16*1024*1024) {res.status=413;return;}
 			local.importModel(req.body,req.get_header_value("X-CasioEmu-Package-Name"),
-				req.get_header_value("X-CasioEmu-Package-Password"));
+				packagePassword(req));
 			res.status=201;
+		});
+		route("DELETE","/api/local/models/([0-9]{1,20})", [this](const Request& req,Response& res) {
+			local.deleteModel(req.parameter);
+			res.status=204;
 		});
 		route("POST","/api/local/export/([0-9]+)", [this](const Request& req,Response& res) {
 			if (!modelTransfer) {res.status=403;return;}
 			res.set_header("Cache-Control","no-store");
-			res.set_content(local.exportModel(req.parameter,req.get_header_value("X-CasioEmu-Package-Password")),
+			res.set_content(local.exportModel(req.parameter,packagePassword(req)),
 				"application/octet-stream");
 		});
 		route("GET","/api/local/editor/([0-9]{1,20})", [this](const Request& req,Response& res) {

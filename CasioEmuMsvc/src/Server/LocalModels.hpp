@@ -38,6 +38,23 @@ public:
 		});
 	}
 
+	void deleteModel(const std::string& id) {
+		std::lock_guard topology(importMutex);
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		const auto& folder=entry->folder;
+		if (entry->retired || folder.parent_path()!=fs::canonical(models) ||
+			fs::is_symlink(folder) || !fs::is_directory(folder) || fs::canonical(folder)!=folder)
+			throw ServiceError(Failure::missing,"not-found");
+		if (Catalog::active(entry).first) throw ServiceError(Failure::conflict,"running");
+		fs::remove_all(folder);
+		std::lock_guard lock(catalog.mutex);
+		std::lock_guard state(entry->mutex);
+		entry->retired=true;
+		catalog.entries.erase(id);
+		if(catalog.selected==id) catalog.selected.clear();
+	}
+
 	std::string exportModel(const std::string& id,const std::string& password) {
 		auto entry=local(id);
 		std::lock_guard operation(entry->operationMutex);

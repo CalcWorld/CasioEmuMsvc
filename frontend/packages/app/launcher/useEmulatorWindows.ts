@@ -3,7 +3,7 @@ import { navigateMobile, pageParams, pageUrl } from '../navigation'
 import { shallowReactive } from 'vue'
 import { stopInstance, type Entry, type Presentation } from '../../sdk'
 import { stagePreview, launchToken, launchReadyTimeout, setSamePageLaunch, type LaunchResult, type LaunchTarget } from '../launch'
-import { singleWindowHost } from '../../sdk/transport'
+import { localBackend, singleWindowHost } from '../../sdk/transport'
 import { activatePopup, hostOwnsPopup, usesNativeWindows } from '../host'
 import { emulatorPopupFeatures } from '../windows'
 
@@ -24,7 +24,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       if(!popup.closed) {
         const url=popup.location
         if(attempt && url.href==='about:blank') return record
-        if(url.origin===location.origin && /^\/emu\/?$/.test(url.pathname) && pageParams(url).get('id')===id)
+        if(url.origin===location.origin && (localBackend?url.pathname===location.pathname:/^\/emu\/?$/.test(url.pathname)) && pageParams(url).get('id')===id)
           return record
       }
     } catch { if(hostOwnsPopup(popup))return record /* Native host owns opaque-origin windows. */ }
@@ -41,6 +41,16 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       popup.close()
     }
     popups.delete(id)
+  }
+  if(localBackend){
+    localBackend.modelWindow=id=>owned(id)?.popup
+    window.addEventListener('pagehide',()=>{
+      for(const id of popups.keys())close(id)
+    })
+  }
+  async function save(id:string){
+    const popup=owned(id)?.popup as (Window & {casioEmuCoreTools?:{save?():Promise<void>}})|undefined
+    await popup?.casioEmuCoreTools?.save?.()
   }
   function poll() {
     for(const id of popups.keys()) {
@@ -86,7 +96,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
   // browser user activation. An online launch calls this after its response.
   function open(m:Target,{online,ready,onReadyFocus}:OpenOptions) {
     const old=owned(m.id)
-    if(old && (old.attempt || (m.state==='running' && ready))) {
+    if(old && (localBackend || old.attempt || (m.state==='running' && ready))) {
       if(!old.attempt) onReadyFocus?.()
       activatePopup(old.popup)
       return
@@ -100,14 +110,15 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       if(old) popup.location.replace(url)
       popups.set(m.id,{popup,attempt:{token:target.token,online,deadline:Date.now()+launchReadyTimeout+1000}})
       popup.focus()
-    } else if(!usesNativeWindows()) {
+    } else if(localBackend)notify('Web.PopupBlocked')
+    else if(!usesNativeWindows()) {
       setSamePageLaunch(target)
       if(singleWindowHost())navigateMobile(url)
       else location.assign(url)
     }
   }
 
-  return {open,close,cancelAttempt,poll,accept,acceptHost,isOpening:(id:string)=>popups.get(id)?.attempt?.online===false}
+  return {open,close,save,isOpen:(id:string)=>!!owned(id),cancelAttempt,poll,accept,acceptHost,isOpening:(id:string)=>popups.get(id)?.attempt?.online===false}
 }
 
 export type EmulatorWindows = ReturnType<typeof useEmulatorWindows>

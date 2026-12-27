@@ -80,12 +80,13 @@ export interface LocalBackend {
   request(path:string, options?:RequestInit):Promise<Response>
   connect(id:string):BinaryConnection
   panel(id:string):string
-  importModel(files:File[]):Promise<void>
-  save():Promise<void>
+  modelWindow?:(id:string)=>Window|undefined
+  importModel?(files:File[]):Promise<void>
+  save?():Promise<void>
 }
 export let localBackend:LocalBackend|undefined
 export function useLocalBackend(backend:LocalBackend){localBackend=backend}
-export function singleWindowHost(){return !!localBackend || Boolean(nativeBridge()?.mobile)}
+export function singleWindowHost(){return Boolean(nativeBridge()?.mobile)}
 
 // WebKit's isolated world relays a transferable buffer back to this document.
 // A missing or incompatible relay must not stall the channel.
@@ -268,8 +269,16 @@ export function saveAndroidFile(blob:Blob,name:string):Promise<boolean> {
 
 export async function request(path:string,options?:RequestInit) {
   if(localBackend)return localBackend.request(path,options)
-  if(!nativeBridge())return fetch(path,options)
   const present=new Headers(options?.headers)
+  if(!nativeBridge()){
+    // HTTP field parsers can trim non-ASCII bytes at either edge of a password.
+    const key='X-CasioEmu-Package-Password'
+    const password=present.get(key)
+    if(!password)return fetch(path,options)
+    present.delete(key)
+    present.set(key+'-Base64',btoa(password))
+    return fetch(path,{...options,headers:present})
+  }
   const forwarded=Object.fromEntries(headers.flatMap(name=>{
     const value=present.get(name)
     return value===null?[]:[[name,btoa(value)]]

@@ -87,7 +87,7 @@ onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
         <output aria-hidden="true">{{ buzzerVolume }}%</output>
       </span>
     </label>
-    <label>
+    <label v-if="!localBackend">
       {{ t('Web.StopOnClose') }}
       <input type="checkbox" role="switch" v-model="stopOnClose">
     </label>

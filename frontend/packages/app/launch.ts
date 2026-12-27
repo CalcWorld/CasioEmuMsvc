@@ -37,6 +37,11 @@ export function readRecent():string[] {
     return Array.isArray(value)?value.filter((id):id is string=>typeof id==='string'):[]
   } catch { return [] }
 }
+export function forgetRecent(id:string) {
+  const recent=readRecent().filter(old=>old!==id)
+  try { localStorage.setItem(recentKey,JSON.stringify(recent)) } catch { /* Storage can be unavailable. */ }
+  return recent
+}
 export function rememberRecent(id:string) {
   const recent=[id,...readRecent().filter(old=>old!==id)].slice(0,12)
   try { localStorage.setItem(recentKey,JSON.stringify(recent)) } catch { /* Storage can be unavailable. */ }

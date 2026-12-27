@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { localBackend } from '../sdk/transport'
+import { localBackend, singleWindowHost } from '../sdk/transport'
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
 import { ApiError, Client, transportReachable, watchConnectivity, stopInstance, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
 import { InputState, shortcuts } from '../sdk/input'
-import { singleWindowHost } from '../sdk/transport'
 import CloseDialog from './CloseDialog.vue'
 import { activatePopup, finishNativeClose, setStopOnClose, usesNativeWindows } from './host'
 import { popupRect } from './windows'
@@ -102,15 +101,7 @@ const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? st
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
-const storageNotice=ref('')
-let storageTimer=0
-async function saveStorage(){
-  try{await localBackend!.save();storageNotice.value='Web.Editor.Saved'}
-  catch{storageNotice.value='Web.SaveFailed'}
-  clearTimeout(storageTimer)
-  storageTimer=window.setTimeout(()=>storageNotice.value='',2000)
-}
-const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':storageNotice.value))
+const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 function render() {
   if (!frame.value || !model.value || !lcd.value) return
   drawLcd(lcd.value,model.value,frame.value)
@@ -280,7 +271,7 @@ function contextMenu(e:MouseEvent) {
 }
 let approved=false, leaving=false
 function needsStop(){
-  return !props.debug && stopOnClose.value && !launchFailed && error.value!=='Web.Stopped' && error.value!=='Web.Stopping'
+  return !localBackend && !props.debug && stopOnClose.value && !launchFailed && error.value!=='Web.Stopped' && error.value!=='Web.Stopping'
 }
 const stopDialog=ref<InstanceType<typeof CloseDialog>>()
 function beforeUnload(event:BeforeUnloadEvent) {
@@ -290,6 +281,10 @@ function guardClose(event:Event){
   if(!needsStop() || event.defaultPrevented)return
   event.preventDefault()
   stopDialog.value?.open()
+}
+function windowFocusLauncher(){
+  if(window.opener && !window.opener.closed)window.opener.focus()
+  else window.open(location.pathname,'_blank')
 }
 function goBack(){
   if(needsStop())stopDialog.value?.open()
@@ -306,9 +301,13 @@ async function leave(){
     try {if(needsStop())await stopInstance(props.id)}
     catch {approved=false;leaving=false;alert(t('Web.StopFailed'));return}
   }
+  if(localBackend && !props.debug){
+    try{await localBackend.save?.()}
+    catch{approved=false;leaving=false;alert(t('Web.SaveFailed'));return}
+  }
   if(singleWindowHost())navigateMobile('/')
   else if(window.opener && !window.opener.closed){window.opener.focus();window.close()}
-  else location.replace('/')
+  else location.replace(localBackend?location.pathname:'/')
 }
 function pause() { input.release(); client.pause(!frame.value?.paused) }
 function reset() { input.release(); client.reset() }
@@ -376,7 +375,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup',unlockAudio,true)
   window.removeEventListener('keydown',unlockAudio,true)
   stopBuzzer()
-  clearTimeout(storageTimer)
   buzzer.close()
   closeDebugger()
   input.release()
@@ -394,7 +392,11 @@ onBeforeUnmount(() => {
   <CloseDialog v-if="!debug" ref="stopDialog" message="Web.ConfirmStop" @confirm="leave"/>
   <main class="workspace" @pointerdown="menu=false" @contextmenu.prevent="contextMenu">
     <div v-if="notice" class="message connection-message" role="status">
-      {{ t(notice) }} <a v-if="error && !model" href="/" :target="usesNativeWindows()?'_blank':undefined">{{ t('Web.Models') }}</a>
+      {{ t(notice) }}
+      <template v-if="error && !model">
+        <button v-if="localBackend" @click="windowFocusLauncher">{{ t('Web.Models') }}</button>
+        <a v-else href="/" :target="usesNativeWindows()?'_blank':undefined">{{ t('Web.Models') }}</a>
+      </template>
     </div>
     <div v-if="!debug" class="device-shell">
       <div class="device-bar">
@@ -433,9 +435,9 @@ onBeforeUnmount(() => {
       </div>
       </section>
       <div v-if="menu" class="menu" @pointerdown.stop @click="menu=false">
-        <a v-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
+        <button v-if="localBackend" @click="windowFocusLauncher">{{ t('Web.Models') }}</button>
+        <a v-else-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
         <button v-if="!debug" @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
-        <button v-if="localBackend && !debug" @click="saveStorage">{{ t('Files.Save') }}</button>
         <button @click="input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
           <button :aria-expanded="panelOpen" @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>

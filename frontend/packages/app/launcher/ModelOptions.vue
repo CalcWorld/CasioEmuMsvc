@@ -2,8 +2,8 @@
 import { nextTick, onUnmounted, ref } from 'vue'
 import { t } from '../i18n'
 
-defineProps<{transfer:boolean,actions:string[]}>()
-const emit=defineEmits<{edit:[trigger:HTMLElement],export:[],shortcut:[],reveal:[]}>()
+defineProps<{transfer:boolean,actions:string[],running:boolean}>()
+const emit=defineEmits<{edit:[trigger:HTMLElement],export:[],shortcut:[],reveal:[],remove:[]}>()
 const trigger=ref<HTMLButtonElement>()
 const menu=ref<HTMLElement>()
 const open=ref(false)
@@ -30,7 +30,7 @@ function dismiss() {
   trigger.value?.focus({preventScroll:true})
 }
 function move(event:KeyboardEvent) {
-  const items=Array.from(menu.value!.querySelectorAll('button'))
+  const items=Array.from(menu.value!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
   const index=items.indexOf(document.activeElement as HTMLButtonElement)
   const offset=event.key==='ArrowDown'?1:-1
   items[(index+items.length+offset)%items.length].focus()
@@ -65,6 +65,7 @@ onUnmounted(close)
     <button v-if="transfer" @click="emit('export')">{{t('Web.Export')}}</button>
     <button v-if="actions.includes('shortcut')" data-shortcut @click="emit('shortcut')">{{t('StartupUI.CreateShortcut')}}</button>
     <button v-if="actions.includes('reveal')" @click="emit('reveal')">{{t('StartupUI.Reveal')}}</button>
+    <button class="remove" :disabled="running" @click="emit('remove')">{{t('Web.DeleteModel')}}</button>
   </div>
 </template>
 
@@ -72,5 +73,6 @@ onUnmounted(close)
 .model-options::after { content:''; display:inline-block; margin-left:7px; vertical-align:middle; border:4px solid transparent; border-bottom:0; border-top-color:currentColor; }
 .model-menu { width:max-content; min-width:150px; max-width:calc(100vw - 16px); border:1px solid var(--line); border-radius:6px; }
 .model-menu button { border-radius:4px; overflow-wrap:anywhere; }
+.model-menu button.remove { color:var(--danger); }
 .model-menu button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 </style>

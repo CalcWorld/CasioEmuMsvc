@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { activeOpacity, idleOpacity } from './preferences'
 import {singleWindowHost} from '../sdk/transport'
-import { nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { defineAsyncComponent, nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
 import {useDock,position,stripHeight} from './docking'
 import { pluginText,t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
 import { useStream,useHighlights,type Jump } from './debug'
-import PluginPage from './PluginPage.vue'
 import type {PluginTab} from '../sdk'
 import HardwarePage from './HardwarePage.vue'
 import SnapshotPage from './SnapshotPage.vue'
@@ -25,6 +24,8 @@ import RopPage from './RopPage.vue'
 import RopCompilerPage from './RopCompilerPage.vue'
 
 
+const PluginPage=import.meta.env.MODE==='wasm'||import.meta.env.MODE==='debugger'
+  ?null:defineAsyncComponent(()=>import('./PluginPage.vue'))
 const props = defineProps<{client:Client, frame:Frame, model:Model, id:string, standalone:boolean}>()
 defineEmits<{pause:[],reset:[],separate:[]}>()
 const cpu = shallowRef<CpuState>()
@@ -78,7 +79,7 @@ function navigateTabs(event:KeyboardEvent,list:string[],tab:string) {
 }
 async function init(){
   try {
-    const [capabilities,extra]=await Promise.all([props.client.tool('caps'),props.client.tool('plugins')])
+    const [capabilities,extra]=await Promise.all([props.client.tool('caps'),PluginPage?props.client.tool('plugins'):[]])
     plugins.value=Object.fromEntries(extra.map(item=>['plugin-'+item.id,item]))
     caps.value=capabilities
     await nextTick()
@@ -197,7 +198,7 @@ function finish(event:Event, [name,current,mask]:Register) {
     <div v-for="tab in opened" :key="tab" v-show="visible.has(tab)" class="dock-slot"
       :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
       <template v-if="caps">
-        <PluginPage v-if="plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="visible.has(tab)"/>
+        <PluginPage v-if="PluginPage && plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="visible.has(tab)"/>
         <HardwarePage v-if="tab==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
         <SnapshotPage v-if="tab==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
         <QrPage v-if="tab==='qr'" v-bind="panel('qr')"/>

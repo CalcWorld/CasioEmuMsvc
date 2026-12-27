@@ -22,6 +22,9 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   async function readCatalog() {
     try {
       const result=await catalog()
+      if(localBackend)for(const m of result.models){
+        if(windows.isOpen(m.id))m.state=windows.isOpening(m.id)?'starting':'running'
+      }
       models.value=result.models
       selected.value=result.selected
       for(const id of stopping.value) {
@@ -64,10 +67,6 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   }
   function open(m:Entry) {
     if(windows.isOpening(m.id)||state(m)==='closing') return
-    if(localBackend && m.state==='off' && models.value.some(other=>other.state==='running')){
-      notify('Web.InstanceLimit')
-      return
-    }
     windows.open(m.activePresentation?{...m,...m.activePresentation}:m,{
       online:false,ready:ready.value.has(m.id),onReadyFocus:()=>{recent.value=rememberRecent(m.id)}
     })
@@ -77,7 +76,10 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
     stopRequests.value.add(m.id)
     windows.cancelAttempt(m.id)
     try {
-      if(await stopInstance(m.id)) finishStop(m.id)
+      if(localBackend){
+        await windows.save(m.id)
+        finishStop(m.id)
+      }else if(await stopInstance(m.id)) finishStop(m.id)
       else stopping.value.add(m.id)
       await refresh()
     } catch { notify('Web.StopFailed') }

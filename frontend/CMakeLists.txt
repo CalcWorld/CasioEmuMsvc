@@ -16,22 +16,27 @@ file(GLOB_RECURSE inputs CONFIGURE_DEPENDS "packages/*" "public/*" "../CasioEmuM
 # A removed source no longer appears in DEPENDS. Track the list itself as well.
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/frontend-inputs.txt" CONTENT "${inputs}")
 if(CASIOEMU_WEB)
-    set(ui "${CMAKE_BINARY_DIR}/debugger")
-    add_custom_command(OUTPUT "${ui}/index.html"
-        COMMAND "${NPM_EXECUTABLE}" run build -- --mode wasm --base ./ --outDir "${ui}" --emptyOutDir
-        DEPENDS "${installed}" "${CMAKE_CURRENT_BINARY_DIR}/frontend-inputs.txt"
-                ${inputs} index.html vite.config.ts tsconfig.json ../CasioEmuMsvc/icon.ico
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Building the WASM frontend and debugger" VERBATIM)
-    add_custom_target(CasioFrontend ALL DEPENDS "${ui}/index.html")
+    function(build_web_ui mode output)
+        add_custom_command(OUTPUT "${output}/index.html"
+            COMMAND "${NPM_EXECUTABLE}" run build -- --mode "${mode}" --base ./ --outDir "${output}" --emptyOutDir
+            DEPENDS "${installed}" "${CMAKE_CURRENT_BINARY_DIR}/frontend-inputs.txt"
+                    ${inputs} index.html vite.config.ts tsconfig.json ../CasioEmuMsvc/icon.ico
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMENT "Building the ${mode} frontend" VERBATIM)
+    endfunction()
+    set(debugger "${CMAKE_BINARY_DIR}/debugger")
+    build_web_ui(debugger "${debugger}")
+    add_custom_target(CasioFrontend ALL DEPENDS "${debugger}/index.html")
     if(NOT CASIOEMU_CORE_WEB)
+        set(ui "${dist}")
+        build_web_ui(wasm "${ui}")
         set(site "${CMAKE_BINARY_DIR}/site")
         add_custom_target(CasioEmuWeb ALL
             COMMAND "${CMAKE_COMMAND}" -E remove_directory "${site}"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${ui}" "${site}"
             COMMAND "${CMAKE_COMMAND}" -E copy "${ui}/index.html" "${site}/CasioEmuWeb.html"
             COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:CasioEmuCore>" "${CMAKE_BINARY_DIR}/CasioEmuCore.wasm" "${site}"
-            DEPENDS CasioFrontend CasioEmuCore VERBATIM)
+            DEPENDS "${ui}/index.html" CasioFrontend CasioEmuCore VERBATIM)
     endif()
     return()
 endif()
