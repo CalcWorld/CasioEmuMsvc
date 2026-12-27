@@ -127,10 +127,15 @@ try{
   await card.locator('.model-options').click()
   await card.getByRole('button',{name:'Export',exact:true}).click()
   const downloaded=launcher.waitForEvent('download')
-  await launcher.locator('.export-dialog button[type=submit]').click()
+  await launcher.locator('dialog[aria-labelledby=export-title][open] button[type=submit]').click()
   const packagePath=await (await downloaded).path()
   assert.ok((await stat(packagePath)).size>48*1024,'expected more than one native export chunk')
-  await launcher.locator('input[type=file][accept=".package"]').setInputFiles({name:'ipc-roundtrip.package',mimeType:'application/octet-stream',buffer:await readFile(packagePath)})
+  await launcher.locator('button.package-picker').click()
+  const [picker]=await Promise.all([
+    launcher.waitForEvent('filechooser'),
+    launcher.locator('button.package-picker[aria-expanded=true] + .model-menu').getByRole('button',{name:'Import package',exact:true}).click()
+  ])
+  await picker.setFiles({name:'ipc-roundtrip.package',mimeType:'application/octet-stream',buffer:await readFile(packagePath)})
   await launcher.locator('.operation-toast.success').waitFor()
 
   // MCP cannot bind its default port. Recover on a free port without replacing the worker.

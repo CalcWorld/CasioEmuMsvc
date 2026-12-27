@@ -11,7 +11,7 @@ const dist=resolve(process.argv[2]||'frontend/dist')
 const origin='https://appassets.androidplatform.net'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
-  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance']){
+  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance','import-menu']){
     const context=await browser.newContext({locale:'en-US',viewport:{width:390,height:844}})
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url())
@@ -27,7 +27,7 @@ try {
       const startup={notice:'Synthetic license notice',licenses:'Synthetic full licenses',tag:'fixture',commit:'fixture'}
       const update={tag:'synthetic-release',title:'Synthetic newer release',notes:'Synthetic release notes',url:'https://example.invalid/'}
       const waiting=new Map(),outgoing=new Map()
-      const state={startup:false,update:false,received:[],launches:0,stops:0}
+      const state={startup:false,update:false,received:[],launches:0,stops:0,picks:0,exports:0}
       if(scenario==='close-loading')localStorage.setItem('casioemu.stopOnClose','true')
       const host=window.casioAndroid={onmessage:null,postMessage(raw){
         if(typeof raw!=='string'||!raw.startsWith('{'))return
@@ -52,6 +52,8 @@ try {
             default:return reply(m.id,404)
           }
         }
+        if(m.type==='file-pick'){state.picks++;return reply(m.id,204)}
+        if(m.type==='file-export'){state.exports++;return reply(m.id,204)}
         if(m.type==='pull'){
           const data=outgoing.get(m.id)
           if(!data)throw Error('Unknown response')
@@ -119,7 +121,41 @@ try {
         await close();await noDialog()
       }
     }
-    if(scenario==='missing-instance'){
+    if(scenario==='import-menu'){
+      // Mirror the Android instrumentation click helper (actual enabled
+      // Vue handlers); the dropdown alone must never invoke the OS picker.
+      const count=()=>page.evaluate(()=>window.__startupQA.state.picks)
+      const cards=page.locator('article .folder')
+      await cards.first().waitFor()
+      const before=await cards.count()
+      for(let i=0;i<2;i++){
+        await page.locator('button.package-picker:enabled').evaluate(b=>b.click())
+        const menu=page.locator('button.package-picker[aria-expanded=true] + .model-menu')
+        const choice=menu.locator(':scope > button:first-child')
+        assert.equal(await choice.textContent(),'Import package')
+        assert.deepEqual(await menu.locator('button').allTextContents(),
+          ['Import package','Import model folder','Import model files'])
+        assert.equal(await count(),i,'Opening the import menu must not open a native file picker')
+        await choice.evaluate(b=>{if(b.disabled)throw Error('Disabled package action');b.click()})
+        await page.waitForFunction(expected=>window.__startupQA.state.picks===expected,i+1)
+        await page.locator('button.package-picker[aria-expanded=false]:enabled').waitFor()
+        assert.equal(await page.locator('.package-form').count(),0)
+        assert.equal(await cards.count(),before)
+      }
+      // A delete confirmation shares the export CSS class. The Android
+      // roundtrip must select the actual package form, not its first match.
+      await page.locator('article .model-options').evaluate(b=>b.click())
+      await page.locator('.model-menu > button:nth-child(2)').evaluate(b=>b.click())
+      const exporter=page.locator('dialog[aria-labelledby=export-title][open]')
+      await exporter.waitFor()
+      assert.equal(await page.locator('.export-dialog').count(),2)
+      assert.equal(await page.locator('dialog[aria-labelledby=delete-title]').isVisible(),false)
+      assert.equal(await page.locator('.export-dialog button[type=submit]').first().isDisabled(),true)
+      await exporter.locator('input[type=password]').fill('fixture-only')
+      await exporter.locator('button[type=submit]:enabled').evaluate(b=>b.click())
+      await page.waitForFunction(()=>window.__startupQA.state.exports===1)
+      await exporter.waitFor({state:'hidden'})
+    }else if(scenario==='missing-instance'){
       await page.evaluate(()=>window.dispatchEvent(new CustomEvent('emu-shortcut',{detail:'/emu/#?id=missing'})))
       await page.waitForURL(origin+'/')
       assert.equal(await page.evaluate(()=>window.__startupQA.state.launches),0)
@@ -155,7 +191,8 @@ try {
           assert.equal(await dialog.getByRole('checkbox').isChecked(),true)
         }
         await close()
-        assert.ok(await page.evaluate(()=>localStorage.getItem('casioemu.startup.license.day')))
+        // HTMLDialogElement.close dispatches its close event asynchronously.
+        await page.waitForFunction(()=>Boolean(localStorage.getItem('casioemu.startup.license.day')))
       }
       await expected('Update available')
       assert.equal(await dialog.locator('pre').textContent(),'Synthetic release notes')

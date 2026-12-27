@@ -41,7 +41,7 @@ try {
     await card.locator('.model-options').click()
     await card.getByRole('button',{name:'Export',exact:true}).click()
   }
-  const dialog=page.locator('.export-dialog')
+  const dialog=page.locator('dialog[aria-labelledby=export-title]')
   const field=dialog.getByLabel('Package password (optional)')
   await openExport()
   await field.fill('cancel')
@@ -60,7 +60,14 @@ try {
   const protectedBytes=await downloadPackage(transientPassword)
   const request=async (route,options={})=>await fetch(base+'/api/local/'+route,{method:'POST',...options,headers:{
     Origin:base,...options.headers}})
-  const pick=async data=>await page.locator('input[type=file][accept=".package"]').setInputFiles({name:'p0-test-model.package',mimeType:'application/octet-stream',buffer:data})
+  const pick=async data=>{
+    await page.locator('button.package-picker').click()
+    const [picker]=await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.locator('button.package-picker[aria-expanded=true] + .model-menu').getByRole('button',{name:'Import package',exact:true}).click()
+    ])
+    await picker.setFiles({name:'p0-test-model.package',mimeType:'application/octet-stream',buffer:data})
+  }
   const click=()=>page.locator('.package-form').getByRole('button',{name:'Import',exact:true}).click()
   await pick(protectedBytes)
   await page.getByRole('status').getByText('Password required').waitFor()

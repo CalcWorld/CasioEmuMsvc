@@ -263,6 +263,13 @@ public class AndroidRuntimeSmoke {
             android.util.Log.w("AndroidRuntimeSmoke","Could not capture test failure screenshot",diagnosticFailure);
         }
     }
+    private void openPackagePicker() throws Exception {
+        // The enabled Import trigger opens an ActionMenu. Select its
+        // package action as well, through the real Vue handlers, rather than
+        // relying on a coordinate tap during Android inset/focus transitions.
+        click("button.package-picker");
+        click("button.package-picker[aria-expanded=true] + .model-menu > button:first-child");
+    }
     private void safCancel() throws Exception {
         String createPicker=documentPickerPackage(true);
         String openPicker=documentPickerPackage(false);
@@ -278,12 +285,9 @@ public class AndroidRuntimeSmoke {
         waitJs(card("fixture-browser")+"&&"+card("fixture-second"));
         String before=eval("document.querySelectorAll('article .folder').length");
         for(int i=0;i<2;i++){
-            // Invoke the enabled native-import button through its real Vue
-            // handler. A coordinate tap can be lost while Android restores
-            // insets/input focus after the previous picker closes.
-            click("button.package-picker");
+            openPackagePicker();
             cancelDocumentPicker(openPicker,"OPEN_DOCUMENT #"+(i+1));
-            waitJs("document.querySelector('button.package-picker:not(:disabled)')");
+            waitJs("document.querySelector('button.package-picker[aria-expanded=false]:not(:disabled)')");
             assertEquals("Cancelled import displayed a password form","false",eval("Boolean(document.querySelector('.package-form'))"));
             assertEquals("Cancelled import changed model list",before,eval("document.querySelectorAll('article .folder').length"));
         }
@@ -308,12 +312,12 @@ public class AndroidRuntimeSmoke {
         final String password="fixture-only-🐱";
         eval(card("fixture-browser")+".querySelector('.model-options').click()");
         click(".model-menu button:nth-child(2)");
-        waitJs("document.querySelector('.export-dialog[open] input[type=password]')");
-        eval("(()=>{const e=document.querySelector('.export-dialog input[type=password]');e.value="+JSONObject.quote(password)+";e.dispatchEvent(new Event('input',{bubbles:true}))})()");
+        waitJs("document.querySelector('dialog[aria-labelledby=export-title][open] input[type=password]')");
+        eval("(()=>{const e=document.querySelector('dialog[aria-labelledby=export-title][open] input[type=password]');e.value="+JSONObject.quote(password)+";e.dispatchEvent(new Event('input',{bubbles:true}))})()");
         Instrumentation.ActivityMonitor save=fixturePicker(Intent.ACTION_CREATE_DOCUMENT,uri+"/file");
         try{
-            click(".export-dialog button[type=submit]");
-            waitJs("!document.querySelector('.export-dialog[open]')");
+            click("dialog[aria-labelledby=export-title][open] button[type=submit]");
+            waitJs("!document.querySelector('dialog[aria-labelledby=export-title][open]')");
             assertEquals(1,save.getHits());
         }finally{instrument.removeMonitor(save);}
         long bytes=0;
@@ -326,7 +330,7 @@ public class AndroidRuntimeSmoke {
         assertFalse(imported.exists());
         Instrumentation.ActivityMonitor pick=fixturePicker(Intent.ACTION_OPEN_DOCUMENT,uri+"/pipe");
         try{
-            click("button.package-picker");
+            openPackagePicker();
             waitJs("document.querySelector('.package-form input[type=password]:not(:disabled)')");
             assertEquals(1,pick.getHits());
             String prompt=eval("document.querySelector('.package-status').textContent");

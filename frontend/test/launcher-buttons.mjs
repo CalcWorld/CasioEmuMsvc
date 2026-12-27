@@ -105,7 +105,23 @@ try {
     await page.setViewportSize({width,height:900})
     await page.goto(base)
     await button('Enter').waitFor()
-    await page.locator('input[accept=".package"]').waitFor({state:'attached'})
+    // The HTTP/browser fallback must expose all three import choices, and
+    // each must open its own real HTML file chooser instead of only a menu.
+    for(const [name,selector,multiple] of [
+      ['Import package','input[accept=".package"]',false],
+      ['Import model folder','input[webkitdirectory]',true],
+      ['Import model files','input[type=file][multiple]:not([webkitdirectory])',true]
+    ]){
+      await page.locator('button.package-picker:enabled').click()
+      const menu=page.locator('button.package-picker[aria-expanded=true] + .model-menu')
+      assert.deepEqual(await menu.locator('button').allTextContents(),['Import package','Import model folder','Import model files'])
+      const [picker]=await Promise.all([page.waitForEvent('filechooser'),menu.getByRole('button',{name,exact:true}).click()])
+      assert.equal(await picker.element().evaluate((e,s)=>e.matches(s),selector),true)
+      assert.equal(picker.isMultiple(),multiple)
+      // Playwright intercepts the chooser; do not select model files here.
+      // A directory chooser cannot be cleared with setFiles([]).
+      await page.locator('button.package-picker[aria-expanded=false]').waitFor()
+    }
     assert.deepEqual(await page.locator('nav button').evaluateAll(items=>items.map(b=>b.firstChild.textContent.trim())),['Recent','Local models','Online models','Plugins','System settings'])
     assert.match(await page.locator('nav .chosen').innerText(),/^Local models/)
     assert.ok(await page.locator('nav button').evaluateAll(items=>
@@ -207,7 +223,10 @@ try {
   modelTransfer=false
   await page.goto(base)
   await button('Enter').waitFor()
-  assert.equal(await page.locator('input[accept=".package"], .package-form, .export-dialog').count(),0)
+  assert.equal(await page.locator('button.package-picker, .launcher-tools input[type=file], .package-form, dialog[aria-labelledby=export-title]').count(),0)
+  // Delete happens to share the export-dialog CSS class, but must remain
+  // available independently of the package transfer setting.
+  assert.equal(await page.locator('dialog[aria-labelledby=delete-title]').count(),1)
   await page.locator('.model-options').first().click()
   assert.equal(await button('Export').count(),0)
   assert.ok(await button('Rescan models').isEnabled())
