@@ -205,6 +205,9 @@ Rop.CustomInjectError=Не удалось применить '%s'
 Rop.Address=Адрес
 Rop.Loading=Загрузка...
 Rop.CustomInjectReloading=Перезагрузка...
+Rop.Template=Скачать шаблон
+Rop.Manual=Править вручную
+Rop.FileFailed=Ошибка загрузки. Проверьте права чтения, кодировку UTF-8 и содержимое. Максимум 256 КиБ.
 Rop.AutoReload=Авто-перезагрузка
 
 HexEditor.Options=Параметры

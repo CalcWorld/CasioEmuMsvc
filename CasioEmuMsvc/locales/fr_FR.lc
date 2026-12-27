@@ -205,6 +205,9 @@ Rop.CustomInjectError=Échec de l'application de '%s'
 Rop.Address=Adresse
 Rop.Loading=Chargement...
 Rop.CustomInjectReloading=Rechargement...
+Rop.Template=Télécharger le modèle
+Rop.Manual=Modifier manuellement
+Rop.FileFailed=Lecture impossible. Vérifiez les droits, le codage UTF-8 et le contenu. Taille maximale de 256 Kio.
 Rop.AutoReload=Rechargement auto
 
 HexEditor.Options=Options

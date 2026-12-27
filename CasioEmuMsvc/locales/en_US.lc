@@ -205,6 +205,9 @@ Rop.CustomInjectError=Failed to apply '%s'
 Rop.Address=Address
 Rop.Loading=Loading...
 Rop.CustomInjectReloading=Reloading...
+Rop.Template=Download template
+Rop.Manual=Edit manually
+Rop.FileFailed=Cannot load file. Check read access, UTF-8 encoding and contents. Maximum size is 256 KiB.
 Rop.AutoReload=Auto-Reload
 
 HexEditor.Options=Options

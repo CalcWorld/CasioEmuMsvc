@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 from native_server_smoke import make_models
 
@@ -30,7 +31,7 @@ def run(harness, worker, webroot):
         for key in ("SENTRY_DSN","DISPLAY","WAYLAND_DISPLAY"):
             env.pop(key,None)
         with (work/"host.log").open("w+") as log:
-            p=subprocess.Popen([str(harness),str(worker),str(models),str(webroot)],cwd=work,env=env,
+            p=subprocess.Popen([str(harness),str(worker),str(models),str(webroot),str(work)],cwd=work,env=env,
                                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log,text=True)
             try:
                 assert json.loads(p.stdout.readline())["ready"]
@@ -59,6 +60,16 @@ def run(harness, worker, webroot):
                             message=receive()
                             if offset+chunk_size<len(body):
                                 assert message["type"]=="ack",message
+                    return response(i,message,chunks)
+                def file_operation(action,**fields):
+                    nonlocal identifier
+                    identifier+=1
+                    send(dict(type=action,id=identifier,**fields))
+                    msg=receive()
+                    while msg["type"] in ("picking","processing"):
+                        msg=receive()
+                    return response(identifier,msg,0)[:2]
+                def response(i,message,chunks):
                     assert message["type"]=="reply" and message["id"]==i,message
                     status=message["status"]
                     result=bytearray()
@@ -69,6 +80,31 @@ def run(harness, worker, webroot):
                         result.extend(base64.b64decode(part["payload"],validate=True))
                     assert len(result)==message["length"]
                     return status,bytes(result),chunks
+                picked=work/"picked-model"
+                shutil.copytree(models/"fixture-5800p",picked)
+                (picked/"nested").mkdir()
+                (picked/"nested"/"note.txt").write_bytes(b"test")
+                assert file_operation("file-folder")[0]==201
+                assert (models/"picked-model"/"nested"/"note.txt").read_bytes()==b"test"
+                assert (models/"picked-model"/"zero.bin").read_bytes()==(picked/"zero.bin").read_bytes()
+                watched=work/"watched.txt"
+                watched.write_bytes(b"first")
+                code,metadata=file_operation("file-text")
+                assert code==200
+                token=json.loads(metadata)["token"]
+                assert file_operation("file-read",token="bogus")[0]==404
+                assert file_operation("file-read",token=token)==(200,b"first")
+                assert file_operation("file-read",token=token)[0]==204
+                watched.unlink()
+                assert file_operation("file-read",token=token)[0]==422
+                watched.write_bytes(b"other")
+                assert file_operation("file-read",token=token)==(200,b"other")
+                assert file_operation("file-read",token=token,force=True)==(200,b"other")
+                watched.write_bytes(b"x"*(256*1024+1))
+                assert file_operation("file-read",token=token)[0]==413
+                assert file_operation("file-release",token=token)[0]==204
+                assert file_operation("file-read",token=token)[0]==404
+                print("PASS folder import, bounded read-only text, replacement and release")
                 code,body,_=request("/api/local/models")
                 assert code==200
                 catalog=json.loads(body)["models"]

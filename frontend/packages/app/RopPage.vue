@@ -4,6 +4,8 @@ import type {RopData} from '../sdk'
 import type {Panel} from './debug'
 import {useActions,useStream} from './debug'
 import {t} from './i18n'
+import {download} from '../renderer/capture'
+import {useTextSource} from './useTextSource'
 
 const p=defineProps<Panel>()
 const {act,error}=useActions()
@@ -48,7 +50,31 @@ async function loadInput(){
   try{return p.client.tool('ropLoad',parseHex(inputText.value))}
   catch{error.value='Web.Invalid';throw Error('invalid')}
 }
-function loadCustom(){return p.client.tool('ropCustomLoad',customText.value)}
+// Reject incomplete editor saves before replacing the last working list.
+// The core still parses the text. Loading never applies a list entry.
+function loadFile(text:string){
+  const body=text.replace(/#[^\n]*/g,'').trim()
+  const block=/[A-Za-z0-9_]+\s*=\s*\{([^}]*)\}\s*/y
+  const pair=/(?:0[xX])?[\da-fA-F]+\s*=\s*"([\da-fA-F\s]+)"\s*,?\s*/y
+  if(!body)throw Error('Empty file')
+  while(block.lastIndex<body.length){
+    const fields=block.exec(body)?.[1].trim()
+    if(!fields)throw Error('Invalid list')
+    pair.lastIndex=0
+    while(pair.lastIndex<fields.length){
+      const hex=pair.exec(fields)?.[1].replace(/\s/g,'')
+      if(!hex || hex.length%2)throw Error('Invalid entry')
+    }
+  }
+  return p.client.tool('ropCustomLoad',text)
+}
+const {source,input,automatic,busy,failure,preview,live,choose,selected,detach,refresh}=
+  useTextSource(()=>p.visible && active.value==='custom',loadFile)
+function loadCustom(){return source.value?refresh():p.client.tool('ropCustomLoad',customText.value)}
+function templateFile(){
+  const sample='# name = {\n#   address = "AA BB"\n# }\n'
+  void download(new Blob([sample],{type:'text/plain'}),'hc-inj.txt').catch(()=>error.value='Web.SaveFailed')
+}
 function addInjector(){injectors.value.push({address:'',data:''})}
 function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
 async function pasteInjector(index:number){
@@ -93,8 +119,20 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
     <div class="bar"><button @click="run(loadInput)">{{t('Rop.LoadToInputArea')}}</button><button @click="inputDirty=false;inputText=data?bytesToHex(data.input):''">{{t('Button.Refresh')}}</button></div>
   </div>
   <div v-else class="rop-form">
-    <textarea v-model="customText" rows="7" spellcheck="false" placeholder="name = { 0000 = &quot;AA BB&quot; }"></textarea>
-    <button @click="run(loadCustom)">{{t('Rop.ReloadCustomInjects')}}</button>
+    <div class="bar file-bar">
+      <button :disabled="busy" @click="choose()">{{t('Web.ReadText')}}</button>
+      <button @click="templateFile">{{t('Rop.Template')}}</button>
+      <input ref="input" hidden type="file" @change="selected">
+      <template v-if="source">
+        <span>{{t('Rop.CurrentInjectFile')}} · {{source.name}}</span>
+        <label v-if="live"><input v-model="automatic" type="checkbox">{{t('Rop.AutoReload')}}</label>
+        <button :disabled="busy" @click="detach">{{t('Rop.Manual')}}</button>
+      </template>
+    </div>
+    <p v-if="failure" role="alert">{{t(failure)}}</p>
+    <textarea v-if="source" readonly :value="preview" rows="7" spellcheck="false" :aria-label="source.name"></textarea>
+    <textarea v-else v-model="customText" rows="7" spellcheck="false" placeholder="name = { 0000 = &quot;AA BB&quot; }"></textarea>
+    <button :disabled="busy" @click="run(loadCustom)">{{t('Rop.ReloadCustomInjects')}}</button>
     <div class="rop-custom" v-if="data?.custom.length">
       <button v-for="item in data.custom" :key="item[0]" @click="run(()=>p.client.tool('ropCustomApply',item[0]))">{{item[0]}}</button>
     </div>
@@ -117,6 +155,8 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
 .inject-data {display:grid;gap:6px;min-width:0}
 .inject-actions {display:flex;gap:6px}
 .bar {display:flex;gap:8px;align-items:center}
+.file-bar {flex-wrap:wrap;overflow-wrap:anywhere}
+.file-bar input {width:auto}
 .rop-custom {display:flex;gap:8px;flex-wrap:wrap}
 output {font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--text)}
 </style>

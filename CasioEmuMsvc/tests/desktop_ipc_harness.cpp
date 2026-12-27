@@ -28,7 +28,15 @@ int main(int argc,char** argv) try {
         std::cout<<"closed"<<std::endl;
         return 0;
     }
-    if (argc!=4) throw std::runtime_error("usage: ipc-harness pure-server models webroot");
+    if (argc!=4 && argc!=5) throw std::runtime_error("usage: ipc-harness pure-server models webroot [picker-fixtures]");
+    NativeFilePicker picker;
+    if(argc==5){
+        picker=[root=std::filesystem::path(argv[4])](PickerMode mode,std::string,NativeFileChosen done){
+            if(mode==PickerMode::ModelFolder)done({selectedPath(root/"picked-model",mode)});
+            else if(mode==PickerMode::Text)done({selectedPath(root/"watched.txt",mode)});
+            else done({});
+        };
+    }
     // Workers can log to stdout during startup/shutdown. Give the harness
     // a private output descriptor and route normal diagnostics to stderr.
 #ifdef _WIN32
@@ -68,7 +76,7 @@ int main(int argc,char** argv) try {
             auto& bridge=windows[window];
             if (!bridge) bridge=std::make_shared<Bridge>(backend,schedule,[publish,window](std::string payload) {
                 publish({{"window",window},{"message",Json::parse(payload)}});
-            },[](const std::string&){return false;});
+            },[](const std::string&){return false;},Bridge::Share{},picker);
             if (q.contains("resource")) {
                 bridge->resource(q.at("resource"),[publish,request=q.at("request")](casioemu::net::Response res) {
                     publish({{"request",request},{"status",res.status},{"headers",res.headers},

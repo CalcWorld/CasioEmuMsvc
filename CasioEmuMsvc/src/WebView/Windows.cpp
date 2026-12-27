@@ -56,7 +56,9 @@ std::wstring wide(std::string_view value) {
     return out;
 }
 
-void chooseNativeFile(HWND owner,bool save,const std::string& name,NativeFileChosen chosen) {
+void chooseNativeFile(HWND owner,PickerMode mode,const std::string& name,NativeFileChosen chosen) {
+    const bool save=mode==PickerMode::Save;
+    const bool folder=mode==PickerMode::ModelFolder;
     ComPtr<IFileDialog> dialog;
     const auto& cls=save?CLSID_FileSaveDialog:CLSID_FileOpenDialog;
     if(FAILED(CoCreateInstance(cls,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(dialog.GetAddressOf())))){
@@ -65,13 +67,13 @@ void chooseNativeFile(HWND owner,bool save,const std::string& name,NativeFileCho
     DWORD options=0;
     if(FAILED(dialog->GetOptions(&options))||
        FAILED(dialog->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_PATHMUSTEXIST|
-            (save?FOS_OVERWRITEPROMPT:FOS_FILEMUSTEXIST)))){
+            (folder?FOS_PICKFOLDERS:save?FOS_OVERWRITEPROMPT:FOS_FILEMUSTEXIST)))){
         chosen({{},true});return;
     }
     const bool textFile=save&&name.ends_with(".txt");
     const wchar_t* pattern=textFile?L"*.txt":L"*.package";
     const COMDLG_FILTERSPEC filter[]={{pattern,pattern}};
-    dialog->SetFileTypes(1,filter);
+    if(!folder && mode!=PickerMode::Text)dialog->SetFileTypes(1,filter);
     if(save){dialog->SetDefaultExtension(textFile?L"txt":L"package");dialog->SetFileName(wide(name).c_str());}
     const auto hr=dialog->Show(owner);
     if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED)){chosen({});return;}
@@ -81,7 +83,7 @@ void chooseNativeFile(HWND owner,bool save,const std::string& name,NativeFileCho
        FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&selected.value))||!selected.value){
         chosen({{},true});return;
     }
-    chosen({nativePathFile(fs::path(selected.value),save)});
+    chosen({selectedPath(fs::path(selected.value),mode)});
 }
 
 struct UiTasks {
@@ -249,10 +251,10 @@ struct Desktop : WindowManager<HWND,Window> {
                     FAILED(view->PostSharedBufferToScript(buffer.Get(),COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
                                                           std::to_wstring(id).c_str()))) return {};
                 return {data,[buffer](BYTE*){buffer->Close();}};
-            },[weak=std::weak_ptr(w)](bool save,std::string name,NativeFileChosen chosen){
+            },[weak=std::weak_ptr(w)](PickerMode mode,std::string name,NativeFileChosen chosen){
                 auto win=weak.lock();
                 if(!win||!win->hwnd||!IsWindow(win->hwnd)){chosen({});return;}
-                chooseNativeFile(win->hwnd,save,name,std::move(chosen));
+                chooseNativeFile(win->hwnd,mode,name,std::move(chosen));
             });
     }
 

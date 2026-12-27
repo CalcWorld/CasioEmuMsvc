@@ -20,7 +20,9 @@ struct FileCancelled : std::runtime_error { FileCancelled():std::runtime_error("
 inline void requireFileActive(const std::atomic<bool>& cancelled) {
     if(cancelled.load())throw FileCancelled();
 }
+enum class PickerMode { Package, Save, ModelFolder, Text };
 struct NativeFile {
+    std::filesystem::path directory; // Only set by a native folder selection.
     std::string name; // display basename, never a path
     std::function<std::string(size_t,const std::atomic<bool>&)> read;
     std::function<void(std::string_view,const std::atomic<bool>&)> write;
@@ -32,7 +34,7 @@ struct NativeFileChoice {
     bool failed=false;
 };
 using NativeFileChosen=std::function<void(NativeFileChoice)>;
-using NativeFilePicker=std::function<void(bool,std::string,NativeFileChosen)>;
+using NativeFilePicker=std::function<void(PickerMode,std::string,NativeFileChosen)>;
 
 inline std::string pathBasename(const std::filesystem::path& path) {
     auto name=path.filename().u8string();
@@ -47,7 +49,7 @@ inline std::shared_ptr<NativeFile> nativePathFile(std::filesystem::path path,boo
         file->read=[path=std::move(path)](size_t limit,const std::atomic<bool>& cancelled) {
             requireFileActive(cancelled);
             // Only the path selected by the OS picker reaches this lambda.
-            if(!fs::is_regular_file(path))throw std::runtime_error("Cannot open file");
+            if(fs::is_symlink(path)||!fs::is_regular_file(path))throw std::runtime_error("Cannot open file");
             const auto n=fs::file_size(path);
             if(n>limit)throw FileTooLarge();
             std::ifstream in(path,std::ios::binary);
@@ -98,6 +100,13 @@ inline std::shared_ptr<NativeFile> nativePathFile(std::filesystem::path path,boo
             fs::rename(temporary,path);
         };
     }
+    return file;
+}
+
+inline std::shared_ptr<NativeFile> selectedPath(const std::filesystem::path& path,PickerMode mode) {
+    if(mode!=PickerMode::ModelFolder)return nativePathFile(path,mode==PickerMode::Save);
+    auto file=std::make_shared<NativeFile>();
+    file->directory=path;
     return file;
 }
 

@@ -29,16 +29,18 @@ void event(WKWebView* view,NSString* name,const std::string& json) {
         name,text(Json(json).dump(-1,' ',true))];
     [view evaluateJavaScript:script completionHandler:nil];
 }
-void chooseNativeFile(NSWindow* window,bool save,const std::string& name,NativeFileChosen chosen) {
+void chooseNativeFile(NSWindow* window,PickerMode mode,const std::string& name,NativeFileChosen chosen) {
+    const bool save=mode==PickerMode::Save;
+    const bool folder=mode==PickerMode::ModelFolder;
     if(!window){chosen({});return;}
     NSSavePanel* panel=save?[NSSavePanel savePanel]:[NSOpenPanel openPanel];
     if(!panel){chosen({{},true});return;}
-    panel.allowedFileTypes=save&&name.ends_with(".txt")?@[@"txt"]:@[@"package"];
+    if(!folder && mode!=PickerMode::Text)panel.allowedFileTypes=save&&name.ends_with(".txt")?@[@"txt"]:@[@"package"];
     if(save)panel.nameFieldStringValue=text(name);
     else {
         NSOpenPanel* open=(NSOpenPanel*)panel;
-        open.canChooseFiles=YES;
-        open.canChooseDirectories=NO;
+        open.canChooseFiles=!folder;
+        open.canChooseDirectories=folder;
         open.allowsMultipleSelection=NO;
     }
     [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response){
@@ -47,7 +49,7 @@ void chooseNativeFile(NSWindow* window,bool save,const std::string& name,NativeF
             NSURL* url=panel.URL;
             try {
                 const char* selected=url.fileSystemRepresentation;
-                if(url.isFileURL&&selected)result.file=nativePathFile(fs::path(selected),save);
+                if(url.isFileURL&&selected)result.file=selectedPath(fs::path(selected),mode);
                 else result.failed=true;
             }catch(...){result.failed=true;}
         }
@@ -161,10 +163,10 @@ void menus() {
     w->bridge=std::make_shared<Bridge>(*backend,onUi,[weak=std::weak_ptr(w)](std::string data){
         if (auto win=weak.lock()) event(win->view,@"casio-native",data);
     },[](const std::string& url){return external([NSURL URLWithString:text(url)]);},
-       Bridge::Share{},[weak=std::weak_ptr(w)](bool save,std::string name,NativeFileChosen chosen){
+       Bridge::Share{},[weak=std::weak_ptr(w)](PickerMode mode,std::string name,NativeFileChosen chosen){
         auto active=weak.lock();
         if(!active){chosen({});return;}
-        chooseNativeFile(active->window,save,name,std::move(chosen));
+        chooseNativeFile(active->window,mode,name,std::move(chosen));
     });
 }
 - (WKWebView*)open:(WindowTarget)target parent:(NSWindow*)parent configuration:(WKWebViewConfiguration*)config features:(WKWindowFeatures*)features {

@@ -205,6 +205,9 @@ Rop.CustomInjectError='%s' 적용 실패
 Rop.Address=주소
 Rop.Loading=로드 중...
 Rop.CustomInjectReloading=새로 고침 중...
+Rop.Template=템플릿 다운로드
+Rop.Manual=직접 편집
+Rop.FileFailed=파일을 불러올 수 없습니다. 읽기 권한, UTF-8 인코딩과 내용을 확인하세요. 최대 256 KiB입니다.
 Rop.AutoReload=자동 새로 고침
 
 HexEditor.Options=옵션

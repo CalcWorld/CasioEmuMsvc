@@ -92,7 +92,7 @@ private:
     std::map<unsigned,Download> downloads;
     std::set<unsigned> pending;
     struct FileJob {
-        enum class Kind {Pick,Import,Export};
+        enum class Kind {Pick,Import,Export,Read};
         Kind kind;
         std::atomic<bool> cancelled{false},started{false};
         std::shared_ptr<NativeFile> file;
@@ -120,10 +120,15 @@ private:
     void schedulePump();
     void detach(bool notify);
     void request(unsigned id,const Json& msg);
+    std::shared_ptr<NativeFile> textSource;
+    std::string textToken;
+    std::shared_ptr<const std::string> lastText;
+    void pickLocal(unsigned id,PickerMode mode);
+    void readLocal(unsigned id,const std::shared_ptr<FileJob>& job,bool folder,bool force);
     void pickPackage(unsigned id);
     void importSelectedPackage(unsigned id,const Json& msg);
     void exportSelectedFile(unsigned id,const Json& msg);
-    void chooseFile(unsigned id,bool save,std::string name,NativeFileChosen completion);
+    void chooseFile(unsigned id,PickerMode mode,std::string name,NativeFileChosen completion);
     bool currentFileJob(unsigned id,const std::shared_ptr<FileJob>& job) const;
     void finishFile(unsigned id,const std::shared_ptr<FileJob>& job,net::Response result);
     void cancelFile(unsigned id);

@@ -222,7 +222,7 @@ async function nativeRequest(create:(id:number,length:number)=>object,body?:Body
 
 // Native file dialogs keep the selected file in the host. Only small
 // metadata/opaque tokens travel through the ordinary JSON management bridge.
-export function nativeFileRequest(type:'file-pick'|'file-import'|'file-release'|'file-export',fields:object={},signal?:AbortSignal):Promise<Response>{
+export function nativeFileRequest(type:'file-folder'|'file-text'|'file-read'|'file-pick'|'file-import'|'file-release'|'file-export',fields:object={},signal?:AbortSignal):Promise<Response>{
   if(!nativeBridge())return Promise.reject(Error('Native file picker unavailable'))
   return nativeRequest(id=>({...fields,type,id}),undefined,signal)
 }

@@ -46,7 +46,7 @@ struct NativeChooser {
     GtkFileChooserNative* dialog;
     GtkWidget* parent;
     gulong parentDestroyed=0;
-    bool save;
+    PickerMode mode;
     NativeFileChosen chosen;
 };
 void finishNativeChooser(NativeChooser* state,int response,bool parentDestroyed=false) {
@@ -56,7 +56,7 @@ void finishNativeChooser(NativeChooser* state,int response,bool parentDestroyed=
         std::unique_ptr<char,decltype(&g_free)> filename(
             gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(state->dialog)),g_free);
         try {
-            if(filename)result.file=nativePathFile(std::filesystem::path(filename.get()),state->save);
+            if(filename)result.file=selectedPath(std::filesystem::path(filename.get()),state->mode);
             else result.failed=true;
         }catch(...){result.failed=true;}
     }
@@ -68,25 +68,29 @@ void finishNativeChooser(NativeChooser* state,int response,bool parentDestroyed=
     delete state;
     try{chosen(std::move(result));}catch(...){}
 }
-void chooseNativeFile(GtkWidget* parent,bool save,const std::string& name,NativeFileChosen chosen) {
+void chooseNativeFile(GtkWidget* parent,PickerMode mode,const std::string& name,NativeFileChosen chosen) {
+    const bool save=mode==PickerMode::Save;
+    const bool folder=mode==PickerMode::ModelFolder;
     if(!parent||!GTK_IS_WINDOW(parent)){chosen({});return;}
     auto* dialog=gtk_file_chooser_native_new(nullptr,GTK_WINDOW(parent),
-        save?GTK_FILE_CHOOSER_ACTION_SAVE:GTK_FILE_CHOOSER_ACTION_OPEN,nullptr,nullptr);
+        folder?GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER:save?GTK_FILE_CHOOSER_ACTION_SAVE:GTK_FILE_CHOOSER_ACTION_OPEN,nullptr,nullptr);
     if(!dialog){chosen({{},true});return;}
     gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog),TRUE);
     auto* chooser=GTK_FILE_CHOOSER(dialog);
     gtk_file_chooser_set_local_only(chooser,TRUE);
-    auto* filter=gtk_file_filter_new();
-    const bool textFile=save&&name.ends_with(".txt");
-    gtk_file_filter_set_name(filter,textFile?"*.txt":"*.package");
-    gtk_file_filter_add_pattern(filter,textFile?"*.txt":"*.package");
-    gtk_file_filter_add_pattern(filter,textFile?"*.TXT":"*.PACKAGE");
-    gtk_file_chooser_add_filter(chooser,filter);
+    if(!folder && mode!=PickerMode::Text){
+        auto* filter=gtk_file_filter_new();
+        const bool textFile=save&&name.ends_with(".txt");
+        gtk_file_filter_set_name(filter,textFile?"*.txt":"*.package");
+        gtk_file_filter_add_pattern(filter,textFile?"*.txt":"*.package");
+        gtk_file_filter_add_pattern(filter,textFile?"*.TXT":"*.PACKAGE");
+        gtk_file_chooser_add_filter(chooser,filter);
+    }
     if(save){
         gtk_file_chooser_set_do_overwrite_confirmation(chooser,TRUE);
         gtk_file_chooser_set_current_name(chooser,name.c_str());
     }
-    auto* state=new NativeChooser{dialog,parent,0,save,std::move(chosen)};
+    auto* state=new NativeChooser{dialog,parent,0,mode,std::move(chosen)};
     state->parentDestroyed=g_signal_connect(parent,"destroy",G_CALLBACK(+[](GtkWidget*,gpointer p){
         finishNativeChooser(static_cast<NativeChooser*>(p),GTK_RESPONSE_CANCEL,true);
     }),state);
@@ -162,10 +166,10 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
         },[weak=std::weak_ptr(w)](const std::string& url) {
             if (auto active=weak.lock()) return external(active->hwnd,url);
             return false;
-        },Bridge::Share{},[weak=std::weak_ptr(w)](bool save,std::string name,NativeFileChosen chosen){
+        },Bridge::Share{},[weak=std::weak_ptr(w)](PickerMode mode,std::string name,NativeFileChosen chosen){
             auto active=weak.lock();
             if(!active){chosen({});return;}
-            chooseNativeFile(active->hwnd,save,name,std::move(chosen));
+            chooseNativeFile(active->hwnd,mode,name,std::move(chosen));
         });
     }
 

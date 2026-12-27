@@ -10,6 +10,9 @@
 #include <array>
 #include <algorithm>
 #include <csignal>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace casioemu::desktop {
 namespace {
@@ -256,7 +259,7 @@ void Bridge::cancelFile(unsigned id) {
     }
 }
 
-void Bridge::chooseFile(unsigned id,bool save,std::string name,NativeFileChosen completion) {
+void Bridge::chooseFile(unsigned id,PickerMode mode,std::string name,NativeFileChosen completion) {
     auto life=shared_from_this();
     auto job=fileJobs.at(id);
     if(!picker){finishFile(id,job,error(501,"file-picker-unavailable"));return;}
@@ -267,7 +270,7 @@ void Bridge::chooseFile(unsigned id,bool save,std::string name,NativeFileChosen 
     try {
         // Even synchronous modal dialogs can re-enter window navigation.
         // Keep this bridge alive, but check the original job after return.
-        picker(save,std::move(name),[weak,post,id,job,done,completion=std::move(completion)](NativeFileChoice choice) mutable {
+        picker(mode,std::move(name),[weak,post,id,job,done,completion=std::move(completion)](NativeFileChoice choice) mutable {
             if(done->exchange(true))return;
             post([weak,id,job,completion=std::move(completion),choice=std::move(choice)]() mutable {
                 if(auto active=weak.lock();active&&active->currentFileJob(id,job))
@@ -275,6 +278,106 @@ void Bridge::chooseFile(unsigned id,bool save,std::string name,NativeFileChosen 
             });
         });
     }catch(...){if(!done->exchange(true))finishFile(id,job,error(503,"file-picker-failed"));}
+}
+
+// Build the same manifest used by the browser without sending model data
+// through JS. Never descend into links, junctions or special files.
+static void checkLocalPath(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto attributes=GetFileAttributesW(path.c_str());
+    if(attributes==INVALID_FILE_ATTRIBUTES || attributes&FILE_ATTRIBUTE_REPARSE_POINT)
+        throw std::runtime_error("Unsupported file");
+#else
+    if(std::filesystem::is_symlink(path))throw std::runtime_error("Unsupported file");
+#endif
+}
+
+static std::string modelFolderBody(const std::filesystem::path& root,size_t limit,const std::atomic<bool>& cancelled) {
+    namespace fs=std::filesystem;
+    checkLocalPath(root);
+    Json files=Json::array();
+    std::string body;
+    unsigned entries=0;
+    for(const auto& entry:fs::recursive_directory_iterator(root)){
+        requireFileActive(cancelled);
+        if(++entries>1024)throw FileTooLarge();
+        checkLocalPath(entry.path());
+        if(entry.is_directory())continue;
+        if(!entry.is_regular_file() || files.size()>=128)throw FileTooLarge();
+        auto rel=entry.path().lexically_relative(root).generic_u8string();
+        auto bytes=nativePathFile(entry.path(),false)->read(limit-body.size(),cancelled);
+        files.push_back({std::string(rel.begin(),rel.end()),bytes.size()});
+        body.append(bytes);
+    }
+    auto header=Json{{"folder",pathBasename(root)},{"files",std::move(files)}}.dump();
+    if(header.size()>65536 || header.size()+1>limit-body.size())throw FileTooLarge();
+    body.insert(0,header+"\n");
+    return body;
+}
+
+void Bridge::pickLocal(unsigned id,PickerMode mode) {
+    pending.insert(id);
+    if(mode==PickerMode::ModelFolder && !backend.modelTransferEnabled()){
+        response(id,error(403,"forbidden"));return;
+    }
+    if(!fileJobs.empty()){response(id,error(409,"busy"));return;}
+    auto job=std::make_shared<FileJob>(FileJob::Kind::Pick);
+    fileJobs.emplace(id,job);
+    chooseFile(id,mode,{},[weak=weak_from_this(),id,job,mode](NativeFileChoice selected){
+        auto self=weak.lock();
+        if(!self||!self->currentFileJob(id,job))return;
+        net::Response reply;
+        if(!selected.file){
+            reply.status=204;
+            if(selected.failed)reply=error(503,"file-picker-failed");
+        }else if(mode==PickerMode::ModelFolder){
+            job->file=std::move(selected.file);
+            self->readLocal(id,job,true,false);
+            return;
+        }else{
+            static std::atomic<uint64_t> serial{0};
+            self->textSource=std::move(selected.file);
+            self->textToken="text-"+std::to_string(++serial);
+            self->lastText.reset();
+            reply.set_content(Json{{"token",self->textToken},{"name",self->textSource->name}}
+                .dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+        }
+        self->finishFile(id,job,std::move(reply));
+    });
+}
+
+void Bridge::readLocal(unsigned id,const std::shared_ptr<FileJob>& job,bool folder,bool force) {
+    auto& target=backend;
+    emit({{"type","processing"},{"id",id}});
+    if(!backend.enqueue([weak=weak_from_this(),post=schedule,&target,id,job,folder,previous=force?nullptr:lastText]{
+        net::Response reply;
+        std::shared_ptr<const std::string> content;
+        try {
+            requireFileActive(job->cancelled);
+            if(folder){
+                net::Request req;
+                req.method="POST";req.path="/api/local/import-files";
+                req.body=modelFolderBody(job->file->directory,net::requestBodyLimit(req.path),job->cancelled);
+                requireFileActive(job->cancelled);
+                reply=target.request(std::move(req));
+            }else{
+                auto bytes=job->file->read(256*1024,job->cancelled);
+                if(previous && bytes==*previous)reply.status=204;
+                else {
+                    content=std::make_shared<const std::string>(std::move(bytes));
+                    reply.set_content(*content,"text/plain");
+                }
+            }
+        }catch(const FileTooLarge&){reply=error(413,"payload-too-large");}
+        catch(const FileCancelled&){reply.status=204;}
+        catch(...){reply=error(422,"file-read-failed");}
+        post([weak,id,job,content,reply=std::move(reply)]() mutable {
+            auto self=weak.lock();
+            if(!self||!self->currentFileJob(id,job))return;
+            if(content && job->file==self->textSource)self->lastText=content;
+            self->finishFile(id,job,std::move(reply));
+        });
+    }))finishFile(id,job,error(503,"busy"));
 }
 
 void Bridge::pickPackage(unsigned id) {
@@ -289,7 +392,7 @@ void Bridge::pickPackage(unsigned id) {
     }
     auto job=std::make_shared<FileJob>(FileJob::Kind::Pick);
     fileJobs.emplace(id,job);
-    chooseFile(id,false,{},[weak=weak_from_this(),id,job](NativeFileChoice selected) {
+    chooseFile(id,PickerMode::Package,{},[weak=weak_from_this(),id,job](NativeFileChoice selected) {
         auto active=weak.lock();if(!active||!active->currentFileJob(id,job))return;
         if(!selected.file){
             net::Response reply;reply.status=204;
@@ -432,7 +535,7 @@ void Bridge::exportSelectedFile(unsigned id,const Json& msg) {
             if(!self||!self->currentFileJob(id,job))return;
             if(result.status!=200){self->finishFile(id,job,std::move(result));return;}
             auto bytes=std::make_shared<const std::string>(std::move(result.body));
-            self->chooseFile(id,true,std::move(name),[weak,id,job,bytes=std::move(bytes)](NativeFileChoice selected) {
+            self->chooseFile(id,PickerMode::Save,std::move(name),[weak,id,job,bytes=std::move(bytes)](NativeFileChoice selected) {
                 auto active=weak.lock();if(!active||!active->currentFileJob(id,job))return;
                 if(!selected.file){
                     net::Response reply;reply.status=204;
@@ -501,6 +604,8 @@ void Bridge::close() {
     for(auto& [_,job]:fileJobs)job->cancel();
     fileJobs.clear();
     packages.clear();
+    textSource.reset();
+    lastText.reset();
     pending.clear();
 }
 
@@ -511,8 +616,11 @@ void Bridge::message(std::string_view json) {
         !msg.contains("id") || !msg.at("id").is_number_unsigned() || msg.at("id")>UINT32_MAX) return;
     const unsigned id=msg.at("id");
     const auto& type=msg.at("type");
+    const bool management=type=="request" || type=="authorize" || type=="file-folder" ||
+        type=="file-text" || type=="file-read" || type=="file-pick" ||
+        type=="file-import" || type=="file-export" || type=="file-release";
     try {
-        if (type=="request" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
+        if (management) {
             if (pending.contains(id) || uploads.contains(id) || downloads.contains(id)) return;
             if (type!="file-release" && pending.size()+uploads.size()+downloads.size()>=maxInflight) {
                 logger::Warn("IPC","Request %u rejected (in-flight limit)",id);
@@ -521,11 +629,22 @@ void Bridge::message(std::string_view json) {
             }
         }
         if (type=="request") request(id,msg);
+        else if(type=="file-folder")pickLocal(id,PickerMode::ModelFolder);
+        else if(type=="file-text")pickLocal(id,PickerMode::Text);
+        else if(type=="file-read"){
+            pending.insert(id);
+            if(!textSource || msg.at("token")!=textToken){response(id,error(404,"file-not-found"));return;}
+            auto job=std::make_shared<FileJob>(FileJob::Kind::Read);
+            job->file=textSource;
+            fileJobs.emplace(id,job);
+            readLocal(id,job,false,msg.value("force",false));
+        }
         else if(type=="file-pick")pickPackage(id);
         else if(type=="file-import")importSelectedPackage(id,msg);
         else if(type=="file-export")exportSelectedFile(id,msg);
         else if(type=="file-release"){
             pending.insert(id);
+            if(textSource && msg.at("token")==textToken){textSource.reset();lastText.reset();textToken.clear();}
             if(auto it=packages.find(msg.at("token").get<std::string>());it!=packages.end()){
                 if(it->second.importing)it->second.importing->cancel();
                 packages.erase(it);
@@ -608,7 +727,7 @@ void Bridge::message(std::string_view json) {
     } catch (...) {
         logger::Warn("IPC","Invalid bridge message (request %u)",id);
         if (type=="open" || type=="send") detach(true);
-        else if (type=="request" || type=="upload" || type=="authorize" || type=="file-pick" || type=="file-import" || type=="file-export" || type=="file-release") {
+        else if (management || type=="upload") {
             cancelFile(id);
             uploads.erase(id);
             pending.insert(id);

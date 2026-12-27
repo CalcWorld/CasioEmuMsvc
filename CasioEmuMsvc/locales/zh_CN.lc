@@ -205,6 +205,9 @@ Rop.CustomInjectError=应用注入 '%s' 时出错
 Rop.Address=地址
 Rop.Loading=加载中
 Rop.CustomInjectReloading=正在重新加载
+Rop.Template=下载模板
+Rop.Manual=手动编辑
+Rop.FileFailed=无法加载文件。请检查读取权限、UTF-8 格式和内容，文件不能超过 256 KiB。
 Rop.AutoReload=自动重载
 
 HexEditor.Options=选项

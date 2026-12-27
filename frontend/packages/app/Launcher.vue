@@ -18,7 +18,7 @@ import { useLocalModels } from './launcher/useLocalModels'
 import { useOnlineModels } from './launcher/useOnlineModels'
 import { useEditorNavigation } from './launcher/useEditorNavigation'
 import { usePackageManagement } from './launcher/usePackageManagement'
-import { localBackend, nativeBridge } from '../sdk/transport'
+import { localBackend, nativeBridge, nativeFileRequest } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 defineProps<{inactive?:boolean}>()
@@ -115,6 +115,20 @@ function onDirectory(event:Event){
 if(androidPicker){
   window.addEventListener('emu-directory',onDirectory)
   onUnmounted(()=>window.removeEventListener('emu-directory',onDirectory))
+}
+async function chooseFolder(){
+  if(!nativePicker.value || androidPicker){folderInput.value?.click();return}
+  if(managementBusy.value)return
+  managementBusy.value=true
+  try{
+    const reply=await nativeFileRequest('file-folder')
+    if(reply.status===204)return
+    if(!reply.ok)throw Error('Import failed')
+    cancelPackage()
+    await refresh()
+    notify('Web.ImportComplete',true)
+  }catch{notify('Web.ImportFailed')}
+  finally{managementBusy.value=false}
 }
 async function importFolder(event:Event) {
   const input=event.target as HTMLInputElement
@@ -290,7 +304,7 @@ onUnmounted(()=>{
           <template v-if="modelTransferEnabled">
             <ActionMenu button-class="package-picker" :label="t('Web.Import')+'…'" :disabled="managementBusy||!filePickerReady">
               <button @click="nativePicker?chooseNativePackage():packageInput?.click()">{{ t('Web.ImportPackage') }}</button>
-              <button @click="folderInput?.click()">{{ t('Web.ImportFolder') }}</button>
+              <button @click="chooseFolder">{{ t('Web.ImportFolder') }}</button>
               <button @click="filesInput?.click()">{{ t('Web.ImportFiles') }}</button>
             </ActionMenu>
             <input v-if="!nativePicker" ref="packageInput" hidden type="file" accept=".package" @change="choosePackage"/>

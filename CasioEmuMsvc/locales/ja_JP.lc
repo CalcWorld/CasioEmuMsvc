@@ -202,6 +202,9 @@ Rop.CustomInjectError=インジェクト '%s' の適用中にエラーが発生�
 Rop.Address=アドレス
 Rop.Loading=読み込み中
 Rop.CustomInjectReloading=再読み込み中
+Rop.Template=テンプレートをダウンロード
+Rop.Manual=手動編集
+Rop.FileFailed=読み込めません。読み取り権限、UTF-8 形式、内容を確認してください。上限は 256 KiB です。
 Rop.AutoReload=自動リロード
 
 HexEditor.Options=オプション

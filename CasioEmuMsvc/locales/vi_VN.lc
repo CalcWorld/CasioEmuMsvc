@@ -206,6 +206,9 @@ Rop.CustomInjectError=Lỗi khi áp dụng injection '%s'
 Rop.Address=Địa chỉ
 Rop.Loading=Đang tải
 Rop.CustomInjectReloading=Đang tải lại
+Rop.Template=Tải mẫu
+Rop.Manual=Sửa thủ công
+Rop.FileFailed=Không thể tải tệp. Kiểm tra quyền đọc, mã hóa UTF-8 và nội dung. Tối đa 256 KiB.
 Rop.AutoReload=Tự động reload
 
 HexEditor.Options=Tùy chọn

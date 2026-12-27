@@ -205,6 +205,9 @@ Rop.CustomInjectError='%s' konnte nicht angewendet werden
 Rop.Address=Adresse
 Rop.Loading=Laden...
 Rop.CustomInjectReloading=Neu laden...
+Rop.Template=Vorlage herunterladen
+Rop.Manual=Manuell bearbeiten
+Rop.FileFailed=Datei nicht lesbar. Leserechte, UTF-8 und Inhalt prüfen. Maximal 256 KiB.
 Rop.AutoReload=Autom. Neuladen
 
 HexEditor.Options=Optionen

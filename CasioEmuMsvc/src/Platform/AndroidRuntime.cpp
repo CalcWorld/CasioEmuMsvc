@@ -300,7 +300,9 @@ public:
             bridge=std::make_shared<desktop::Bridge>(*backend,
                 [weak=weak_from_this()](desktop::Task task){if(auto self=weak.lock())self->post(std::move(task));},
                 [id](std::string data){deliver(id,data);},external,desktop::Bridge::Share{},
-                [weak=weak_from_this(),id](bool save,std::string name,desktop::NativeFileChosen chosen){
+                [weak=weak_from_this(),id](desktop::PickerMode mode,std::string name,desktop::NativeFileChosen chosen){
+                    if(mode!=desktop::PickerMode::Save && mode!=desktop::PickerMode::Package){chosen({{},true});return;}
+                    const bool save=mode==desktop::PickerMode::Save;
                     if(auto self=weak.lock())self->chooseFile(id,save,std::move(name),std::move(chosen));
                     else chosen({});
                 });
