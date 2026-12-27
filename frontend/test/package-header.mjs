@@ -25,7 +25,7 @@ test('plain, unknown, truncated and oversized archives go to the native importer
   for(const length of [0,8,23,25,protectedFile.size-5,protectedFile.size-1])
     assert.equal(await packageNeedsPassword(protectedFile.slice(0,length)),false)
   assert.equal(await packageNeedsPassword(new Blob([word(1n<<32n),new Uint8Array(64)])),false)
-  assert.equal(await packageNeedsPassword(packageFile(2,16*1024*1024)),false)
+  assert.equal(await packageNeedsPassword({size:256*1024*1024+1,slice:protectedFile.slice.bind(protectedFile)}),false)
   const failed=packageFile(2)
   failed.slice=()=>{throw Error('provider failed')}
   assert.equal(await packageNeedsPassword(failed),false)

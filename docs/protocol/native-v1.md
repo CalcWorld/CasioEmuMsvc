@@ -53,7 +53,7 @@
 - 匹配内容摘要的面板和 Vite 带哈希的构建资源使用 `private, max-age=31536000, immutable`。其他静态文件、HTML 和缺失或不匹配版本号的面板使用 `private, no-cache`。GET 和 HEAD 支持 ETag 与 If-None-Match，匹配时返回 304。动态接口使用 `no-store`。
 - 启动器将临时 attempt 放入 URL 片段，首帧成功或启动失败后清除。编辑器使用 `/#?edit={id}`。这些片段留在浏览器中，WebSocket 握手仍发送 id 查询参数。
 
-导入请求体为非空的原始包数据，最大 16 MiB。可用 `X-CasioEmu-Package-Name` 指定目录名，成功返回 201。导出返回二进制包。两者都可设置 `X-CasioEmu-Package-Password`，值为密码的 UTF-8 字节。导出省略密码则不加密。
+导入请求体为非空的原始包数据，最大 256 MiB。可用 `X-CasioEmu-Package-Name` 指定目录名，成功返回 201。导出返回二进制包。两者都可设置 `X-CasioEmu-Package-Password`，值为密码的 UTF-8 字节。导出省略密码则不加密。
 
 ### 错误返回
 

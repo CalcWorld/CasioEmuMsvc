@@ -48,14 +48,21 @@ function startWorker(){
 
 export function install(){
   if(embedded)return attachDebugger()
+  // Start decoding the launcher's Blob URL before the new worker is ready.
+  if(modelId && window.opener){
+    try{
+      const preview=(window.opener as Peer).casioEmuCoreTools?.panel?.(modelId)
+      if(preview)panels.set(modelId,preview)
+    }catch{ /* A cross-origin opener cannot supply a preview. */ }
+  }
   const call=startWorker()
   const host:Host={exchange:(channel,packet)=>call('exchange',channel,packet)}
+  host.panel=id=>panels.get(id)??''
+  ;(window as Peer).casioEmuCoreTools=host
   if(modelId){
     // The debugger attaches to this window's worker, including its panel URL.
-    host.panel=id=>panels.get(id)??''
     host.save=()=>call('save')
     host.manage=(action,value)=>call('manage',modelId,action,value)
-    ;(window as Peer).casioEmuCoreTools=host
   }
   async function catalog(){
     const models:Entry[]=await call('list')
@@ -74,7 +81,7 @@ export function install(){
     const password=new TextDecoder().decode(Uint8Array.from(headers.get('X-CasioEmu-Package-Password')??'',c=>c.charCodeAt(0)))
     if(path===routes.importPackage){
       const file=options?.body
-      if(!(file instanceof Blob) || !file.size || file.size>16*1024*1024)return new Response(null,{status:413})
+      if(!(file instanceof Blob) || !file.size || file.size>256*1024*1024)return new Response(null,{status:413})
       const bytes=new Uint8Array(await file.arrayBuffer())
       await call('import',null,{bytes,password,name:headers.get('X-CasioEmu-Package-Name')??'model'})
       return new Response(null,{status:201})
@@ -109,6 +116,8 @@ export function install(){
     async save(){await call('save')},
     async importModel(files){await call('import',files)},
     async request(path,options){
+      if(path===routes.startup)return Response.json(await call('startup'))
+      if(path===routes.update)return done()
       if(path===routes.catalog)return Response.json({models:await catalog(),selected:'',onlineModels:false,modelTransfer:true})
       if(path===routes.refresh){await call('refresh');return done()}
       if(path===routes.instances)return Response.json({instances:(await catalog()).filter(m=>m.state==='running').map(m=>({...m,modelId:m.id,online:false}))})

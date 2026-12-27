@@ -38,6 +38,7 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     const popup=owned(id)?.popup
     if(popup) {
       closing.add(popup)
+      if(localBackend)popup.dispatchEvent(new Event('emu-launcher-close'))
       popup.close()
     }
     popups.delete(id)
@@ -53,12 +54,14 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
     await popup?.casioEmuCoreTools?.save?.()
   }
   function poll() {
+    const count=popups.size
     for(const id of popups.keys()) {
       const attempt=owned(id)?.attempt
       if(!attempt || Date.now()<attempt.deadline) continue
       cancelAttempt(id)
       notify(attempt.online?'Web.OnlineRequestFailed':'Web.StartFailed')
     }
+    return count!==popups.size
   }
   function accept(event:MessageEvent):LaunchResult|undefined {
     if(event.origin!==location.origin) return

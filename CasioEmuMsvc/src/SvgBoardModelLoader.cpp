@@ -347,13 +347,34 @@ namespace casioemu {
 			std::unique_ptr<NSVGrasterizer, decltype(&nsvgDeleteRasterizer)> raster(
 				nsvgCreateRasterizer(), nsvgDeleteRasterizer);
 			if (!raster) return false;
-			std::vector<unsigned char> rgba(static_cast<size_t>(w) * h * 4);
-			nsvgRasterize(raster.get(), image.get(), 0, 0, scale, rgba.data(), w, h, w * 4);
+			// Keep the original pixel grid and alpha threshold. A fill only needs
+			// its path bounds plus antialiasing padding. Stroke joins may extend
+			// beyond those bounds, so retain the full viewport for strokes.
+			int left=w, top=h, right=0, bottom=0;
+			auto edge=[scale](float value,int limit) {
+				return int(std::clamp(double(value)*scale,0.0,double(limit)));
+			};
+			for (auto* shape=image->shapes;shape;shape=shape->next) {
+				const auto* b=shape->bounds;
+				if (shape->stroke.type!=NSVG_PAINT_NONE || !std::isfinite(b[0]) ||
+					!std::isfinite(b[1]) || !std::isfinite(b[2]) || !std::isfinite(b[3])) {
+					left=top=0; right=w; bottom=h;
+					break;
+				}
+				left=std::min(left,std::max(0,edge(b[0],w)-2));
+				top=std::min(top,std::max(0,edge(b[1],h)-2));
+				right=std::max(right,std::min(w,edge(b[2],w)+3));
+				bottom=std::max(bottom,std::min(h,edge(b[3],h)+3));
+			}
+			const int rw=right-left,rh=bottom-top;
+			if (rw<=0 || rh<=0) return false;
+			std::vector<unsigned char> rgba(static_cast<size_t>(rw)*rh*4);
+			nsvgRasterize(raster.get(),image.get(),-float(left),-float(top),scale,rgba.data(),rw,rh,rw*4);
 
 			int min_x = w, min_y = h, max_x = -1, max_y = -1;
-			for (int y = 0; y < h; ++y)
-				for (int x = 0; x < w; ++x) {
-					if (rgba[(static_cast<size_t>(y) * w + x) * 4 + 3] <= 12) continue;
+			for (int y=top;y<bottom;++y)
+				for (int x=left;x<right;++x) {
+					if (rgba[(static_cast<size_t>(y-top)*rw+x-left)*4+3]<=12) continue;
 					min_x = std::min(min_x, x);
 					min_y = std::min(min_y, y);
 					max_x = std::max(max_x, x);

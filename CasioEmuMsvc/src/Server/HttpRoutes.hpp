@@ -195,9 +195,15 @@ private:
 			local.scan();
 			res.status=204;
 		});
+		route("POST","/api/local/import-files", [this](const Request& req,Response& res) {
+			if (!modelTransfer) {res.status=403;return;}
+			if (req.body.empty() || req.body.size()>net::requestBodyLimit(req.path)) {res.status=413;return;}
+			local.importFiles(req.body);
+			res.status=201;
+		});
 		route("POST","/api/local/import", [this](const Request& req,Response& res) {
 			if (!modelTransfer) {res.status=403;return;}
-			if (req.body.empty() || req.body.size()>16*1024*1024) {res.status=413;return;}
+			if (req.body.empty() || req.body.size()>net::requestBodyLimit(req.path)) {res.status=413;return;}
 			local.importModel(req.body,req.get_header_value("X-CasioEmu-Package-Name"),
 				packagePassword(req));
 			res.status=201;

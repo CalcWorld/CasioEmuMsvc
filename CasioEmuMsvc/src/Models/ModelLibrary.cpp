@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "ModelLibrary.hpp"
+#include "ModelResourceStore.h"
 #include "LocalModelEditor.hpp"
 #include "Binary.h"
 #include <array>
@@ -143,6 +144,102 @@ catch (const local_editor::Invalid& e) { throw ServiceError(Failure::rejected,e.
 catch (const Json::exception&) { throw ServiceError(Failure::invalid,"invalid"); }
 catch (const std::exception& e) { throw ServiceError(Failure::rejected,"save",{},e.what()); }
 
+static bool safeRelative(const std::string& n,bool asset=true) {
+	if (n.empty() || n.find_first_of("\\:")!=std::string::npos ||
+		n.find(char(0))!=std::string::npos) return false;
+	const fs::path path(n);
+	if (path.has_root_path()) return false;
+	for (const auto& part:path) {
+		auto name=part.string();
+		std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return char(std::tolower(c));});
+		if (name.empty() || name.back()=='.' || name.back()==' ' || (asset && (name=="config.bin" || name=="config.json"))) return false;
+	}
+	return true;
+}
+
+static void publishImport(const fs::path& root,std::string name,
+	const std::function<void(const fs::path&)>& write,const std::function<void(const fs::path&)>& publish) {
+	for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
+	if (name.size()>80) name.resize(80);
+	if (name.empty()) name="model";
+	auto dest=root/name;
+	for (unsigned i=2;fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
+	std::random_device random;
+	auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
+	if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage model");
+	struct Cleanup {fs::path p; ~Cleanup(){std::error_code e; fs::remove_all(p,e);}} cleanup{stage};
+	const auto stagedModel=stage/"model";
+	fs::create_directory(stagedModel);
+	write(stagedModel);
+	ModelInfo checked;
+	if (!LoadModelInfoFromFolder(stage/"model",checked) || !checked.sprites.count("rsd_interface") ||
+		(!checked.sprites.count("rsd_pixel") && checked.hardware_id!=HW_SOLARII)) { throw ServiceError(Failure::invalid,"invalid-model"); }
+	if (fs::exists(dest)) { throw ServiceError(Failure::conflict,"name-collision"); }
+	fs::rename(stage/"model",dest);
+	try { publish(dest); }
+	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
+}
+
+// One UTF-8 JSON manifest line followed by the unmodified file bodies.
+// Validate the configuration before publishing the entire selected tree.
+void importFiles(const fs::path& root,const std::string& bytes,
+	const std::function<void(const fs::path&)>& publish) try {
+	const auto header=bytes.find('\n');
+	if (header>65536) throw ServiceError(Failure::invalid,"invalid-model");
+	const auto manifest=Json::parse(bytes.begin(),bytes.begin()+header);
+	const auto& files=manifest.at("files");
+	if (!files.is_array() || files.size()>128) throw ServiceError(Failure::invalid,"invalid-model");
+	size_t offset=header+1;
+	std::map<std::string,std::vector<uint8_t>> data;
+	for (const auto& file:files) {
+		auto name=file.at(0).get<std::string>();
+		const auto size=file.at(1).get<size_t>();
+		if (!safeRelative(name,false) || size>bytes.size()-offset || !data.try_emplace(name,bytes.begin()+offset,bytes.begin()+offset+size).second)
+			throw ServiceError(Failure::invalid,"invalid-model");
+		offset+=size;
+	}
+	if (offset!=bytes.size()) throw ServiceError(Failure::invalid,"invalid-model");
+	MemoryModelResourceStore resources(std::move(data));
+	ModelInfo model{};
+	const bool json=resources.Exists("config.json");
+	auto check=[&](const ModelInfo& m) {
+		for (const auto& file:{m.rom_path,m.interface_path,m.flash_path,m.board_path}) {
+			if (file.empty()) continue;
+			if (!safeRelative(file) || (file!=m.board_path && !resources.Exists(file)))
+				throw ServiceError(Failure::invalid,"unsupported-assets");
+		}
+	};
+	if (json) {
+		if (!LoadModelInfoFromResourceStore(resources,model,nullptr)) throw ServiceError(Failure::invalid,"invalid-model");
+		check(model);
+	}
+	if (!json || resources.Exists("config.bin")) {
+		const auto bin=resources.Read("config.bin");
+		std::istringstream input(std::string(bin.begin(),bin.end()),std::ios::binary);
+		Binary::BoundInput(input);
+		ModelInfo binary{};
+		binary.Read(input);
+		if (!input || input.rdbuf()->in_avail()!=0) throw ServiceError(Failure::invalid,"invalid-model");
+		check(binary);
+		if (!json) model=std::move(binary);
+	}
+	auto name=manifest.at("folder").get<std::string>();
+	publishImport(root,name.empty()?model.model_name:name,[&](const fs::path& folder){
+		for (const auto& entry:files) {
+			const auto file=entry.at(0).get<std::string>();
+			const auto content=resources.Read(file);
+			const auto target=folder/file;
+			fs::create_directories(target.parent_path());
+			if (fs::exists(target)) throw ServiceError(Failure::invalid,"unsupported-assets");
+			std::ofstream out(target,std::ios::binary);
+			out.write(reinterpret_cast<const char*>(content.data()),content.size());
+			out.close();
+			if (!out) throw ServiceError(Failure::invalid,"import-failed");
+		}
+	},publish);
+} catch (const ServiceError&) { throw; }
+catch (const std::exception&) { throw ServiceError(Failure::invalid,"invalid-model"); }
+
 void importPackage(const fs::path& root, const std::string& bytes, std::string name,
 		const std::string& password, const std::function<void(const fs::path&)>& publish) try {
 	std::istringstream input(bytes,std::ios::binary);
@@ -160,18 +257,6 @@ void importPackage(const fs::path& root, const std::string& bytes, std::string n
 		}
 		try { package.Decrypt(password); } catch (const std::exception&) { throw ServiceError(Failure::rejected,"password-invalid"); }
 	}
-	const auto safeRelative=[](const std::string& n) {
-		if (n.empty() || n.find_first_of("\\:")!=std::string::npos ||
-			n.find(char(0))!=std::string::npos) return false;
-		const fs::path path(n);
-		if (path.has_root_path()) return false;
-		for (const auto& part:path) {
-			auto name=part.string();
-			std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return char(std::tolower(c));});
-			if (name.empty() || name=="." || name==".." || name=="config.bin" || name=="config.json") return false;
-		}
-		return true;
-	};
 	const auto& m=package.ModelInfo;
 	if (!safeRelative(m.rom_path) || !safeRelative(m.interface_path)
 		|| (!m.flash_path.empty() && !safeRelative(m.flash_path))
@@ -184,28 +269,12 @@ void importPackage(const fs::path& root, const std::string& bytes, std::string n
 		std::transform(n.begin(),n.end(),n.begin(),[](unsigned char c){return char(std::tolower(c));});
 		if (!files.insert(n).second) { throw ServiceError(Failure::invalid,"unsupported-assets"); }
 	}
-	for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
-	if (name.size()>80) name.resize(80);
-	if (name.empty()) name="model";
-	auto dest=root/name;
-	for (unsigned i=2;fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
-	std::random_device random;
-	auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
-	if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage package");
-	struct Cleanup {fs::path p; ~Cleanup(){std::error_code e; fs::remove_all(p,e);}} cleanup{stage};
-	const auto stagedModel=stage/"model";
-	fs::create_directory(stagedModel);
-	for (const auto& n:{m.rom_path,m.interface_path,m.flash_path})
-		if (!n.empty()) fs::create_directories((stagedModel/n).parent_path());
-	// The existing package stores parsed SVG geometry in config.bin.
-	package.ExtractTo(stagedModel);
-	ModelInfo checked;
-	if (!LoadModelInfoFromFolder(stage/"model",checked) || !checked.sprites.count("rsd_interface") ||
-		(!checked.sprites.count("rsd_pixel") && checked.hardware_id!=HW_SOLARII)) { throw ServiceError(Failure::invalid,"invalid-model"); }
-	if (fs::exists(dest)) { throw ServiceError(Failure::conflict,"name-collision"); }
-	fs::rename(stage/"model",dest);
-	try { publish(dest); }
-	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
+	publishImport(root,name,[&](const fs::path& stagedModel){
+		for (const auto& n:{m.rom_path,m.interface_path,m.flash_path})
+			if (!n.empty()) fs::create_directories((stagedModel/n).parent_path());
+		// The existing package stores parsed SVG geometry in config.bin.
+		package.ExtractTo(stagedModel);
+	},publish);
 } catch (const ServiceError&) { throw; }
 catch (const std::exception&) { throw ServiceError(Failure::invalid,"import-failed"); }
 

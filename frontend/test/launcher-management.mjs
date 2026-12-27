@@ -60,7 +60,7 @@ try {
   const protectedBytes=await downloadPackage(transientPassword)
   const request=async (route,options={})=>await fetch(base+'/api/local/'+route,{method:'POST',...options,headers:{
     Origin:base,...options.headers}})
-  const pick=async data=>await page.locator('input[type=file]').setInputFiles({name:'p0-test-model.package',mimeType:'application/octet-stream',buffer:data})
+  const pick=async data=>await page.locator('input[type=file][accept=".package"]').setInputFiles({name:'p0-test-model.package',mimeType:'application/octet-stream',buffer:data})
   const click=()=>page.locator('.package-form').getByRole('button',{name:'Import',exact:true}).click()
   await pick(protectedBytes)
   await page.getByRole('status').getByText('Password required').waitFor()

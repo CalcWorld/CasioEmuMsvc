@@ -1,6 +1,7 @@
 #include "Server/DebugCommand.hpp"
 #include "Server/Subscriptions.hpp"
 #include "Models/ModelLibrary.hpp"
+#include "Ext/3rd_licenses.h"
 #include "API/NativeSession.hpp"
 #include "Peripheral/LcdPlatform.hpp"
 #include "Platform/Clock.hpp"
@@ -981,6 +982,7 @@ namespace {
 			// The worker stages large input files in MEMFS, outside the command stack.
 			const auto action = cmd.at(1).get<std::string>();
 			const auto path = cmd.at(2).get<std::string>();
+			if (action == "startup") return Json{{"notice",startup_copyright_warn},{"licenses",licenses_str},{"tag",""},{"commit",""}};
 			if (action == "editor") return library::readEditor(path);
 			if (action == "save") {
 				std::ifstream input("/tmp/editor.json");
@@ -1005,7 +1007,7 @@ namespace {
 			std::string path = cmd.at(1);
 			ModelInfo m{};
 			std::string error;
-			if (!LoadModelInfoFromFolder(path, m, nullptr, &error, false))
+			if (!LoadModelInfoFromFolder(path, m, nullptr, &error, true))
 				throw std::runtime_error(error);
 			if (!m.sprites.count("rsd_pixel") && m.hardware_id != HW_SOLARII)
 				throw std::runtime_error("Missing pixel sprite");

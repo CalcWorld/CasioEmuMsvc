@@ -4,7 +4,7 @@
 // its ROM, Flash and artwork. This is a UI hint; native import still parses
 // and validates the entire archive before any model is written.
 export async function packageNeedsPassword(file:Blob):Promise<boolean>{
-  const maxSize=16*1024*1024 // existing native package import request limit
+  const maxSize=256*1024*1024 // existing native package import request limit
   if(file.size<29||file.size>maxSize)return false
   let offset=0
   async function bytes(count:number){

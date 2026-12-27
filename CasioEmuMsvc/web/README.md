@@ -17,6 +17,8 @@ You can also import a .package file, including password-protected packages. The 
 
 Each launcher opens one window per running model. Each window owns a WASM worker and a separate IndexedDB filesystem. Closing the emulator ends its instance. Reloading or closing the launcher closes its emulator windows. Separate launchers do not coordinate writes to the same model.
 
+The launcher shows the license notice unless dismissed for the day. After user interaction, closing or reloading a running emulator can trigger the browser’s built-in confirmation. The launcher and debugger do not request it.
+
 The emulator saves every 15 seconds and when hidden. Stop from the launcher or use the emulator's back button to wait for the save before closing. A browser that terminates a page abruptly may discard the latest changes.
 
 ## Embedded

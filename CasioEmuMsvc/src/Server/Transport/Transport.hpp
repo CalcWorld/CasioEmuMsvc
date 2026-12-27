@@ -11,7 +11,7 @@
 namespace casioemu::net {
 inline constexpr size_t maxPathBytes=2048, pluginBodyBytes=64*1024;
 inline constexpr size_t requestBodyLimit(std::string_view path) {
-    return path=="/api/local/import" ? 16*1024*1024 : 4*1024*1024;
+    return (path=="/api/local/import" || path=="/api/local/import-files") ? 256*1024*1024 : 4*1024*1024;
 }
 
 // These values own all their storage; uWS request views expire on callback return.

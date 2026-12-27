@@ -33,7 +33,11 @@ async function openModel(id,launcher){
     copyTree('/models/'+id,path)
     inspect(id)
     await sync(path,false)
-  }else inspect(id)
+  }else{
+    const cached=fs.analyzePath(path+'/config.bin').exists
+    inspect(id)
+    if(launcher && !cached)await sync(path,false)
+  }
 }
 function command(...args){
   const result=decode(core.exchange(0,encode(args)))
@@ -44,8 +48,9 @@ function command(...args){
 function inspect(id){
   const path=library(id)
   const model=command('inspect',path)
-  const label=path+'/.folder'
-  model.folder=fs.analyzePath(label).exists?fs.readFile(label,{encoding:'utf8'}):model.name||id
+  const index='/models/'+id+'/.folder'
+  const label=fs.analyzePath(index).exists?index:path+'/.folder'
+  model.folder=(fs.analyzePath(label).exists && fs.isFile(fs.stat(label).mode) && fs.readFile(label,{encoding:'utf8'})) || model.name || id
   models.set(id,{...model,id,panelRevision:id})
 }
 
@@ -60,35 +65,38 @@ async function importModel(files,packageInfo){
   const root=library(id)
   mount(root)
   try{
+    let folder
     if(packageInfo){
       const {name,password,bytes}=packageInfo
       fs.writeFile('/tmp/import.package',bytes)
-      let folder
       try{
         folder=command('library','import',name,password)
         copyTree('/tmp/'+folder,root)
-        fs.writeFile(root+'/.folder',folder)
       }finally{
         fs.unlink('/tmp/import.package')
         if(folder)removeTree('/tmp/'+folder)
       }
-    }else await writeModel(root,files)
-    inspect(id)
-    fs.writeFile(root+'/.folder',models.get(id).folder)
-    await sync(root,false)
+    }else{
+      await writeModel(root,files)
+      folder=files[0].webkitRelativePath.split('/')[0]
+    }
     fs.mkdir('/models/'+id)
+    // Keep launcher metadata separate from the imported files.
+    fs.writeFile('/models/'+id+'/.folder',folder||'')
+    inspect(id)
+    if(!folder)fs.writeFile('/models/'+id+'/.folder',models.get(id).folder)
+    await sync(root,false)
     await sync('/models',false)
   }catch(error){
     models.delete(id)
     fs.unmount(root)
     fs.rmdir(root)
-    if(fs.analyzePath('/models/'+id).exists)fs.rmdir('/models/'+id)
+    if(fs.analyzePath('/models/'+id).exists)removeTree('/models/'+id)
     throw error
   }
 }
 
 async function writeModel(root,files){
-  const folder=files[0].webkitRelativePath.split('/')[0]
   for(const file of files){
     const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(1):[file.name]
     if(parts.some(part=>!part || part==='.' || part==='..' || part.includes('\\')))throw Error('Invalid filename')
@@ -96,8 +104,6 @@ async function writeModel(root,files){
     fs.mkdirTree(path.slice(0,path.lastIndexOf('/')))
     fs.writeFile(path,new Uint8Array(await file.arrayBuffer()))
   }
-  if(folder)fs.writeFile(root+'/.folder',folder)
-  else if(fs.analyzePath(root+'/.folder').exists)fs.unlink(root+'/.folder')
 }
 
 function removeTree(path){
@@ -189,6 +195,7 @@ const operations={
       }
     }
   },
+  startup:()=>command('library','startup',''),
   list:()=>Array.from(models.values(),model=>({...model,state:model.id===active?'running':'off',
     instanceId:model.id===active?active:null,activePresentation:null})),
   panel(id){

@@ -275,8 +275,12 @@ function needsStop(){
 }
 const stopDialog=ref<InstanceType<typeof CloseDialog>>()
 function beforeUnload(event:BeforeUnloadEvent) {
-  if(!approved && needsStop()){event.preventDefault();event.returnValue=''}
+  if(!approved && (needsStop() || (localBackend && !props.debug && !launchFailed))){
+    event.preventDefault()
+    event.returnValue=''
+  }
 }
+function allowLauncherClose(){approved=true}
 function guardClose(event:Event){
   if(!needsStop() || event.defaultPrevented)return
   event.preventDefault()
@@ -343,6 +347,7 @@ function closeDebugger() {
   debuggerWindow = null
 }
 onMounted(() => {
+  if(localBackend && !props.debug)window.addEventListener('emu-launcher-close',allowLauncherClose)
   connecting=connect()
   window.addEventListener('emu-before-close',guardClose)
   if(!usesNativeWindows() && !singleWindowHost())window.addEventListener('beforeunload',beforeUnload)
@@ -363,6 +368,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed=true
+  window.removeEventListener('emu-launcher-close',allowLauncherClose)
   window.removeEventListener('emu-before-close',guardClose)
   window.removeEventListener('beforeunload',beforeUnload)
   clearTimeout(launchTimer)

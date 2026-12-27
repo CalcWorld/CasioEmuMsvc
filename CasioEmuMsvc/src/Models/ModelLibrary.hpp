@@ -23,6 +23,7 @@ Json readEditor(const fs::path& folder);
 ModelInfo saveEditor(const fs::path& folder, const Json& change);
 Json editorSnapshot(const fs::path& folder, const ModelInfo& model);
 std::string exportPackage(const fs::path& folder, const std::string& password);
+void importFiles(const fs::path& root,const std::string& bytes,const std::function<void(const fs::path&)>& publish);
 void importPackage(const fs::path& root, const std::string& bytes, std::string name,
 	const std::string& password, const std::function<void(const fs::path&)>& publish);
 }

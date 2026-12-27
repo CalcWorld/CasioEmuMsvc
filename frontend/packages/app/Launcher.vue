@@ -6,6 +6,8 @@ import { t } from './i18n'
 import SettingsPage from './SettingsPage.vue'
 import { forgetRecent, consumeSamePageResult, type LaunchResult } from './launch'
 import StartupNotices from './StartupNotices.vue'
+import ActionMenu from './launcher/ActionMenu.vue'
+import { importModelFiles } from './launcher/modelFiles'
 import ModelOptions from './launcher/ModelOptions.vue'
 import CloseDialog from './CloseDialog.vue'
 import { desktopActions, finishNativeClose, modelAction } from './host'
@@ -104,16 +106,29 @@ function dismissToast() {
   clearTimeout(toastTimer)
   toast.value=undefined
 }
+const packageInput=ref<HTMLInputElement>(),folderInput=ref<HTMLInputElement>(),filesInput=ref<HTMLInputElement>()
+const androidPicker=!!nativeBridge()?.mobile
+let directoryPaths:string[]=[]
+function onDirectory(event:Event){
+  directoryPaths=(event as CustomEvent<string[]>).detail
+}
+if(androidPicker){
+  window.addEventListener('emu-directory',onDirectory)
+  onUnmounted(()=>window.removeEventListener('emu-directory',onDirectory))
+}
 async function importFolder(event:Event) {
   const input=event.target as HTMLInputElement
   const files=Array.from(input.files??[])
   input.value=''
-  if(!localBackend?.importModel || !files.length)return
+  if(!files.length || managementBusy.value)return
+  cancelPackage()
+  managementBusy.value=true
   try {
-    await localBackend.importModel(files)
+    await importModelFiles(files,input===folderInput.value?directoryPaths:[])
     await refresh()
     notify('Web.ImportComplete',true)
   } catch(error) {console.error(error);notify('Web.ImportFailed')}
+  finally {managementBusy.value=false}
 }
 function notify(key:string,success=false,status?:number) {
   toast.value={key,id:++toastId,success,status}
@@ -146,7 +161,8 @@ function restoreLauncher(event:PageTransitionEvent) {
 }
 function pollLauncher() {
   if(!localBackend && location.pathname.startsWith('/emu'))return
-  windows.poll()
+  const closed=windows.poll()
+  if(localBackend){if(closed)local.poll();return}
   void remote.pollStops()
   if(!online.value) {
     if(canCancelAuthorization.value) remote.tick()
@@ -216,7 +232,8 @@ onMounted(()=>{
   window.addEventListener('emu-before-quit',confirmExit)
   window.addEventListener('emu-before-close',confirmExit)
   returnToLauncher()
-  refreshTimer=window.setInterval(pollLauncher,2500)
+  refreshTimer=window.setInterval(pollLauncher,localBackend?150:2500)
+  if(localBackend)window.addEventListener('focus',pollLauncher)
 })
 onUnmounted(()=>{
   window.removeEventListener('message',instanceReady)
@@ -227,6 +244,7 @@ onUnmounted(()=>{
   window.removeEventListener('emu-before-quit',confirmExit)
   window.removeEventListener('emu-before-close',confirmExit)
   clearInterval(refreshTimer)
+  window.removeEventListener('focus',pollLauncher)
   clearTimeout(toastTimer)
 })
 </script>
@@ -269,16 +287,17 @@ onUnmounted(()=>{
       <template v-else>
       <section v-if="filter!=='online'" class="launcher-tools" :aria-label="t('Web.ModelManagement')">
         <div class="launcher-operations">
-          <template v-if="localBackend">
-            <label class="package-picker">{{ t('Web.ImportFolder') }}<input type="file" multiple webkitdirectory @change="importFolder"/></label>
-            <label class="package-picker">{{ t('Web.ImportFiles') }}<input type="file" multiple @change="importFolder"/></label>
+          <template v-if="modelTransferEnabled">
+            <ActionMenu button-class="package-picker" :label="t('Web.Import')+'…'" :disabled="managementBusy||!filePickerReady">
+              <button @click="nativePicker?chooseNativePackage():packageInput?.click()">{{ t('Web.ImportPackage') }}</button>
+              <button @click="folderInput?.click()">{{ t('Web.ImportFolder') }}</button>
+              <button @click="filesInput?.click()">{{ t('Web.ImportFiles') }}</button>
+            </ActionMenu>
+            <input v-if="!nativePicker" ref="packageInput" hidden type="file" accept=".package" @change="choosePackage"/>
+            <input ref="folderInput" hidden type="file" multiple :webkitdirectory="androidPicker?undefined:''"
+              :accept="androidPicker?'application/x-emu-model-directory':undefined" @change="importFolder"/>
+            <input ref="filesInput" hidden type="file" multiple @change="importFolder"/>
           </template>
-          <button v-if="modelTransferEnabled && nativePicker" class="package-picker" type="button"
-            :disabled="managementBusy||!filePickerReady" @click="chooseNativePackage">{{ t('Web.Import') }}</button>
-          <label v-else-if="modelTransferEnabled" class="package-picker">
-            <span>{{ t('Web.Import') }}</span>
-            <input type="file" accept=".package" :disabled="managementBusy||!filePickerReady" @change="choosePackage"/>
-          </label>
           <button class="tool-action" @click="rescan">{{ t('Web.RescanModels') }}</button>
         </div>
         <form v-if="modelTransferEnabled && pendingPackage" class="package-form" @submit.prevent="importPackage(pendingPackage)">
@@ -438,7 +457,7 @@ onUnmounted(()=>{
   gap: 8px;
   min-width: 0;
 }
-.launcher-filters select, .package-picker, .package-form input,
+.launcher-filters select, .package-form input,
 .online-address input {
   width: auto;
   max-width: 100%;
@@ -451,20 +470,12 @@ onUnmounted(()=>{
   min-height: 38px;
   padding: 7px 11px;
 }
-.launcher-filters select, .package-picker { cursor: pointer }
-.package-picker { position: relative; overflow: hidden }
-.package-picker input {
-  cursor: pointer;
-  position: absolute;
-  inset: 0;
-  height: 100%;
-  opacity: 0;
-}
-.package-picker:hover, .launcher-filters select:hover {
+.launcher-filters select { cursor: pointer }
+.launcher-filters select:hover {
   border-color: var(--outline-hover);
   background: var(--hover);
 }
-.launcher-filters select:focus-visible, .package-picker:focus-within,
+.launcher-filters select:focus-visible,
 .package-form input:focus-visible, .online-address input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -525,6 +536,6 @@ onUnmounted(()=>{
   .launcher-filters select { flex: 1 1 0; width: 0; min-width: 0; }
   .launcher-search > label { width: 100%; }
   .launcher-operations > * { flex: 1 1 125px; min-width: 0; }
-  .launcher-filters select, .package-picker { min-height: 42px; }
+  .launcher-filters select { min-height: 42px; }
 }
 </style>

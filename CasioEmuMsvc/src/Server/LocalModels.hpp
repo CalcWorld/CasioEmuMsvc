@@ -38,6 +38,13 @@ public:
 		});
 	}
 
+	void importFiles(const std::string& bytes) {
+		std::lock_guard lock(importMutex);
+		library::importFiles(fs::canonical(models),bytes,[this](const fs::path& dest) {
+			if (catalog.add(dest,false).empty()) throw ServiceError(Failure::invalid,"invalid-model");
+		});
+	}
+
 	void deleteModel(const std::string& id) {
 		std::lock_guard topology(importMutex);
 		auto entry=local(id);

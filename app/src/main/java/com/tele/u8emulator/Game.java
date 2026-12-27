@@ -20,6 +20,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -113,6 +114,7 @@ public class Game extends Activity {
     private String pendingGrant;
     private String pendingModel;
     private ValueCallback<Uri[]> chooser;
+    private boolean choosingDirectory;
     private CompletableFuture<String> iconChoice;
     private Download download;
     private static final AtomicInteger REQUESTS=new AtomicInteger(100);
@@ -554,11 +556,13 @@ public class Game extends Activity {
                 return true;
             }
             @Override public boolean onShowFileChooser(WebView view,ValueCallback<Uri[]> callback,FileChooserParams params) {
-                if(view!=web||destroyed||chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
+                if(view!=web||destroyed||chooser!=null||chooserRequest!=-1||nativePickerRequest!=-1||nativePick!=null){callback.onReceiveValue(null);return true;}
                 chooser=callback;chooserRequest=requestCode();
-                Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
+                choosingDirectory=Arrays.asList(params.getAcceptTypes()).contains("application/x-emu-model-directory");
+                Intent intent=choosingDirectory?new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE):
+                    new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 try {startActivityForResult(intent,chooserRequest);}
                 catch(Exception failure){chooser=null;chooserRequest=-1;callback.onReceiveValue(null);}
                 return true;
@@ -994,6 +998,52 @@ public class Game extends Activity {
             }
         }catch(Exception failure){if(download!=null)failDownload(download);}
     }
+    // WebView does not expose webkitdirectory. Pass SAF document URIs to
+    // the file input, and carry the relative names separately for nested assets.
+    private void listModelFiles(Uri tree,String parent,String prefix,List<Uri> files,List<String> paths,int depth) throws IOException {
+        if(depth>8)throw new IOException("Model directory nesting limit");
+        Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent);
+        String[] fields={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                         DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try(android.database.Cursor cursor=getContentResolver().query(children,fields,null,null,null)){
+            if(cursor==null)throw new IOException("Cannot list model directory");
+            while(cursor.moveToNext()){
+                String id=cursor.getString(0),name=cursor.getString(1);
+                if(name==null||name.equals(".")||name.equals("..")||name.contains("/"))continue;
+                String path=prefix+name;
+                if(DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2))){
+                    listModelFiles(tree,id,path+"/",files,paths,depth+1);
+                }else{
+                    if(files.size()>=128)throw new IOException("Too many model files");
+                    files.add(DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    paths.add(path);
+                }
+            }
+        }
+    }
+    private void chooseModelDirectory(Uri tree,ValueCallback<Uri[]> callback){
+        long current=document;
+        FILES.execute(()->{
+            List<Uri> files=new ArrayList<>();
+            List<String> paths=new ArrayList<>();
+            try{
+                String id=DocumentsContract.getTreeDocumentId(tree);
+                listModelFiles(tree,id,"",files,paths,0);
+            }catch(Exception e){
+                Log.w("CasioEmu","Failed to read model directory",e);
+                files.clear();paths.clear();
+            }
+            runOnUiThread(()->{
+                if(destroyed||current!=document||chooser!=callback)return;
+                String names=new org.json.JSONArray(paths).toString();
+                web.evaluateJavascript("window.dispatchEvent(new CustomEvent('emu-directory',{detail:"+names+"}))",ignored->{
+                    if(destroyed||current!=document||chooser!=callback)return;
+                    chooser=null;
+                    callback.onReceiveValue(files.isEmpty()?null:files.toArray(new Uri[0]));
+                });
+            });
+        });
+    }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(destroyed || request<0)return;
@@ -1001,8 +1051,19 @@ public class Game extends Activity {
             finishNativePicker(result,data);
         }else if(request==chooserRequest) {
             chooserRequest=-1;
-            ValueCallback<Uri[]> callback=chooser;chooser=null;
-            if(callback!=null)callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));
+            ValueCallback<Uri[]> callback=chooser;
+            if(callback==null)return;
+            if(choosingDirectory&&result==RESULT_OK&&data!=null&&data.getData()!=null){
+                chooseModelDirectory(data.getData(),callback);
+                return;
+            }
+            chooser=null;
+            if(result==RESULT_OK&&data!=null&&data.getClipData()!=null){
+                android.content.ClipData clip=data.getClipData();
+                Uri[] selected=new Uri[clip.getItemCount()];
+                for(int i=0;i<selected.length;i++)selected[i]=clip.getItemAt(i).getUri();
+                callback.onReceiveValue(selected);
+            }else callback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result,data));
         }else if(request==iconRequest) {
             iconRequest=-1;
             CompletableFuture<String> choice=iconChoice;iconChoice=null;
