@@ -4,8 +4,10 @@ Both packages use the same Emscripten core and Vue debugger. Install CMake, Ninj
 
 ```powershell
 .\CasioEmuMsvc\web\build_web.ps1 -EmsdkPath $emsdk
-.\CasioEmuMsvc\web\build_core_web.ps1 -EmsdkPath $emsdk -CopyTo $hostLib
+.\CasioEmuMsvc\web\build_core_web.ps1 -EmsdkPath $emsdk -CopyTo $hostLib -DebuggerCopyTo $hostDebugger
 ```
+
+`-CopyTo` copies the core files into the specified directory and the debugger into its `debugger/` subdirectory. Use `-DebuggerCopyTo` to specify the exact directory for the debugger's `index.html` and `assets/`. Passing only `-DebuggerCopyTo` copies just the debugger.
 
 A full build compiles the core once and runs Vite twice. The `site/` package includes the launcher and model editor. The separate `debugger/` entry attaches to a host and has no launcher, model worker or plugin UI. The core-only build skips the standalone frontend.
 

@@ -1,5 +1,6 @@
 import { connect, attachDebugger, type Host, type Peer } from './connection'
 import { shallowReactive } from 'vue'
+import { maxModelBytes } from '../sdk/packageHeader'
 import { routes, type Entry, type LcdSettings } from '../sdk/protocol'
 import { localBackend, useLocalBackend } from '../sdk/transport'
 
@@ -81,7 +82,7 @@ export function install(){
     const password=new TextDecoder().decode(Uint8Array.from(headers.get('X-CasioEmu-Package-Password')??'',c=>c.charCodeAt(0)))
     if(path===routes.importPackage){
       const file=options?.body
-      if(!(file instanceof Blob) || !file.size || file.size>256*1024*1024)return new Response(null,{status:413})
+      if(!(file instanceof Blob) || !file.size || file.size>maxModelBytes)return new Response(null,{status:413})
       const bytes=new Uint8Array(await file.arrayBuffer())
       await call('import',null,{bytes,password,name:headers.get('X-CasioEmu-Package-Name')??'model'})
       return new Response(null,{status:201})

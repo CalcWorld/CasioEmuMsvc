@@ -1,10 +1,27 @@
 import { encode, decode } from '@msgpack/msgpack'
+import { maxModelBytes } from '../sdk/packageHeader'
 
-let core, fs, active, lcd
+let core, fs, active, lcd, launcher
 const models=new Map()
 // Each mount is a separate IndexedDB database. Never flush all mounts from
 // the launcher: the running windows may have newer RAM or snapshots.
 const library=id=>'/library/'+id
+const cache=id=>'/models/.catalog/'+id
+function release(path){
+  fs.unmount(path)
+  fs.rmdir(path)
+  core.IDBFS.dbs[path]?.close()
+  delete core.IDBFS.dbs[path]
+}
+// Once the index is retired, deletion may finish after another tab closes.
+// A blocked delete cannot be cancelled and must not hold the operation queue.
+function discard(path){
+  try{
+    const request=indexedDB.deleteDatabase(path)
+    request.onblocked=()=>console.warn('Waiting for database connections to close',path)
+    request.onerror=()=>console.error(path,request.error)
+  }catch(error){console.error(path,error)}
+}
 function mount(path){
   fs.mkdirTree(path)
   fs.mount(core.IDBFS,{},path)
@@ -23,10 +40,8 @@ function copyTree(from,to){
     }else fs.writeFile(target,fs.readFile(source))
   }
 }
-async function openModel(id,launcher){
-  if(!/^\d+-\d+$/.test(id))throw Error('Invalid model ID')
+async function openModel(id){
   const path=library(id)
-  mount(path)
   await sync(path,true)
   if(launcher && !names(path).length){
     // Older builds kept the actual files in the index. Leave the old copy intact.
@@ -54,15 +69,53 @@ function inspect(id){
   models.set(id,{...model,id,panelRevision:id})
 }
 
-function refresh(){
-  for(const id of models.keys()){
-    try{inspect(id)}catch(error){console.warn(id,error)}
+// The editor and popup preview need the original sprite sheet and coordinates.
+function cacheModel(id){
+  const model=models.get(id)
+  fs.mkdirTree(cache(id))
+  fs.writeFile(cache(id)+'/panel',fs.readFile(library(id)+'/'+model.panel))
+  fs.writeFile(cache(id)+'/entry.json',JSON.stringify(model))
+}
+function readCache(id){
+  if(!fs.analyzePath(cache(id)+'/panel').exists)return false
+  try{
+    const model=JSON.parse(fs.readFile(cache(id)+'/entry.json',{encoding:'utf8'}))
+    if(model.id!==id || !model.panel)return false
+    models.set(id,model)
+    return true
+  }catch{return false}
+}
+async function refresh(initial=false){
+  let changed=false
+  for(const id of names('/models')){
+    if(!/^\d+-\d+$/.test(id) || (initial && readCache(id)))continue
+    const path=library(id)
+    mount(path)
+    try{
+      await openModel(id)
+      cacheModel(id)
+      changed=true
+    }catch(error){
+      if(initial)models.delete(id)
+      console.warn(id,error)
+    }
+    finally{release(path)}
+  }
+  // A full storage quota must not prevent opening an existing library.
+  if(changed)await sync('/models',false).catch(error=>console.warn('Catalog cache',error))
+}
+function removeIndex(id){
+  for(const path of ['/models/'+id,cache(id)]){
+    if(fs.analyzePath(path).exists)removeTree(path)
   }
 }
 
 async function importModel(files,packageInfo){
+  const size=packageInfo?packageInfo.bytes.byteLength:files.reduce((sum,file)=>sum+file.size,0)
+  if(size>maxModelBytes)throw Error('Model too large')
   const id=crypto.getRandomValues(new Uint32Array(2)).join('-')
   const root=library(id)
+  let writing=false
   mount(root)
   try{
     let folder
@@ -85,15 +138,16 @@ async function importModel(files,packageInfo){
     fs.writeFile('/models/'+id+'/.folder',folder||'')
     inspect(id)
     if(!folder)fs.writeFile('/models/'+id+'/.folder',models.get(id).folder)
+    cacheModel(id)
+    writing=true
     await sync(root,false)
     await sync('/models',false)
   }catch(error){
     models.delete(id)
-    fs.unmount(root)
-    fs.rmdir(root)
-    if(fs.analyzePath('/models/'+id).exists)removeTree('/models/'+id)
+    removeIndex(id)
+    if(writing)discard(root)
     throw error
-  }
+  }finally{release(root)}
 }
 
 async function writeModel(root,files){
@@ -120,24 +174,33 @@ async function remove(id){
   if(active===id)throw Error('running')
   const path=library(id)
   // Retire the index entry first so an old import cannot be migrated again.
-  removeTree('/models/'+id)
-  await sync('/models',false)
+  removeIndex(id)
+  try{await sync('/models',false)}
+  catch(error){
+    await sync('/models',true)
+    throw error
+  }
   models.delete(id)
-  fs.unmount(path)
-  fs.rmdir(path)
-  core.IDBFS.dbs[path]?.close()
-  delete core.IDBFS.dbs[path]
-  await new Promise((resolve,reject)=>{
-    const request=indexedDB.deleteDatabase(path)
-    request.onsuccess=resolve
-    request.onerror=()=>reject(request.error)
-  })
+  discard(path)
 }
 
 async function manage(id,action,value){
   if(!models.has(id))throw Error('not-found')
   const path=library(id)
-  if(!active)await sync(path,true)
+  if(!launcher)return manageMounted(id,action,value)
+  mount(path)
+  try{
+    await sync(path,true)
+    const result=await manageMounted(id,action,value)
+    if(action==='save'||action==='refresh'){
+      cacheModel(id)
+      await sync('/models',false)
+    }
+    return result
+  }finally{release(path)}
+}
+async function manageMounted(id,action,value){
+  const path=library(id)
   if(action==='refresh'){
     inspect(id)
     return
@@ -184,15 +247,16 @@ const operations={
     self.importScripts(url)
     core=await self.CasioEmuCoreModule({locateFile:file=>new URL(file,url).href})
     fs=core.FS
+    launcher=!id
     if(id){
-      await openModel(id,false)
+      if(!/^\d+-\d+$/.test(id))throw Error('Invalid model ID')
+      mount(library(id))
+      await openModel(id)
       setInterval(()=>enqueue(save).catch(console.error),15000)
     }else{
       mount('/models')
       await sync('/models',true)
-      for(const key of names('/models')){
-        try{await openModel(key,true)}catch(error){console.warn(key,error)}
-      }
+      await refresh(true)
     }
   },
   startup:()=>command('library','startup',''),
@@ -200,7 +264,8 @@ const operations={
     instanceId:model.id===active?active:null,activePresentation:null})),
   panel(id){
     const file=models.get(id).panel
-    return new Blob([fs.readFile(library(id)+'/'+file)],{type:/\.svg$/i.test(file)?'image/svg+xml':'image/png'})
+    const path=launcher?cache(id)+'/panel':library(id)+'/'+file
+    return new Blob([fs.readFile(path)],{type:/\.svg$/i.test(file)?'image/svg+xml':'image/png'})
   },
   settings(value){lcd=value;if(active)core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)},
   refresh,import:importModel,launch,stop,save,manage,remove,

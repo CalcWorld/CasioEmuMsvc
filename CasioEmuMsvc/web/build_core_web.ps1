@@ -4,7 +4,8 @@ param(
     [string]$EmsdkPath = "C:\Users\Administrator\emsdk",
     [string]$CopyTo = "",
     [switch]$DebugInfo,
-    [switch]$Standalone
+    [switch]$Standalone,
+    [string]$DebuggerCopyTo = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,14 +66,23 @@ if ($CopyTo) {
     New-Item -ItemType Directory -Force $CopyTo | Out-Null
     Copy-Item (Join-Path $BuildPath "CasioEmuCore.js") $CopyTo -Force
     Copy-Item (Join-Path $BuildPath "CasioEmuCore.wasm") $CopyTo -Force
-    Copy-Item (Join-Path $BuildPath "debugger") $CopyTo -Recurse -Force
+    Write-Host "Copied core to $CopyTo"
+    if (!$DebuggerCopyTo) {
+        $DebuggerCopyTo = Join-Path $CopyTo "debugger"
+    }
+}
+
+if ($DebuggerCopyTo) {
+    New-Item -ItemType Directory -Force $DebuggerCopyTo | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $BuildPath "debugger") -Force |
+        Copy-Item -Destination $DebuggerCopyTo -Recurse -Force
     # Only prune obsolete Vite outputs. Different chunks may share a basename.
     $assets = Join-Path $BuildPath "debugger/assets"
-    Get-ChildItem -LiteralPath (Join-Path $CopyTo "debugger/assets") -File | ForEach-Object {
+    Get-ChildItem -LiteralPath (Join-Path $DebuggerCopyTo "assets") -File | ForEach-Object {
         if ($_.Name -match '-[\w-]{8}\.(js|css|ico)$' -and
             !(Test-Path -LiteralPath (Join-Path $assets $_.Name))) {
             Remove-Item -LiteralPath $_.FullName
         }
     }
-    Write-Host "Copied core artifacts to $CopyTo"
+    Write-Host "Copied debugger to $DebuggerCopyTo"
 }

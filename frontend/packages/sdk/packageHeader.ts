@@ -1,11 +1,12 @@
+export const maxModelBytes=256*1024*1024
+
 // A .package begins with three Binary byte vectors (u64 little-endian
 // length, then bytes), then an encryption version. Read only these small
 // fields so selecting a protected package never requires first uploading
 // its ROM, Flash and artwork. This is a UI hint; native import still parses
 // and validates the entire archive before any model is written.
 export async function packageNeedsPassword(file:Blob):Promise<boolean>{
-  const maxSize=256*1024*1024 // existing native package import request limit
-  if(file.size<29||file.size>maxSize)return false
+  if(file.size<29||file.size>maxModelBytes)return false
   let offset=0
   async function bytes(count:number){
     if(offset+count>file.size)throw Error('Incomplete package header')
