@@ -271,11 +271,11 @@ function contextMenu(e:MouseEvent) {
 }
 let approved=false, leaving=false
 function needsStop(){
-  return !localBackend && !props.debug && stopOnClose.value && !launchFailed && error.value!=='Web.Stopped' && error.value!=='Web.Stopping'
+  return !props.debug && (Boolean(localBackend) || stopOnClose.value) && !launchFailed && error.value!=='Web.Stopped' && error.value!=='Web.Stopping'
 }
 const stopDialog=ref<InstanceType<typeof CloseDialog>>()
 function beforeUnload(event:BeforeUnloadEvent) {
-  if(!approved && (needsStop() || (localBackend && !props.debug && !launchFailed))){
+  if(!approved && needsStop()){
     event.preventDefault()
     event.returnValue=''
   }
@@ -300,14 +300,13 @@ async function leave(){
   approved=true
   leaving=true
   input.release()
-  if(needsStop()) {
-    await connecting
-    try {if(needsStop())await stopInstance(props.id)}
-    catch {approved=false;leaving=false;alert(t('Web.StopFailed'));return}
-  }
   if(localBackend && !props.debug){
     try{await localBackend.save?.()}
     catch{approved=false;leaving=false;alert(t('Web.SaveFailed'));return}
+  } else if(needsStop()) {
+    await connecting
+    try {if(needsStop())await stopInstance(props.id)}
+    catch {approved=false;leaving=false;alert(t('Web.StopFailed'));return}
   }
   if(singleWindowHost())navigateMobile('/')
   else if(window.opener && !window.opener.closed){window.opener.focus();window.close()}
