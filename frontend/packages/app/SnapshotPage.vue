@@ -81,8 +81,11 @@ function context(e:MouseEvent,id:number){
   const popup=menu.value
   if(!popup?.showPopover)return
   popup.showPopover()
-  popup.style.left=Math.max(0,Math.min(e.clientX,innerWidth-popup.offsetWidth))+'px'
-  popup.style.top=Math.max(0,Math.min(e.clientY,innerHeight-popup.offsetHeight))+'px'
+  // Top-layer popovers keep the panel's zoom, mouse coordinates are viewport pixels.
+  const bounds=popup.getBoundingClientRect()
+  const scale=Number(getComputedStyle(popup.parentElement!).zoom)||1
+  popup.style.left=Math.max(0,Math.min(e.clientX,innerWidth-bounds.width))/scale+'px'
+  popup.style.top=Math.max(0,Math.min(e.clientY,innerHeight-bounds.height))/scale+'px'
 }
 watch(()=>p.visible,()=>menu.value?.hidePopover?.())
 async function run(fn:()=>Promise<unknown>){

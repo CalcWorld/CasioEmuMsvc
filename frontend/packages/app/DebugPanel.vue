@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { pageParams } from './navigation'
-import { activeOpacity, idleOpacity, floatingPanel } from './preferences'
+import { activeOpacity, idleOpacity, floatingPanel, debugBarScale } from './preferences'
 import { computed, watch, onBeforeUnmount, onMounted, ref } from 'vue'
 import { fitPanel } from './windows'
 import { t } from './i18n'
@@ -18,6 +18,7 @@ try {
 }catch{}
 const floating = ref(!props.standalone && pageParams().get('debug')!=='docked' && floatingPanel.value)
 const folded = ref(false)
+const barHeight=computed(()=>Math.round(40*debugBarScale.value))
 const panel=ref<HTMLElement>()
 const active=ref(true)
 function trackFocus(e:Event){
@@ -28,7 +29,7 @@ function refocus(){active.value=!!panel.value?.contains(document.activeElement)}
 
 function fitFloating(value:typeof layout | ReturnType<typeof fitPanel>) {
   const bar=44
-  const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,innerHeight-bar),folded.value)
+  const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,innerHeight-bar),folded.value,barHeight.value)
   return {...rect,top:rect.top+bar}
 }
 const rect = ref(fitFloating(layout))
@@ -40,7 +41,7 @@ const style = computed(()=>{
   if (props.standalone) return
   if (!floating.value) return {'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value+'%'}
   const {left,top,width,height} = rect.value
-  return {opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:folded.value?'40px':height+'px'}
+  return {opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:(folded.value?barHeight.value:height)+'px'}
 })
 function fit() {
   bottom.value=narrow.matches
@@ -53,6 +54,7 @@ function setFloating(value:boolean) {
   fit()
 }
 watch(floatingPanel,setFloating)
+watch(barHeight,fit)
 function toggleDock(){
   setFloating(!floating.value)
   floatingPanel.value=floating.value
@@ -111,17 +113,26 @@ onBeforeUnmount(()=>{
     @pointermove="move" @lostpointercapture="end" @pointerup="end" @pointercancel="end">
     <div v-if="!standalone && !floating" class="splitter" role="separator" :aria-orientation="bottom?'horizontal':'vertical'"
       :title="t('Web.Resize')" @pointerdown.prevent="begin($event,'dock')"></div>
-    <div v-if="!standalone" class="debug-bar">
+    <div v-if="!standalone" class="debug-bar" :style="{zoom:debugBarScale}">
+      <button class="bar-icon close-panel" :aria-label="t('Web.ClosePanel')" :title="t('Web.ClosePanel')" @click="$emit('close')">×</button>
       <strong @pointerdown="begin($event)">{{ t('Web.Debugger') }}</strong>
-      <button v-if="floating" :aria-expanded="!folded" @click="fold">{{ t(folded?'Web.Expand':'Web.Collapse') }}</button>
-      <button @click="toggleDock">{{ t(floating?'Web.Dock':'Web.Float') }}</button>
-      <button :aria-label="t('Web.ClosePanel')" @click="$emit('close')">×</button>
+      <button class="toggle-dock" @click="toggleDock">{{ t(floating?'Web.Dock':'Web.Float') }}</button>
+      <button v-if="floating" class="bar-icon" :aria-expanded="!folded" :aria-label="t(folded?'Web.Expand':'Web.Collapse')"
+        :title="t(folded?'Web.Expand':'Web.Collapse')" @click="fold">
+        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/>
+          <path :d="folded?'M6.8 9L12 16L17.2 9Z':'M6.8 15L12 8L17.2 15Z'" fill="currentColor"/>
+        </svg>
+      </button>
     </div>
     <div v-if="!folded" class="debug-body"><slot/></div>
     <div v-if="floating && !folded" class="grip" :title="t('Web.Resize')" @pointerdown="begin($event,'resize')"></div>
   </aside>
 </template>
 <style scoped>
+.debug-bar {padding:0 4px;gap:4px}
+.debug-bar .bar-icon {display:grid;place-items:center;width:36px;height:36px;padding:0;flex:none}
+.debug-bar .close-panel {font:24px/1 system-ui,sans-serif}
 .docked {flex-basis:var(--side-size);position:relative;flex-shrink:0;max-width:85%;min-width:min(260px,45%)}
 .splitter {position:absolute;z-index:2;inset:0 auto 0 -5px;width:10px;cursor:col-resize;touch-action:none}
 .splitter::after {content:"";position:absolute;inset:calc(50% - 24px) 3px;background:var(--rail);border-radius:3px}

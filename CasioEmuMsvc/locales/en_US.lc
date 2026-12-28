@@ -495,6 +495,7 @@ Web.Zoom=Zoom
 Web.CloseZoom=Finish zooming
 Web.ConfirmExit=Exit the emulator?
 Web.ConfirmStop=Close and stop this instance?
+Web.DebugFontSize=Debugger font size
 Web.OpacityActive=Floating opacity (debugger active)
 Web.OpacityIdle=Floating opacity (emulator active)
 Web.StopOnClose=Stop the instance when the emulator window closes

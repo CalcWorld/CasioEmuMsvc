@@ -42,6 +42,58 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     }
     await page.locator('.cpu-controls button').first().click()
     await page.locator('.reg-grid input:enabled').first().waitFor()
+    const reg=name=>page.locator('[aria-label="'+name+' (HEX)"]')
+    if(await reg('ER0').count()){
+      for(let i=0;i<16;i+=2){
+        assert.match(await reg('ER'+i).inputValue(),/^[0-9A-F]{4}$/)
+        assert.ok(await reg('ER'+i).isDisabled())
+      }
+      // Reproduce both reported values on the generated fixture only.
+      if(folder==='fixture-cwii'){
+        const saved=[]
+        for(const [name,value] of [['R0','02'],['R1','00'],['R4','0E'],['R5','0A']]){
+          saved.push([name,await reg(name).inputValue()])
+          await reg(name).fill(value)
+          await reg(name).press('Enter')
+          await page.waitForFunction(([name,v])=>document.querySelector('[aria-label="'+name+' (HEX)"]').value===v,[name,value])
+        }
+        assert.equal(await reg('ER0').inputValue(),'0002')
+        assert.equal(await reg('ER4').inputValue(),'0A0E')
+        for(const [name,value] of saved){
+          await reg(name).fill(value)
+          await reg(name).press('Enter')
+        }
+      }
+    }else if(await reg('LCDAR').count()){
+      assert.match(await reg('LCDAR').inputValue(),/^[0-9A-F]{5}$/)
+      assert.match(await reg('STKPTR').inputValue(),/^[0-9A-F]{4}$/)
+    }else{
+      assert.match(await reg('R0').inputValue(),/^[0-9A-F]$/)
+      assert.match(await reg('SP').inputValue(),/^[0-9A-F]{2}$/)
+    }
+    const original=(await reg('PC').boundingBox()).height
+    for(const size of [7,21,13]){
+      await tab('instance')
+      await page.locator('.panel-font select').selectOption(String(size))
+      const heights=await page.evaluate(()=>['.tab-strip','#tab-instance','.tab-picker select','.panel-font select'].map(
+        selector=>document.querySelector(selector).getBoundingClientRect().height))
+      assert.ok(Math.abs(heights[0]-46*size/13)<1)
+      assert.ok(heights.slice(1,3).every(h=>h>0&&h<=heights[0]))
+      assert.ok(Math.abs(heights[3]-32*size/13)<2,JSON.stringify({size,heights}))
+      if(size===7){
+        await page.reload()
+        await tab('instance')
+        assert.equal(await page.locator('.panel-font select').inputValue(),'7')
+      }
+      await tab('watch')
+      const h=(await reg('PC').boundingBox()).height
+      assert.ok(Math.abs(h-original*size/13)<2,JSON.stringify({size,h,original}))
+    }
+    // Reloading the only debugger may resume the worker. Wait for its frame.
+    await reg('PC').waitFor()
+    if(await reg('PC').isDisabled())await page.locator('.cpu-controls button').first().click()
+    await page.locator('.reg-grid input:enabled').first().waitFor()
+    console.log('PASS register widths and font sizes',folder)
     await tab('code')
     await page.locator('.op-line.current').waitFor()
     const capture=async name=>{if(process.env.CAPTURE)await page.screenshot({path:process.env.CAPTURE+'/'+name+'.png'})}
@@ -96,8 +148,22 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     await page.locator('.op-line.current .dot').waitFor()
     await page.locator('.op-line.current .dot').click()
     await other.locator('.op-line.current .dot').waitFor({state:'hidden'})
-    await other.locator('.debug-bar button').first().click()
+    await other.locator('.debug-bar .toggle-dock').click()
     await other.locator('aside.floating').waitFor()
+    await other.setViewportSize({width:390,height:800})
+    for(const size of [7,21,13]){
+      await other.locator('#tab-instance').click()
+      await other.locator('.panel-font select').selectOption(String(size))
+      const fold=other.locator('.debug-bar [aria-expanded]')
+      const heights=await other.evaluate(()=>['.debug-bar','.tab-strip','.panel-font select'].map(
+        selector=>Math.round(document.querySelector(selector).getBoundingClientRect().height)))
+      assert.equal(heights[0],Math.round(40*Math.max(.75,Math.min(1.25,size/13))))
+      await fold.click()
+      assert.equal(Math.round((await other.locator('aside.debug').boundingBox()).height),heights[0])
+      await fold.click()
+      await other.locator('.tab-strip').first().waitFor()
+      console.log(folder,size,'title, tabs, font selector',heights)
+    }
     await other.close()
     await page.bringToFront()
     await page.keyboard.press('Control+f')

@@ -120,7 +120,7 @@ async function check(folder,mem){
     await tab(mem).waitFor()
     await pick.selectOption('bottom')
     await panes(2)
-    await el('.debug-bar button').nth(1).click()
+    await el('.debug-bar .toggle-dock').click()
     await panes(2)
     await pick.selectOption('reset')
     await panes(1)

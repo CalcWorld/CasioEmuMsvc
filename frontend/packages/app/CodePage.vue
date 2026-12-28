@@ -6,6 +6,7 @@ import type {CodePage} from '../sdk'
 import {t} from './i18n'
 import VirtualRows from './VirtualRows.vue'
 const p=defineProps<Panel & {jump?:Jump,pc?:number}>()
+const codeHex=(n:number)=>hex(n,p.caps.unit==='word'&&!p.caps.trace?4:5)
 const emit=defineEmits<{pause:[],go:[string,number,string?,boolean?]}>()
 const page=shallowRef<CodePage>(), selected=ref(-1), list=ref<InstanceType<typeof VirtualRows>>()
 const input=ref(''), key=ref(''), hexMode=ref(false), search=ref(false), help=ref(false), finder=ref<HTMLInputElement>()
@@ -187,7 +188,7 @@ async function download(){
       <button :disabled="!frame.paused" @click="control('free')">{{t('Web.Free')}}</button>
       <button :disabled="!frame.paused||selected<0" @click="control('to')">{{t('Web.ToCursor')}}</button>
     </template>
-    <button title="Ctrl+G" @click="current">PC {{pcNow!==undefined?hex(pcNow,5):''}}</button>
+    <button title="Ctrl+G" @click="current">PC {{pcNow!==undefined?codeHex(pcNow):''}}</button>
     <button @click="emit('go','points',selected,'execution')">BP {{page?.breaks.length}}</button>
     <small v-if="frame.paused && page?.reason">{{t('Web.'+page.reason)}}</small>
   </div>
@@ -204,9 +205,9 @@ async function download(){
     <small v-if="missing">{{t('Web.NotFound')}}</small>
   </form>
   <div v-if="page" class="bar pager">
-    <button v-if="selected>=0" @click="toggle(selected)">{{markers.has(selected)?'●':'○'}} {{hex(selected,5)}}</button>
+    <button v-if="selected>=0" @click="toggle(selected)">{{markers.has(selected)?'●':'○'}} {{codeHex(selected)}}</button>
     <button :disabled="!romDestination" @click="rom()">{{romDestination?.[0]==='Flash'?'Flash':'ROM'}} ↗</button>
-    <small v-if="rejectedJump!==undefined" role="status">{{t('Web.Invalid')}} · {{t('AddressWindow.Address')}} 0x{{hex(rejectedJump,5)}}</small>
+    <small v-if="rejectedJump!==undefined" role="status">{{t('Web.Invalid')}} · {{t('AddressWindow.Address')}} 0x{{codeHex(rejectedJump)}}</small>
   </div>
   <div v-if="!page&&!error">{{t('CodeViewer.Loading')}}</div>
   <VirtualRows ref="list" v-model:first="first" :total="total" @capacity="capacity=$event">
@@ -214,12 +215,12 @@ async function download(){
     <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
       :class="{chosen:selected===pc,current:pc===pcNow}" @click="select(pc,text)"
       @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
-      <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+hex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
-      <b>{{hex(pc,5)}}</b><span :title="bytes">{{bytes}}</span>
-      <code :title="target>=0?display(row,text)+' · 0x'+hex(target,5):display(row,text)">
+      <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+codeHex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
+      <b>{{codeHex(pc)}}</b><span :title="bytes">{{bytes}}</span>
+      <code :title="target>=0?display(row,text)+' · 0x'+codeHex(target):display(row,text)">
         <em>{{display(row,text).split(/\s/)[0]}}</em>{{display(row,text).slice(display(row,text).split(/\s/)[0].length)}}
       </code>
-      <button v-if="target>=0" :title="'0x'+hex(target,5)" :aria-label="'↗ '+(to||'0x'+hex(target,5))" @click.stop="move(target)">↗</button>
+      <button v-if="target>=0" :title="'0x'+codeHex(target)" :aria-label="'↗ '+(to||'0x'+codeHex(target))" @click.stop="move(target)">↗</button>
       <i v-else aria-hidden="true"></i>
       <strong>{{symbol}}</strong>
     </div>

@@ -14,7 +14,7 @@ const stack=ref<string>(),selected=ref(-1)
 const filters=ref([{key:'CallAnalysis.CallerFilter',enabled:false,value:''},{key:'CallAnalysis.CalleeFilter',enabled:false,value:''}])
 const symbols=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1],s[3]])))
 const ti=computed(()=>p.caps.spaces.some(([name])=>name==='WRAM'))
-const pair=(v:number)=>ti.value?hex((v&15)|((v>>>8)&15)<<4):hex(v&65535,4)
+const pair=(v:number)=>ti.value?hex((v&15)|((v>>>8)&15)<<4,4):hex(v&65535,4)
 let summaryRow=0
 function view(target:number|null){
   if(pc.value===null)summaryRow=first.value

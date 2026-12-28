@@ -495,6 +495,7 @@ Web.Zoom=화면 배율
 Web.CloseZoom=배율 조정 완료
 Web.ConfirmExit=에뮬레이터를 종료할까요?
 Web.ConfirmStop=창을 닫고 이 인스턴스를 중지할까요?
+Web.DebugFontSize=디버거 글꼴 크기
 Web.OpacityActive=불투명도 (디버거 사용 중)
 Web.OpacityIdle=불투명도 (에뮬레이터 사용 중)
 Web.StopOnClose=에뮬레이터 창을 닫을 때 인스턴스 중지

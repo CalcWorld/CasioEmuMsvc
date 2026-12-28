@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import {ref,shallowRef,watch} from 'vue'
-import {address,hex,usePage,useStream,type Jump,type Panel} from './debug'
+import {address,hex,registerHex,usePage,useStream,type Jump,type Panel} from './debug'
 import type {DataPoint,ExecPoint,Hit,PointList} from '../sdk'
 import {t} from './i18n'
 const p=defineProps<Panel & {jump?:Jump}>()
 const emit=defineEmits<{go:[string,number]}>()
 const data=shallowRef<PointList>(),hits=shallowRef<Hit[]>([]),selected=ref<DataPoint>()
+function hitRegister(name:string,value:number,registers:Record<string,number>){
+  // Snapshots omit write masks. Recover the ePS indirect address mode from FSR.
+  const ram=name.startsWith('INDF') && (registers['FSR'+name.slice(4)]&128)
+  return registerHex(name,value,p.caps,ram?0x7fff:undefined)
+}
 const mode=ref('memory'),input=ref(''),stop=ref(true),cmp=ref(0),sp=ref('')
 const {act,refresh,error}=usePage(p,async()=>{
   const b=selected.value
@@ -15,7 +20,7 @@ const {act,refresh,error}=usePage(p,async()=>{
 })
 useStream(p.client,'points',30,()=>p.visible?[]:undefined,state=>{
   if(data.value?.compare!==state.compare||data.value?.target!==state.target){
-    cmp.value=state.compare;sp.value=hex(state.target)
+    cmp.value=state.compare;sp.value=hex(state.target,4)
   }
   data.value=state
   const prev=selected.value
@@ -25,7 +30,7 @@ useStream(p.client,'points',30,()=>p.visible?[]:undefined,state=>{
 },error)
 watch(()=>p.jump,j=>{
   if(j?.space!=='points')return
-  if(j.address>=0)input.value=hex(j.address)
+  if(j.address>=0)input.value=hex(j.address,5)
   mode.value=j.kind??'memory'
   selected.value=[j.address,!!j.write,true,true,false,0,255,0,0]
   void refresh()
@@ -107,7 +112,7 @@ function change(b:DataPoint,i:number,e:Event){
       <div class="bar">#{{h.count}} <button class="addr" @click="emit('go','code',h.pc)">PC {{hex(h.pc,5)}} ↗</button>
       <code v-if="h.value!==null">{{hex(h.value)}}</code></div>
       <details v-if="h.registers"><summary>{{t('MemBP.ViewCallstack')}}</summary>
-        <pre>{{h.stack}}</pre><code v-for="(v,k) in h.registers" :key="k">{{k}}={{hex(v)}} </code>
+        <pre>{{h.stack}}</pre><code v-for="(v,k) in h.registers" :key="k">{{k}}={{hitRegister(k,v,h.registers)}} </code>
       </details>
     </div>
   </template>

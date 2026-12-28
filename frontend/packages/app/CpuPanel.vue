@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { activeOpacity, idleOpacity } from './preferences'
+import { activeOpacity, idleOpacity, debugFontSize } from './preferences'
 import {singleWindowHost} from '../sdk/transport'
 import { defineAsyncComponent, nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
 import {useDock,position,stripHeight} from './docking'
 import { pluginText,t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
-import { useStream,useHighlights,type Jump } from './debug'
+import { registerHex,useStream,useHighlights,type Jump } from './debug'
 import type {PluginTab} from '../sdk'
 import HardwarePage from './HardwarePage.vue'
 import SnapshotPage from './SnapshotPage.vue'
@@ -88,7 +88,6 @@ async function init(){
   } catch {error.value='Web.DebugFailed'}
 }
 const paused = computed(()=>props.frame.paused && cpu.value?.paused)
-const hex = (n:number,mask:number)=>n.toString(16).toUpperCase().padStart(Math.max(2,mask.toString(16).length),'0')
 const groups = computed(()=>{
   const groups = new Map<string,Register[]>()
   for (const reg of cpu.value?.registers ?? []) {
@@ -149,7 +148,7 @@ function edit(event:FocusEvent, [name,value,mask]:Register) {
   error.value=''
   editing.value=name
   original=value
-  draft.value=hex(value,mask)
+  draft.value=registerHex(name,value,caps.value,mask)
   field.select()
 }
 function finish(event:Event, [name,current,mask]:Register) {
@@ -169,7 +168,7 @@ function finish(event:Event, [name,current,mask]:Register) {
 </script>
 
 <template>
-  <div ref="host" class="dock-host" @dragover="over" @drop.capture="finishDrop" @dragend="clearDrag"
+  <div ref="host" class="dock-host" :style="{'--debug-scale':debugFontSize/13}" @dragover="over" @drop.capture="finishDrop" @dragend="clearDrag"
     @dragleave="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (preview=undefined)">
     <div v-for="(pane,index) in layout.panes" :key="index" class="tab-strip" :style="position(pane,stripHeight)"
       :class="{current:layout.panes.length>1 && active===pane.group.active}">
@@ -222,7 +221,7 @@ function finish(event:Event, [name,current,mask]:Register) {
         <div v-for="[group,regs] in groups" :key="group" class="reg-grid">
           <label v-for="reg in regs" :key="reg[0]" :class="{changed:changed.has(reg[0])}">
             <span>{{ reg[0] }}</span>
-            <input :value="editing===reg[0] ? draft : hex(reg[1],reg[2])" :aria-label="reg[0]+' (HEX)'"
+            <input :value="editing===reg[0] ? draft : registerHex(reg[0],reg[1],caps,reg[2])" :aria-label="reg[0]+' (HEX)'"
               :disabled="!paused || !reg[2]" autocomplete="off" spellcheck="false"
               @focus="edit($event,reg)" @input="draft=($event.target as HTMLInputElement).value"
               @keydown.enter.prevent="finish($event,reg)" @blur="finish($event,reg)"
@@ -243,9 +242,25 @@ function finish(event:Event, [name,current,mask]:Register) {
           <dt>{{ t('Web.Frame') }}</dt><dd>{{ frame.seq }}</dd>
           <dt>{{ t('Web.Held') }}</dt><dd>{{ frame.held.join(', ') || '—' }}</dd>
         </dl>
-        <div v-if="!standalone" class="tools panel-opacity">
-          <label>{{ t('Web.OpacityActive') }}<input type="range" min="10" max="100" v-model.number="activeOpacity"><output>{{activeOpacity}}%</output></label>
-          <label>{{ t('Web.OpacityIdle') }}<input type="range" min="10" max="100" v-model.number="idleOpacity"><output>{{idleOpacity}}%</output></label>
+        <div class="tools instance-settings">
+          <div v-if="!standalone" class="panel-opacity">
+            <label class="setting-row">{{ t('Web.OpacityActive') }}<input type="range" min="10" max="100" v-model.number="activeOpacity"><output>{{activeOpacity}}%</output></label>
+            <label class="setting-row">{{ t('Web.OpacityIdle') }}<input type="range" min="10" max="100" v-model.number="idleOpacity"><output>{{idleOpacity}}%</output></label>
+          </div>
+          <div class="setting-row panel-font">
+            <div class="font-caption">
+              <label for="debug-font-size">{{t('Web.DebugFontSize')}}</label>
+              <button class="reset-font" :disabled="debugFontSize===13" @click="debugFontSize=13"
+                :aria-label="t('Web.DebugFontSize')+' · '+t('Web.Reset')+' (13 px)'" :title="t('Web.Reset')+' (13 px)'">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 4v6h6M3.5 10a9 9 0 1 1 1 7"/>
+                </svg>
+              </button>
+            </div>
+            <select id="debug-font-size" v-model.number="debugFontSize">
+              <option v-for="size in 15" :key="size" :value="size+6">{{size+6}} px</option>
+            </select>
+          </div>
         </div>
         <button v-if="!standalone && !singleWindowHost()" @click="$emit('separate')">{{ t('Web.Separate') }}</button>
       </section>
@@ -258,8 +273,30 @@ function finish(event:Event, [name,current,mask]:Register) {
 .tab-strip,.dock-slot,.dock-divider,.dock-preview {position:absolute;box-sizing:border-box}
 .tab-strip {align-items:stretch;z-index:1}
 .tab-strip.current {background:var(--hover)}
-.debug-tabs {min-width:0;overflow-y:hidden}
-.debug-tabs button {user-select:none}
+.tab-strip {font-size:calc(14px * var(--debug-scale))}
+.tab-strip .debug-tabs {min-width:0;overflow-y:hidden;gap:1em;padding:0 .85em}
+.debug-tabs button {padding:0 .15em;line-height:1.2;user-select:none}
+.tab-strip .tab-picker {flex-basis:max(24px,2.3em);padding:0;display:flex;align-items:center}
+.tab-picker svg {width:1.15em;height:1.15em}
+.tab-picker select {height:100%;font:inherit}
+.dock-slot > :deep([role=tabpanel]) {zoom:var(--debug-scale)}
+.instance-settings {container-type:inline-size;display:grid;gap:10px;max-width:620px;border-top:1px solid var(--line);padding-top:14px;margin-bottom:14px}
+.panel-opacity {display:contents}
+.instance-settings .setting-row {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(90px,1.15fr) 64px;gap:10px;min-height:26px}
+.instance-settings .setting-row input {width:100%;min-width:0;max-width:none;margin:0;accent-color:var(--accent)}
+.setting-row output {text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.instance-settings .setting-row.panel-font {grid-template-columns:minmax(0,1fr) auto}
+.panel-font select {min-width:5.5em;min-height:32px;font-variant-numeric:tabular-nums}
+.font-caption {display:flex;align-items:center;gap:4px}
+.font-caption .reset-font {display:grid;place-items:center;padding:4px;background:transparent;color:var(--accent)}
+.font-caption .reset-font:disabled {cursor:default;color:var(--muted)}
+.font-caption .reset-font:enabled:hover {background:var(--hover)}
+@container (max-width:440px) {
+  .instance-settings .setting-row {grid-template-columns:minmax(0,1fr) auto;row-gap:2px}
+  .setting-row output {grid-column:2;grid-row:1}
+  .setting-row input {grid-column:1/-1;grid-row:2}
+}
+
 .debug .dock-picker {padding:0;color:var(--secondary)}
 .tab-picker:hover,.tab-picker:focus-within {background:var(--selected)}
 .dock-slot {display:flex;flex-direction:column;padding-top:v-bind("stripHeight+'px'");overflow:hidden}

@@ -38,12 +38,13 @@ function resizeRange(event:Event){
 function record(enabled:boolean,cap:number,clear=false){
   void act(()=>p.client.tool('record',enabled,cap,clear))
 }
+const ti=computed(()=>p.caps.unit==='word'&&!p.caps.trace)
 const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1],s[3]])))
 </script>
 <template>
 <div v-if="state" class="tools watch-more">
   <div class="bar">
-    <button class="addr" @click="emit('go','code',state.pc)">PC {{hex(state.pc,5)}} ↗</button>
+    <button class="addr" @click="emit('go','code',state.pc)">PC {{hex(state.pc,ti?4:5)}} ↗</button>
     <span>{{state.mode}}</span>
     <span v-if="frame.paused&&state.reason">{{t('Web.'+state.reason)}}</span>
     <span v-if="state.pending!==undefined">IRQ {{hex(state.pending)}}</span>
@@ -51,10 +52,10 @@ const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1]
   </div>
   <details open><summary>{{t('Web.Stack')}} · {{state.stack.length}}</summary>
     <div class="bar sub" v-for="([pc,lr,sp,kind,x,y],i) in state.stack" :key="i">
-      {{kind}} <button class="addr" @click="emit('go','code',pc)">{{names.get(pc)}} {{hex(pc,5)}} ↗</button>
+      {{kind}} <button class="addr" @click="emit('go','code',pc)">{{names.get(pc)}} {{hex(pc,ti?4:5)}} ↗</button>
       <span v-if="lr===0xffffff">{{t('WatchWindow.LrDestroyed')}}</span>
-      <button v-else-if="lr!==null" class="addr" @click="emit('go','code',lr)">LR {{hex(lr,5)}} ↗</button>
-      <code>SP {{hex(sp)}}</code><code v-if="x!==undefined&&y!==undefined">ER0 {{hex(x,4)}} ER2 {{hex(y,4)}}</code>
+      <button v-else-if="lr!==null" class="addr" @click="emit('go','code',lr)">LR {{hex(lr,ti?4:5)}} ↗</button>
+      <code>SP {{hex(sp,ti?2:4)}}</code><code v-if="x!==undefined&&y!==undefined">ER0 {{hex(x,4)}} ER2 {{hex(y,4)}}</code>
     </div>
   </details>
   <details v-if="ram" @toggle="show=($event.target as HTMLDetailsElement).open"><summary>{{t('WatchWindow.StackMemViewRange')}}</summary>
@@ -75,8 +76,8 @@ const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1]
       <template #default="{row}">
         <div class="trace-row" v-for="[n,c,a,op,b,v,s] in [traceRow(row)]" :key="0"
           :data-line="row" :style="{visibility:n<0?'hidden':undefined}">
-            <span>{{n}}</span><span>{{c}}</span><button @click="emit('go','code',a)">{{hex(a)}}</button>
-            <span>{{hex(op)}}</span><button @click="emit('go','code',b)">{{hex(b)}}</button>
+            <span>{{n}}</span><span>{{c}}</span><button @click="emit('go','code',a)">{{hex(a,5)}}</button>
+            <span>{{hex(op,8)}}</span><button @click="emit('go','code',b)">{{hex(b,5)}}</button>
             <span>{{hex(v)}}</span><span>{{hex(s)}}</span>
         </div>
       </template>

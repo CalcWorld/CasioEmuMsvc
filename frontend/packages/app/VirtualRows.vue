@@ -42,12 +42,17 @@ function key(e:KeyboardEvent){
 function wheel(e:WheelEvent){
   if(e.ctrlKey)return
   if(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)){
-    viewport.value!.scrollLeft+=e.deltaX||e.deltaY
+    viewport.value!.scrollLeft+=(e.deltaX||e.deltaY)/scale()
   }else if(e.deltaY){
-    const rows=e.deltaMode===1?e.deltaY:e.deltaMode===2?e.deltaY*capacity.value:e.deltaY/p.rowHeight
+    const rows=e.deltaMode===1?e.deltaY:e.deltaMode===2?e.deltaY*capacity.value:e.deltaY/scale()/p.rowHeight
     seek(first.value+Math.round(rows))
   }
   e.preventDefault()
+}
+// Pointer coordinates are viewport pixels, virtual rows use local CSS pixels.
+function scale(){
+  const el=root.value
+  return el?.offsetHeight?el.getBoundingClientRect().height/el.offsetHeight:1
 }
 let drag:{id:number,origin:number,start:number}|undefined
 function begin(e:PointerEvent){
@@ -55,11 +60,11 @@ function begin(e:PointerEvent){
   e.preventDefault()
   const el=rail.value!
   el.setPointerCapture(e.pointerId)
-  if(e.target===el)seek((e.clientY-el.getBoundingClientRect().top-thumb.value/2)*max.value/travel.value)
+  if(e.target===el)seek(((e.clientY-el.getBoundingClientRect().top)/scale()-thumb.value/2)*max.value/travel.value)
   drag={id:e.pointerId,origin:e.clientY,start:first.value}
 }
 function slide(e:PointerEvent){
-  if(drag?.id===e.pointerId && travel.value)seek(drag.start+(e.clientY-drag.origin)*max.value/travel.value)
+  if(drag?.id===e.pointerId && travel.value)seek(drag.start+(e.clientY-drag.origin)/scale()*max.value/travel.value)
 }
 let touch:{x:number,y:number,top:number,left:number}|undefined
 function startTouch(e:TouchEvent){
@@ -70,8 +75,8 @@ function pan(e:TouchEvent){
   if(!touch || e.touches.length!==1)return
   const t=e.touches[0]
   if(e.cancelable)e.preventDefault()
-  viewport.value!.scrollLeft=touch.left+touch.x-t.clientX
-  seek(touch.top+(touch.y-t.clientY)/p.rowHeight)
+  viewport.value!.scrollLeft=touch.left+(touch.x-t.clientX)/scale()
+  seek(touch.top+(touch.y-t.clientY)/scale()/p.rowHeight)
 }
 </script>
 <template>

@@ -495,6 +495,7 @@ Web.Zoom=Масштаб
 Web.CloseZoom=Завершить масштабирование
 Web.ConfirmExit=Выйти из эмулятора?
 Web.ConfirmStop=Закрыть окно и остановить этот экземпляр?
+Web.DebugFontSize=Размер шрифта отладчика
 Web.OpacityActive=Непрозрачность (активен отладчик)
 Web.OpacityIdle=Непрозрачность (активен эмулятор)
 Web.StopOnClose=Останавливать экземпляр при закрытии окна эмулятора

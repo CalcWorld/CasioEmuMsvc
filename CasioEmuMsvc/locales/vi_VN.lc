@@ -497,6 +497,7 @@ Web.Zoom=Thu phóng
 Web.CloseZoom=Hoàn tất thu phóng
 Web.ConfirmExit=Thoát trình giả lập?
 Web.ConfirmStop=Đóng và dừng phiên này?
+Web.DebugFontSize=Cỡ chữ trình gỡ lỗi
 Web.OpacityActive=Độ mờ khi dùng trình gỡ lỗi
 Web.OpacityIdle=Độ mờ khi dùng trình giả lập
 Web.StopOnClose=Dừng phiên khi đóng cửa sổ giả lập

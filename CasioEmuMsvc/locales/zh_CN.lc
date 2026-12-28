@@ -495,6 +495,7 @@ Web.Zoom=大小缩放
 Web.CloseZoom=完成缩放
 Web.ConfirmExit=确定要退出模拟器吗？
 Web.ConfirmStop=关闭窗口并停止当前实例？
+Web.DebugFontSize=调试器字号
 Web.OpacityActive=浮窗不透明度（操作调试器）
 Web.OpacityIdle=浮窗不透明度（操作模拟器）
 Web.StopOnClose=关闭模拟器窗口时停止实例

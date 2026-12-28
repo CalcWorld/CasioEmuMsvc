@@ -3,6 +3,19 @@ import type { Client,Capabilities,Frame,SymbolRow,LiveData,StreamArgs } from '..
 export type Panel = {client:Client, caps:Capabilities, frame:Frame, visible:boolean, focused:boolean, symbols:SymbolRow[]}
 export type Jump = {space:string,address:number,kind?:string,write?:boolean}
 export const hex=(n:number,width=2)=>n.toString(16).toUpperCase().padStart(width,'0')
+// A zero write mask means read-only, not an 8-bit display (notably ER0–ER14).
+export function registerHex(name:string,value:number,caps?:Capabilities,mask?:number){
+  if(caps?.trace){
+    if(name==='PC'||name==='LCDAR')return hex(value,5)
+    if(name==='STKPTR')return hex(value,4)
+    if(/^INDF\d+$/.test(name))return hex(value,(mask??value)>127?5:2)
+  }
+  if(caps?.unit==='word'&&!caps.trace){
+    if(/^R\d+$/.test(name))return hex(value,1)
+    if(name==='SP')return hex(value,2)
+  }
+  return hex(value,/^(?:ER\d+|ELR\d+|PC|SP|EA|LR)$/.test(name)?4:2)
+}
 export function address(text:string,max=0xffffff) {
   if (!/^(0x)?[0-9a-f]+$/i.test(text.trim()) || parseInt(text,16)>max) throw Error('invalid')
   return parseInt(text,16)

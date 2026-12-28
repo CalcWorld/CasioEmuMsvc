@@ -43,3 +43,11 @@ function opacity(name:string) {
 }
 export const activeOpacity=opacity('active')
 export const idleOpacity=opacity('idle')
+
+export const debugFontSize=preference('debug.fontSize',raw=>{
+  const n=Number(raw)
+  return Number.isInteger(n)&&n>=7&&n<=21?n:13
+})
+
+// Keep window controls usable at the smallest debugger font size.
+export const debugBarScale=computed(()=>Math.max(.75,Math.min(1.25,debugFontSize.value/13)))

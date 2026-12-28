@@ -21,11 +21,11 @@ export function popupRect(host:Rect, screen:Rect) {
   return {width,height,left:clamp(left,screen.left,right-width-frame),top:clamp(top,screen.top,bottom-height-toolbar)}
 }
 
-export function fitPanel(rect:Rect, width:number, height:number, folded:boolean) {
+export function fitPanel(rect:Rect, width:number, height:number, folded:boolean, foldedHeight=40) {
   const w = clamp(rect.width,Math.min(260,width),width)
   const h = clamp(rect.height,Math.min(210,height),height)
   return { width:w, height:h, left:clamp(rect.left,0,width-w),
-    top:clamp(rect.top,0,height-(folded ? 40 : h)) }
+    top:clamp(rect.top,0,height-(folded ? foldedHeight : h)) }
 }
 
 export function emulatorPopupFeatures(model:{width:number,height:number},screen:{availWidth:number,availHeight:number,availLeft?:number,availTop?:number},native=false) {

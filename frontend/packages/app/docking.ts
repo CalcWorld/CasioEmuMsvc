@@ -1,4 +1,5 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch,type ComputedRef} from 'vue'
+import {debugFontSize} from './preferences'
 
 type Group={tabs:string[],active:string}
 type Branch={axis:'x'|'y',ratio:number,a:Tree,b:Tree}
@@ -9,7 +10,7 @@ type Bar=Rect & {branch:Branch,bounds:Rect}
 type Side='left'|'right'|'top'|'bottom'
 type Drop={group:Group,side?:Side,before?:string}
 const gap=7,minWidth=245,minHeight=165
-export const stripHeight=46
+export const stripHeight=computed(()=>Math.round(46*debugFontSize.value/13))
 function groups(tree:Tree):Group[]{
   return 'tabs' in tree?[tree]:[...groups(tree.a),...groups(tree.b)]
 }
@@ -100,7 +101,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     if(a.left<b.left)strip.scrollLeft+=a.left-b.left
     else if(a.right>b.right)strip.scrollLeft+=a.right-b.right
   }
-  watch(()=>layout.value.panes.map(p=>p.group.active),ids=>{
+  watch([()=>layout.value.panes.map(p=>p.group.active),stripHeight],([ids])=>{
     for(const id of ids)opened.value.add(id)
     void nextTick(()=>ids.forEach(reveal))
   },{immediate:true})
@@ -179,7 +180,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     preview.value=drop=undefined
     if(!pane)return
     const {group}=pane
-    if(y<pane.y+stripHeight){
+    if(y<pane.y+stripHeight.value){
       const strip=document.getElementById('tab-'+group.active)!.parentElement!
       const edges=strip.getBoundingClientRect()
       if(event.clientX<edges.left+20)strip.scrollLeft-=18
@@ -188,10 +189,10 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
       const before=buttons.find(b=>event.clientX<b.getBoundingClientRect().left+b.offsetWidth/2)
       const edge=before?.getBoundingClientRect().left??buttons.at(-1)?.getBoundingClientRect().right??event.clientX
       drop={group,before:before?.id.slice(4)}
-      preview.value={x:Math.min(pane.x+pane.w-4,Math.max(pane.x,edge-rect.left-2)),y:pane.y,w:4,h:36}
+      preview.value={x:Math.min(pane.x+pane.w-4,Math.max(pane.x,edge-rect.left-2)),y:pane.y,w:4,h:stripHeight.value-2}
       return
     }
-    const dx=(x-pane.x)/pane.w,dy=(y-pane.y-stripHeight)/(pane.h-stripHeight)
+    const dx=(x-pane.x)/pane.w,dy=(y-pane.y-stripHeight.value)/(pane.h-stripHeight.value)
     const side=dx<.24?'left':dx>.76?'right':dy<.25?'top':dy>.75?'bottom':undefined
     if(group.tabs.includes(dragged.value)&&(!side||group.tabs.length===1))return
     if(side&&!canSplit(pane,side)&&!groups(tree.value).some(g=>g.tabs.length===1&&g.active===dragged.value))return
