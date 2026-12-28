@@ -191,8 +191,6 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
   <canvas ref="canvas" v-show="draw"/>
   <p v-if="error" role="alert">{{t(error)}}</p>
   <template v-if="hw">
-    <label v-if="hw.factory_test!==undefined"><input type="checkbox" :checked="hw.factory_test"
-      @change="set('factory_test',Number(($event.target as HTMLInputElement).checked))"> {{t('HwController.FactoryTest')}}</label>
     <div class="sliders sub" v-memo="[hw,sliderDraft]">
       <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="sliderDraft.cps??Math.log2(hw.cps)" @input="sliderInput('cps',$event)" @change="sliderCommit('cps',$event)" @pointercancel="sliderCancel('cps')">
         <output :title="shownCps()+' CPS'">{{hw.reference?(shownCps()/1e6).toFixed(3)+'×':(shownCps()/1048576).toFixed(6)+' MHz'}}</output>
@@ -206,12 +204,18 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
     <div v-if="hw.pd!==undefined" class="bar sub">PD
       <label v-for="n in 8" :key="n">{{8-n}}<input type="checkbox" :checked="!!(hw.pd & (1<<(8-n)))" @change="set('pd',hw.pd!^(1<<(8-n)))"></label>
     </div>
-    <div class="bar">
+    <div class="bar sub">
       <template v-if="hw.pd!==undefined">
         <label>IRQ<input type="number" min="5" max="63" v-model.number="irq"></label>
         <button :disabled="!Number.isInteger(irq)||irq<5||irq>63" @click="set('irq',irq)">{{t('HwController.Interrupt')}}</button>
       </template>
       <button @click="reload">{{t('HwController.HotReload')}}</button>
+    </div>
+    <div class="bar">
+      <label v-if="hw.factory_test!==undefined">
+        <input type="checkbox" :checked="hw.factory_test" @change="set('factory_test',Number(($event.target as HTMLInputElement).checked))">
+        {{t('HwController.FactoryTest')}}
+      </label>
     </div>
   </template>
 </section>
