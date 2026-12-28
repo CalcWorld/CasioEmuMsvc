@@ -56,7 +56,8 @@ inline Json describe(const ModelInfo& model, int width, int height, int statusCo
 	const auto& ink = model.ink_color;
 	return {wire::model, version, model.model_name, rect(face.src), rect(face.dest), keys,
 		width, height, rect(pixel.src), rect(pixel.dest), icons,
-		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b}, {{"subscriptions",true},{"buzzer",buzzer}}};
+		!model.board_path.empty(), defs, {ink.r,ink.g,ink.b},
+		{{"subscriptions",true},{"buzzer",buzzer},{"panelSvg",IsSvgInterface(model.interface_path)}}};
 }
 
 inline Json displayFrame(uint64_t seq, bool paused, const Bytes& pixels, const Bytes& icons,

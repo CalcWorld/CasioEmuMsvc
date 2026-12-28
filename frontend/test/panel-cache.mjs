@@ -55,9 +55,9 @@ try {
       const card=launcher.locator('.cards article').filter({has:launcher.locator('img[src="'+asset+'"]')})
       await card.scrollIntoViewIfNeeded()
       await card.locator('img').evaluate(img=>img.decode())
-      const aligned=await card.locator('img').evaluate((img,{board,source})=>{
+      const aligned=await card.locator('img').evaluate((img,{board,panelSvg,source})=>{
         const box=img.parentElement.getBoundingClientRect(),image=img.getBoundingClientRect()
-        const [x,y,w,h]=board?[0,0,img.naturalWidth,img.naturalHeight]:source
+        const [x,y,w,h]=(panelSvg??board)?[0,0,img.naturalWidth,img.naturalHeight]:source
         const sx=image.width/img.naturalWidth,sy=image.height/img.naturalHeight
         return Math.abs(image.left+x*sx-box.left)<0.1 && Math.abs(image.top+y*sy-box.top)<0.1 &&
           Math.abs(w*sx-box.width)<0.1 && Math.abs(h*sy-box.height)<0.1 &&
@@ -72,7 +72,7 @@ try {
       assert.equal(await popup.locator('.lcd').count(),0)
       const transfer=await popup.evaluate(url=>performance.getEntriesByName(url)[0]?.transferSize,base+asset)
       assert.equal(transfer,0,'expected the launcher panel from browser cache')
-      if(!m.board) assert.ok(await popup.locator('.machine canvas').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v)))
+      if(!(m.panelSvg??m.board)) assert.ok(await popup.locator('.machine canvas').evaluate(c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v)))
       await popup.evaluate(()=>window.resumeLaunch())
       await popup.waitForURL(base+'/emu/#?id='+m.id)
       await popup.locator('.keypad').waitFor()

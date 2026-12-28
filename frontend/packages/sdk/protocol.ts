@@ -9,7 +9,7 @@ export const wire = {
 export type Rect = [number, number, number, number]
 export type Button = [code: number, name: string, bounds: Rect, shape: string]
 export type Presentation = {
-  name:string, width:number, height:number, source:Rect, face:Rect, board:boolean, panelRevision:string
+  name:string, width:number, height:number, source:Rect, face:Rect, board:boolean, panelSvg?:boolean, panelRevision:string
 }
 export type Entry = Presentation & {
   instanceId: string|null,
@@ -30,7 +30,7 @@ export type Model = {
   buzzer?: boolean
   name: string, source: Rect, face: Rect, keys: Button[],
   width: number, height: number, pitch: Rect, pixel: Rect,
-  icons: ([Rect, Rect, string, string] | null)[], board: boolean, defs: string, ink: number[]
+  icons: ([Rect, Rect, string, string] | null)[], board: boolean, panelSvg?:boolean, defs: string, ink: number[]
 }
 export type Frame = { seq: number, paused: boolean, pixels: Uint8Array, icons: Uint8Array, held: number[], resetId: number, revision:number }
 export type Register = [name:string, value:number, writableMask:number]
@@ -108,7 +108,7 @@ export type StreamArgs<K extends keyof LiveData> =
 export type IncomingPacket =
   | [typeof wire.model, version:number, name:string, source:Model['source'], face:Model['face'],
      keys:Model['keys'], width:number, height:number, pitch:Model['pitch'], pixel:Model['pixel'],
-     icons:Model['icons'], board:boolean, defs:string, ink:number[], features?:{subscriptions?:boolean,buzzer?:boolean}]
+     icons:Model['icons'], board:boolean, defs:string, ink:number[], features?:{subscriptions?:boolean,buzzer?:boolean,panelSvg?:boolean}]
   | [typeof wire.frame, seq:number, paused:boolean, pixels:Frame['pixels'], icons:Frame['icons'],
      held:number[], resetId:number, revision?:number]
   | [typeof wire.debug, id:number, error:string, paused:boolean, architecture:string,

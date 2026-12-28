@@ -10,7 +10,7 @@ export type EditorGeneral = {
   ink:[number,number,number]
 }
 export type EditorModel = {
-  panelRevision:string, revision:string, folder:string, board:boolean, boardSource:boolean, boardPath:string,
+  panelRevision:string, revision:string, folder:string, board:boolean, panelSvg?:boolean, boardSource:boolean, boardPath:string,
   general:EditorGeneral, keys:EditorKey[], sprites:EditorSprite[], status:EditorStatus[],
   defs:string, hardwareOptions:[number,string][]
 }

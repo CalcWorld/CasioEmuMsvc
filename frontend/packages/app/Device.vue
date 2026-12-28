@@ -14,7 +14,7 @@ import { t } from './i18n'
 import { panelPicture } from './panelPicture'
 import { navigateMobile, finishAttempt, pageParams, pageUrl } from './navigation'
 import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
-import { displayRect, drawFace, drawLcd, drawSprites, geometry, panelBackground, position, prepareSprites, statusImage } from '../renderer'
+import { displayRect, drawFace, drawLcd, drawSprites, geometry, isVectorPanel, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
 const props = defineProps<{ id: string, debug: boolean }>()
 const client = new Client()
@@ -100,6 +100,7 @@ const areas = computed(() => model.value?.keys.map(([code,name,bounds,shape]) =>
 const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? statusImage(icon[2]) : ''))
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
+const vectorPanel=computed(()=>layout.value && isVectorPanel(layout.value))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
 const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 function render() {
@@ -417,8 +418,8 @@ onBeforeUnmount(() => {
       <section v-if="layout" class="stage" :style="{backgroundColor}" :class="{zooming}"
         @touchstart="gesture" @touchmove="gesture" @touchend="gesture" @touchcancel="gesture">
       <div class="machine" :style="{transform:zoom===100?undefined:'scale('+zoom/100+')',visibility:decoded?'visible':'hidden',aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
-        <img ref="panel" :src="url || undefined" @load="decodePanel" v-show="layout.board" @error="panelFailed=true" draggable="false" alt="">
-        <canvas v-if="!layout.board" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
+        <img ref="panel" :src="url || undefined" @load="decodePanel" v-show="vectorPanel" @error="panelFailed=true" draggable="false" alt="">
+        <canvas v-if="!vectorPanel" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
         <template v-if="model">
           <canvas ref="lcd" v-show="display[2] && display[3]" class="lcd" :style="position(display,model.face)"
             :width="model.board?model.width:display[2]" :height="model.board?model.height:display[3]"/>

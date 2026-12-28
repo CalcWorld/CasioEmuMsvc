@@ -89,6 +89,7 @@ namespace casioemu::local_editor {
 		return {
 			{"revision",Revision(folder,m)},{"folder",std::string(displayFolder.begin(),displayFolder.end())},
 			{"board",!m.board_path.empty()},{"boardSource",HasBoardSource(folder,m)},{"boardPath",m.board_path},
+			{"panelSvg",IsSvgInterface(m.interface_path)},
 			{"hardwareOptions",std::move(hardware)},{"keys",std::move(keys)},{"sprites",std::move(sprites)},
 			{"status",std::move(status)},{"defs",std::move(defs)},
 			{"general",{

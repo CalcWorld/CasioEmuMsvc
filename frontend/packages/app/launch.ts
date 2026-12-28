@@ -12,9 +12,9 @@ const previewKey='casioemu.panel-preview'
 type Preview=LaunchTarget & {presentation:Presentation,modelId?:string}
 export function stagePreview(target:LaunchTarget,p:Partial<Presentation> & {modelId?:string}) {
   if(!p.panelRevision || !p.face || !p.source) return
-  const {panelRevision,face,source,board,name,width,height}=p
+  const {panelRevision,face,source,board,panelSvg,name,width,height}=p
   try {
-    sessionStorage.setItem(previewKey,JSON.stringify({...target,modelId:p.modelId,presentation:{panelRevision,face,source,board,name,width,height}}))
+    sessionStorage.setItem(previewKey,JSON.stringify({...target,modelId:p.modelId,presentation:{panelRevision,face,source,board,panelSvg,name,width,height}}))
   } catch { /* Storage may be disabled. */ }
 }
 export function takePreview(id:string,token:string):Preview|undefined {

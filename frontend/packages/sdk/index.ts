@@ -76,7 +76,7 @@ export class Client {
         if (version !== wire.version) { this.close(); this.onDisconnect?.(); return }
         this.streaming=!!features?.subscriptions
         for(const stream of this.streams.values())this.start(stream)
-        this.onModel?.({ name, source, face, keys, width, height, pitch, pixel, icons, board, defs, ink, buzzer:!!features?.buzzer })
+        this.onModel?.({ name, source, face, keys, width, height, pitch, pixel, icons, board, panelSvg:features?.panelSvg, defs, ink, buzzer:!!features?.buzzer })
       } else if(msg[0] === wire.update){
         const [,id,generation,,error,value]=msg
         const stream=this.streams.get(id)

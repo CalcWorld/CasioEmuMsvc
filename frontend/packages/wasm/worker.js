@@ -81,6 +81,8 @@ function readCache(id){
   try{
     const model=JSON.parse(fs.readFile(cache(id)+'/entry.json',{encoding:'utf8'}))
     if(model.id!==id || !model.panel)return false
+    // Existing IndexedDB catalog entries predate the presentation flag.
+    model.panelSvg ??= /\.svg$/i.test(model.panel)
     models.set(id,model)
     return true
   }catch{return false}
@@ -265,7 +267,7 @@ const operations={
   panel(id){
     const file=models.get(id).panel
     const path=launcher?cache(id)+'/panel':library(id)+'/'+file
-    return new Blob([fs.readFile(path)],{type:/\.svg$/i.test(file)?'image/svg+xml':'image/png'})
+    return new Blob([fs.readFile(path)],{type:(models.get(id).panelSvg ?? /\.svg$/i.test(file))?'image/svg+xml':'image/png'})
   },
   settings(value){lcd=value;if(active)core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)},
   refresh,import:importModel,launch,stop,save,manage,remove,

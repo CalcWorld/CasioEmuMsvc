@@ -5,7 +5,7 @@ import type { EditorKey, EditorModel, EditorSprite } from '../sdk/modelEditor'
 import { panelUrl } from '../sdk'
 import {panelPicture} from './panelPicture'
 import { kikoHex } from '../sdk/modelEditor'
-import { drawFace, geometry, position, prepareSprites, drawSprites, statusImage } from '../renderer'
+import { drawFace, geometry, isVectorPanel, position, prepareSprites, drawSprites, statusImage } from '../renderer'
 import { t } from './i18n'
 
 const props=defineProps<{
@@ -25,6 +25,7 @@ watch(surface,el=>{
   observer.observe(el)
 })
 onBeforeUnmount(()=>observer?.disconnect())
+const vectorPanel=computed(()=>isVectorPanel(props.model))
 const graphic=computed(()=>props.model.sprites.find(s=>s.name==='rsd_interface'))
 const safeRect=(r:Rect|undefined):r is Rect=>!!r && r.every(Number.isFinite) && r[2]>0 && r[3]>0
 const validSize=(r:Rect|undefined):r is Rect=>safeRect(r) && r[2]<=8192 && r[3]<=8192 && r[2]*r[3]<=16*1024*1024
@@ -70,7 +71,7 @@ function render() {
   }
 }
 watch(url,()=>{failed.value=false})
-watch([graphic,visibleSprite,()=>props.model.general.ink],()=>nextTick(render),{deep:true,flush:'post'})
+watch([graphic,vectorPanel,visibleSprite,()=>props.model.general.ink],()=>nextTick(render),{deep:true,flush:'post'})
 function imageReady() {failed.value=false;render()}
 
 type Drag = {pointer:number, start:DOMPoint, rect:Rect, index:number, resize:boolean, kind:'key'|'sprite'}
@@ -116,9 +117,9 @@ function selectKey(event:KeyboardEvent,i:number) {
     <div class="preview-window">
       <p v-if="failed || sourceFailed" class="preview-error" role="status">{{ t('Web.Editor.PanelError') }}</p>
       <div v-else ref="surface" class="preview-machine" :style="{width:previewWidth,aspectRatio:scale}">
-        <img ref="photo" :src="url || undefined" :alt="model.board?model.general.name:''" :class="{invisible:!model.board}" draggable="false"
+        <img ref="photo" :src="url || undefined" :alt="vectorPanel?model.general.name:''" :class="{invisible:!vectorPanel}" draggable="false"
           @load="imageReady" @error="failed=true">
-        <canvas v-if="!model.board" ref="canvas" :width="face[2]" :height="face[3]" :aria-label="model.general.name"/>
+        <canvas v-if="!vectorPanel" ref="canvas" :width="face[2]" :height="face[3]" :aria-label="model.general.name"/>
         <canvas v-if="!model.board" ref="overlays" :width="face[2]" :height="face[3]" aria-hidden="true"/>
         <img v-if="visibleSprite?.shape" class="status-overlay" :src="statusImage(visibleSprite.shape)" :style="position(visibleSprite.dest,face)" alt="">
         <svg v-if="tab!=='status'" ref="layer" class="editor-hotspots" :viewBox="face.join(' ')" preserveAspectRatio="none"

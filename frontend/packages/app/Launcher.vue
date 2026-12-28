@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiFetch, routes, modelPanelUrl, type Entry } from '../sdk'
-import { position } from '../renderer'
+import { isVectorPanel, position } from '../renderer'
 import { t } from './i18n'
 import SettingsPage from './SettingsPage.vue'
 import { forgetRecent, consumeSamePageResult, type LaunchResult } from './launch'
@@ -74,7 +74,7 @@ const romLabel=(m:Entry)=>[m.version, m.romNames?.join(' / ')].filter(Boolean).j
 const sumText=(n:number|null)=>n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus=(status:string)=>status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
 function cropThumbnail(event:Event,model:Entry) {
-  if(model.board || !model.source) return
+  if(isVectorPanel(model) || !model.source) return
   const [x,y,w,h]=model.source
   if(w<=0 || h<=0) return
   const img=event.currentTarget as HTMLImageElement
@@ -351,7 +351,7 @@ onUnmounted(()=>{
           <div class="choose" :title="m.folder">
             <span class="photo">
               <span :style="{aspectRatio:m.width+'/'+m.height}">
-                <img :key="m.board?'board':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
+                <img :key="isVectorPanel(m)?'svg':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
                   @load="cropThumbnail($event,m)">
               </span>
             </span>

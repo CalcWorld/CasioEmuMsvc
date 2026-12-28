@@ -1027,7 +1027,8 @@ namespace {
 								 {"height", face.dest.h},
 								 {"source", wire::rect(face.src)},
 								 {"face", wire::rect(face.dest)},
-								 {"board", !m.board_path.empty()}});
+								 {"board", !m.board_path.empty()},
+								 {"panelSvg", IsSvgInterface(m.interface_path)}});
 				return info;
 			}
 			casioemu_core_shutdown();

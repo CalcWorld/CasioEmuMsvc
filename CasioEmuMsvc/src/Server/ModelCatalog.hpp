@@ -19,7 +19,8 @@ using library::Failure;
 inline Json panelMetadata(const ModelInfo& model, const std::string& revision) {
 	const auto& face=model.sprites.at("rsd_interface");
 	return {{"width",face.dest.w},{"height",face.dest.h},{"source",wire::rect(face.src)},
-		{"face",wire::rect(face.dest)},{"board",!model.board_path.empty()},{"panelRevision",revision}};
+		{"face",wire::rect(face.dest)},{"board",!model.board_path.empty()},
+		{"panelSvg",IsSvgInterface(model.interface_path)},{"panelRevision",revision}};
 }
 
 inline bool validLcdSettings(const Json& value) {
@@ -172,7 +173,7 @@ struct Entry {
 		instance->tiKeyboard = tiKeyboard;
 		instance->panel=image;
 		instance->presentation={{"name",info.at("name")},{"width",info.at("width")},{"height",info.at("height")}};
-		for (auto field:{"source","face","board","panelRevision"}) instance->presentation[field]=info.at(field);
+		for (auto field:{"source","face","board","panelSvg","panelRevision"}) instance->presentation[field]=info.at(field);
 		auto initial=folder.string();
 #ifdef CASIOEMU_SERVER_ONLINE
 		if(folder.empty()) initial=onlinePayload;
@@ -414,7 +415,7 @@ struct Catalog {
 		entry->renderedPanel.assign(panel.begin(),panel.end());
 		entry->tiKeyboard=m.hardware_id==HW_TI_MATH_PRINT;
 		entry->info.update(panelMetadata(m,contentHash(entry->renderedPanel)));
-		entry->panelMime=m.interface_path.ends_with(".svg")?"image/svg+xml":"image/png";
+		entry->panelMime=IsSvgInterface(m.interface_path)?"image/svg+xml":"image/png";
 		for (const auto& btn:m.buttons) entry->keys.insert(btn.kiko);
 		std::lock_guard lock(mutex);
 		std::random_device r;

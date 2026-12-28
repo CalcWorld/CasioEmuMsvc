@@ -1,5 +1,11 @@
 import type { Frame, Model, Rect } from '../sdk'
 
+// Only actual SVG faces are drawn as a whole vector image. Older hosts
+// without panelSvg retain their original v1 presentation behavior.
+export function isVectorPanel(panel:Pick<Model,'board'|'panelSvg'>) {
+  return panel.panelSvg ?? panel.board
+}
+
 export function position([x,y,w,h]: Rect, [, ,width,height]: Rect) {
   return { left: x/width*100+'%', top:y/height*100+'%', width:w/width*100+'%', height:h/height*100+'%' }
 }

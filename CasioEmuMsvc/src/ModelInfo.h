@@ -5,6 +5,7 @@
 #include <map>
 #include <istream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,15 @@ struct Rect {
 	int w, h;
 };
 namespace casioemu {
+	// A board describes key/LCD geometry independently of the interface image.
+	// Match the SVG face selection used by the desktop renderer and WASM.
+	inline bool IsSvgInterface(std::string_view path) {
+		if (path.size()<4) return false;
+		const auto ext=path.substr(path.size()-4);
+		return ext[0]=='.' && (ext[1]=='s' || ext[1]=='S') &&
+			(ext[2]=='v' || ext[2]=='V') && (ext[3]=='g' || ext[3]=='G');
+	}
+
 	inline constexpr int BUTTON_KIKO_RESET = 0xFE;
 	inline constexpr int BUTTON_KIKO_POWER = 0xFF;
 
