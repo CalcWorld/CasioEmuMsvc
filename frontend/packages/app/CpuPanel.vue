@@ -280,7 +280,7 @@ function finish(event:Event, [name,current,mask]:Register) {
 .tab-picker svg {width:1.15em;height:1.15em}
 .tab-picker select {height:100%;font:inherit}
 .dock-slot > :deep([role=tabpanel]) {zoom:var(--debug-scale)}
-.instance-settings {container-type:inline-size;display:grid;gap:10px;max-width:620px;border-top:1px solid var(--line);padding-top:14px;margin-bottom:14px}
+.instance-settings {container-type:inline-size;display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px;margin-bottom:14px}
 .panel-opacity {display:contents}
 .instance-settings .setting-row {display:grid;align-items:center;grid-template-columns:minmax(0,1fr) minmax(90px,1.15fr) 64px;gap:10px;min-height:26px}
 .instance-settings .setting-row input {width:100%;min-width:0;max-width:none;margin:0;accent-color:var(--accent)}
