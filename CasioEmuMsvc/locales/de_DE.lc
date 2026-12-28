@@ -207,7 +207,14 @@ Rop.Loading=Laden...
 Rop.CustomInjectReloading=Neu laden...
 Rop.Template=Vorlage herunterladen
 Rop.Manual=Manuell bearbeiten
-Rop.FileFailed=Datei nicht lesbar. Leserechte, UTF-8 und Inhalt prüfen. Maximal 256 KiB.
+Rop.FileFailed=Datei nicht lesbar. Bitte Datei und Zugriffsrechte prüfen.
+Rop.BadEncoding=Ungültige UTF-8-Datei.
+Rop.BadFormat=Name, Hex-Adresse und Daten prüfen.
+Rop.TooLarge=Datei größer als 256 KiB.
+Rop.NoEntries=Datei leer oder nur Kommentare. Eintrag hinzufügen und speichern.
+Rop.ReadPermission=Zum Erlauben des Lesezugriffs neu laden oder Datei erneut wählen.
+Rop.Remember=Datei merken
+Rop.GrantFailed=Dauerhafter Lesezugriff konnte nicht geändert werden. Datei erneut auswählen.
 Rop.AutoReload=Autom. Neuladen
 
 HexEditor.Options=Optionen

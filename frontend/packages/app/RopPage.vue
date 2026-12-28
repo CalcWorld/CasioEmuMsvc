@@ -52,11 +52,12 @@ async function loadInput(){
 }
 // Reject incomplete editor saves before replacing the last working list.
 // The core still parses the text. Loading never applies a list entry.
+function withoutComments(text:string){return text.replace(/#[^\n]*/g,'').trim()}
 function loadFile(text:string){
-  const body=text.replace(/#[^\n]*/g,'').trim()
+  const body=withoutComments(text)
   const block=/[A-Za-z0-9_]+\s*=\s*\{([^}]*)\}\s*/y
   const pair=/(?:0[xX])?[\da-fA-F]+\s*=\s*"([\da-fA-F\s]+)"\s*,?\s*/y
-  if(!body)throw Error('Empty file')
+  if(!body)return Promise.resolve()
   while(block.lastIndex<body.length){
     const fields=block.exec(body)?.[1].trim()
     if(!fields)throw Error('Invalid list')
@@ -68,11 +69,12 @@ function loadFile(text:string){
   }
   return p.client.tool('ropCustomLoad',text)
 }
-const {source,input,automatic,busy,failure,preview,live,choose,selected,detach,refresh}=
+const {source,input,automatic,busy,failure,preview,live,choose,selected,manual,refresh,remembered,grantFailure,toggleRemember}=
   useTextSource(()=>p.visible && active.value==='custom',loadFile)
+const emptyFile=computed(()=>!withoutComments(preview.value))
 function loadCustom(){return source.value?refresh():p.client.tool('ropCustomLoad',customText.value)}
 function templateFile(){
-  const sample='# name = {\n#   address = "AA BB"\n# }\n'
+  const sample='# name = {\n#   0000 = "AA BB"\n# }\n'
   void download(new Blob([sample],{type:'text/plain'}),'hc-inj.txt').catch(()=>error.value='Web.SaveFailed')
 }
 function addInjector(){injectors.value.push({address:'',data:''})}
@@ -126,10 +128,13 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
       <template v-if="source">
         <span>{{t('Rop.CurrentInjectFile')}} · {{source.name}}</span>
         <label v-if="live"><input v-model="automatic" type="checkbox">{{t('Rop.AutoReload')}}</label>
-        <button :disabled="busy" @click="detach">{{t('Rop.Manual')}}</button>
+        <label v-if="source.remember"><input type="checkbox" :checked="remembered" :disabled="busy" @click.prevent="toggleRemember">{{t('Rop.Remember')}}</label>
+        <button :disabled="busy" @click="manual">{{t('Rop.Manual')}}</button>
       </template>
     </div>
+    <p v-if="grantFailure" role="alert">{{t('Rop.GrantFailed')}}</p>
     <p v-if="failure" role="alert">{{t(failure)}}</p>
+    <p v-else-if="source && !busy && emptyFile" role="status">{{t('Rop.NoEntries')}}</p>
     <textarea v-if="source" readonly :value="preview" rows="7" spellcheck="false" :aria-label="source.name"></textarea>
     <textarea v-else v-model="customText" rows="7" spellcheck="false" placeholder="name = { 0000 = &quot;AA BB&quot; }"></textarea>
     <button :disabled="busy" @click="run(loadCustom)">{{t('Rop.ReloadCustomInjects')}}</button>

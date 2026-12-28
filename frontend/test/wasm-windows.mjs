@@ -51,6 +51,32 @@ try{
   assert.equal(context.pages().length,3)
   await first.locator('.device-menu').click()
   const debug=await popup(first,button(first,'Open debugger window'))
+  await debug.evaluate(()=>{
+    window.showOpenFilePicker=async()=>{
+      const dir=await navigator.storage.getDirectory()
+      const file=await dir.getFileHandle('custom.txt',{create:true})
+      const writer=await file.createWritable()
+      await writer.write('sample = { 0000 = "00" }')
+      await writer.close()
+      return [file]
+    }
+  })
+  const custom=async()=>{
+    await debug.locator('#tab-rop').click()
+    await debug.locator('#panel-rop .rop-tabs button').last().click()
+  }
+  await custom()
+  const bar=debug.locator('#panel-rop .file-bar')
+  await bar.locator('button').first().click()
+  await debug.locator('#panel-rop .rop-custom').getByText('sample').waitFor()
+  assert.equal(await bar.locator('input[type=checkbox]').last().isChecked(),true)
+  await debug.reload()
+  await custom()
+  await bar.getByText(/custom.txt/).waitFor()
+  assert.equal(await bar.locator('input[type=checkbox]').last().isChecked(),true)
+  await bar.locator('button').last().click()
+  await debug.locator('#panel-rop textarea:not([readonly])').waitFor()
+  console.log('PASS WASM custom file persistence and disconnect')
   await debug.getByRole('tab',{name:'Hardware',exact:true}).click()
   const lcd=await popup(debug,button(debug,'Pop-up Screen'))
   await lcd.locator('canvas').waitFor()

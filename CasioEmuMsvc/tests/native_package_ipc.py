@@ -27,7 +27,7 @@ def run(harness, worker, webroot):
         # comment is benign, not a real calculator asset or firmware.
         panel=models/"fixture-cwii"/"face.svg"
         panel.write_bytes(panel.read_bytes().replace(b"</svg>",b"<!--"+b"x"*(8*1024*1024)+b"--></svg>"))
-        env={**os.environ,"HOME":str(work),"XDG_CACHE_HOME":str(work),"XDG_CONFIG_HOME":str(work),"XDG_DATA_HOME":str(work)}
+        env={**os.environ,"HOME":str(work),"LOCALAPPDATA":str(work),"XDG_CACHE_HOME":str(work),"XDG_CONFIG_HOME":str(work),"XDG_DATA_HOME":str(work)}
         for key in ("SENTRY_DSN","DISPLAY","WAYLAND_DISPLAY"):
             env.pop(key,None)
         with (work/"host.log").open("w+") as log:
@@ -95,6 +95,15 @@ def run(harness, worker, webroot):
                 assert file_operation("file-read",token="bogus")[0]==404
                 assert file_operation("file-read",token=token)==(200,b"first")
                 assert file_operation("file-read",token=token)[0]==204
+                assert file_operation("file-remember",token="bogus",enabled=True)[0]==404
+                assert file_operation("file-remember",token=token,enabled=True)[0]==204
+                assert file_operation("file-release",token=token)[0]==204
+                code,saved=file_operation("file-text",restore=True)
+                assert code==200 and json.loads(saved)["name"]=="watched.txt"
+                token=json.loads(saved)["token"]
+                assert file_operation("file-read",token=token)==(200,b"first")
+                assert file_operation("file-remember",token=token,enabled=False)[0]==204
+                assert file_operation("file-text",restore=True)[0]==204
                 watched.unlink()
                 assert file_operation("file-read",token=token)[0]==422
                 watched.write_bytes(b"other")

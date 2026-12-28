@@ -783,22 +783,54 @@ public class Game extends Activity {
     // Direct native package I/O. The URI is never returned to the WebView.
     // Keep the actual provider descriptor alive in Java during a *borrowed*
     // native fd operation; no detach that would lose reliable close errors.
+    private static final int EXPORT=1, OPEN_TEXT=2, RESTORE_TEXT=3;
+    private static final String TEXT_URI="customTextUri";
+
+    private static synchronized boolean storeTextUri(Uri uri){
+        Context context=appContext;
+        if(context==null)return false;
+        android.content.SharedPreferences prefs=context.getSharedPreferences("frontend",MODE_PRIVATE);
+        String previous=prefs.getString(TEXT_URI,null);
+        String next=uri==null?null:uri.toString();
+        if(java.util.Objects.equals(previous,next))return true;
+        android.content.ContentResolver resolver=context.getContentResolver();
+        int read=Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        if(uri!=null){
+            try{resolver.takePersistableUriPermission(uri,read);}
+            catch(RuntimeException unavailable){return false;}
+        }
+        if(!prefs.edit().putString(TEXT_URI,next).commit()){
+            prefs.edit().putString(TEXT_URI,previous).apply();
+            if(uri!=null)try{resolver.releasePersistableUriPermission(uri,read);}catch(SecurityException ignored){}
+            return false;
+        }
+        if(previous!=null)try{resolver.releasePersistableUriPermission(Uri.parse(previous),read);}
+        catch(SecurityException revoked){} // The provider may already have revoked it.
+        return true;
+    }
+    static boolean rememberNativeFile(long token,boolean enabled){
+        NativeSelection selection=NATIVE_SELECTIONS.get(token);
+        return selection!=null&&selection.custom&&!selection.signal.isCanceled()&&
+            storeTextUri(enabled?selection.uri:null);
+    }
+
     private static final class NativePicker {
         final long document,request;
-        final boolean save;
+        final boolean save,custom,restore;
         final String suggested;
         final CancellationSignal signal=new CancellationSignal();
-        NativePicker(long document,long request,boolean save,String suggested){
-            this.document=document;this.request=request;this.save=save;this.suggested=suggested;
+        NativePicker(long document,long request,int kind,String suggested){
+            this.document=document;this.request=request;save=kind==EXPORT;this.suggested=suggested;
+            restore=kind==RESTORE_TEXT;custom=restore||kind==OPEN_TEXT;
         }
     }
     private static final class NativeSelection {
         final long document;
         final Uri uri;
-        final boolean save;
+        final boolean save,custom;
         final CancellationSignal signal;
         NativeSelection(NativePicker picker,Uri uri){
-            document=picker.document;save=picker.save;signal=picker.signal;this.uri=uri;
+            document=picker.document;save=picker.save;custom=picker.custom;signal=picker.signal;this.uri=uri;
         }
     }
     static final class NativeDocument {
@@ -832,7 +864,7 @@ public class Game extends Activity {
             return ok;
         }
     }
-    static void chooseNativeFile(long doc,long request,boolean save,byte[] name){
+    static void chooseNativeFile(long doc,long request,int kind,byte[] name){
         MAIN.post(()->{
             Game game=current.get();
             if(game==null||game.destroyed||game.document!=doc){nativeFileChosen(doc,request,0,new byte[0],0);return;}
@@ -840,12 +872,21 @@ public class Game extends Activity {
                 game.iconRequest!=-1||game.saveRequest!=-1||game.download!=null){
                 nativeFileChosen(doc,request,0,new byte[0],-1);return;
             }
-            NativePicker picker=new NativePicker(doc,request,save,text(name));
+            NativePicker picker=new NativePicker(doc,request,kind,text(name));
+            if(picker.restore){
+                String uri=game.getSharedPreferences("frontend",MODE_PRIVATE).getString(TEXT_URI,null);
+                if(uri==null){nativeFileChosen(doc,request,0,new byte[0],0);return;}
+                game.nativePick=picker;
+                game.resolveSelection(picker,Uri.parse(uri));
+                return;
+            }
+            boolean save=picker.save;
             game.nativePick=picker;game.nativePickerRequest=requestCode();
             Intent intent=new Intent(save?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType(save&&picker.suggested.endsWith(".txt")?"text/plain":save?"application/octet-stream":"*/*")
                 .addFlags(save?Intent.FLAG_GRANT_WRITE_URI_PERMISSION:Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if(picker.custom)intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             if(save)intent.putExtra(Intent.EXTRA_TITLE,picker.suggested);
             try{game.startActivityForResult(intent,game.nativePickerRequest);}
             catch(Exception failure){
@@ -904,9 +945,12 @@ public class Game extends Activity {
             nativePick=null;
             nativeFileChosen(picker.document,picker.request,0,new byte[0],0);return;
         }
-        Uri uri=data.getData();
+        resolveSelection(picker,data.getData());
+    }
+    private void resolveSelection(NativePicker picker,Uri uri){
         FILES.execute(()->{
-            String display=picker.save?picker.suggested:"model.package";
+            String fallback=picker.custom?"custom.txt":"model.package";
+            String display=picker.save?picker.suggested:fallback;
             try(android.database.Cursor cursor=getContentResolver().query(uri,
                     new String[]{OpenableColumns.DISPLAY_NAME},null,null,null,picker.signal)){
                 if(cursor!=null&&cursor.moveToFirst()&&!cursor.isNull(0)){
@@ -917,10 +961,13 @@ public class Game extends Activity {
             int split=Math.max(display.lastIndexOf('/'),display.lastIndexOf('\\'));
             String normalized=display.substring(split+1).replaceAll("[\\p{Cntrl}]","_");
             if(normalized.length()>512)normalized=normalized.substring(0,512);
-            String name=normalized.isEmpty()?"model.package":normalized;
+            String name=normalized.isEmpty()?fallback:normalized;
+            // Drop the previous grant before requesting persistence for the new selection. Cancel keeps it.
+            boolean ready=!picker.custom||picker.restore||(!picker.signal.isCanceled()&&storeTextUri(null));
             MAIN.post(()->{
                 if(nativePick!=picker||destroyed||document!=picker.document||picker.signal.isCanceled())return;
                 nativePick=null;
+                if(!ready){nativeFileChosen(picker.document,picker.request,0,new byte[0],-1);return;}
                 long token=FILE_TOKENS.incrementAndGet();
                 NATIVE_SELECTIONS.put(token,new NativeSelection(picker,uri));
                 nativeFileChosen(picker.document,picker.request,token,utf8(name),1);

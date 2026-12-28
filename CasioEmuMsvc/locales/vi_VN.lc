@@ -208,7 +208,14 @@ Rop.Loading=Đang tải
 Rop.CustomInjectReloading=Đang tải lại
 Rop.Template=Tải mẫu
 Rop.Manual=Sửa thủ công
-Rop.FileFailed=Không thể tải tệp. Kiểm tra quyền đọc, mã hóa UTF-8 và nội dung. Tối đa 256 KiB.
+Rop.FileFailed=Không đọc được tệp. Kiểm tra tệp và quyền đọc.
+Rop.BadEncoding=Tệp không phải UTF-8 hợp lệ.
+Rop.BadFormat=Kiểm tra tên, địa chỉ thập lục phân và dữ liệu.
+Rop.TooLarge=Tệp vượt quá 256 KiB.
+Rop.NoEntries=Tệp trống hoặc chỉ có chú thích. Hãy thêm mục và lưu tệp.
+Rop.ReadPermission=Tải lại để cho phép đọc hoặc chọn lại tệp.
+Rop.Remember=Ghi nhớ tệp này
+Rop.GrantFailed=Không thể thay đổi quyền đọc lâu dài. Hãy chọn lại tệp.
 Rop.AutoReload=Tự động reload
 
 HexEditor.Options=Tùy chọn

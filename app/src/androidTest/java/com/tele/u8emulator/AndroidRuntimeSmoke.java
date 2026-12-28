@@ -300,6 +300,47 @@ public class AndroidRuntimeSmoke {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         return instrument.addMonitor(filter,new Instrumentation.ActivityResult(Activity.RESULT_OK,data),true);
     }
+    private void writeTextFixture(String uri,String text) throws Exception {
+        try(java.io.OutputStream out=target.getContentResolver().openOutputStream(Uri.parse(uri),"wt")){
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+    private void customTextReload() throws Exception {
+        String uri="content://com.tele.u8emulator.test.fixture/file";
+        String bar="#panel-rop .file-bar ";
+        String list="document.querySelector('#panel-rop .rop-custom')?.textContent.trim()";
+        click("#tab-rop");
+        click("#panel-rop .rop-tabs button:last-child");
+        writeTextFixture(uri,"first = { 0000 = \"00\" }");
+        Instrumentation.ActivityMonitor picker=fixturePicker(Intent.ACTION_OPEN_DOCUMENT,uri);
+        try{
+            click(bar+"button:first-child");
+            waitJs(list+"==='first'");
+            // Remember is automatic. A provider without a persistent grant still supports live reads.
+            waitJs("document.querySelector('#panel-rop [role=alert]')");
+            assertEquals("false",eval("document.querySelector('"+bar+"label:last-of-type input').checked"));
+            eval("window.__disabledChanges=0;window.__controls=new MutationObserver(r=>window.__disabledChanges+=r.length);"+
+                "window.__controls.observe(document.querySelector('#panel-rop .rop-form'),{subtree:true,attributeFilter:['disabled']})");
+            writeTextFixture(uri,"# name = {\n#   address = \"AA BB\"\n# }\n");
+            waitJs("document.querySelector('#panel-rop [role=status]')");
+            assertEquals("\"first\"",eval(list));
+            writeTextFixture(uri,"unfinished = {");
+            waitJs("document.querySelector('#panel-rop textarea').value==='unfinished = {'");
+            assertEquals("\"first\"",eval(list));
+            writeTextFixture(uri,"second = { 0000 = \"00\" }");
+            waitJs(list+"==='second'");
+            assertEquals("0",eval("window.__controls.disconnect();window.__disabledChanges"));
+            click(bar+"label:first-of-type input");
+            writeTextFixture(uri,"third = { 0000 = \"00\" }");
+            SystemClock.sleep(1600);
+            assertEquals("\"second\"",eval(list));
+            click("#panel-rop .rop-form > button");
+            waitJs(list+"==='third'");
+            click(bar+"button:last-child");
+            waitJs("!document.querySelector('#panel-rop textarea').readOnly");
+            assertEquals(1,picker.getHits());
+        }finally{instrument.removeMonitor(picker);}
+    }
     private void submitPackagePassword(String password) throws Exception {
         waitJs("document.querySelector('.package-form input[type=password]:not(:disabled)')");
         eval("(()=>{const e=document.querySelector('.package-form input[type=password]');e.value="+JSONObject.quote(password)+";e.dispatchEvent(new Event('input',{bubbles:true}))})()");
@@ -539,6 +580,7 @@ public class AndroidRuntimeSmoke {
             click(".device-menu");
             click(".menu button[aria-expanded]");click("#tab-plugin-ExamplePlugin");
             waitJs("document.querySelector('#panel-plugin-ExamplePlugin select')&&!document.querySelector('#panel-plugin-ExamplePlugin [role=alert]')");
+            customTextReload();
             click("#tab-watch");click("#panel-watch .cpu-controls button:first-child");
             waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
             instrument.runOnMainSync(()->assertTrue(activity.moveTaskToBack(true)));

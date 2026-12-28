@@ -2,6 +2,8 @@
 // The native picker gives the host a capability, never a path/URI from JS.
 // File I/O is done on a backend worker, not the WebView event/UI thread.
 #include <atomic>
+#include <cstdlib>
+#include <mutex>
 #include <cstdint>
 #include <array>
 #include <filesystem>
@@ -20,12 +22,13 @@ struct FileCancelled : std::runtime_error { FileCancelled():std::runtime_error("
 inline void requireFileActive(const std::atomic<bool>& cancelled) {
     if(cancelled.load())throw FileCancelled();
 }
-enum class PickerMode { Package, Save, ModelFolder, Text };
+enum class PickerMode { Package, Save, ModelFolder, Text, RestoreText };
 struct NativeFile {
     std::filesystem::path directory; // Only set by a native folder selection.
     std::string name; // display basename, never a path
     std::function<std::string(size_t,const std::atomic<bool>&)> read;
     std::function<void(std::string_view,const std::atomic<bool>&)> write;
+    std::function<bool(bool)> remember; // Persist only a user-selected text source.
     std::function<void()> cancel,release;
     ~NativeFile(){try{if(release)release();}catch(...){}}
 };
@@ -103,7 +106,73 @@ inline std::shared_ptr<NativeFile> nativePathFile(std::filesystem::path path,boo
     return file;
 }
 
+#ifndef __ANDROID__
+// Keep paths out of the web document and outside the model/import directory.
+inline std::filesystem::path textPreference() {
+    namespace fs=std::filesystem;
+#ifdef _WIN32
+    if(auto root=_wgetenv(L"LOCALAPPDATA");root && *root)
+        return fs::path(root)/"CasioEmu"/"custom-text.path";
+#else
+#ifndef __APPLE__
+    if(auto root=std::getenv("XDG_CONFIG_HOME");root && fs::path(root).is_absolute())
+        return fs::path(root)/"CasioEmu"/"custom-text.path";
+#endif
+    if(auto home=std::getenv("HOME");home && *home){
+#ifdef __APPLE__
+        return fs::path(home)/"Library"/"Application Support"/"CasioEmu"/"custom-text.path";
+#else
+        return fs::path(home)/".config"/"CasioEmu"/"custom-text.path";
+#endif
+    }
+#endif
+    throw std::runtime_error("No user configuration directory");
+}
+
+inline std::string savedTextPath() {
+    const auto config=textPreference();
+    if(!std::filesystem::exists(config))return {};
+    return nativePathFile(config,false)->read(128*1024,std::atomic<bool>{false});
+}
+
+inline std::shared_ptr<NativeFile> desktopTextFile(const std::filesystem::path& path) {
+    auto file=nativePathFile(path,false);
+    file->remember=[path](bool enabled){
+        static std::mutex mutex;
+        std::lock_guard lock(mutex);
+        try {
+            const auto config=textPreference();
+            auto utf8=path.u8string();
+            std::string value(utf8.begin(),utf8.end());
+            if(!enabled){
+                // An older debugger must not forget a newer selection.
+                if(savedTextPath()==value)std::filesystem::remove(config);
+            }else{
+                if(!path.is_absolute() || value.size()>128*1024)return false;
+                std::filesystem::create_directories(config.parent_path());
+                nativePathFile(config,true)->write(value,std::atomic<bool>{false});
+            }
+            return true;
+        }catch(...){return false;}
+    };
+    return file;
+}
+
+inline NativeFileChoice restoreDesktopText() {
+    try{
+        const auto value=savedTextPath();
+        if(value.empty())return {};
+        auto path=std::filesystem::u8path(value);
+        if(!path.is_absolute() || value.find('\0')!=value.npos)return {{},true};
+        return {desktopTextFile(path)};
+    }catch(...){return {{},true};}
+}
+#endif
+
 inline std::shared_ptr<NativeFile> selectedPath(const std::filesystem::path& path,PickerMode mode) {
+#ifndef __ANDROID__
+    if(mode==PickerMode::Text)return desktopTextFile(path);
+#endif
     if(mode!=PickerMode::ModelFolder)return nativePathFile(path,mode==PickerMode::Save);
     auto file=std::make_shared<NativeFile>();
     file->directory=path;

@@ -235,6 +235,13 @@ std::shared_ptr<desktop::NativeFile> selectedNativeFile(uint64_t token,std::stri
     // callbacks don't leak the Java URI capability.
     file->release=[token]{releaseNativeFile(token);};
     file->cancel=file->release;
+    file->remember=[token](bool enabled){
+        auto env=Env();
+        auto fn=env?method(env,"rememberNativeFile","(JZ)Z"):nullptr;
+        if(!fn)return false;
+        auto ok=env->CallStaticBooleanMethod(gameClass,fn,jlong(token),jboolean(enabled));
+        return !exception(env)&&ok;
+    };
     file->name=std::move(name);
     file->read=[token](size_t limit,const std::atomic<bool>& cancelled){return readDocument(token,limit,cancelled);};
     file->write=[token](std::string_view bytes,const std::atomic<bool>& cancelled){writeDocument(token,bytes,cancelled);};
@@ -301,22 +308,24 @@ public:
                 [weak=weak_from_this()](desktop::Task task){if(auto self=weak.lock())self->post(std::move(task));},
                 [id](std::string data){deliver(id,data);},external,desktop::Bridge::Share{},
                 [weak=weak_from_this(),id](desktop::PickerMode mode,std::string name,desktop::NativeFileChosen chosen){
-                    if(mode!=desktop::PickerMode::Save && mode!=desktop::PickerMode::Package){chosen({{},true});return;}
-                    const bool save=mode==desktop::PickerMode::Save;
-                    if(auto self=weak.lock())self->chooseFile(id,save,std::move(name),std::move(chosen));
+                    if(mode==desktop::PickerMode::ModelFolder){chosen({{},true});return;}
+                    // Game.chooseNativeFile: package, export, text, restored text.
+                    const jint kind=mode==desktop::PickerMode::Save?1:mode==desktop::PickerMode::Text?2:
+                        mode==desktop::PickerMode::RestoreText?3:0;
+                    if(auto self=weak.lock())self->chooseFile(id,kind,std::move(name),std::move(chosen));
                     else chosen({});
                 });
         });
     }
-    void chooseFile(long long id,bool save,std::string name,desktop::NativeFileChosen chosen) {
+    void chooseFile(long long id,jint kind,std::string name,desktop::NativeFileChosen chosen) {
         if(id!=document||!bridge){chosen({});return;}
         const auto request=++nextPicker;
         pickers.emplace(request,std::move(chosen));
         auto env=Env();
-        auto fn=env?method(env,"chooseNativeFile","(JJZ[B)V"):nullptr;
+        auto fn=env?method(env,"chooseNativeFile","(JJI[B)V"):nullptr;
         if(fn){
             auto suggested=bytes(env,name);
-            env->CallStaticVoidMethod(gameClass,fn,jlong(id),jlong(request),jboolean(save),suggested);
+            env->CallStaticVoidMethod(gameClass,fn,jlong(id),jlong(request),kind,suggested);
             if(suggested)env->DeleteLocalRef(suggested);
             if(!exception(env))return;
         }

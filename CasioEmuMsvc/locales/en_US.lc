@@ -207,7 +207,14 @@ Rop.Loading=Loading...
 Rop.CustomInjectReloading=Reloading...
 Rop.Template=Download template
 Rop.Manual=Edit manually
-Rop.FileFailed=Cannot load file. Check read access, UTF-8 encoding and contents. Maximum size is 256 KiB.
+Rop.FileFailed=Cannot read the file. Check that it exists and is readable.
+Rop.BadEncoding=The file is not valid UTF-8.
+Rop.BadFormat=Invalid entry. Check the name, hexadecimal address and data.
+Rop.TooLarge=File exceeds 256 KiB.
+Rop.NoEntries=The file is empty or contains only comments. Add an entry and save the file.
+Rop.ReadPermission=Click Reload to allow read access, or select the file again.
+Rop.Remember=Remember this file
+Rop.GrantFailed=Cannot change persistent read access. Select the file again.
 Rop.AutoReload=Auto-Reload
 
 HexEditor.Options=Options

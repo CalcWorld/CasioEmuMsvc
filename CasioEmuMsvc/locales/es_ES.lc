@@ -207,7 +207,14 @@ Rop.Loading=Cargando...
 Rop.CustomInjectReloading=Recargando...
 Rop.Template=Descargar plantilla
 Rop.Manual=Editar manualmente
-Rop.FileFailed=No se pudo cargar el archivo. Comprueba los permisos, la codificación UTF-8 y el contenido. Máximo de 256 KiB.
+Rop.FileFailed=No se puede leer el archivo. Comprueba el acceso.
+Rop.BadEncoding=El archivo no es UTF-8 válido.
+Rop.BadFormat=Revisa el nombre, la dirección hexadecimal y los datos.
+Rop.TooLarge=El archivo supera los 256 KiB.
+Rop.NoEntries=Archivo vacío o solo con comentarios. Añade una entrada y guarda.
+Rop.ReadPermission=Recarga para permitir la lectura o vuelve a elegir el archivo.
+Rop.Remember=Recordar este archivo
+Rop.GrantFailed=No se pudo cambiar el permiso de lectura persistente. Vuelve a elegir el archivo.
 Rop.AutoReload=Recarga automática
 
 HexEditor.Options=Opciones

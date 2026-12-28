@@ -207,7 +207,14 @@ Rop.Loading=加载中
 Rop.CustomInjectReloading=正在重新加载
 Rop.Template=下载模板
 Rop.Manual=手动编辑
-Rop.FileFailed=无法加载文件。请检查读取权限、UTF-8 格式和内容，文件不能超过 256 KiB。
+Rop.FileFailed=无法读取文件，请检查文件是否存在及读取权限。
+Rop.BadEncoding=文件不是有效的 UTF-8 文本。
+Rop.BadFormat=条目格式有误，请检查名称、十六进制地址和数据。
+Rop.TooLarge=文件超过 256 KiB，无法加载。
+Rop.NoEntries=文件为空或只有注释。添加条目并保存后再加载。
+Rop.ReadPermission=请点击重新加载并允许读取文件，或重新选择文件。
+Rop.Remember=记住此文件
+Rop.GrantFailed=无法更改长期读取权限，请重新选择文件。
 Rop.AutoReload=自动重载
 
 HexEditor.Options=选项

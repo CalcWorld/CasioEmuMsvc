@@ -207,7 +207,14 @@ Rop.Loading=Chargement...
 Rop.CustomInjectReloading=Rechargement...
 Rop.Template=Télécharger le modèle
 Rop.Manual=Modifier manuellement
-Rop.FileFailed=Lecture impossible. Vérifiez les droits, le codage UTF-8 et le contenu. Taille maximale de 256 Kio.
+Rop.FileFailed=Lecture impossible. Vérifiez le fichier et les droits d’accès.
+Rop.BadEncoding=Encodage UTF-8 incorrect.
+Rop.BadFormat=Vérifiez le nom, l’adresse hexadécimale et les données.
+Rop.TooLarge=Le fichier dépasse 256 Kio.
+Rop.NoEntries=Fichier vide ou contenant uniquement des commentaires. Ajoutez une entrée et enregistrez.
+Rop.ReadPermission=Rechargez pour autoriser la lecture ou sélectionnez à nouveau le fichier.
+Rop.Remember=Mémoriser ce fichier
+Rop.GrantFailed=Impossible de modifier l’accès permanent en lecture. Sélectionnez à nouveau le fichier.
 Rop.AutoReload=Rechargement auto
 
 HexEditor.Options=Options

@@ -204,7 +204,14 @@ Rop.Loading=読み込み中
 Rop.CustomInjectReloading=再読み込み中
 Rop.Template=テンプレートをダウンロード
 Rop.Manual=手動編集
-Rop.FileFailed=読み込めません。読み取り権限、UTF-8 形式、内容を確認してください。上限は 256 KiB です。
+Rop.FileFailed=ファイルと読み取り権限を確認してください。
+Rop.BadEncoding=有効な UTF-8 ではありません。
+Rop.BadFormat=名前、16 進アドレス、データを確認してください。
+Rop.TooLarge=ファイルが 256 KiB を超えています。
+Rop.NoEntries=ファイルが空かコメントのみです。項目を追加して保存してください。
+Rop.ReadPermission=再読み込みで読み取りを許可するか、ファイルを再選択してください。
+Rop.Remember=このファイルを記憶
+Rop.GrantFailed=永続的な読み取り権限を変更できません。ファイルを再選択してください。
 Rop.AutoReload=自動リロード
 
 HexEditor.Options=オプション

@@ -323,7 +323,7 @@ void Bridge::pickLocal(unsigned id,PickerMode mode) {
     if(!fileJobs.empty()){response(id,error(409,"busy"));return;}
     auto job=std::make_shared<FileJob>(FileJob::Kind::Pick);
     fileJobs.emplace(id,job);
-    chooseFile(id,mode,{},[weak=weak_from_this(),id,job,mode](NativeFileChoice selected){
+    auto complete=[weak=weak_from_this(),id,job,mode](NativeFileChoice selected){
         auto self=weak.lock();
         if(!self||!self->currentFileJob(id,job))return;
         net::Response reply;
@@ -343,7 +343,16 @@ void Bridge::pickLocal(unsigned id,PickerMode mode) {
                 .dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
         }
         self->finishFile(id,job,std::move(reply));
-    });
+    };
+#ifndef __ANDROID__
+    if(mode==PickerMode::RestoreText){
+        if(!backend.enqueue([post=schedule,complete]{
+            post([complete,choice=restoreDesktopText()]() mutable {complete(std::move(choice));});
+        }))finishFile(id,job,error(503,"busy"));
+        return;
+    }
+#endif
+    chooseFile(id,mode,{},std::move(complete));
 }
 
 void Bridge::readLocal(unsigned id,const std::shared_ptr<FileJob>& job,bool folder,bool force) {
@@ -617,6 +626,7 @@ void Bridge::message(std::string_view json) {
     const unsigned id=msg.at("id");
     const auto& type=msg.at("type");
     const bool management=type=="request" || type=="authorize" || type=="file-folder" ||
+        type=="file-remember" ||
         type=="file-text" || type=="file-read" || type=="file-pick" ||
         type=="file-import" || type=="file-export" || type=="file-release";
     try {
@@ -630,6 +640,26 @@ void Bridge::message(std::string_view json) {
         }
         if (type=="request") request(id,msg);
         else if(type=="file-folder")pickLocal(id,PickerMode::ModelFolder);
+        else if(type=="file-text" && msg.value("restore",false))pickLocal(id,PickerMode::RestoreText);
+        else if(type=="file-remember"){
+            const bool enabled=msg.at("enabled").get<bool>();
+            pending.insert(id);
+            if(!textSource || !textSource->remember || msg.at("token")!=textToken){
+                response(id,error(404,"file-not-found"));return;
+            }
+            if(!fileJobs.empty()){response(id,error(409,"busy"));return;}
+            auto job=std::make_shared<FileJob>(FileJob::Kind::Read);
+            job->file=textSource;
+            fileJobs.emplace(id,job);
+            if(!backend.enqueue([weak=weak_from_this(),post=schedule,id,job,enabled]{
+                net::Response reply;
+                reply.status=204;
+                if(!job->cancelled && !job->file->remember(enabled))reply=error(403,"file-grant-failed");
+                post([weak,id,job,reply=std::move(reply)]() mutable {
+                    if(auto self=weak.lock())self->finishFile(id,job,std::move(reply));
+                });
+            }))finishFile(id,job,error(503,"busy"));
+        }
         else if(type=="file-text")pickLocal(id,PickerMode::Text);
         else if(type=="file-read"){
             pending.insert(id);
