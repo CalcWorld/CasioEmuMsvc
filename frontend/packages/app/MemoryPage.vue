@@ -200,7 +200,7 @@ const visibleSymbols=computed(()=>{
 // Only the bounded visible rows become VNodes; the read window stays larger
 // for smooth scrolling. Keep actual input elements for keyboard/IME editing.
 const rows=computed<Map<number,MemoryCell[]>>(previous=>{
-  if(!p.visible)return previous??new Map()
+  if(!p.visible)return new Map()
   const result=new Map<number,MemoryCell[]>(),raw=page.value,marks=changed.value
   const pm=pointers.value,labels=visibleSymbols.value
   const width=cols.value,format=(upper.value?1:0)|(hexii.value?2:0)
@@ -274,7 +274,7 @@ function monitor(write:boolean){
   </div>
   <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total" @capacity="capacity=$event" @before-move="leave">
     <template #default="{row}">
-      <MemoryRow :cells="rows.get(row)??[]" :address="base+row*cols" :name="name" :bits="bits" :ascii="ascii" :can-write="canWrite"
+      <MemoryRow v-if="rows.size" :cells="rows.get(row)??[]" :address="base+row*cols" :name="name" :bits="bits" :ascii="ascii" :can-write="canWrite"
         @select="select" @edit="edit" @finish="finish" @key="key" @context="a=>{sel=a;menu=true}" @move="a=>move(a,true)"/>
     </template>
   </VirtualRows>

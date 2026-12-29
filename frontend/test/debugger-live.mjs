@@ -14,6 +14,7 @@ const ramBase=0x9000,ramSize=0x8000,total=2048
 const longLabel='custom_function_name_longer_than_the_old_fixed_instruction_column_測試'
 const custom='fixture_entry',local='.l_4'
 const symbols=[['Ram',ramBase,16,'Named memory'],['Code',64,1,custom],['Code',84,1,longLabel]]
+for(let i=0;i<2000;i++)symbols.push(['Code',512+i*2,1,'test_label_'+i])
 const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte'}
 const model={id:'1000',modelId:'1000',name:'Synthetic debugger',folder:'synthetic',hardware:5,real:false,
   state:'running',online:false,instanceId:'1000',activePresentation:null,width:284,height:597,
@@ -304,6 +305,22 @@ try {
         const final=code.locator('.op-line').last()
         assert.equal(await final.getAttribute('data-line'),String(total-1))
         assert.equal(await final.evaluate(el=>el.previousElementSibling?.textContent),'last_label:')
+      })
+      await check('bounded labels, hidden list release and filter persistence',async()=>{
+        await page.locator('#tab-labels').click()
+        const labels=page.locator('#panel-labels')
+        await labels.locator('.addr').first().waitFor()
+        assert.ok(await labels.locator('.addr').count()<150)
+        assert.equal(await panel.locator('input.hex-cell').count(),0)
+        assert.equal(await code.locator('.op-line').count(),0)
+        const filter=labels.locator('input')
+        await filter.fill('test_label_1999')
+        await labels.getByText('test_label_1999',{exact:true}).waitFor()
+        await page.locator('#tab-Ram').click()
+        assert.equal(await labels.locator('.addr').count(),0)
+        await page.locator('#tab-labels').click()
+        assert.equal(await filter.inputValue(),'test_label_1999')
+        await labels.getByText('test_label_1999',{exact:true}).waitFor()
       })
       assert.deepEqual(errors,[])
     }catch(e){failures.push(label+': '+e.stack);console.log('FIXTURE FAILURE',label,errors,commands.slice(0,12),await page?.locator('body').innerText().catch(()=>''))}

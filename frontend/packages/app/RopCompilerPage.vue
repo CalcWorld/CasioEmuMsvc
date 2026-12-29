@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,onMounted,reactive,ref} from 'vue'
+import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue'
 import type {Panel} from './debug'
 import type {RopCompilerData} from '../sdk'
 import {useActions,useStream} from './debug'
@@ -7,7 +7,7 @@ import {format,t} from './i18n'
 
 const p=defineProps<Panel>()
 const defaultSource='home:\n    hex 30 30 30 30\nmsg:\n    str "HELLO"\n    0x1234\n'
-const state=ref<RopCompilerData>()
+const state=shallowRef<RopCompilerData>()
 const source=ref(defaultSource)
 const database=ref('')
 const sourceDirty=ref(false),databaseDirty=ref(false)
@@ -28,10 +28,31 @@ useStream(p.client,'ropCompiler',1,()=>p.visible?[]:undefined,value=>{
 },error)
 const output=computed(()=>state.value?.bytes?Array.from(state.value.bytes,b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' '):'')
 const rawOutput=computed(()=>state.value?.bytes?Array.from(state.value.bytes,(b,i)=>`result[${i.toString().padStart(4,'0')}] = 0x${b.toString(16).padStart(2,'0').toUpperCase()}`).join('\n'):'')
+// Only create cells for the editor viewport. Native scrolling keeps its
+// position across tab switches and changes of the debugger font size.
+const hexEditor=ref<HTMLElement>()
+const rowHeight=21
+const first=ref(0),capacity=ref(20)
+const rowCount=computed(()=>Math.ceil((state.value?.bytes.length??0)/hexOptions.columns))
+function scrollHex(){
+  const el=hexEditor.value
+  if(!el?.clientHeight)return
+  first.value=Math.max(0,Math.floor(el.scrollTop/rowHeight)-5)
+  capacity.value=Math.ceil(el.clientHeight/rowHeight)+10
+}
+watch(hexEditor,(el,_,cleanup)=>{
+  if(!el)return
+  const observer=new ResizeObserver(scrollHex)
+  observer.observe(el)
+  cleanup(()=>observer.disconnect())
+})
+const startRow=computed(()=>Math.min(first.value,Math.max(0,rowCount.value-capacity.value)))
 const hexRows=computed(()=>{
   const bytes=state.value?.bytes??new Uint8Array()
   const rows:{address:number,cells:(number|undefined)[],ascii:string}[]=[]
-  for(let offset=0;offset<bytes.length;offset+=hexOptions.columns){
+  if(!p.visible||outputView.value!=='editor')return rows
+  const end=Math.min(bytes.length,(startRow.value+capacity.value)*hexOptions.columns)
+  for(let offset=startRow.value*hexOptions.columns;offset<end;offset+=hexOptions.columns){
     const cells=Array.from({length:hexOptions.columns},(_,i)=>bytes[offset+i])
     rows.push({address:state.value!.base+offset,cells,ascii:cells.filter((v):v is number=>v!==undefined).map(v=>v>=32&&v<127?String.fromCharCode(v):'.').join('')})
   }
@@ -53,20 +74,28 @@ function formatByte(value:number){
   return hexOptions.uppercase?text.toUpperCase():text
 }
 function selectCell(address:number){selectedCell.value=address}
-const highlighted=computed(()=>highlightSource(source.value))
+const highlighted=computed(()=>p.visible?highlightSource(source.value):'')
+watch(()=>p.visible,show=>{if(show)syncScroll()},{flush:'post'})
 function escapeHtml(value:string){return value.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function highlightSource(value:string){
   const token=/(#.*|"(?:\\.|[^"\\])*"|\b0[xX][0-9a-fA-F]+\b|\b[0-9]+\b|\b(?:home|hex|str|call|goto|adr_of|adr_arith|org|backup|is|addrcopy|loop880|loop580|backup880|backup580|setup_loop|l_bytes|setlr|di|rt|pop|sp)\b)/g
   return value.split('\n').map(line=>{
-    let result='',last=0
+    // A long hex directive needs a single run of colour, not one element per byte.
+    let result='',last=0,previous=''
     for(const match of line.matchAll(token)){
       const index=match.index??0
-      result+=escapeHtml(line.slice(last,index))
+      const gap=line.slice(last,index)
       const text=match[0],className=text.startsWith('#')?'comment':text.startsWith('"')?'string':/^\d|^0x/i.test(text)?'number':'keyword'
-      result+=`<span class="${className}">${escapeHtml(text)}</span>`
+      if(previous===className && !gap.trim())result+=gap
+      else {
+        if(previous)result+='</span>'
+        result+=escapeHtml(gap)+`<span class="${className}">`
+      }
+      result+=escapeHtml(text)
+      previous=className
       last=index+text.length
     }
-    return result+escapeHtml(line.slice(last))
+    return result+(previous?'</span>':'')+escapeHtml(line.slice(last))
   }).join('\n')+'\n'
 }
 function syncScroll(){
@@ -215,15 +244,17 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keydown))
         <label><input type="checkbox" v-model="hexOptions.uppercase">{{t('HexEditor.ContextMenu.UppercaseHex')}}</label>
         <label>{{t('RopCompiler.Columns')}} <select v-model.number="hexOptions.columns"><option :value="8">8</option><option :value="16">16</option><option :value="24">24</option></select></label>
       </div>
-      <div v-if="outputView==='editor'" class="hex-editor" :aria-label="t('RopCompiler.TabHexEditor')">
-        <div v-if="!hexRows.length" class="empty">{{t('RopCompiler.NoOutputHint')}}</div>
+      <div v-if="outputView==='editor'" ref="hexEditor" class="hex-editor" @scroll="scrollHex" :aria-label="t('RopCompiler.TabHexEditor')">
+        <div v-if="!rowCount" class="empty">{{t('RopCompiler.NoOutputHint')}}</div>
         <template v-else>
           <div class="hex-header"><span>{{t('AddressWindow.Address')}}</span><span class="hex-cells" :style="{gridTemplateColumns:'repeat('+hexOptions.columns+',2ch)'}"><span v-for="index in hexOptions.columns" :key="index">{{(index-1).toString(16).toUpperCase().padStart(2,'0')}}</span></span><span v-if="hexOptions.ascii">ASCII</span></div>
-          <div v-for="row in hexRows" :key="row.address" class="hex-row">
+          <div :style="{height:startRow*rowHeight+'px'}"/>
+          <div v-for="row in hexRows" :style="{height:rowHeight+'px'}" :key="row.address" class="hex-row">
             <span class="hex-address">{{row.address.toString(16).toUpperCase().padStart(5,'0')}}</span>
             <span class="hex-cells" :style="{gridTemplateColumns:'repeat('+hexOptions.columns+',2ch)'}"><span v-for="(cell,index) in row.cells" :key="index" :class="{empty:cell===undefined,selected:selectedCell===row.address+index}" @click="cell!==undefined && selectCell(row.address+index)">{{cell===undefined?'  ':formatByte(cell)}}</span></span>
             <span v-if="hexOptions.ascii" class="hex-ascii">{{row.ascii}}</span>
           </div>
+          <div :style="{height:(rowCount-startRow-hexRows.length)*rowHeight+'px'}"/>
         </template>
         <div v-if="hexOptions.dataPreview && state?.bytes.length" class="hex-preview">{{dataPreview}}</div>
       </div>
@@ -288,7 +319,7 @@ onBeforeUnmount(()=>window.removeEventListener('keydown',keydown))
 .source-editor textarea::selection {background:#5c9d8c66}
 .source-editor :deep(.keyword) {color:#7bd7c0}.source-editor :deep(.number) {color:#f5ca78}.source-editor :deep(.string) {color:#e8a8a8}.source-editor :deep(.comment) {color:var(--caption)}
 .hex-options {display:flex;flex-wrap:wrap;gap:10px;padding:6px 9px;background:var(--subtle);border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}.hex-options select {margin-left:4px}.hex-options input {vertical-align:middle;margin-right:4px}.output-editor {display:block;width:100%;flex:1 0 auto;height:265px;min-height:120px;box-sizing:border-box;padding:10px 12px;border:0;outline:0;resize:vertical;background:var(--field);color:var(--text);font:13px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
-.hex-editor {flex:1 0 auto;height:265px;min-height:120px;overflow:auto;background:var(--field);color:var(--text);font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}.hex-header,.hex-row {display:grid;grid-template-columns:6em minmax(39em,1fr) 8em;gap:12px;min-width:58em;padding:0 10px}.hex-header {position:sticky;top:0;background:var(--subtle);color:var(--muted);border-bottom:1px solid var(--line)}.hex-row:hover {background:var(--hover)}.hex-address {color:var(--accent)}.hex-cells {display:grid;grid-template-columns:repeat(16,2ch);gap:1ch}.hex-cells span {cursor:pointer}.hex-cells span.empty {color:transparent;cursor:default}.hex-cells span.selected {background:var(--selected);color:var(--text);border-radius:2px}.hex-ascii {color:var(--muted);white-space:pre}.hex-preview {position:sticky;bottom:0;padding:5px 10px;background:var(--subtle);border-top:1px solid var(--line);color:var(--muted)}
+.hex-editor {overflow-anchor:none;flex:1 0 auto;height:265px;min-height:120px;overflow:auto;background:var(--field);color:var(--text);font:12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace}.hex-header,.hex-row {display:grid;grid-template-columns:6em minmax(39em,1fr) 8em;gap:12px;min-width:58em;padding:0 10px}.hex-header {position:sticky;top:0;background:var(--subtle);color:var(--muted);border-bottom:1px solid var(--line)}.hex-row:hover {background:var(--hover)}.hex-address {color:var(--accent)}.hex-cells {display:grid;grid-template-columns:repeat(16,2ch);gap:1ch}.hex-cells span {cursor:pointer}.hex-cells span.empty {color:transparent;cursor:default}.hex-cells span.selected {background:var(--selected);color:var(--text);border-radius:2px}.hex-ascii {color:var(--muted);white-space:pre}.hex-preview {position:sticky;bottom:0;padding:5px 10px;background:var(--subtle);border-top:1px solid var(--line);color:var(--muted)}
 .database-panel {padding-bottom:8px}.database-panel .panel-title {margin-bottom:8px}.database-panel .panel-title small {max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.database-warning {margin:0 8px 8px;padding:7px 9px;border-radius:5px;background:var(--warning-bg);color:var(--warning);font-size:12px}.database-meta {display:flex;flex-wrap:wrap;gap:8px;padding:0 8px 8px;color:var(--muted);font:12px ui-monospace,SFMono-Regular,Consolas,monospace}.database-meta span {padding:3px 6px;background:var(--control);border-radius:4px}.database-row {padding:0 8px;align-items:flex-start}.database-row textarea {flex:1;min-width:0;resize:vertical;box-sizing:border-box;font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace}.database-row textarea::placeholder {color:var(--dim);opacity:1}.database-file {display:none}
 .database-row button {max-width:100%;overflow-wrap:anywhere}
 .diagnostics {min-height:70px}.diagnostics .panel-title {border:0}.diagnostics-text,.empty {padding:4px 9px 10px;white-space:pre-wrap;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace}.diagnostics-text {color:var(--accent)}.diagnostic-warning {color:var(--warning)}.diagnostic-error,.diagnostics.bad .diagnostics-text {color:var(--danger)}.empty {color:var(--caption)}

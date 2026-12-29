@@ -228,7 +228,7 @@ async function download(){
   <div v-if="!page&&!error">{{t('CodeViewer.Loading')}}</div>
   <VirtualRows ref="list" v-model:first="first" :total="total" :row-height-for="rowHeight" @capacity="capacity=$event">
     <template #default="{row}">
-    <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-group">
+    <div v-for="[pc,bytes,text,target,symbol,to] in (p.visible?[line(row)]:[])" :key="0" class="op-group">
       <div v-if="symbol" class="op-label" :title="symbol" @click="select(pc,text)">{{symbol}}:</div>
       <div class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
         :class="{chosen:selected===pc,current:pc===pcNow}" @click="select(pc,text)"

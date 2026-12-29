@@ -49,6 +49,25 @@ try{
       assert.equal(await input.inputValue(),'')
       await panel.locator('.output-tabs button').last().click()
     }
+    if(standalone&&width===1280){
+      const draft='hex '+'41 '.repeat(4096)
+      const source=panel.locator('.source-editor textarea')
+      await source.fill(draft)
+      await panel.locator('.compiler-actions .primary').click()
+      const rows=panel.locator('.hex-row')
+      await rows.first().waitFor()
+      assert.ok(await rows.count()<50)
+      assert.ok(await panel.locator('.source-editor pre span').count()<10)
+      const editor=panel.locator('.hex-editor')
+      await editor.evaluate(el=>el.scrollTop=el.scrollHeight)
+      await panel.getByText('09144',{exact:true}).waitFor()
+      await page.locator('#tab-instance').click()
+      assert.equal(await rows.count(),0)
+      await page.locator('#tab-ropCompiler').click()
+      assert.equal(await source.inputValue(),draft)
+      await panel.getByText('09144',{exact:true}).waitFor()
+      console.log('PASS bounded 4 KiB output, retained draft and scroll')
+    }
     await page.close()
   }
 }finally{

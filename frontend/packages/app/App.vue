@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import { defineAsyncComponent, nextTick, onBeforeUnmount, ref } from 'vue'
 import { navigateMobile, pageParams } from './navigation'
 import { localBackend, singleWindowHost } from '../sdk/transport'
-import Launcher from './Launcher.vue'
-import Device from './Device.vue'
+const Launcher=defineAsyncComponent(()=>import('./Launcher.vue'))
+const Device=defineAsyncComponent(()=>import('./Device.vue'))
 const mobile=singleWindowHost()
 const debug=localBackend?pageParams().has('debugger'):location.pathname.startsWith('/debugger')
 const params=ref(pageParams())

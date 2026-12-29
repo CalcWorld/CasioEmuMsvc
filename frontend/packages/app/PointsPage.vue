@@ -3,6 +3,7 @@ import {ref,shallowRef,watch} from 'vue'
 import {address,hex,registerHex,usePage,useStream,type Jump,type Panel} from './debug'
 import type {DataPoint,ExecPoint,Hit,PointList} from '../sdk'
 import {t} from './i18n'
+import RowBlock from './RowBlock.vue'
 const p=defineProps<Panel & {jump?:Jump}>()
 const emit=defineEmits<{go:[string,number]}>()
 const data=shallowRef<PointList>(),hits=shallowRef<Hit[]>([]),selected=ref<DataPoint>()
@@ -11,12 +12,28 @@ function hitRegister(name:string,value:number,registers:Record<string,number>){
   const ram=name.startsWith('INDF') && (registers['FSR'+name.slice(4)]&128)
   return registerHex(name,value,p.caps,ram?0x7fff:undefined)
 }
+const expanded=ref(new Set<number>())
+watch(()=>[selected.value?.[0],selected.value?.[1]] as const,([a,w],[oldA,oldW])=>{
+  if(a!==oldA||w!==oldW)expanded.value.clear()
+})
+function toggleHit(count:number,event:Event){
+  const el=event.currentTarget as HTMLDetailsElement
+  if(!el.isConnected)return
+  if(el.open)expanded.value.add(count)
+  else expanded.value.delete(count)
+}
 const mode=ref('memory'),input=ref(''),stop=ref(true),cmp=ref(0),sp=ref('')
 const {act,refresh,error}=usePage(p,async()=>{
   const b=selected.value
   if(mode.value!=='memory'||!b){hits.value=[];return}
   const rows=await p.client.tool('hits',b[0],b[1])
-  if(selected.value?.[0]===b[0]&&selected.value[1]===b[1])hits.value=rows
+  if(selected.value?.[0]===b[0]&&selected.value[1]===b[1]){
+    hits.value=rows
+    if(expanded.value.size){
+      const retained=new Set(rows.map(h=>h.count))
+      for(const count of expanded.value)if(!retained.has(count))expanded.value.delete(count)
+    }
+  }
 })
 useStream(p.client,'points',30,()=>p.visible?[]:undefined,state=>{
   if(data.value?.compare!==state.compare||data.value?.target!==state.target){
@@ -108,13 +125,19 @@ function change(b:DataPoint,i:number,e:Event){
       <button @click="act(()=>save(b,true))">{{t('MemBP.Delete')}}</button>
     </div>
     <div v-if="selected" class="bar">{{selected[1]?'W':'R'}} {{hex(selected[0],5)}} <button @click="clearRecords">{{t('MemBP.ClearRec')}}</button></div>
-    <div v-for="h in hits" :key="h.count" class="sub">
-      <div class="bar">#{{h.count}} <button class="addr" @click="emit('go','code',h.pc)">PC {{hex(h.pc,5)}} ↗</button>
-      <code v-if="h.value!==null">{{hex(h.value)}}</code></div>
-      <details v-if="h.registers"><summary>{{t('MemBP.ViewCallstack')}}</summary>
-        <pre>{{h.stack}}</pre><code v-for="(v,k) in h.registers" :key="k">{{k}}={{hitRegister(k,v,h.registers)}} </code>
-      </details>
-    </div>
+    <RowBlock v-for="n in Math.ceil(hits.length/12)" :key="n" :active="visible"
+      :estimate="Math.min(12,hits.length-(n-1)*12)*88">
+      <div v-for="h in hits.slice((n-1)*12,n*12)" :key="h.count" class="sub">
+        <div class="bar">#{{h.count}} <button class="addr" @click="emit('go','code',h.pc)">PC {{hex(h.pc,5)}} ↗</button>
+        <code v-if="h.value!==null">{{hex(h.value)}}</code></div>
+        <details v-if="h.registers" :open="expanded.has(h.count)" @toggle="toggleHit(h.count,$event)">
+          <summary>{{t('MemBP.ViewCallstack')}}</summary>
+          <template v-if="expanded.has(h.count)">
+            <pre>{{h.stack}}</pre><code v-for="(v,k) in h.registers" :key="k">{{k}}={{hitRegister(k,v,h.registers)}} </code>
+          </template>
+        </details>
+      </div>
+    </RowBlock>
   </template>
   <p v-if="error" role="alert">{{t(error)}}</p>
 </section>

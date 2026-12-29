@@ -68,11 +68,14 @@ async function run(folder,color,full){
     }
     const count=await nodes.count()
     await list.hover()
-    for(const delta of [8,8,8,15,24,48,76,100,768,1536,-24]){
-      await page.mouse.wheel(0,delta*1.25)
-      await wait(140)
-      n+=Math.round(delta/height)*step
-      assert.equal(await head(),n,id+' '+delta)
+    // Small deltas accumulate during a gesture. Separate subsequent gestures
+    // by more than the list's 250 ms idle timeout.
+    for(const deltas of [[8,8,8],[15],[24],[48],[76],[100],[768],[1536],[-24]]){
+      for(const delta of deltas)await page.mouse.wheel(0,delta*1.25)
+      await wait(280)
+      const distance=deltas.reduce((sum,value)=>sum+value,0)
+      n+=Math.round(distance/height)*step
+      assert.equal(await head(),n,id+' '+deltas)
       if(id!=='code')assert.equal(await nodes.count(),count)
       await checkSlots()
     }

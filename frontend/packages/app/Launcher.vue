@@ -22,6 +22,28 @@ import { localBackend, nativeBridge, nativeFileRequest } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 defineProps<{inactive?:boolean}>()
+// Keep card geometry and the filter state while the WebView is hidden.
+const pageVisible=ref(!document.hidden)
+function visibility(){pageVisible.value=!document.hidden}
+onMounted(()=>document.addEventListener('visibilitychange',visibility))
+// Native lazy loading defers the first decode but keeps previously visited
+// atlases alive. Retain only nearby thumbnails in a large catalogue.
+const nearby=ref(new Set<string>())
+const photos=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    const id=(entry.target as HTMLElement).dataset.photo!
+    if(entry.isIntersecting)nearby.value.add(id)
+    else nearby.value.delete(id)
+  }
+},{rootMargin:'600px'})
+const vPhoto={
+  mounted(el:HTMLElement){photos?.observe(el)},
+  unmounted(el:HTMLElement){photos?.unobserve(el);nearby.value.delete(el.dataset.photo!)}
+}
+onUnmounted(()=>{
+  photos?.disconnect()
+  document.removeEventListener('visibilitychange',visibility)
+})
 
 const PluginManager=import.meta.env.MODE==='wasm'?null:defineAsyncComponent(()=>import('./PluginManager.vue'))
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
@@ -349,9 +371,10 @@ onUnmounted(()=>{
       <section v-if="filter!=='online'" class="cards">
         <article v-for="m in visible" :key="m.id" :class="{running:m.state!=='off'}">
           <div class="choose" :title="m.folder">
-            <span class="photo">
+            <span class="photo" v-photo :data-photo="m.id">
               <span :style="{aspectRatio:m.width+'/'+m.height}">
-                <img :key="isVectorPanel(m)?'svg':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
+                <img v-if="pageVisible&&!inactive&&(!photos||visible.length<=32||nearby.has(m.id))"
+                  :key="isVectorPanel(m)?'svg':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
                   @load="cropThumbnail($event,m)">
               </span>
             </span>

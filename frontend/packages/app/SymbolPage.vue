@@ -3,6 +3,7 @@ import {ref,shallowRef,computed,watch} from 'vue'
 import type {LockRow} from '../sdk'
 import {address,hex,useStream,useActions,type Jump,type Panel} from './debug'
 import {t} from './i18n'
+import RowBlock from './RowBlock.vue'
 const p=defineProps<Panel & {tab:string,jump?:Jump}>()
 const emit=defineEmits<{go:[string,number]}>()
 const rows=shallowRef<LockRow[]>([]),filter=ref(''),editing=ref(-1),draft=ref(''),copied=ref(-1)
@@ -35,12 +36,15 @@ async function copy(a:number){
     <template v-for="{id,items} in groups" :key="id">
       <details v-if="items.length" open>
         <summary>{{id==='Code'?t('Web.Code'):id==='SFR'?'SFR':t('Label.GeneralHeader')}} · {{items.length}}</summary>
-        <div v-for="([,a,,name],i) in items" :key="i" class="bar sub">
-          <button class="addr" @click="emit('go',id==='Code'?'code':'data',a)">{{hex(a,5)}} ↗</button>
-          <span>{{name}}</span>
-          <button @click="copy(a)">{{copied===a?'✓':t('Label.Copy')}}</button>
-          <button @click="emit('go',id==='Code'?'data':'code',a)">{{id==='Code'?t('Web.memory'):t('Web.Code')}} ↗</button>
-        </div>
+        <RowBlock v-for="n in Math.ceil(items.length/24)" :key="n" :active="visible"
+          :estimate="Math.min(24,items.length-(n-1)*24)*52">
+          <div v-for="([,a,,name],i) in items.slice((n-1)*24,n*24)" :key="i" class="bar sub">
+            <button class="addr" @click="emit('go',id==='Code'?'code':'data',a)">{{hex(a,5)}} ↗</button>
+            <span>{{name}}</span>
+            <button @click="copy(a)">{{copied===a?'✓':t('Label.Copy')}}</button>
+            <button @click="emit('go',id==='Code'?'data':'code',a)">{{id==='Code'?t('Web.memory'):t('Web.Code')}} ↗</button>
+          </div>
+        </RowBlock>
       </details>
     </template>
   </template>
