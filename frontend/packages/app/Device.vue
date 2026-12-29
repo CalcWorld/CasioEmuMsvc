@@ -51,6 +51,10 @@ let prepared: ReturnType<typeof prepareSprites> = []
 const lcd = ref<HTMLCanvasElement>(), sprites = ref<HTMLCanvasElement>()
 const error = ref(''), ready = ref(false)
 const panelOpen = ref(pageParams().get('debug')==='docked')
+// Android has a single panel. Keep the cache across folds and tab switches.
+watch(panelOpen,open=>{
+  if(!open && singleWindowHost())void client.tool('releaseCode').catch(()=>{})
+})
 let debuggerWindow: Window | null = null
 const menu=ref(false)
 const zooming=ref(false)
@@ -98,6 +102,9 @@ let lookup = shortcuts([])
 const display = computed(() => displayRect(model.value!))
 const areas = computed(() => model.value?.keys.map(([code,name,bounds,shape]) =>
   ({code,name,bounds,shape:geometry(shape)})))
+// SVG-only status indicators have their own image elements. Skip the
+// full-size transparent bitmap and its per-frame clear in that case.
+const rasterIcons=computed(()=>model.value?.icons.some(icon=>icon&&!icon[2]&&icon[0][2]>0&&icon[0][3]>0))
 const vectorIcons = computed(() => model.value?.icons.map(icon => icon?.[2] ? statusImage(icon[2]) : ''))
 const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
@@ -424,7 +431,7 @@ onBeforeUnmount(() => {
         <template v-if="model">
           <canvas ref="lcd" v-show="display[2] && display[3]" class="lcd" :style="position(display,model.face)"
             :width="model.board?model.width:display[2]" :height="model.board?model.height:display[3]"/>
-          <canvas ref="sprites" :width="model.face[2]" :height="model.face[3]"/>
+          <canvas v-if="rasterIcons" ref="sprites" :width="model.face[2]" :height="model.face[3]"/>
           <template v-for="(src,i) in vectorIcons" :key="i">
             <img v-if="src" :src="src" :style="{...position(model.icons[i]![1],model.face),opacity:(frame?.icons[i]??0)/255}" alt="">
           </template>

@@ -64,6 +64,7 @@ try {
       let result
       if(kind==='tool'){
         if(tool==='caps')result=caps
+        else if(tool==='releaseCode')result=true
         else if(tool==='plugins')result=[]
         else if(tool==='labels')result=symbols
         else if(tool==='watch')result=watch()
@@ -147,13 +148,17 @@ try {
         await page.locator('.device-shell .menu button[aria-expanded]').click()
       }
       await page.locator('#tab-Ram').click()
-      const panel=page.locator('#panel-Ram'),cell=a=>panel.locator('input[data-addr="'+a+'"]')
+      const panel=page.locator('#panel-Ram'),cell=a=>panel.locator('[data-addr="'+a+'"]')
+      const expectByte=(address,text)=>page.waitForFunction(([a,v])=>{
+        const el=document.querySelector('#panel-Ram [data-addr="'+a+'"]')
+        return (el instanceof HTMLInputElement?el.value:el?.textContent)===v
+      },[address,text])
       await cell(ramBase+16).waitFor({state:'visible'})
-      await page.waitForFunction(a=>document.querySelector('[data-addr="'+a+'"]')?.value==='00',ramBase+16)
+      await expectByte(ramBase+16,'00')
       const visual=a=>cell(a).evaluate(el=>{
         const s=getComputedStyle(el)
         return {color:s.color,background:s.backgroundColor,outline:s.outlineStyle,outlineWidth:s.outlineWidth,title:el.title,
-          value:el.value,changed:el.classList.contains('changed'),sp:el.classList.contains('stack-pointer')}
+          value:el instanceof HTMLInputElement?el.value:el.textContent,changed:el.classList.contains('changed'),sp:el.classList.contains('stack-pointer')}
       })
       await check('zero dim on named span (light and dark)',async()=>{
         for(const theme of ['light','dark']){
@@ -175,7 +180,7 @@ try {
       })
       paused=true;revision++;await frame()
       await check('heat expires while paused with no subsequent memory packets',async()=>{
-        await page.waitForFunction(()=>!document.querySelector('#panel-Ram input.changed'),null,{timeout:2200})
+        await page.waitForFunction(()=>!document.querySelector('#panel-Ram .hex-cell.changed'),null,{timeout:2200})
         assert.ok((await visual(sp)).sp)
       })
       cursor=sp
@@ -185,39 +190,43 @@ try {
         assert.match((await visual(sp)).title,/SP.*▏/)
       })
       await check('live editing and navigation retain exact byte/address',async()=>{
-        const target=cell(ramBase+6),node=await target.elementHandle()
-        await target.click();await page.keyboard.type('A')
+        const target=cell(ramBase+6)
+        assert.equal(await panel.locator('button.hex-cell').count()>0,native)
+        await target.click()
+        const node=await target.elementHandle()
+        if(native)assert.equal(await panel.locator('input.hex-cell').count(),1)
+        await page.keyboard.type('A')
         ram[8]=19;await memory()
-        await page.waitForFunction(a=>document.querySelector('[data-addr="'+a+'"]')?.value==='13',ramBase+8)
+        await expectByte(ramBase+8,'13')
         assert.equal(await target.inputValue(),'A')
         assert.equal(await node.evaluate(el=>el===document.activeElement),true)
         await page.keyboard.type('B')
-        await page.waitForFunction(a=>document.querySelector('[data-addr="'+a+'"]')?.value==='AB',ramBase+6)
+        await expectByte(ramBase+6,'AB')
         assert.ok(commands.some(m=>m[3]==='poke'&&m[5]===ramBase+6&&m[6]===0xab))
         await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+7)
         const address=panel.locator('.bar form input').first()
         await address.fill('9500');await address.press('Enter')
         const distant=cell(0x9500)
-        await page.waitForFunction(()=>document.querySelector('[data-addr="38144"]')?.value==='11')
+        await expectByte(0x9500,'11')
         await distant.click();await page.keyboard.type('CD')
-        await page.waitForFunction(()=>document.querySelector('[data-addr="38144"]')?.value==='CD')
+        await expectByte(0x9500,'CD')
         assert.ok(commands.some(m=>m[3]==='poke'&&m[5]===0x9500&&m[6]===0xcd))
         await node.dispose()
       })
       await check('fixed-height memory slots, Home/End and keyboard scrolling',async()=>{
-        const grid=panel.locator('.virtual'),inputs=grid.locator('input[data-addr]')
+        const grid=panel.locator('.virtual'),inputs=grid.locator('[data-addr]')
         await grid.press('Home')
         await cell(ramBase).waitFor()
         const before=await inputs.first().elementHandle(),count=await inputs.count()
         const y=await before.evaluate(el=>el.getBoundingClientRect().y)
-        const columns=await grid.locator('.mem-row').first().locator('input').count()
+        const columns=await grid.locator('.mem-row').first().locator('.hex-cell').count()
         await grid.press('ArrowDown')
-        await page.waitForFunction(a=>Number(document.querySelector('#panel-Ram .virtual input[data-addr]')?.dataset.addr)===a,ramBase+columns)
+        await page.waitForFunction(a=>Number(document.querySelector('#panel-Ram .virtual [data-addr]')?.dataset.addr)===a,ramBase+columns)
         assert.equal(await inputs.count(),count)
-        assert.equal(await before.evaluate(el=>el===document.querySelector('#panel-Ram .virtual input[data-addr]')),true)
+        assert.equal(await before.evaluate(el=>el===document.querySelector('#panel-Ram .virtual [data-addr]')),true)
         assert.equal((await inputs.first().boundingBox()).y,y)
         await grid.press('End')
-        await page.waitForFunction(a=>document.querySelector('#panel-Ram input[data-addr="'+a+'"]')?.value!==undefined&&document.querySelector('#panel-Ram input[data-addr="'+a+'"]').value!=='',ramBase+ramSize-1)
+        await expectByte(ramBase+ramSize-1,'11')
         await grid.press('Home')
         await cell(ramBase).waitFor()
         await before.dispose()
@@ -247,7 +256,7 @@ try {
           const result=await page.evaluate(()=>{
             const m=window.measure;m.live=false;m.samples.sort((a,b)=>a-b)
             return {raf:m.samples.length,p95:m.samples[Math.floor(m.samples.length*.95)],max:m.samples.at(-1),distinct:m.values.size,
-              cells:document.querySelectorAll('#panel-Ram input.hex-cell').length}
+              cells:document.querySelectorAll('#panel-Ram .hex-cell').length}
           })
           console.log('BENCH',sparse?'sparse':'full',JSON.stringify(result),'elapsed',Math.round(performance.now()-begin))
         }
@@ -311,7 +320,7 @@ try {
         const labels=page.locator('#panel-labels')
         await labels.locator('.addr').first().waitFor()
         assert.ok(await labels.locator('.addr').count()<150)
-        assert.equal(await panel.locator('input.hex-cell').count(),0)
+        assert.equal(await panel.locator('.hex-cell').count(),0)
         assert.equal(await code.locator('.op-line').count(),0)
         const filter=labels.locator('input')
         await filter.fill('test_label_1999')
@@ -321,6 +330,12 @@ try {
         await page.locator('#tab-labels').click()
         assert.equal(await filter.inputValue(),'test_label_1999')
         await labels.getByText('test_label_1999',{exact:true}).waitFor()
+      })
+      if(native)await check('release the code cache only on panel close',async()=>{
+        assert.equal(commands.filter(m=>m[3]==='releaseCode').length,0)
+        await page.locator('.debug-bar .close-panel').click()
+        await page.locator('aside.debug').waitFor({state:'hidden'})
+        assert.equal(commands.filter(m=>m[3]==='releaseCode').length,1)
       })
       assert.deepEqual(errors,[])
     }catch(e){failures.push(label+': '+e.stack);console.log('FIXTURE FAILURE',label,errors,commands.slice(0,12),await page?.locator('body').innerText().catch(()=>''))}

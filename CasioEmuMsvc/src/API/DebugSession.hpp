@@ -257,6 +257,12 @@ public:
 		}
 		if (op=="watch") return watch();
 		if (op=="points") return points();
+		// The mobile debugger shares its session with the running calculator.
+		// Replacing the cache also frees vector capacity retained by invalidate().
+		if (op=="releaseCode") {
+			code=Disassembly(chip);
+			return true;
+		}
 		if (op=="code" || op=="find" || op=="export") {
 			prepare();
 			const auto& lines=code.lines;

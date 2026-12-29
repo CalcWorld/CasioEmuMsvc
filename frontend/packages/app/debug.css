@@ -48,24 +48,25 @@
 .op-line.chosen {background:var(--selected)}
 .op-line.current {background:var(--warning-bg);box-shadow:inset 3px 0 #c2840d}
 .tools .mem-row b {padding:0 8px;position:sticky;left:0;background:var(--subtle)}
-.tools .mem-row input.hex-cell {font:inherit;flex:none;border:0;padding:0;width:3ch;text-align:center;border-radius:0;background:none}
+.tools .mem-row :is(input,button).hex-cell {font:inherit;flex:none;border:0;padding:0;width:3ch;text-align:center;border-radius:0;background:none}
+.tools .mem-row button.hex-cell {color:inherit;min-height:0;white-space:pre}
 .mem-row span {padding:0 10px;color:var(--muted)}
 .tools .preview {margin:8px 0 0}
 .tools .trace-list {height:240px}
 .trace-row {display:grid;grid-template-columns:repeat(2,12ch) repeat(3,10ch) 5ch 8ch;align-items:center;height:32px;font:13px Consolas,monospace;overflow:hidden}
 .trace-row button {padding:2px;margin-right:6px}
 .watch-more .mem-view {height:clamp(265px,48vh,450px)}
-.tools .mem-row input.hex-cell.marked {background:var(--mark-blue);color:var(--mark-blue-text)}
-.tools .mem-row input.hex-cell.alternate {background:var(--mark-green);color:var(--mark-green-text)}
-.tools .mem-row input.hex-cell.pointer {background:var(--pointer);color:var(--pointer-text)}
-.tools .mem-row input.hex-cell.changed,.mem-row i.changed {background:var(--changed);color:var(--changed-text);font-weight:700}
-.tools .mem-row input.hex-cell.chosen,.mem-row i.chosen {box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
+.tools .mem-row :is(input,button).hex-cell.marked {background:var(--mark-blue);color:var(--mark-blue-text)}
+.tools .mem-row :is(input,button).hex-cell.alternate {background:var(--mark-green);color:var(--mark-green-text)}
+.tools .mem-row :is(input,button).hex-cell.pointer {background:var(--pointer);color:var(--pointer-text)}
+.tools .mem-row :is(input,button).hex-cell.changed,.mem-row i.changed {background:var(--changed);color:var(--changed-text);font-weight:700}
+.tools .mem-row :is(input,button).hex-cell.chosen,.mem-row i.chosen {box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
 /* Zero dimming is foreground-only: symbol, write and pointer backgrounds
    must not erase it. Active editing retains its high-contrast text. */
-.tools .mem-row input.hex-cell.dim {color:var(--dim)}
-.tools .mem-row input.hex-cell:focus {background:var(--primary);color:white}
+.tools .mem-row :is(input,button).hex-cell.dim {color:var(--dim)}
+.tools .mem-row :is(input,button).hex-cell:focus {background:var(--primary);color:white}
 /* Distinguish SP from the cursor/PC and preserve it even under write heat. */
-.tools .mem-row input.hex-cell.stack-pointer {outline:2px solid var(--warning);outline-offset:-2px}
+.tools .mem-row :is(input,button).hex-cell.stack-pointer {outline:2px solid var(--warning);outline-offset:-2px}
 .mem-row i {display:inline-block;width:1ch;font-style:normal;text-align:center;cursor:pointer}
 .tools .mem-view,.tools .op-line,.tools .mem-row {line-height:24px}
 .tools .mem-view .preview code,.tools.mem-view .preview code {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

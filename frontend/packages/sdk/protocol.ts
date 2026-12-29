@@ -87,7 +87,7 @@ export type DebugTools = {
   calls:{epoch:number,active:boolean,full:boolean,total:number,count:number,caller:number|null,callee:number|null,rows:[number,number][]},
   callStack:string,callControl:true,
   caps:Capabilities, labels:SymbolRow[], watch:WatchState, points:PointList, hits:Hit[],
-  code:CodePage, find:number|null, export:{text:string,total:number}, memory:MemoryPage,
+  code:CodePage, releaseCode:boolean, find:number|null, export:{text:string,total:number}, memory:MemoryPage,
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
   run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
 }
