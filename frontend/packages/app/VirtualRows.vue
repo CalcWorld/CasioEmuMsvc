@@ -1,14 +1,28 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 
-const p=withDefaults(defineProps<{total:number,rowHeight?:number,inset?:number}>(),{rowHeight:24,inset:0})
+const p=withDefaults(defineProps<{total:number,rowHeight?:number,inset?:number,rowHeightFor?:(row:number)=>number}>(),{rowHeight:24,inset:0})
 const first=defineModel<number>('first',{required:true})
 const emit=defineEmits<{capacity:[number],beforeMove:[]}>()
 const root=ref<HTMLElement>(),rail=ref<HTMLElement>(),viewport=ref<HTMLElement>()
 const height=ref(0)
 const capacity=computed(()=>Math.max(1,Math.floor((height.value-p.inset)/p.rowHeight)))
-const slots=computed(()=>Math.min(p.total,capacity.value))
-const max=computed(()=>Math.max(0,p.total-capacity.value))
+// A disassembly instruction may have a separate label line. Keep virtual
+// offsets in instruction indices (the API's paging unit), and fit only the
+// currently known row groups. Other tables retain their fixed physical slots.
+const rowSize=(row:number)=>p.rowHeightFor?.(row)??p.rowHeight
+function fit(from:number,direction:number){
+  let used=0,count=0
+  const available=height.value-p.inset
+  for(let i=from;i>=0&&i<p.total&&count<capacity.value;i+=direction){
+    const size=rowSize(i)
+    if(count&&used+size>available)break
+    used+=size;count++
+  }
+  return count
+}
+const slots=computed(()=>p.rowHeightFor?fit(first.value,1):Math.min(p.total,capacity.value))
+const max=computed(()=>Math.max(0,p.total-(p.rowHeightFor?fit(p.total-1,-1):capacity.value)))
 const thumb=computed(()=>Math.min(height.value,Math.max(24,height.value*capacity.value/(p.total||1))))
 const travel=computed(()=>height.value-thumb.value)
 const y=computed(()=>max.value?travel.value*first.value/max.value:0)
@@ -20,9 +34,14 @@ function seek(index:number){
   emit('beforeMove')
   first.value=row
 }
-function reveal(row:number,align=false){
-  if(align || row<first.value)seek(row)
-  else if(row>=first.value+capacity.value)seek(row-capacity.value+1)
+function reveal(row:number,align=false,anchor=first.value){
+  // Compute the final viewport in one seek. A v-model write is not visible
+  // through the child's props until Vue updates it on the next tick.
+  const from=Math.min(max.value,Math.max(0,anchor))
+  if(align || row<from)seek(row)
+  else if(row>=from+(p.rowHeightFor?fit(from,1):capacity.value))
+    seek(row-(p.rowHeightFor?fit(row,-1):capacity.value)+1)
+  else seek(from)
 }
 defineExpose({reveal,root})
 const observer=new ResizeObserver(([entry])=>{
@@ -31,12 +50,16 @@ const observer=new ResizeObserver(([entry])=>{
 onMounted(()=>observer.observe(root.value!))
 onBeforeUnmount(()=>observer.disconnect())
 watch(capacity,n=>emit('capacity',n))
-watch([height,()=>p.total],()=>{if(height.value)seek(first.value)})
+watch(max,(value,old)=>{
+  // A new page can reveal labels near the end, changing how many
+  // instructions actually fit there. Preserve an explicit seek to End.
+  if(height.value)seek(p.rowHeightFor&&old>0&&first.value===old?value:first.value)
+})
 function key(e:KeyboardEvent){
   if(e.target instanceof HTMLInputElement || e.defaultPrevented)return
   const row=first.value
   const positions:Record<string,number>={Home:0,End:max.value,ArrowUp:row-1,ArrowDown:row+1,
-    PageUp:row-capacity.value,PageDown:row+capacity.value}
+    PageUp:row-(p.rowHeightFor?Math.max(1,fit(row-1,-1)):capacity.value),PageDown:row+slots.value}
   if(e.key in positions){e.preventDefault();seek(positions[e.key])}
 }
 function wheel(e:WheelEvent){
@@ -84,7 +107,7 @@ function pan(e:TouchEvent){
     <div class="virtual-window" ref="viewport" @touchstart.passive="startTouch" @touchmove="pan">
       <slot v-if="$slots.surface" name="surface" :count="capacity"/>
       <div v-else class="virtual-rows">
-        <div v-for="n in slots" :key="n" :style="{height:rowHeight+'px'}">
+        <div v-for="n in slots" :key="n" :style="{height:rowSize(first+n-1)+'px'}">
           <slot v-if="first+n<=total" :row="first+n-1"/>
         </div>
       </div>

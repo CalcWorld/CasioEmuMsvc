@@ -33,6 +33,7 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		uint64_t seen=0;
 		bool described=false;
 		net::Packet sent;
+		unsigned nextLive=0; // Round-robin: LCD (0), subscription slots (1..slots).
 		net::Wake wake;
 	};
 	uint64_t nextChannel = 0;
@@ -208,9 +209,20 @@ struct Instance : std::enable_shared_from_this<Instance> {
 			--r.outstanding;
 			return data;
 		}
-		if(r.sent!=latest) return r.sent=latest;
-		if(r.updates.empty()) return {};
-		auto item=r.updates.extract(r.updates.begin());
+		// Each live source keeps its latest value, not a queue. A continually
+		// refreshed LCD (or low-numbered slot) must not consume every credit.
+		// Keep a cursor per connection and skip sources with no new snapshot.
+		auto update=r.nextLive ? r.updates.lower_bound(uint8_t(r.nextLive-1)) : r.updates.end();
+		if(update==r.updates.end()) {
+			if(r.sent!=latest) {
+				r.nextLive=1;
+				return r.sent=latest;
+			}
+			update=r.updates.begin();
+		}
+		if(update==r.updates.end()) return {};
+		r.nextLive=(unsigned(update->first)+2)%(wire::slots+1);
+		auto item=r.updates.extract(update);
 		return std::make_shared<const std::string>(std::move(item.mapped()));
 	}
 

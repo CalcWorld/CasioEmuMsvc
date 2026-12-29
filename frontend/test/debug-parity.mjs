@@ -35,8 +35,10 @@ async function run(folder,body){
     const tab=async id=>page.locator('#tab-'+id).click()
     await tab('code')
     const code=page.locator('#panel-code')
-    const row=a=>code.locator('.op-line').filter({has:page.getByText(addr(a),{exact:true})})
-    const chosen=a=>code.locator('.op-line.chosen').getByText(addr(a),{exact:true}).waitFor()
+    // T4x uses a 16-bit word address in the existing Code UI.
+    const fmt=a=>folder==='fixture-t4x'?addr(a).slice(1):addr(a)
+    const row=a=>code.locator('.op-line').filter({has:page.getByText(fmt(a),{exact:true})})
+    const chosen=a=>code.locator('.op-line.chosen').getByText(fmt(a),{exact:true}).waitFor()
     const go=async a=>{
       const field=code.locator('.bar form input').first()
       await field.fill(addr(a))
@@ -131,9 +133,17 @@ try{
     const [op,display]=match(await t('code',0x20,true,32,true),0x20)
     assert.match(op[2],/LJMP\s+0x18000/)
     assert.match(display,/LJMP\s+flash_entry/)
-    await go(0x20);await chosen(0x20)
-    await row(0x20).getByRole('button',{name:'↗ flash_entry'}).click()
-    await chosen(0x18000)
+    // Repeated real ePS ROM ↔ Flash destinations exercise variable label
+    // rows and overlapping page prefetch after both manual and linked jumps.
+    for(let attempt=0;attempt<4;attempt++){
+      await go(0x20);await chosen(0x20)
+      await page.waitForTimeout(220)
+      assert.equal(await row(0x20).evaluate(el=>el.classList.contains('chosen')),true)
+      await row(0x20).getByRole('button',{name:'↗ flash_entry'}).click()
+      await chosen(0x18000)
+      await page.waitForTimeout(220)
+      assert.equal(await row(0x18000).evaluate(el=>el.classList.contains('chosen')),true)
+    }
     await code.getByRole('button',{name:'Flash ↗',exact:true}).click()
     const flash=page.locator('#panel-Flash input.chosen[data-addr="196608"]')
     await flash.waitFor()
@@ -159,7 +169,7 @@ try{
     assert.equal(display,raw[2])
     assert.match(display,/CALL 0101/)
     await go(0x100);await chosen(0x100)
-    await row(0x100).getByRole('button',{name:/0x00101/}).click()
+    await row(0x100).getByRole('button',{name:/0x0101/}).click()
     await chosen(0x101)
     console.log('PASS T4x word addresses, original numeric operand and branch target')
   })

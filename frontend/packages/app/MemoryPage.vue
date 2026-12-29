@@ -3,6 +3,8 @@ import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
 import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} from './debug'
 import type {Space,LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
+import MemoryRow from './MemoryRow.vue'
+import type {MemoryCell} from './memory-cells'
 import {t} from './i18n'
 const p=defineProps<Panel & {space:Space,execution?:LiveData['position'],jump?:Jump,stack?:number}>()
 const emit=defineEmits<{go:[string,number,string?,boolean?]}>()
@@ -17,7 +19,9 @@ const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
 const start=computed(()=>base.value+first.value*cols.value)
 const canWrite=computed(()=>p.frame.paused||p.caps.liveMemory)
 const page=shallowRef<LiveData['memory'] & {at:number}>()
-const changed=useHighlights<number>(()=>p.frame.paused,1000)
+// RAM heat has wall-clock expiry even at a breakpoint. Register highlights
+// intentionally still preserve the last step on pause.
+const changed=useHighlights<number>(()=>false,1000)
 const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
 const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
 const show=(v:number)=>!hexii.value?display(v):v===0?'  ':v===255?'##':char(v)==='.'?display(v):'.'+char(v)
@@ -40,15 +44,19 @@ function byte(a:number){
 }
 const pointers=computed(()=>{
   const r=page.value,marks=new Map<number,string>()
+  function mark(a:number,label:string){
+    const old=marks.get(a)
+    marks.set(a,old?old+' · '+label:label)
+  }
   if(r&&mapped){
-    if(r.sp!==undefined)marks.set(r.sp,'SP')
-    if(r.cursor!==undefined)marks.set(r.cursor,'▏')
+    if(r.sp!==undefined)mark(r.sp,'SP')
+    if(r.cursor!==undefined)mark(r.cursor,'▏')
   }
   if(p.execution){
     const r=p.execution
     const shift=name==='Flash'&&!p.caps.advanced?0x80000:0
-    if(r.lr!==undefined)marks.set(romOffset(r.lr)-shift,'LR')
-    marks.set(romOffset(r.pc)-shift,'PC')
+    if(r.lr!==undefined)mark(romOffset(r.lr)-shift,'LR')
+    mark(romOffset(r.pc)-shift,'PC')
   }
   return marks
 })
@@ -70,13 +78,21 @@ const {act,error}=useActions()
 const windowRange=shallowRef<[string,number,number]>()
 let scheduled=0,focusAfterRead=-1
 useStream(p.client,'memory',30,()=>p.visible?windowRange.value:undefined,(r,[,at])=>{
-  const diff=new Map<number,number>(),now=performance.now()
-  r.data.forEach((v,i)=>{
-    const a=at+i,old=byte(a),time=changed.value.get(a)
-    if(old!==undefined&&old!==v)diff.set(a,now)
-    else if(time!==undefined)diff.set(a,time)
-  })
-  changed.value=diff
+  const previous=page.value,marks=changed.value
+  let diff:Map<number,number>|undefined
+  // Only clone the highlight map when a value actually changes or leaves the
+  // overlapping read window. New addresses are not writes.
+  if(previous){
+    const now=performance.now(),from=Math.max(at,previous.at)
+    const to=Math.min(at+r.data.length,previous.at+previous.data.length)
+    for(let a=from;a<to;a++)if(r.data[a-at]!==previous.data[a-previous.at]){
+      (diff??=new Map(marks)).set(a,now)
+    }
+    if(previous.at!==at||previous.data.length!==r.data.length){
+      for(const a of marks.keys())if(a<at||a>=at+r.data.length)(diff??=new Map(marks)).delete(a)
+    }
+  }
+  if(diff)changed.value=diff
   page.value={...r,at}
   if(focusAfterRead>=0&&byte(focusAfterRead)!==undefined){
     if(p.visible)focusCell(focusAfterRead)
@@ -180,14 +196,38 @@ const visibleSymbols=computed(()=>{
   }
   return result
 })
-function cells(row:number){
-  const from=base.value+row*cols.value
-  return Array.from({length:cols.value},(_,i)=>{
-    const a=from+i,valid=a<end.value
-    const v=valid?byte(a):undefined,marker=pointers.value.get(a),span=visibleSymbols.value.get(a),label=span?.label
-    return {a,v,valid,marker,label,alternate:span?.alternate,title:[hex(a,5),marker,label].filter(Boolean).join(' · ')}
-  })
-}
+// A row and its unchanged cells retain identity across incoming snapshots.
+// Only the bounded visible rows become VNodes; the read window stays larger
+// for smooth scrolling. Keep actual input elements for keyboard/IME editing.
+const rows=computed<Map<number,MemoryCell[]>>(previous=>{
+  if(!p.visible)return previous??new Map()
+  const result=new Map<number,MemoryCell[]>(),raw=page.value,marks=changed.value
+  const pm=pointers.value,labels=visibleSymbols.value
+  const width=cols.value,format=(upper.value?1:0)|(hexii.value?2:0)
+  const selected=sel.value,edit=editing.value,typed=draft.value,limit=end.value
+  for(let row=first.value;row<first.value+capacity.value;row++){
+    const from=base.value+row*width
+    if(from>=limit)break
+    const old=previous?.get(row)
+    let same=old?.length===width
+    const cells=Array.from({length:width},(_,i)=>{
+      const a=from+i,valid=a<limit,v=valid&&raw?raw.data[a-raw.at]:undefined
+      const marker=pm.get(a),span=labels.get(a),label=span?.label,alternate=span?.alternate
+      const chosen=selected===a,dim=grey.value&&v===0,changed=marks.has(a),editing=edit===a?typed:undefined
+      const cell=old?.[i]
+      if(cell&&cell.a===a&&cell.valid===valid&&cell.v===v&&cell.marker===marker&&cell.label===label&&
+        cell.alternate===alternate&&cell.chosen===chosen&&cell.dim===dim&&cell.changed===changed&&
+        cell.format===format&&cell.editing===editing)return cell
+      same=false
+      const addr=hex(a,5),sp=marker?.split(' · ').includes('SP')??false
+      return {a,valid,v,marker,label,alternate,chosen,dim,changed,format,editing,sp,addr,
+        title:[addr,marker,label].filter(Boolean).join(' · '),text:editing??(v===undefined?'':show(v)),
+        character:v===undefined?' ':char(v)}
+    })
+    result.set(row,same?old!:cells)
+  }
+  return result
+})
 function codeAddress(){
   const a=sel.value
   if(name==='Flash'&&!p.caps.advanced)return a+0x80000
@@ -234,17 +274,8 @@ function monitor(write:boolean){
   </div>
   <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total" @capacity="capacity=$event" @before-move="leave">
     <template #default="{row}">
-      <div class="mem-row" v-for="items in [cells(row)]" :key="0" @dragstart.prevent @dragover.prevent @drop.prevent>
-        <b>{{hex(base+row*cols,5)}}</b>
-        <input v-for="({a,v,valid,marker,label,alternate,title},k) in items" :key="k" :data-addr="valid?a:undefined"
-          class="hex-cell" :style="{visibility:valid?undefined:'hidden'}"
-          :aria-label="name+' '+hex(a,5)" :readonly="!canWrite" :disabled="v===undefined" :maxlength="bits/4" spellcheck="false" autocomplete="off"
-          :class="{chosen:sel===a,dim:grey&&v===0,changed:changed.has(a),pointer:marker,marked:label,alternate}"
-          :title="title" :value="editing===a?draft:v===undefined?'':show(v)"
-          @focus="select($event,a)" @click="($event.target as HTMLInputElement).select()" @input="edit($event,a)" @blur="finish(a)"
-          @keydown="key($event,a)" @contextmenu.prevent="sel=a;menu=true">
-        <span v-if="ascii"><i v-for="({a,v,valid},k) in items" :key="k" :style="{visibility:valid?undefined:'hidden'}" :class="{changed:changed.has(a),chosen:sel===a}" @click="move(a,true)">{{v===undefined?' ':char(v)}}</i></span>
-      </div>
+      <MemoryRow :cells="rows.get(row)??[]" :address="base+row*cols" :name="name" :bits="bits" :ascii="ascii" :can-write="canWrite"
+        @select="select" @edit="edit" @finish="finish" @key="key" @context="a=>{sel=a;menu=true}" @move="a=>move(a,true)"/>
     </template>
   </VirtualRows>
   <div v-if="preview" class="bar preview">

@@ -16,6 +16,7 @@ function line(row:number){
   const pg=page.value
   return pg?.rows[row-pg.index]??emptyLine
 }
+const rowHeight=(row:number)=>line(row)[4]?48:24
 function display(row:number,text:string){
   const pg=page.value
   return pg?.display?.[row-pg.index]??text
@@ -77,7 +78,9 @@ const {refresh,act,error}=usePage(p,async()=>{
     page.value=result
     select(result.rows[i][0],result.rows[i][2])
     await nextTick()
-    if(version===epoch)list.value?.reveal(result.index+Math.max(0,i-Math.floor(capacity.value/3)),true)
+    // Label rows consume additional height. Resolve the preferred anchor
+    // and the actual destination atomically, within this loaded page.
+    if(version===epoch)list.value?.reveal(result.index+i,false,result.index+Math.max(0,i-Math.floor(capacity.value/3)))
   } else {
     page.value=result
     if(center!==first.value)ensure()
@@ -210,19 +213,21 @@ async function download(){
     <small v-if="rejectedJump!==undefined" role="status">{{t('Web.Invalid')}} · {{t('AddressWindow.Address')}} 0x{{codeHex(rejectedJump)}}</small>
   </div>
   <div v-if="!page&&!error">{{t('CodeViewer.Loading')}}</div>
-  <VirtualRows ref="list" v-model:first="first" :total="total" @capacity="capacity=$event">
+  <VirtualRows ref="list" v-model:first="first" :total="total" :row-height-for="rowHeight" @capacity="capacity=$event">
     <template #default="{row}">
-    <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
-      :class="{chosen:selected===pc,current:pc===pcNow}" @click="select(pc,text)"
-      @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
-      <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+codeHex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
-      <b>{{codeHex(pc)}}</b><span :title="bytes">{{bytes}}</span>
-      <code :title="target>=0?display(row,text)+' · 0x'+codeHex(target):display(row,text)">
-        <em>{{display(row,text).split(/\s/)[0]}}</em>{{display(row,text).slice(display(row,text).split(/\s/)[0].length)}}
-      </code>
-      <button v-if="target>=0" :title="'0x'+codeHex(target)" :aria-label="'↗ '+(to||'0x'+codeHex(target))" @click.stop="move(target)">↗</button>
-      <i v-else aria-hidden="true"></i>
-      <strong>{{symbol}}</strong>
+    <div v-for="[pc,bytes,text,target,symbol,to] in [line(row)]" :key="0" class="op-group">
+      <div v-if="symbol" class="op-label" :title="symbol" @click="select(pc,text)">{{symbol}}:</div>
+      <div class="op-line" :style="{visibility:pc<0?'hidden':undefined}" :data-line="row" :title="bytes"
+        :class="{chosen:selected===pc,current:pc===pcNow}" @click="select(pc,text)"
+        @mouseenter="instruction=text" @contextmenu.prevent="emit('go','points',pc,'execution')">
+        <button :class="{dot:markers.get(pc)?.[1]}" :aria-label="'BP '+codeHex(pc)" @click.stop="toggle(pc)">{{markers.has(pc)?'●':'○'}}</button>
+        <b>{{codeHex(pc)}}</b><span :title="bytes">{{bytes}}</span>
+        <button v-if="target>=0" :title="'0x'+codeHex(target)" :aria-label="'↗ '+(to||'0x'+codeHex(target))" @click.stop="move(target)">↗</button>
+        <i v-else aria-hidden="true"></i>
+        <code :title="target>=0?display(row,text)+' · 0x'+codeHex(target):display(row,text)">
+          <em>{{display(row,text).split(/\s/)[0]}}</em>{{display(row,text).slice(display(row,text).split(/\s/)[0].length)}}
+        </code>
+      </div>
     </div>
     </template>
   </VirtualRows>

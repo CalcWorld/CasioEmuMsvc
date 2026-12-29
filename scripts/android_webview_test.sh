@@ -8,6 +8,8 @@ c++ -std=c++20 -D__ANDROID__ -I CasioEmuMsvc/src CasioEmuMsvc/tests/android_fore
 "$ledger"
 c++ -std=c++20 -I CasioEmuMsvc/src CasioEmuMsvc/tests/native_files_smoke.cpp -o "$ledger"
 "$ledger"
+c++ -std=c++20 -I CasioEmuMsvc/src CasioEmuMsvc/tests/stream_fairness.cpp -pthread -o "$ledger"
+"$ledger"
 rm -f "$ledger"
 trap - EXIT
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"

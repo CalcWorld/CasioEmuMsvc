@@ -35,6 +35,26 @@ async function run(folder,color,full){
       })
     },fixed)
     async function checkSlots(){
+      if(id==='code'){
+        // Code has real label rows now. Instruction offsets remain contiguous,
+        // but the number and y positions of groups depend on visible labels.
+        const result=await list.evaluate(root=>{
+          const viewport=root.querySelector('.virtual-window').getBoundingClientRect()
+          const lines=[...root.querySelectorAll('.op-line')]
+          let last,previous=viewport.top
+          for(const line of lines){
+            const row=Number(line.dataset.line),group=line.parentElement.getBoundingClientRect(),rect=line.getBoundingClientRect()
+            if(last!==undefined&&row!==last+1)return 'noncontiguous instructions'
+            if(group.top<previous-1||group.bottom>viewport.bottom+1)return 'overlapping or clipped group'
+            const label=line.previousElementSibling
+            if(label&&label.getBoundingClientRect().bottom>rect.top+1)return 'label overlaps instruction'
+            last=row;previous=group.bottom
+          }
+          return ''
+        })
+        assert.equal(result,'',id+' variable groups: '+result)
+        return
+      }
       const mismatch=await list.evaluate((root,{slots,fixed})=>{
         const box=root.getBoundingClientRect()
         const cells=root.querySelectorAll(fixed)
@@ -53,7 +73,7 @@ async function run(folder,color,full){
       await wait(140)
       n+=Math.round(delta/height)*step
       assert.equal(await head(),n,id+' '+delta)
-      assert.equal(await nodes.count(),count)
+      if(id!=='code')assert.equal(await nodes.count(),count)
       await checkSlots()
     }
     const thumb=list.locator('.virtual-rail div')
