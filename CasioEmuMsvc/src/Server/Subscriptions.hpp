@@ -19,10 +19,13 @@ class Subscriptions {
 	std::map<Key, Stream> streams;
 
 	template<class Plugins>
-	static J sample(NativeSession& core, Plugins& plugins, const J& query, uint64_t now) {
+	static J sample(NativeSession& core, Plugins& plugins, const J& query, uint64_t now,DebugSample& snapshot) {
 		const auto& name = query.at(3);
-		if (name=="plugin" && query.size()==7 && query[4].is_string() && query[5].is_string())
+		if (name=="plugin" && query.size()==7 && query[4].is_string() && query[5].is_string()) {
+			// A plugin callback may use its existing host operations.
+			snapshot.invalidate();
 			return plugins.sample(query[4],query[5],now);
+		}
 		if (name == "buzzer" && query.size()==5 && core.buzzer) {
 			const auto pulse = core.buzzer->tone(now);
 			// Compare absolute deadlines, so one-shots do not produce a stream of countdown packets.
@@ -30,7 +33,7 @@ class Subscriptions {
 				pulse.tempo, pulse.audible, pulse.deadline});
 		}
 		if (name == "cpu" && query.size()==5) {
-			const auto state = core.debugger.snapshot();
+			const auto state = core.debugger.snapshot(&snapshot);
 			return {{"architecture",state.architecture},{"paused",core.paused()},
 				{"registers",server::wire::registerRows(state.registers)}};
 		}
@@ -46,7 +49,8 @@ class Subscriptions {
 			result.erase("lr");
 			return result;
 		}
-		if ((query.size()==5 && (name=="watch" || name=="points" || name=="locks" || name=="variables")) ||
+		if (query.size()==5 && name=="watch")return core.tools.request(query,&snapshot);
+		if ((query.size()==5 && (name=="points" || name=="locks" || name=="variables")) ||
 			(query.size()==7 && (name=="calls" || name=="files" || name=="bitmap")) ||
 			(query.size()==6 && name=="trace"))
 			return core.tools.request(query);
@@ -77,6 +81,7 @@ public:
 	bool publish(NativeSession& core, Plugins& plugins, uint64_t now, Send send) {
 		// Align sampling ticks across clients. A stall skips missed ticks.
 		std::map<J,J> samples;
+		DebugSample snapshot(core.emulator().chipset);
 		const bool paused=core.paused();
 		for (auto it=streams.begin();it!=streams.end();) {
 			const auto [channel,id] = it->first;
@@ -96,7 +101,7 @@ public:
 			s.tick = tick;
 			auto [entry,fresh] = samples.try_emplace(s.query);
 			if (fresh) {
-				try { entry->second=sample(core,plugins,s.query,now); }
+				try { entry->second=sample(core,plugins,s.query,now,snapshot); }
 				catch (const std::exception&) { entry->second=nullptr; }
 			}
 			const auto& data=entry->second;

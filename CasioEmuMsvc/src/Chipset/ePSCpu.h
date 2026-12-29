@@ -21,6 +21,7 @@
 #include <iosfwd>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -262,11 +263,14 @@ namespace casioemu {
 		uint8_t ReadByte(uint8_t address);
 		void WriteByte(uint8_t address, uint8_t value);
 		uint8_t ReadDebugMemory(uint32_t linear_address) const;
+		void ReadDebugMemoryBlock(uint32_t linear_address,std::span<uint8_t> output) const;
 		bool WriteDebugMemory(uint32_t linear_address, uint8_t value);
 		uint32_t DebugLinearMemorySize() const;
 		uint16_t ReadCodeWord(uint32_t word_address) const;
+		void ReadDebugCodeBytes(size_t byte_address,std::span<uint8_t> output) const;
 		bool WriteCodeWord(uint32_t word_address, uint16_t value);
 		uint8_t ReadLcdMemory(size_t address) const;
+		void ReadLcdMemoryBlock(size_t address,std::span<uint8_t> output) const;
 		bool WriteLcdMemory(size_t address, uint8_t value);
 		Eps6800DebugSnapshot DebugSnapshot() const;
 		std::string GetBacktrace() const;

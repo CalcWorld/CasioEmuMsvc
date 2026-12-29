@@ -63,8 +63,10 @@ for(const native of [false,true]){
         real:false,sampleRom:false,newScreen:false,legacyKo:false,ink:[0,0,0]},
       keys:[{kiko:17,keyname:'F8',rect:key,shape}],sprites:[{name:'rsd_interface',source,dest:face,shape:''},{name:'rsd_pixel',source:pixel,dest:pixel,shape:''}],
       status:[],defs:'',hardwareOptions:[[5,'CWII']]}
-    const packets=[['model',1,name,source,face,[[17,'F8',key,shape]],1,1,pixel,pixel,[],board,'',[0,0,0],{panelSvg}],
-      ['frame',1,false,Uint8Array.of(0),new Uint8Array(),[],0]].map(packet=>Buffer.from(encode(packet)))
+    const dirty=name==='board PNG atlas'
+    const icons=dirty?[[[1,1,1,1],[20,30,2,2],'','fixture_status']]:[]
+    const packets=[['model',1,name,source,face,[[17,'F8',key,shape]],1,1,pixel,pixel,icons,board,'',[0,0,0],{panelSvg}],
+      ['frame',1,false,Uint8Array.of(0),dirty?Uint8Array.of(0):new Uint8Array(),[],0]].map(packet=>Buffer.from(encode(packet)))
     const responses={
       '/api/local/models':{models:[model],selected:'',modelTransfer:true,onlineModels:false},
       '/api/local/editor/1000':editor,'/api/instances':{instances:[]},
@@ -74,7 +76,7 @@ for(const native of [false,true]){
     const context=await browser.newContext({viewport:{width:1120,height:850},locale:'en-US'})
     context.setDefaultTimeout(12000)
     const errors=[],keys=[]
-    let start
+    let start,socket
     const gate=new Promise(resolve=>start=resolve)
     const label=(native?'Android-shaped IPC':'HTTP/WS')+' '+name
     try{
@@ -93,6 +95,12 @@ for(const native of [false,true]){
         const next=id=>{
           const packet=streams.get(id)?.[0]
           if(packet)emit({type:'packet',id,binary:true,length:bytes(packet).length})
+        }
+        // The synthetic host can publish another live frame after initial attach.
+        window.fixturePanelFrame=packet=>{
+          const id=[...streams.keys()][0],queue=streams.get(id)
+          if(!queue)throw Error('No stream')
+          const waiting=queue.length;queue.push(packet);if(!waiting)next(id)
         }
         window.casioAndroid={
           onmessage:null,
@@ -138,6 +146,7 @@ for(const native of [false,true]){
         try{return route.fulfill({contentType,body:await readFile(file)})}catch{return route.fulfill({status:404})}
       })
       if(!native)await context.routeWebSocket('**/ws?id=1000',ws=>{
+        socket=ws
         ws.onMessage(data=>{const message=decode(data);if(message[0]==='key')keys.push(message)})
         packets.forEach(packet=>ws.send(packet))
       })
@@ -211,6 +220,45 @@ for(const native of [false,true]){
       }
       if(JSON.stringify(keys)!==JSON.stringify([['key',17,true],['key',17,false]]))problems.push('painted key did not produce down/up: '+JSON.stringify(keys))
       else console.log('PASS',label,'visible key produced real serialized down/up')
+      if(dirty){
+        // Count actual production canvas operations, not hypothetical GPU
+        // allocations. Both visible alpha planes must retain exact pixels.
+        await device.evaluate(()=>{
+          window.planeOps={lcd:0,status:0}
+          for(const key of ['putImageData','clearRect','fillRect']){
+            const orig=CanvasRenderingContext2D.prototype[key]
+            CanvasRenderingContext2D.prototype[key]=function(...args){
+              const c=this.canvas
+              if(c.matches('.machine .lcd'))window.planeOps.lcd++
+              else if(c===document.querySelector('.machine canvas:last-of-type')&&key==='clearRect')
+                window.planeOps.status++
+              return orig.apply(this,args)
+            }
+          }
+        })
+        let seq=1
+        async function frame(pixels,status){
+          const packet=Buffer.from(encode(['frame',++seq,false,Uint8Array.of(pixels),Uint8Array.of(status),[],0,seq]))
+          if(native)await device.evaluate(s=>window.fixturePanelFrame(s),packet.toString('base64'))
+          else socket.send(packet)
+          await device.waitForFunction(([p,i])=>{
+            const lcd=document.querySelector('.machine .lcd'),sprite=document.querySelector('.machine canvas:last-of-type')
+            return lcd.getContext('2d').getImageData(0,0,1,1).data[3]===p &&
+              sprite.getContext('2d').getImageData(20,30,1,1).data[3]===i
+          },[pixels,status])
+        }
+        await frame(255,255)
+        const first=await device.evaluate(()=>({...window.planeOps}))
+        for(let i=0;i<8;i++)await frame(i%2?255:0,255)
+        const lcdChanged=await device.evaluate(()=>({...window.planeOps}))
+        for(let i=0;i<8;i++)await frame(255,i%2?255:0)
+        const statusChanged=await device.evaluate(()=>({...window.planeOps}))
+        console.log('PLANES',label,JSON.stringify({first,lcdChanged,statusChanged}))
+        assert.ok(lcdChanged.lcd>first.lcd&&statusChanged.status>lcdChanged.status)
+        assert.equal(lcdChanged.status,first.status,'unchanged raster status cleared on an LCD-only frame')
+        assert.equal(statusChanged.lcd,lcdChanged.lcd,'unchanged LCD redrawn on a status-only frame')
+        console.log('PASS',label,'independent dirty planes',JSON.stringify({first,lcdChanged,statusChanged}))
+      }
       assert.deepEqual(errors,[])
       if(problems.length)failures.push(label+': '+problems.join('; '))
     }catch(e){failures.push(label+': '+e.stack)}

@@ -14,6 +14,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.webkit.WebViewRenderProcess;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import org.json.JSONObject;
@@ -76,7 +78,7 @@ public class AndroidRuntimeSmoke {
         // Capture only known controls/statuses in the synthetic fixture,
         // never full page HTML, input values, or application data.
         try {
-            return eval("(()=>{const q=s=>document.querySelector(s),text=e=>e?.textContent?.trim().slice(0,240),m=q('[data-plugin=MCP]');return {path:location.pathname,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({id:d.getAttribute('aria-labelledby'),heading:text(d.querySelector('h2')),busy:d.querySelector('[aria-busy=true]')!==null,buttons:[...d.querySelectorAll('button')].map(b=>({text:text(b),disabled:b.disabled}))})),mcp:m?{text:text(m),error:text(m.querySelector('[role=alert]')),pending:!!m.querySelector('.pending'),toggle:m.querySelector('.toggle')?.className}:null,toast:text(q('.operation-toast')),connection:text(q('.connection-message'))}})()");
+            return eval("(()=>{const q=s=>document.querySelector(s),text=e=>e?.textContent?.trim().slice(0,240),m=q('[data-plugin=MCP]');return {path:location.pathname,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({id:d.getAttribute('aria-labelledby'),heading:text(d.querySelector('h2')),busy:d.querySelector('[aria-busy=true]')!==null,buttons:[...d.querySelectorAll('button')].map(b=>({text:text(b),disabled:b.disabled}))})),mcp:m?{text:text(m),error:text(m.querySelector('[role=alert]')),pending:!!m.querySelector('.pending'),toggle:m.querySelector('.toggle')?.className}:null,toast:text(q('.operation-toast')),connection:text(q('.connection-message')),debug:!!q('aside.debug'),menu:!!q('.device-shell .menu'),zoom:!!q('.zoom-controls'),editor:document.activeElement?.matches('input.hex-cell')||false,visualHeight:window.visualViewport?.height,layoutHeight:innerHeight,backEvents:window.testBackEvents??null}})()");
         } catch (Exception|AssertionError unavailable) {
             return "WebView state unavailable: "+unavailable.getMessage();
         }
@@ -87,7 +89,7 @@ public class AndroidRuntimeSmoke {
             if("true".equals(eval("Boolean("+predicate+")")))return;
             SystemClock.sleep(120);
         }
-        throw new AssertionError("WebView did not satisfy: "+predicate+"; state="+webState());
+        throw new AssertionError("WebView did not satisfy: "+predicate+"; state="+webState()+"; "+focusState());
     }
     private void click(String selector) throws Exception {
         String q="document.querySelector("+JSONObject.quote(selector)+")";
@@ -154,6 +156,24 @@ public class AndroidRuntimeSmoke {
         instrument.runOnMainSync(()->state.set(activity.hasWindowFocus()));
         return Boolean.TRUE.equals(state.get());
     }
+    private Boolean imeVisible() {
+        AtomicReference<Boolean> state=new AtomicReference<>();
+        instrument.runOnMainSync(()->{
+            WindowInsetsCompat insets=ViewCompat.getRootWindowInsets(activity.getWindow().getDecorView());
+            if(insets!=null)state.set(insets.isVisible(WindowInsetsCompat.Type.ime()));
+        });
+        return state.get();
+    }
+    private void waitImeHidden() throws Exception {
+        // Android Back is first owned by a visible IME. JavaScript blur and
+        // native insets transitions need not finish on the same frame.
+        long deadline=SystemClock.elapsedRealtime()+8000;
+        do {
+            if(Boolean.FALSE.equals(imeVisible()))return;
+            SystemClock.sleep(100);
+        }while(SystemClock.elapsedRealtime()<deadline);
+        fail("Expected IME hidden before navigation Back; "+focusState()+"; state="+webState());
+    }
     private boolean focusWithin(boolean focused,long milliseconds) {
         long deadline=SystemClock.elapsedRealtime()+milliseconds;
         do {
@@ -193,7 +213,7 @@ public class AndroidRuntimeSmoke {
     }
     private String focusState() {
         try {
-            return "Game focus="+gameFocused()+"; window="+currentWindow()+"; accessibility="+activeUiPackage()
+            return "Game focus="+gameFocused()+"; IME="+imeVisible()+"; window="+currentWindow()+"; accessibility="+activeUiPackage()
                 +"; resumed="+resumedActivities();
         }catch(Exception failure){return "focus diagnostics unavailable: "+failure.getMessage();}
     }
@@ -588,21 +608,26 @@ public class AndroidRuntimeSmoke {
             waitJs("document.activeElement.matches('#panel-Ram input.hex-cell')&&document.activeElement.dataset.addr===window.testAddress");
             assertEquals("1",eval("document.querySelectorAll('#panel-Ram input.hex-cell').length"));
             eval("document.activeElement.blur();delete window.testAddress");
+            waitImeHidden();
             click("#tab-code");
             waitJs("document.querySelector('#panel-code .op-line')");
             click(".debug-bar .close-panel");
             waitJs("!document.querySelector('aside.debug')");
             click(".device-menu");click(".menu button[aria-expanded]");click("#tab-code");
             waitJs("document.querySelector('#panel-code .op-line')");
-            click("#tab-watch");click("#panel-watch .cpu-controls button:first-child");
+            click("#tab-watch");
+            waitJs("document.querySelector('#tab-watch[aria-selected=true]')&&document.querySelector('#panel-watch')?.getBoundingClientRect().width>0");
+            click("#panel-watch .cpu-controls button:first-child");
             waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
             instrument.runOnMainSync(()->assertTrue(activity.moveTaskToBack(true)));
             waitFocus(false);
             foreground();waitFocus(true);
-            waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
+            waitJs("document.querySelector('#tab-watch[aria-selected=true]')&&document.querySelector('#panel-watch .cpu-controls button:nth-child(2):not(:disabled)')");
             click("#panel-watch .cpu-controls button:first-child");
             waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):disabled')");
-            back();waitJs("location.pathname==='/emu/'&&!document.querySelector('aside.debug')");
+            waitFocus(true);waitImeHidden();
+            eval("window.testBackEvents=0;window.addEventListener('emu-back',()=>++window.testBackEvents,{once:true,capture:true})");
+            back();waitJs("location.pathname==='/emu/'&&!document.querySelector('aside.debug')&&window.testBackEvents===1");
             File saved=new File(target.getExternalFilesDir(null),"models/fixture-browser/ram.dmp");
             key("keydown");waitLcd(true);
             long previousSave=saved.lastModified();

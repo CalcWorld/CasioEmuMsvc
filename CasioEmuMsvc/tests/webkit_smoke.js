@@ -23,6 +23,13 @@
   try{localStorage.setItem('casioemu.checkUpdates','false')}catch{}
   const pendingLengths=new Map()
   let binaryPackets=0, binaryBytes=0, base64Packets=0, invalidBinary=''
+  let skinRequests=0
+  document.addEventListener('casio-native-request',event=>{
+    try{
+      const request=JSON.parse(event.detail)
+      if(request.type==='request' && /\/panel(?:\?|$)/.test(request.path))skinRequests++
+    }catch{/* Native window control strings are not management requests. */}
+  })
   window.addEventListener('casio-native',({detail})=>{
     if(detail?.type!=='packet')return
     if(detail.binary)pendingLengths.set(detail.id,detail.length)
@@ -160,8 +167,15 @@
       confirm.click()
     }else if(location.pathname==='/debugger/'){
       const tab=await wait(()=>find('#tab-hardware'),'hardware tab')
+      await wait(()=>find('#panel-watch'),'initial debugger Watch')
+      if(skinRequests)throw Error('standalone debugger requested its unused device skin')
       tab.click()
-      await wait(()=>find('#panel-hardware button'),'hardware panel')
+      // The fixture has no raster status artwork. Hardware LCD capture must
+      // render normally, without retrieving the full calculator skin.
+      const preview=await wait(()=>find('#panel-hardware canvas')?.getBoundingClientRect().width &&
+        find('#panel-hardware .bar button:enabled') && find('#panel-hardware canvas'),'hardware LCD preview')
+      await wait(()=>preview.getContext('2d').getImageData(0,0,1,1).data[3]===255,'painted LCD preview')
+      if(skinRequests)throw Error('unnecessary skin transfer to standalone debugger')
       await checkBinary(1)
       await report('debugger')
     }

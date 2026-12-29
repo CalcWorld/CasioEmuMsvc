@@ -2,6 +2,7 @@
 #include "API/DebugMemory.hpp"
 #include "Core/VariableFormat.hpp"
 #include <optional>
+#include <map>
 
 namespace casioemu {
 
@@ -13,7 +14,11 @@ struct DebugVariablePart { uint32_t address; std::string value, hex; };
 struct DebugVariableRow { const char* name; DebugVariablePart real; std::optional<DebugVariablePart> imaginary; };
 struct DebugVariableTable { bool complex = false; std::vector<DebugVariableRow> rows; };
 
-inline DebugVariableTable ReadDebugVariables(Emulator& emu) {
+// A NativeSession has fixed hardware and a finite set of variable addresses.
+// Reuse the formatted value only when every raw byte at that address matches.
+using DebugVariableCache=std::map<uint32_t,std::pair<std::string,DebugVariablePart>>;
+
+inline DebugVariableTable ReadDebugVariables(Emulator& emu,DebugVariableCache* cache=nullptr) {
 	const auto hw=emu.hardware_id;
 	if (!HasDebugVariables(hw)) return {};
 	const std::lock_guard lock(emu.access_mx);
@@ -22,7 +27,13 @@ inline DebugVariableTable ReadDebugVariables(Emulator& emu) {
 	auto part=[&](uint32_t address) {
 		std::string raw(GetVariableSize(hw),0);
 		for (size_t i=0;i<raw.size();++i) raw[i]=char(PeekDebugByte(emu.chipset,address+i));
-		return DebugVariablePart{address,BCD2Str(raw.data(),hw),ConvHex(raw.data(),raw.size())};
+		if(cache) {
+			const auto old=cache->find(address);
+			if(old!=cache->end()&&old->second.first==raw)return old->second.second;
+		}
+		DebugVariablePart formatted{address,BCD2Str(raw.data(),hw),ConvHex(raw.data(),raw.size())};
+		if(cache)cache->insert_or_assign(address,std::make_pair(std::move(raw),formatted));
+		return formatted;
 	};
 	for (const auto& v:GetVariableOffsets(hw)) {
 		if (table.complex && std::string_view(v.Name)=="PreAns") continue;

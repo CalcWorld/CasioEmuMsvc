@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace casioemu {
@@ -23,16 +24,38 @@ struct CpuSnapshot {
 	}
 };
 
+// Only a single worker sampling pass owns these optional raw snapshots.
+// CPU and Watch can observe the same instant without repeating an expensive
+// ePS register/stack walk or TI register snapshot. Never keep them across ticks.
+class DebugSample {
+	Chipset& chip;
+	std::optional<Eps6800DebugSnapshot> eps_;
+	std::optional<T4xCore::DebugState> ti_;
+public:
+	explicit DebugSample(Chipset& value):chip(value) {}
+	const Eps6800DebugSnapshot& eps() {
+		if(!eps_)eps_.emplace(chip.epscpu->DebugSnapshot());
+		return *eps_;
+	}
+	const T4xCore::DebugState& ti() {
+		if(!ti_)ti_.emplace(chip.t4x->DebugSnapshot());
+		return *ti_;
+	}
+	void invalidate(){eps_.reset();ti_.reset();}
+};
+
 // Call on the emulation thread between batches. No references into the CPU
 // escape a snapshot. A zero mask means a derived or transient register.
 class CpuDebugger {
 	Emulator& emu;
 
 	template<class Visit>
-	void visit(Visit add) const {
+	void visit(Visit add,DebugSample* sample=nullptr) const {
 		auto& chip = emu.chipset;
+		DebugSample local(chip);
+		auto& current=sample?*sample:local;
 		if (auto* ti = chip.t4x) {
-			const auto s = ti->Snapshot();
+			const auto& s = current.ti();
 			add("PC",s.pc,0xffff,[&](auto v){ ti->SetPc(uint16_t(v)); });
 			add("SP",((s.reg[9]&7)*16+(s.reg[8]&14))/2,0,[](auto){});
 			for (unsigned i=0; i<s.reg.size(); ++i)
@@ -40,7 +63,7 @@ class CpuDebugger {
 			return;
 		}
 		if (auto* eps = chip.epscpu) {
-			const auto s = eps->DebugSnapshot();
+			const auto& s = current.eps();
 			add("PC",s.program_counter,0xffffff,[&](auto v){ eps->SetPC(v); });
 			auto sfr = [&](const char* name, unsigned index) {
 				add(name,s.registers[index],255,[&](auto v){ eps->WriteDebugMemory(index,uint8_t(v)); });
@@ -90,19 +113,19 @@ class CpuDebugger {
 	}
 public:
 	explicit CpuDebugger(Emulator& emulator) : emu(emulator) {}
-	CpuSnapshot snapshot() const {
+	CpuSnapshot snapshot(DebugSample* sample=nullptr) const {
 		const std::lock_guard lock(emu.access_mx);
-		return SnapshotWhileStopped();
+		return SnapshotWhileStopped(sample);
 	}
 	// On the CPU thread, memory-event callbacks already run under the batch lock.
-	CpuSnapshot SnapshotWhileStopped() const {
+	CpuSnapshot SnapshotWhileStopped(DebugSample* sample=nullptr) const {
 		auto& chip = emu.chipset;
 		CpuSnapshot s;
 		s.architecture = chip.t4x ? "T4x" : chip.epscpu ? "ePS" :
 			chip.cpu.cpu_model == CPU::CM_NX_U16 ? "nX-U16" : "nX-U8";
 		visit([&](const std::string& name, uint32_t value, uint32_t mask, auto) {
 			s.registers.push_back({name,value,mask});
-		});
+		},sample);
 		return s;
 	}
 	bool write(const std::string& target, uint32_t value) {

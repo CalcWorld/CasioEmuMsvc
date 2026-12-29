@@ -6,7 +6,7 @@ import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register }
 import {useDock,position,stripHeight} from './docking'
 import { pluginText,t } from './i18n'
 import type { Capabilities,SymbolRow } from '../sdk'
-import { registerHex,useStream,useHighlights,type Jump } from './debug'
+import { registerHex,useStream,useHighlights,type Jump,type PanelFrame } from './debug'
 import type {PluginTab} from '../sdk'
 import HardwarePage from './HardwarePage.vue'
 import SnapshotPage from './SnapshotPage.vue'
@@ -58,7 +58,14 @@ const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
   dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
 const shown=(tab:string)=>!props.folded && visible.value.has(tab)
 const sides=['left','right','top','bottom'] as const
-const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,
+// Non-display debugger tabs only need execution state. Keep their frame prop
+// stable when an LCD pixel/indicator alone changes, even for retained tabs.
+const frameState=computed<PanelFrame>(previous=>{
+  const {paused,resetId,revision}=props.frame
+  return previous&&previous.paused===paused&&previous.resetId===resetId&&previous.revision===revision
+    ?previous:{paused,resetId,revision}
+})
+const panel=(tab:string)=>({client:props.client,frame:frameState.value,caps:caps.value!,symbols:symbols.value,
   visible:shown(tab),focused:!props.folded && active.value===tab})
 const spaceMap=computed(()=>new Map(caps.value?.spaces.map(s=>[s[0],s])))
 function go(space:string,address:number,kind?:string,write?:boolean) {
@@ -200,7 +207,7 @@ function finish(event:Event, [name,current,mask]:Register) {
       :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
       <template v-if="caps">
         <PluginPage v-if="PluginPage && plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="shown(tab)"/>
-        <HardwarePage v-if="tab==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
+        <HardwarePage v-if="tab==='hardware'" v-bind="{...panel('hardware'),frame}" :model="model" :id="id"/>
         <SnapshotPage v-if="tab==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
         <QrPage v-if="tab==='qr'" v-bind="panel('qr')"/>
         <VariablesPage v-if="tab==='variables'" v-bind="panel('variables')" @go="go"/>

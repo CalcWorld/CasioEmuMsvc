@@ -41,6 +41,7 @@ try {
     const ram=new Uint8Array(ramSize);ram[4]=0x11
     let sp=ramBase+2,cursor=ramBase+3,paused=false,seq=0,revision=0,ws,page,breaks=[]
     const streams=new Map(),commands=[],errors=[]
+    let holdTool,releaseHeld
     const push=async packet=>{
       const bytes=Buffer.from(encode(packet))
       if(native)await page.evaluate(b64=>window.fixturePush(b64),bytes.toString('base64'))
@@ -72,8 +73,14 @@ try {
         else if(tool==='poke'){ram[args[1]-ramBase]=args[2];revision++;result=true}
         else if(tool==='exec'){breaks=args[1]?breaks.filter(b=>b[0]!==args[0]):[[args[0],true,0,0]];revision++;result=true}
         else if(tool==='find')result=84
+        else if(tool==='export')result={text:'fixture-only\n',total:8192}
         else if(tool==='points')result={memory:[],exec:breaks,compare:0,target:0}
         else throw Error('unexpected fixture tool '+tool)
+      }
+      if(holdTool && tool===holdTool){
+        holdTool=undefined
+        await new Promise(resolve=>releaseHeld=resolve)
+        releaseHeld=undefined
       }
       await push(['debug',id,'',paused,'nX-U16',registers(),result??null])
       if(tool==='poke'){await memory();await frame()}
@@ -395,6 +402,37 @@ try {
         await page.locator('.debug-bar .close-panel').click()
         await page.locator('aside.debug').waitFor({state:'hidden'})
         assert.equal(commands.filter(m=>m[3]==='releaseCode').length,1)
+      })
+      if(native)await check('closed embedded Code panel cannot reacquire its decoded cache from a late reply',async()=>{
+        const reopen=async()=>{
+          await page.locator('.device-menu').click()
+          await page.locator('.device-shell .menu button[aria-expanded]').click()
+          await page.locator('#tab-code').click()
+          await page.locator('#panel-code .op-line').first().waitFor()
+        }
+        const delayed=async(tool,button)=>{
+          await reopen()
+          // Let the initial Code page requests settle. Then delay a real directed
+          // reply until after the actual panel has been closed/released.
+          await wait(200)
+          holdTool=tool
+          await button().click()
+          for(let i=0;i<100&&!releaseHeld;i++)await wait(10)
+          assert.ok(releaseHeld,'fixture did not receive the directed '+tool+' request')
+          const before=commands.filter(m=>m[3]==='releaseCode').length
+          try{
+            await page.locator('.debug-bar .close-panel').click()
+            await page.locator('aside.debug').waitFor({state:'hidden'})
+            for(let i=0;i<100&&commands.filter(m=>m[3]==='releaseCode').length===before;i++)await wait(10)
+            assert.equal(commands.filter(m=>m[3]==='releaseCode').length,before+1)
+          } finally {releaseHeld?.()}
+          await wait(350)
+          const release=commands.findLastIndex(m=>m[3]==='releaseCode')
+          return commands.slice(release+1).filter(m=>['code','find','export'].includes(m[3])).map(m=>m[3])
+        }
+        const lateFollow=await delayed('watch',()=>page.locator('#panel-code button[title="Ctrl+G"]'))
+        const lateExport=await delayed('export',()=>page.locator('#panel-code').getByRole('button',{name:/export/i}))
+        assert.deepEqual({lateFollow,lateExport},{lateFollow:[],lateExport:[]})
       })
       assert.deepEqual(errors,[])
     }catch(e){failures.push(label+': '+e.stack);console.log('FIXTURE FAILURE',label,errors,commands.slice(0,12),await page?.locator('body').innerText().catch(()=>''))}

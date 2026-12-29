@@ -1,6 +1,7 @@
 import { onMounted,onBeforeUnmount,watch,ref,shallowRef } from 'vue'
 import type { Client,Capabilities,Frame,SymbolRow,LiveData,StreamArgs } from '../sdk'
-export type Panel = {client:Client, caps:Capabilities, frame:Frame, visible:boolean, focused:boolean, symbols:SymbolRow[]}
+export type PanelFrame = Pick<Frame,'paused'|'resetId'|'revision'>
+export type Panel = {client:Client, caps:Capabilities, frame:PanelFrame, visible:boolean, focused:boolean, symbols:SymbolRow[]}
 export type Jump = {space:string,address:number,kind?:string,write?:boolean}
 export const hex=(n:number,width=2)=>n.toString(16).toUpperCase().padStart(width,'0')
 // A zero write mask means read-only, not an 8-bit display (notably ER0–ER14).

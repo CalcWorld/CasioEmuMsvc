@@ -1,6 +1,7 @@
 // Compile with: c++ -std=c++20 -I CasioEmuMsvc/src CasioEmuMsvc/tests/stream_fairness.cpp -pthread
 #include "Server/Instance.hpp"
 #include <iostream>
+#include <future>
 #include <stdexcept>
 
 using namespace casioemu::server;
@@ -15,7 +16,44 @@ static void send(casioemu::net::Session& client,const Json& value) {
     auto bytes=Json::to_msgpack(value);
     require(client.message({reinterpret_cast<const char*>(bytes.data()),bytes.size()}),"command rejected");
 }
+// A service RPC's host reply channel is temporary; its worker ownership
+// must be retired exactly once, including an invalid reply. Snapshot transfers
+// deliberately have a longer-lived owner which sends its own final detach.
+static void transactionDetach(bool malformed,bool transfer) {
+    auto worker=std::make_shared<Instance>();
+    auto reply=std::async(std::launch::async,[&]{
+        return worker->transact({wire::debug,1u,"tool","code",0u,false,8u},transfer?7:0);
+    });
+    uint64_t id=0;
+    {
+        std::unique_lock lock(worker->mutex);
+        require(worker->changed.wait_for(lock,std::chrono::seconds(2),[&]{return !worker->commands.empty();}),"no service request");
+        auto command=Json::from_msgpack(worker->commands.front());
+        worker->commands.pop_front();
+        id=command.back().get<uint64_t>();
+        require(id==(transfer?7u:1u),"wrong service channel");
+        auto& channel=worker->channels.at(id);
+        if(malformed) channel.packets.emplace_back(1,char(0xc1));
+        else {
+            const auto data=Json::to_msgpack(Json::array({"reply"}));
+            channel.packets.emplace_back(reinterpret_cast<const char*>(data.data()),data.size());
+        }
+        channel.wake();
+    }
+    bool failed=false;try {require(reply.get()==Json::array({"reply"}),"wrong service reply");}
+    catch(const nlohmann::json::parse_error&){failed=true;}
+    require(failed==malformed,"service reply error semantics changed");
+    std::lock_guard lock(worker->mutex);
+    require(worker->channels.empty(),"host service channel leaked");
+    require(worker->commands.size()==(transfer?0u:1u),"worker service channel not detached exactly once");
+    if(!transfer)require(Json::from_msgpack(worker->commands.front())==Json::array({wire::detach,id}),"wrong worker detach");
+}
 int main() try {
+    transactionDetach(false,false);
+    transactionDetach(true,false);
+    transactionDetach(false,true);
+    transactionDetach(true,true);
+    std::cout<<"PASS service RPC lifecycle success/failure, transfer ownership retained\n";
     auto instance=std::make_shared<Instance>();
     auto client=instance->client([]{});
     auto& r=instance->channels.at(1);

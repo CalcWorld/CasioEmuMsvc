@@ -3,11 +3,11 @@ import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
 import {activatePopup} from './host'
 import {singleWindowHost} from '../sdk/transport'
 import {prepareDisplay,download} from '../renderer/capture'
-import type {Model,Hardware} from '../sdk'
+import type {Frame,Model,Hardware} from '../sdk'
 import {type Panel,useStream,useActions} from './debug'
 import {t,format} from './i18n'
 
-const p=defineProps<Panel & {model:Model,id:string}>()
+const p=defineProps<Panel & {frame:Frame,model:Model,id:string}>()
 const hw=shallowRef<Hardware>()
 const {act,error}=useActions()
 const irq=ref(5),scale=ref(3),color=ref('#d6e3d6')

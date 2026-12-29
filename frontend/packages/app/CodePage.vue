@@ -57,7 +57,7 @@ const first=ref(0),capacity=ref(20)
 const pcNow=computed(()=>p.frame.paused?page.value?.pc:p.pc??page.value?.pc)
 const total=computed(()=>page.value?.total??0)
 const count=computed(()=>Math.min(512,Math.max(192,(capacity.value+3)*5)))
-let target:number|undefined,follow=true,epoch=0,scheduled=0
+let target:number|undefined,follow=true,epoch=0,scheduled=0,disposed=false
 const {refresh,act,error}=usePage(p,async()=>{
   const version=epoch
   let destination=target
@@ -100,6 +100,7 @@ const {refresh,act,error}=usePage(p,async()=>{
 })
 watch([first,capacity],ensure)
 function ensure(){
+  if(disposed)return
   const pg=page.value
   if(!pg||target!==undefined||follow)return
   const edge=Math.floor(count.value/6)
@@ -108,12 +109,16 @@ function ensure(){
     if(!scheduled)scheduled=requestAnimationFrame(()=>{scheduled=0;void refresh()})
   }
 }
-onBeforeUnmount(()=>cancelAnimationFrame(scheduled))
+onBeforeUnmount(()=>{
+  disposed=true;epoch++;findRequest++
+  cancelAnimationFrame(scheduled)
+})
 function move(n:number){
+  if(disposed)return
   target=n;follow=false;epoch++
   void refresh()
 }
-function current(){target=undefined;follow=true;epoch++;void refresh()}
+function current(){if(!disposed){target=undefined;follow=true;epoch++;void refresh()}}
 watch([()=>p.frame.paused,()=>p.frame.resetId],()=>{if(p.frame.paused)current()})
 watch(()=>p.jump,j=>{if(j?.space==='code')move(j.address)},{immediate:true})
 const romDestination=computed(()=>{
@@ -152,6 +157,7 @@ async function control(action:string){
 let lastHit:number|undefined, findRequest=0
 watch([key,hexMode],()=>{lastHit=undefined;findRequest++;missing.value=false})
 function find(next=false){
+  if(disposed)return
   const request=++findRequest, version=epoch
   const previous=next?lastHit:undefined
   const query=key.value, hex=hexMode.value
@@ -178,12 +184,13 @@ function shortcut(e:KeyboardEvent){
 onMounted(()=>window.addEventListener('keydown',shortcut,true))
 onBeforeUnmount(()=>window.removeEventListener('keydown',shortcut,true))
 async function download(){
-  if(exporting.value)return
+  if(disposed||exporting.value)return
   exporting.value=1
   await act(async()=>{
     const parts:string[]=[]
     for(let i=0;;i+=4096){
       const block=await p.client.tool('export',i)
+      if(disposed)return
       parts.push(block.text)
       if(i+4096>=block.total)break
       exporting.value=Math.ceil(100*(i+4096)/block.total)

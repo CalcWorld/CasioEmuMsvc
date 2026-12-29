@@ -5,6 +5,7 @@
 #include <deque>
 #include <iosfwd>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 #include <map>
@@ -41,6 +42,16 @@ namespace casioemu {
 			bool page_written = false, halted = false, timers = false, lcd_dirty = false;
 			bool timer_enabled[2]{};
 		};
+		// Debugger register/watch sampling does not need copies of WRAM, DRAM
+		// or LCD state. Preserve the complete State for snapshots/restore.
+		struct DebugState {
+			std::array<uint8_t, 64> reg;
+			uint16_t pc;
+			uint64_t cycles, instructions;
+			uint8_t pending;
+			bool halted;
+		};
+		DebugState DebugSnapshot() const;
 		bool LoadRom(const std::vector<uint8_t>& bytes);
 		void Reset();
 		unsigned Step(); // One instruction, PC and code addresses are WORD addresses.
@@ -65,6 +76,7 @@ namespace casioemu {
 		// Debug address map: registers 0000..003F, WRAM 0100..04FF,
 		// DRAM 1000..1FFF. One address holds one nibble in registers/WRAM.
 		uint8_t ReadDebugMemory(unsigned address) const;
+		void ReadDebugMemoryBlock(unsigned address,std::span<uint8_t> output) const;
 		void WriteDebugMemory(unsigned address, uint8_t value);
 		uint8_t ReadMemory(unsigned space, unsigned address) const;
 		void WriteMemory(unsigned space, unsigned address, uint8_t value);
@@ -109,6 +121,7 @@ namespace casioemu {
 		void LoadState(std::istream& in);
 
 	private:
+		uint8_t ReadDebugMemoryLocked(unsigned address) const;
 		mutable std::mutex mutex;
 		const unsigned dram_banks;
 		std::array<uint16_t, T4xRomWords> rom{};

@@ -244,6 +244,11 @@ struct Instance : std::enable_shared_from_this<Instance> {
 		const auto id=transfer?transfer:++nextChannel;
 		auto& channel=channels[id];
 		channel.wake=[&]{ready.notify_one();};
+		auto retire=[&] {
+			// Snapshot transfers retain the worker channel across requests; their
+			// Transfer guard detaches it. An ordinary RPC owns no such lifetime.
+			if (channels.erase(id) && !transfer) forward({wire::detach,id});
+		};
 		try {
 			if (command[0]==wire::pause || command[0]==wire::reset) {
 				if (command[0]==wire::reset) { pluginKeys.clear(); owners.clear(); ++generation; }
@@ -256,11 +261,11 @@ struct Instance : std::enable_shared_from_this<Instance> {
 			}
 			if (!ready.wait_for(lock,5s,[&]{return closing || !channel.packets.empty();}) || channel.packets.empty())
 				throw std::runtime_error("No instance reply");
-			auto packet=std::move(channel.packets.front());
-			channels.erase(id);
-			return Json::from_msgpack(packet);
+			auto result=Json::from_msgpack(channel.packets.front());
+			retire();
+			return result;
 		} catch (...) {
-			channels.erase(id);
+			retire();
 			throw;
 		}
 	}

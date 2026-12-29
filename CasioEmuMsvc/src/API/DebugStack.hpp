@@ -15,7 +15,7 @@ namespace casioemu {
 			: (uint32_t(cpu.reg_lcsr.raw)<<16) | cpu.reg_lr.raw;
 	}
 	template<class Lookup>
-	std::vector<DebugStackFrameInfo> DebugStack(Chipset& chip, Lookup symbol) {
+	std::vector<DebugStackFrameInfo> DebugStack(Chipset& chip, Lookup symbol,const Eps6800DebugSnapshot* cached=nullptr) {
 		std::vector<DebugStackFrameInfo> result;
 		if (auto* core = chip.t4x) {
 			const auto frames = core->StackFrames();
@@ -24,7 +24,7 @@ namespace casioemu {
 			return result;
 		}
 		if (auto* eps = chip.epscpu) {
-			const auto snapshot = eps->DebugSnapshot();
+			const auto snapshot = cached?*cached:eps->DebugSnapshot();
 			/* Innermost frame first, matching the legacy stack walk. */
 			for (size_t i = std::min<size_t>(snapshot.stack_pointer,snapshot.stack.size()); i-- > 0;) {
 				const uint32_t pc = snapshot.stack[i];

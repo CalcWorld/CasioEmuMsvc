@@ -5,10 +5,12 @@
 #include "Chipset/T4xCore.hpp"
 #include "Chipset/ePSCpu.h"
 #include "Models.h"
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <mutex>
 #include <string_view>
+#include <span>
 #include <vector>
 
 namespace casioemu {
@@ -57,6 +59,17 @@ inline uint8_t PeekDebugByte(Chipset& chip, size_t address) {
 	if (auto* e = chip.epscpu) return e->ReadDebugMemory(static_cast<uint32_t>(address));
 	auto* r = chip.mmu.DebugRegion(address);
 	return r && r->read ? r->Peek(address) : 0;
+}
+
+// Native debug windows take one consistent adapter lock for a block. The
+// nX MMU continues using each region's Peek, including unmapped and SFR reads.
+inline void PeekDebugBytes(Chipset& chip,size_t address,std::span<uint8_t> output) {
+	if (address<=std::numeric_limits<uint32_t>::max() &&
+		output.size()<=uint64_t(std::numeric_limits<uint32_t>::max())-address+1) {
+		if (auto* t=chip.t4x) {t->ReadDebugMemoryBlock(static_cast<uint32_t>(address),output);return;}
+		if (auto* e=chip.epscpu) {e->ReadDebugMemoryBlock(static_cast<uint32_t>(address),output);return;}
+	}
+	for(auto& byte:output)byte=PeekDebugByte(chip,address++);
 }
 
 inline bool EditDebugByte(Chipset& chip, size_t address, uint8_t value) {
@@ -119,7 +132,12 @@ inline std::vector<uint8_t> PeekDebugBitmap(Emulator& emu, uint32_t address, siz
 	if (emu.chipset.t4x || count > kMaxDebugBitmapBytes || address > kBitmapAddressMask) return {};
 	const std::lock_guard lock(emu.access_mx);
 	std::vector<uint8_t> bytes(count);
-	for (auto& byte : bytes) byte = PeekDebugByte(emu.chipset,address++ & kBitmapAddressMask);
+	for (size_t done=0;done<count;) {
+		const auto at=address&kBitmapAddressMask;
+		const auto length=(std::min)(count-done,size_t(kBitmapAddressMask)+1-at);
+		PeekDebugBytes(emu.chipset,at,std::span<uint8_t>(bytes).subspan(done,length));
+		done+=length;address+=static_cast<uint32_t>(length);
+	}
 	return bytes;
 }
 

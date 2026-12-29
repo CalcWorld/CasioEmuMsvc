@@ -679,6 +679,13 @@ namespace casioemu {
 		return machine_state_debug_peek_memory(state_, linear_address);
 	}
 
+	void ePSCPU::ReadDebugMemoryBlock(uint32_t linear_address,std::span<uint8_t> output) const {
+		const std::lock_guard lock(state_mutex_);
+		// Preserve side-effect-free debugger reads, including the MMIO and
+		// POSTID handling at the start of RAM. No guest bus hooks are invoked.
+		for (auto& byte:output) byte=machine_state_debug_peek_memory(state_,linear_address++);
+	}
+
 	bool ePSCPU::WriteDebugMemory(uint32_t linear_address, uint8_t value) {
 		const std::lock_guard lock(state_mutex_);
 		const bool written = machine_state_debug_write_memory(state_, linear_address, value);
@@ -695,6 +702,19 @@ namespace casioemu {
 		return machine_state_debug_read_rom_word(state_, word_address);
 	}
 
+	void ePSCPU::ReadDebugCodeBytes(size_t byte_address,std::span<uint8_t> output) const {
+		const std::lock_guard lock(state_mutex_);
+		// The ePS debugger's Rom/Flash panes show high-byte-first code words.
+		// Read each pure ROM word once; odd starts/ends retain that convention.
+		for (size_t i=0;i<output.size();) {
+			const auto word=machine_state_debug_read_rom_word(state_,static_cast<uint32_t>(byte_address/2));
+			if (!(byte_address&1)) {
+				output[i++]=uint8_t(word>>8);++byte_address;
+			}
+			if (i<output.size()) { output[i++]=uint8_t(word);++byte_address; }
+		}
+	}
+
 	bool ePSCPU::WriteCodeWord(uint32_t word_address, uint16_t value) {
 		const std::lock_guard lock(state_mutex_);
 		return machine_state_debug_write_rom_word(state_, word_address, value);
@@ -703,6 +723,11 @@ namespace casioemu {
 	uint8_t ePSCPU::ReadLcdMemory(size_t address) const {
 		const std::lock_guard lock(state_mutex_);
 		return machine_state_lcd_read_memory(state_, address);
+	}
+
+	void ePSCPU::ReadLcdMemoryBlock(size_t address,std::span<uint8_t> output) const {
+		const std::lock_guard lock(state_mutex_);
+		for (auto& byte:output) byte=machine_state_lcd_read_memory(state_,address++);
 	}
 
 	bool ePSCPU::WriteLcdMemory(size_t address, uint8_t value) {

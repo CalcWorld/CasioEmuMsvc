@@ -30,7 +30,9 @@ const preview=shallowRef<Presentation|undefined>(initial?.presentation)
 const online=ref(initial?.online??false)
 const panelPath=computed(()=>preview.value?.panelRevision
   ?panelUrl(props.id,preview.value.panelRevision,online.value):panelUrl(props.id))
-const {url,failed:panelFailed}=panelPicture(panelPath)
+// A standalone debugger has no device face. HardwarePage loads its own
+// status artwork on demand for LCD preview, screenshots and recording.
+const {url,failed:panelFailed}=props.debug?{url:panelPath,failed:ref(false)}:panelPicture(panelPath)
 let disposed=false
 let connecting:Promise<void>
 let launchFailed=false
@@ -55,7 +57,7 @@ const panelOpen = ref(pageParams().get('debug')==='docked')
 // their share automatically when the transport disconnects.
 watch(panelOpen,open=>{
   if(!open)void client.tool('releaseCode').catch(()=>{})
-})
+},{flush:'post'}) // Retire the child and its in-flight continuations first.
 let debuggerWindow: Window | null = null
 const menu=ref(false)
 const zooming=ref(false)
@@ -112,10 +114,36 @@ const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value 
 const vectorPanel=computed(()=>layout.value && isVectorPanel(layout.value))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
 const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
+type PaintedPlane={canvas:HTMLCanvasElement,model:Model,width:number,height:number,alpha:Uint8Array}
+let paintedLcd:PaintedPlane|undefined
+let paintedSprites:(PaintedPlane & {art:typeof prepared})|undefined
+function dirty(plane:PaintedPlane|undefined,canvas:HTMLCanvasElement,m:Model,alpha:Uint8Array){
+  if(!plane||plane.canvas!==canvas||plane.model!==m||plane.width!==canvas.width||plane.height!==canvas.height||
+     plane.alpha.length!==alpha.length)return true
+  if(plane.alpha===alpha)return false
+  for(let i=0;i<alpha.length;i++)if(plane.alpha[i]!==alpha[i])return true
+  return false
+}
+function painted(canvas:HTMLCanvasElement,m:Model,alpha:Uint8Array):PaintedPlane{
+  return {canvas,model:m,width:canvas.width,height:canvas.height,alpha}
+}
 function render() {
-  if (!frame.value || !model.value || !lcd.value) return
-  drawLcd(lcd.value,model.value,frame.value)
-  if (sprites.value) drawSprites(sprites.value,model.value,frame.value,prepared)
+  const f=frame.value,m=model.value,c=lcd.value
+  if (!f || !m || !c) return
+  // Every frame still updates the live input/debug/UI state. Only avoid
+  // repainting an identical alpha plane; status-only changes and debugger
+  // revisions no longer upload the other plane or clear the whole atlas.
+  if(dirty(paintedLcd,c,m,f.pixels)){
+    drawLcd(c,m,f)
+    paintedLcd=painted(c,m,f.pixels)
+  }
+  const status=sprites.value
+  if(status){
+    if(paintedSprites?.art!==prepared||dirty(paintedSprites,status,m,f.icons)){
+      drawSprites(status,m,f,prepared)
+      paintedSprites={...painted(status,m,f.icons),art:prepared}
+    }
+  }else paintedSprites=undefined
 }
 function loadFace() {
   const m=layout.value
@@ -154,6 +182,7 @@ function unlockAudio(e:Event){
   })
 }
 client.onModel = m => {
+  paintedLcd=undefined;paintedSprites=undefined
   connection.value++
   m.panelUrl=panelPath.value
   model.value = m

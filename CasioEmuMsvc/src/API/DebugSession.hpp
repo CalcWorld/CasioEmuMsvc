@@ -13,6 +13,7 @@
 #include "Core/DebugEvents.hpp"
 #include "Ext/LabelFile.h"
 #include "Models.h"
+#include "Platform/Clock.hpp"
 #include "../../third_party/nlohmann/json.hpp"
 #include <array>
 #include <deque>
@@ -28,12 +29,14 @@ class DebugSession {
 	Chipset& chip;
 	Disassembly code;
 	std::set<uint64_t> codeUsers;
+	uint64_t codeIdleAt=0;
 	DebugExecution& executionTools;
 	CallRecorder& calls;
 	std::array<DebugConnection,3> connections;
 	using Space = DebugMemorySpace;
 	std::vector<Space> spaces;
 	std::vector<Label> labels;
+	DebugVariableCache variableCache;
 	uint64_t sequence=0;
 	bool nx() const { return executionTools.IsNx(); }
 	static void require(bool ok) { if (!ok) throw std::invalid_argument("invalid"); }
@@ -64,7 +67,7 @@ class DebugSession {
 	bool hasVariables() const { return HasDebugVariables(emu.hardware_id); }
 	J variables() {
 		require(hasVariables());
-		auto table=ReadDebugVariables(emu);
+		auto table=ReadDebugVariables(emu,&variableCache);
 		auto part=[](const DebugVariablePart& p) { return J::array({p.address,p.value,p.hex}); };
 		J rows=J::array();
 		for (const auto& row:table.rows) rows.push_back({row.name,part(row.real),row.imaginary?part(*row.imaginary):J(nullptr)});
@@ -99,9 +102,9 @@ class DebugSession {
 		}
 		return {{"at",result->address},{"rows",std::move(rows)}};
 	}
-	J stack() {
+	J stack(const Eps6800DebugSnapshot* eps=nullptr) {
 		J frames=J::array();
-		for (auto& f:DebugStack(chip,[](uint32_t){return std::string{};})) {
+		for (auto& f:DebugStack(chip,[](uint32_t){return std::string{};},eps)) {
 			if (chip.epscpu) frames.push_back({f.ProgramCounter,nullptr,f.StackPointer,""});
 			else if (chip.t4x) frames.push_back({f.ProgramCounter,f.LinkRegister,f.StackPointer,f.IsJump?"IRQ":"CALL"});
 			else {
@@ -129,19 +132,22 @@ class DebugSession {
 		const auto [compare,target]=executionTools.StackCompare();
 		return {{"memory",list},{"exec",execution()},{"compare",compare},{"target",target}};
 	}
-	J watch() {
+	J watch(DebugSample* sample=nullptr) {
+		DebugSample local(chip);
+		auto& current=sample?*sample:local;
+		const auto* ti=chip.t4x?&current.ti():nullptr;
+		const auto* eps=chip.epscpu?&current.eps():nullptr;
 		const auto trace=executionTools.TraceSettings();
-		J state={{"pc",pc()},{"stack",stack()},{"reason",executionTools.Reason()},{"trace",trace.enabled},{"capacity",trace.capacity}};
-		if (chip.t4x) {
-			auto s=chip.t4x->Snapshot();
-			state["mode"]=s.halted?"HALT":"RUN";
-			state["pending"]=s.pending;
-			state["instructions"]=s.instructions;
-			state["cycles"]=s.cycles;
-		} else if (chip.epscpu) {
-			auto s=chip.epscpu->DebugSnapshot();
-			state["instructions"]=s.instruction_count;
-			state["cycles"]=s.cycle_count;
+		J state={{"pc",eps?eps->program_counter:ti?ti->pc:pc()},{"stack",stack(eps)},
+			{"reason",executionTools.Reason()},{"trace",trace.enabled},{"capacity",trace.capacity}};
+		if (ti) {
+			state["mode"]=ti->halted?"HALT":"RUN";
+			state["pending"]=ti->pending;
+			state["instructions"]=ti->instructions;
+			state["cycles"]=ti->cycles;
+		} else if (eps) {
+			state["instructions"]=eps->instruction_count;
+			state["cycles"]=eps->cycle_count;
 		} else {
 			static const char* modes[]={"STOP","HALT","RUN","DEEP HALT","HALT-H"};
 			state["mode"]=modes[chip.run_mode];
@@ -180,7 +186,15 @@ public:
 		if (nx()) result["lr"]=(uint32_t(chip.cpu.reg_lcsr.raw)<<16)|chip.cpu.reg_lr.raw;
 		return result;
 	}
-	void finishBatch() {}
+	void finishBatch() {
+		// Short MCP/other service transactions often request adjacent code
+		// pages in succession. Retire inactive caches after a brief grace,
+		// without rebuilding the whole disassembly for each directed RPC.
+		if (codeIdleAt && platform::Milliseconds()>=codeIdleAt) {
+			codeIdleAt=0;
+			code=Disassembly(chip);
+		}
+	}
 	uint64_t version() const {return sequence;}
 	void changed() { ++sequence; }
 	void stopped() { executionTools.OnStop(); changed(); }
@@ -195,11 +209,16 @@ public:
 	bool releaseCode(uint64_t channel) {
 		if (!codeUsers.erase(channel) || !codeUsers.empty()) return false;
 		// invalidate() alone would retain the instruction vector's capacity.
+		codeIdleAt=0;
 		code=Disassembly(chip);
 		return true;
 	}
+	void detachCode(uint64_t channel) {
+		if (codeUsers.erase(channel) && codeUsers.empty())
+			codeIdleAt=platform::Milliseconds()+1500;
+	}
 
-	J request(const J& q) {
+	J request(const J& q,DebugSample* sample=nullptr) {
 		const auto op=q.at(3).get<std::string>();
 		auto num=[&](size_t i,uint32_t max=0xffffff) {
 			require(i+1<q.size() && q.at(i).is_number_unsigned() && q[i]<=max);
@@ -266,11 +285,12 @@ public:
 			}
 			return rows;
 		}
-		if (op=="watch") return watch();
+		if (op=="watch") return watch(sample);
 		if (op=="points") return points();
 		if (op=="releaseCode") return releaseCode(q.back().get<uint64_t>());
 		if (op=="code" || op=="find" || op=="export") {
 			codeUsers.insert(q.back().get<uint64_t>());
+			codeIdleAt=0;
 			prepare();
 			const auto& lines=code.lines;
 			if (op=="find") {
@@ -386,7 +406,13 @@ public:
 				return true;
 			}
 			std::vector<uint8_t> data(std::min<size_t>(num(6,4096),s.base+s.size-a));
-			for (auto& byte:data) byte=cell(s,a++);
+			if (s.mapped) PeekDebugBytes(chip,a,data);
+			else if (auto* e=chip.epscpu) {
+				if (std::string_view(s.name)=="VRam") e->ReadLcdMemoryBlock(a,data);
+				else e->ReadDebugCodeBytes(a,data);
+			} else {
+				for(auto& byte:data)byte=cell(s,a++);
+			}
 			auto result=position();
 			result["data"]=J::binary(std::move(data));
 			if (nx() && s.mapped) {

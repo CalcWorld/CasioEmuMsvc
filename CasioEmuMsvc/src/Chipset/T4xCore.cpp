@@ -47,6 +47,10 @@ namespace casioemu {
 		const std::lock_guard lock(mutex);
 		return state;
 	}
+	T4xCore::DebugState T4xCore::DebugSnapshot() const {
+		const std::lock_guard lock(mutex);
+		return {state.reg,state.pc,state.cycles,state.instructions,state.pending,state.halted};
+	}
 	T4xCore::DisplayState T4xCore::ReadDisplay() const {
 		const std::lock_guard lock(mutex);
 		return {state.lcd, state.reg[LcdControlRegister], state.reg[LcdContrastRegister], state.elapsed_us, display_generation, DisplayTimeNs()};
@@ -117,14 +121,21 @@ namespace casioemu {
 		stack.clear();
 		PrepareDebugRun(DebugStopReason::None);
 	}
-	uint8_t T4xCore::ReadDebugMemory(unsigned address) const {
-		if (address < 64)
-			return ReadMemory(0, address);
-		if (address >= 0x100 && address < 0x500)
-			return ReadMemory(1, address - 0x100);
-		if (address >= 0x1000 && address < 0x2000)
-			return ReadMemory(2, address - 0x1000);
+	uint8_t T4xCore::ReadDebugMemoryLocked(unsigned address) const {
+		// Same debug address map as scalar ReadMemory: do not use guest Cell
+		// views because those can fire breakpoint/freeze callbacks.
+		if (address < 64) return state.reg.at(address);
+		if (address >= 0x100 && address < 0x500) return state.work.at(address-0x100);
+		if (address >= 0x1000 && address < 0x2000) return state.data.at(address-0x1000);
 		return 0;
+	}
+	uint8_t T4xCore::ReadDebugMemory(unsigned address) const {
+		const std::lock_guard lock(mutex);
+		return ReadDebugMemoryLocked(address);
+	}
+	void T4xCore::ReadDebugMemoryBlock(unsigned address,std::span<uint8_t> output) const {
+		const std::lock_guard lock(mutex);
+		for(auto& byte:output)byte=ReadDebugMemoryLocked(address++);
 	}
 	void T4xCore::WriteDebugMemory(unsigned address, uint8_t value) {
 		if (address < 64)
