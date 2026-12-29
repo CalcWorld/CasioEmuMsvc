@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+const byteText=cell=>cell.evaluate(el=>el instanceof HTMLInputElement?el.value:el.textContent)
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
 const models=(await(await fetch(base+'/api/local/models')).json()).models
@@ -60,8 +61,10 @@ async function run(folder,color,full){
         const cells=root.querySelectorAll(fixed)
         if(cells.length!==slots.length)return 'count'
         return slots.findIndex(({el,x,y},i)=>{
-          const r=el.getBoundingClientRect()
-          return el!==cells[i]||x!==r.left-box.left||y!==r.top-box.top
+          // Only the selected slot swaps its button for a text input.
+          const current=cells[i],r=current.getBoundingClientRect()
+          const swapped=el.matches('.hex-cell')&&current.matches('.hex-cell')&&el.tagName!==current.tagName
+          return (!swapped&&el!==current)||x!==r.left-box.left||y!==r.top-box.top
         })
       },{slots,fixed})
       assert.equal(mismatch,-1,id+' changed slot '+mismatch)
@@ -106,17 +109,17 @@ async function run(folder,color,full){
   async function change(cell){
     await cell.waitFor()
     await wait(200)
-    const original=await cell.inputValue()
+    const original=await byteText(cell)
     const next=(parseInt(original,16)^1).toString(16).toUpperCase().padStart(2,'0')
     await cell.click()
     await page.keyboard.type(next,{delay:40})
     await wait(500)
-    assert.equal(await cell.inputValue(),next)
+    assert.equal(await byteText(cell),next)
     assert.ok(await cell.evaluate(el=>el.classList.contains('changed')))
     await cell.click()
     await page.keyboard.type(original)
     await wait(250)
-    assert.equal(await cell.inputValue(),original)
+    assert.equal(await byteText(cell),original)
   }
   try{
     assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:m.id})).status,204)
@@ -134,28 +137,28 @@ async function run(folder,color,full){
     console.log('background',folder,color)
     if(!full)return
     await page.goto(base+'/debugger/?id='+m.id)
-    await scroll('Ram','input[data-addr]',16)
+    await scroll('Ram','.hex-cell[data-addr]',16)
     const addr=page.locator('#panel-Ram form input')
     await addr.fill('9188')
     await addr.press('Enter')
-    await page.locator('#panel-Ram input.marked[data-addr="37256"]').waitFor()
-    const colors=await page.locator('#panel-Ram input.marked').evaluateAll(inputs=>
+    await page.locator('#panel-Ram .hex-cell.marked[data-addr="37256"]').waitFor()
+    const colors=await page.locator('#panel-Ram .hex-cell.marked').evaluateAll(inputs=>
       inputs.filter(el=>Number(el.dataset.addr)>=0x9188).slice(0,6).map(el=>getComputedStyle(el).backgroundColor))
     const [blue,,green]=colors
     assert.notEqual(blue,green)
     assert.deepEqual(colors,[blue,blue,green,green,blue,blue])
-    const marked=await page.locator('#panel-Ram input.marked').count()
-    assert.ok(marked>0&&marked<await page.locator('#panel-Ram input[data-addr]').count())
+    const marked=await page.locator('#panel-Ram .hex-cell.marked').count()
+    assert.ok(marked>0&&marked<await page.locator('#panel-Ram .hex-cell[data-addr]').count())
     await addr.fill('9000')
     await addr.press('Enter')
-    await change(page.locator('#panel-Ram input[data-addr]').nth(10))
+    await change(page.locator('#panel-Ram .hex-cell[data-addr]').nth(10))
     // A second debugger must not revert a write when an untouched cell loses focus.
     const peer=await browser.newPage()
     try{
       await peer.goto(page.url())
       await peer.click('#tab-Ram')
-      const cell=page.locator('#panel-Ram input[data-addr]').nth(10)
-      const other=peer.locator('#panel-Ram input[data-addr]').nth(10)
+      const cell=page.locator('#panel-Ram .hex-cell[data-addr]').nth(10)
+      const other=peer.locator('#panel-Ram .hex-cell[data-addr]').nth(10)
       await other.click()
       const old=await other.inputValue()
       const next=old==='AA'?'55':'AA'
@@ -164,13 +167,13 @@ async function run(folder,color,full){
       await wait(750)
       await other.blur()
       await wait(500)
-      assert.equal(await cell.inputValue(),next)
+      assert.equal(await byteText(cell),next)
       await cell.click()
       await page.keyboard.type(old)
       await wait(300)
     }finally{await peer.close()}
-    await scroll('Rom','input[data-addr]',16)
-    await change(page.locator('#panel-Rom input[data-addr]').nth(40))
+    await scroll('Rom','.hex-cell[data-addr]',16)
+    await change(page.locator('#panel-Rom .hex-cell[data-addr]').nth(40))
     await tab('watch')
     await page.locator('.cpu-controls button').first().click()
     const sp=page.locator('[aria-label="SP (HEX)"]')
@@ -179,12 +182,12 @@ async function run(folder,color,full){
     await wait(450)
     await page.locator('.watch-more summary').nth(1).click()
     const stack=page.locator('.watch-more .mem-view')
-    await change(stack.locator('input[data-addr="40960"]'))
+    await change(stack.locator('.hex-cell[data-addr="40960"]'))
     const range=page.locator('.watch-more input[type=number]').first()
     await range.selectText()
     await range.pressSequentially('2048',{delay:390})
     await range.press('Enter')
-    await scroll('stack','input[data-addr]',16,stack.locator('.virtual'))
+    await scroll('stack','.hex-cell[data-addr]',16,stack.locator('.virtual'))
     await scroll('code','.op-line',1)
     assert.deepEqual(errors,[])
   }finally{await page.close();await fetch(url,{method:'DELETE'})}

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
+const byteText=cell=>cell.evaluate(el=>el instanceof HTMLInputElement?el.value:el.textContent)
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base=process.env.EMU_URL||'http://127.0.0.1:18796'
 const models=(await(await fetch(base+'/api/local/models')).json()).models
@@ -25,16 +26,17 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
         const addr=page.locator('#panel-'+name+' form input')
         await addr.fill(address.toString(16))
         await addr.press('Enter')
-        const cell=page.locator('#panel-'+name+' input[data-addr="'+address+'"]:enabled')
+        const cell=page.locator('#panel-'+name+' .hex-cell[data-addr="'+address+'"]:enabled')
         await cell.waitFor()
+        await cell.click()
         assert.ok(await cell.isEditable(),name)
-        const old=await cell.inputValue()
+        const old=await byteText(cell)
         assert.equal(old.length,width)
         for(const value of [(parseInt(old,16)^1).toString(16).padStart(width,'0').toUpperCase(),old]){
           await cell.click()
           await page.keyboard.type(value)
           await page.waitForTimeout(400)
-          assert.equal(await cell.inputValue(),value,name)
+          assert.equal(await byteText(cell),value,name)
         }
       }
       await tab('watch')
@@ -108,15 +110,15 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     const space=await page.locator('#tab-Ram').count()?'Ram':'WRAM'
     await tab(space)
     await page.locator('#panel-'+space+' .virtual').press('Home')
-    const cell=page.locator('#panel-'+space+' .mem-row input').nth(10)
+    const cell=page.locator('#panel-'+space+' .mem-row .hex-cell').nth(10)
     await cell.waitFor()
     await capture('memory')
-    const value=await cell.inputValue()
+    const value=await byteText(cell)
     await cell.click()
     const next=(parseInt(value,16)^1).toString(16).padStart(value.length,'0')
     await page.keyboard.type(next)
     await page.waitForTimeout(450)
-    assert.equal((await cell.inputValue()).toUpperCase(),next.toUpperCase())
+    assert.equal((await byteText(cell)).toUpperCase(),next.toUpperCase())
     await cell.click()
     await page.keyboard.type(value)
     await cell.click({button:'right'})

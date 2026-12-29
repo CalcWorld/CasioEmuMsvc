@@ -113,7 +113,7 @@ try{
   assert.ok(!eps.includes('rop') && !eps.includes('ropCompiler'))
   assert.deepEqual(await box(),saved)
   await el('#tab-Ram').click()
-  const cells=el('#panel-Ram input.hex-cell:enabled')
+  const cells=el('#panel-Ram .hex-cell:enabled')
   await cells.first().click()
   await cells.first().dragTo(cells.nth(2))
   await page.waitForTimeout(150)

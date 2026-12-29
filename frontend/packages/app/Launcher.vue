@@ -28,8 +28,8 @@ function visibility(){pageVisible.value=!document.hidden}
 onMounted(()=>document.addEventListener('visibilitychange',visibility))
 const androidPicker=!!nativeBridge()?.mobile
 // Native lazy loading defers the first decode but keeps previously visited
-// atlases alive. Retain only nearby thumbnails in a large catalogue. On Android
-// even a small library can contain several high-resolution bitmap skins.
+// atlases alive. Retain only nearby thumbnails in the catalogue.
+// Even a small library can contain several high-resolution bitmap skins.
 const nearby=ref(new Set<string>())
 const photos=typeof IntersectionObserver==='undefined'?null:new IntersectionObserver(entries=>{
   for(const entry of entries){
@@ -374,7 +374,7 @@ onUnmounted(()=>{
           <div class="choose" :title="m.folder">
             <span class="photo" v-photo :data-photo="m.id">
               <span :style="{aspectRatio:m.width+'/'+m.height}">
-                <img v-if="pageVisible&&!inactive&&(!photos||(!androidPicker&&visible.length<=32)||nearby.has(m.id))"
+                <img v-if="pageVisible&&!inactive&&(!photos||nearby.has(m.id))"
                   :key="isVectorPanel(m)?'svg':m.source?.join(',')" loading="lazy" :src="modelPanelUrl(m)" alt=""
                   @load="cropThumbnail($event,m)">
               </span>

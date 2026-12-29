@@ -16,6 +16,7 @@
 #include "../../third_party/nlohmann/json.hpp"
 #include <array>
 #include <deque>
+#include <set>
 #include <stdexcept>
 
 namespace casioemu {
@@ -26,6 +27,7 @@ class DebugSession {
 	Emulator& emu;
 	Chipset& chip;
 	Disassembly code;
+	std::set<uint64_t> codeUsers;
 	DebugExecution& executionTools;
 	CallRecorder& calls;
 	std::array<DebugConnection,3> connections;
@@ -188,6 +190,15 @@ public:
 	}
 	void reset() { code.invalidate(); changed(); }
 
+	// All code requests and disconnects are serialized on the CPU thread.
+	// A folded panel keeps its channel until close or transport detach.
+	bool releaseCode(uint64_t channel) {
+		if (!codeUsers.erase(channel) || !codeUsers.empty()) return false;
+		// invalidate() alone would retain the instruction vector's capacity.
+		code=Disassembly(chip);
+		return true;
+	}
+
 	J request(const J& q) {
 		const auto op=q.at(3).get<std::string>();
 		auto num=[&](size_t i,uint32_t max=0xffffff) {
@@ -257,13 +268,9 @@ public:
 		}
 		if (op=="watch") return watch();
 		if (op=="points") return points();
-		// The mobile debugger shares its session with the running calculator.
-		// Replacing the cache also frees vector capacity retained by invalidate().
-		if (op=="releaseCode") {
-			code=Disassembly(chip);
-			return true;
-		}
+		if (op=="releaseCode") return releaseCode(q.back().get<uint64_t>());
 		if (op=="code" || op=="find" || op=="export") {
+			codeUsers.insert(q.back().get<uint64_t>());
 			prepare();
 			const auto& lines=code.lines;
 			if (op=="find") {

@@ -104,6 +104,11 @@ public:
         return cpuDue(platform::Milliseconds());
     }
 
+	void detach(uint64_t channel) {
+		devices.detach(channel);
+		tools.releaseCode(channel);
+	}
+
 	void capture() {
 		ScreenAlphaFrame frame;
 		screen->CaptureAlpha(frame);

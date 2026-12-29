@@ -38,7 +38,22 @@ for(const [i,dir] of models.entries()){
   for(const batch of [pause,request(2,'poll')]){
     assert(batch.some(([op,,,,error,value])=>op==='update'&&!error&&value.paused))
   }
+  const codeTool=(channel,op,...args)=>{
+    const [kind,,error,,,,data]=request(channel,'debug',9,'tool',op,...args)[0]
+    assert.equal(kind,'debug')
+    assert.equal(error,'')
+    return data
+  }
+  const firstPage=channel=>codeTool(channel,'code',0,false,8)
+  const page=firstPage(1)
+  assert.deepEqual(firstPage(2),page)
+  assert.equal(codeTool(1,'releaseCode'),false)
+  assert.equal(codeTool(1,'releaseCode'),false)
+  assert.equal(codeTool(2,'releaseCode'),true)
+  assert.deepEqual(firstPage(1),page)
+  assert.deepEqual(firstPage(2),page)
   request(1,'detach')
+  assert.equal(codeTool(2,'releaseCode'),true)
   const [, ,error,paused,arch,registers]=request(2,'debug',1,'read')[0]
   assert.equal(error,'')
   assert(paused && registers.length)

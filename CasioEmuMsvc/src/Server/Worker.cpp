@@ -210,7 +210,7 @@ struct Worker {
 					continue;
 				}
 				if (c[0]==wire::subscribe || c[0]==wire::unsubscribe || c[0]==wire::detach) {
-					if(c[0]==wire::detach) core.devices.detach(c.back().get<uint64_t>());
+					if(c[0]==wire::detach) core.detach(c.back().get<uint64_t>());
 					subscriptions.configure(c);
 					pending.pop_front();
 					continue;

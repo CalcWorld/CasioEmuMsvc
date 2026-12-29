@@ -1045,7 +1045,7 @@ namespace {
 				g_emulator->ModelDefinition, core.width, core.height, core.screen->GetStatusAlphaCount(),
 				[&](int i) { return core.screen->StatusSpriteName(i); }, core.buzzer != nullptr));
 		} else if (op == wire::detach) {
-			core.devices.detach(channel);
+			core.detach(channel);
 			channels.erase(channel);
 			return out;
 		} else if (wire::isSubscription(cmd) || wire::isDebugRequest(cmd)) {

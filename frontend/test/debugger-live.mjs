@@ -191,10 +191,10 @@ try {
       })
       await check('live editing and navigation retain exact byte/address',async()=>{
         const target=cell(ramBase+6)
-        assert.equal(await panel.locator('button.hex-cell').count()>0,native)
+        assert.ok(await panel.locator('button.hex-cell').count()>0)
         await target.click()
         const node=await target.elementHandle()
-        if(native)assert.equal(await panel.locator('input.hex-cell').count(),1)
+        assert.equal(await panel.locator('input.hex-cell').count(),1)
         await page.keyboard.type('A')
         ram[8]=19;await memory()
         await expectByte(ramBase+8,'13')
@@ -204,6 +204,10 @@ try {
         await expectByte(ramBase+6,'AB')
         assert.ok(commands.some(m=>m[3]==='poke'&&m[5]===ramBase+6&&m[6]===0xab))
         await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+7)
+        for(const [key,offset] of [['Tab',8],['Shift+Tab',7],['ArrowLeft',6],['ArrowRight',7]]){
+          await page.keyboard.press(key)
+          await page.waitForFunction(a=>document.activeElement?.matches('input.hex-cell')&&document.activeElement.dataset.addr===String(a),ramBase+offset)
+        }
         const address=panel.locator('.bar form input').first()
         await address.fill('9500');await address.press('Enter')
         const distant=cell(0x9500)
@@ -243,7 +247,8 @@ try {
             const samples=[],values=new Set();let last=performance.now()
             window.measure={samples,values,live:true}
             function tick(now){if(!window.measure.live)return;samples.push(now-last);last=now
-              values.add(document.querySelector('[data-addr="'+a+'"]')?.value);requestAnimationFrame(tick)}
+              const cell=document.querySelector('[data-addr="'+a+'"]')
+              values.add(cell instanceof HTMLInputElement?cell.value:cell?.textContent);requestAnimationFrame(tick)}
             requestAnimationFrame(tick)
           },ramBase)
           const begin=performance.now()
@@ -263,7 +268,20 @@ try {
       }
       await page.locator('#tab-code').click()
       const code=page.locator('#panel-code'),row=a=>code.locator('.op-line').filter({has:page.getByText(a.toString(16).toUpperCase().padStart(5,'0'),{exact:true})})
-      const go=async a=>{const address=code.locator('.bar form input').first();await address.fill(a.toString(16));await address.press('Enter');await row(a).waitFor()}
+      // A destination can already be visible before its jump completes.
+      // Read the selected address and label together before a slot is reused.
+      const selectedLabel=async a=>{
+        const snapshot=await page.waitForFunction(address=>{
+          const el=document.querySelector('#panel-code .op-line.chosen')
+          if(el?.querySelector('b')?.textContent===address)return {label:el.previousElementSibling?.textContent}
+        },a.toString(16).toUpperCase().padStart(5,'0'))
+        try{return (await snapshot.jsonValue()).label}finally{await snapshot.dispose()}
+      }
+      const go=async a=>{
+        const address=code.locator('.bar form input').first()
+        await address.fill(a.toString(16));await address.press('Enter')
+        return selectedLabel(a)
+      }
       await go(pc)
       await check('separate complete custom/auto labels and untruncated operand',async()=>{
         const entry=row(pc)
@@ -275,8 +293,7 @@ try {
         assert.equal(layout.label,custom+':');assert.ok(layout.independent&&layout.above)
         assert.ok(layout.text.includes(longLabel))
         assert.ok(layout.scroll<=layout.width+1&&layout.clip!=='ellipsis')
-        await go(68)
-        assert.equal(await row(68).evaluate(el=>el.previousElementSibling?.textContent),local+':')
+        assert.equal(await go(68),local+':')
       })
       await check('repeated address jumps stay visible after dense label paging',async()=>{
         for(const address of [80,64,84,4000,64,76,84]){
@@ -302,18 +319,21 @@ try {
           await view.evaluate(el=>el.scrollLeft=0)
         }
         await entry.getByRole('button',{name:'↗ '+longLabel,exact:true}).click()
-        const target=row(84);await target.waitFor()
-        assert.ok(await target.evaluate(el=>el.classList.contains('chosen')))
-        assert.equal(await target.evaluate(el=>el.previousElementSibling?.textContent),longLabel+':')
+        assert.equal(await selectedLabel(84),longLabel+':')
+        const target=row(84)
         await target.getByRole('button',{name:'BP 00054'}).click()
         await target.locator('.dot').waitFor()
         await target.locator('.dot').click()
         await target.locator('.dot').waitFor({state:'hidden'})
         await code.locator('.virtual').press('End')
-        await page.waitForFunction(n=>document.querySelector('#panel-code .op-line[data-line="'+(n-1)+'"]')?.previousElementSibling?.textContent==='last_label:',total)
-        const final=code.locator('.op-line').last()
-        assert.equal(await final.getAttribute('data-line'),String(total-1))
-        assert.equal(await final.evaluate(el=>el.previousElementSibling?.textContent),'last_label:')
+        const final=await page.waitForFunction(n=>{
+          const el=Array.from(document.querySelectorAll('#panel-code .op-line')).at(-1)
+          // End first moves the virtual slots, then fetches the final page.
+          if(el?.querySelector('b')?.textContent===((n-1)*2).toString(16).toUpperCase().padStart(5,'0'))
+            return {index:el.dataset.line,label:el.previousElementSibling?.textContent}
+        },total)
+        assert.deepEqual(await final.jsonValue(),{index:String(total-1),label:'last_label:'})
+        await final.dispose()
       })
       await check('bounded labels, hidden list release and filter persistence',async()=>{
         await page.locator('#tab-labels').click()

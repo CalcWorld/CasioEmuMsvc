@@ -59,7 +59,7 @@ async function check(folder,mem){
     await pick.selectOption('bottom')
     await tab('code').click()
     await panes(3)
-    await el('#panel-'+mem+' input[data-addr]').first().waitFor()
+    await el('#panel-'+mem+' .hex-cell[data-addr]').first().waitFor()
     assert.equal(await field.inputValue(),'AB')
     for(const name of ['cpu','position','memory'])assert.ok([...streams.values()].some(s=>s[0]===name),name)
     const divider=el('.dock-divider.x')

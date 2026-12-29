@@ -1,8 +1,6 @@
 <script setup lang="ts">
-import {singleWindowHost} from '../sdk/transport'
 import {hex} from './debug'
 import type {MemoryCell} from './memory-cells'
-const mobile=singleWindowHost()
 function classes(cell:MemoryCell){
   return {chosen:cell.chosen,dim:cell.dim,changed:cell.changed,pointer:cell.marker,marked:cell.label,alternate:cell.alternate,'stack-pointer':cell.sp}
 }
@@ -12,13 +10,14 @@ const emit=defineEmits<{select:[FocusEvent,number],edit:[Event,number],finish:[n
 <template>
   <div class="mem-row" @dragstart.prevent @dragover.prevent @drop.prevent>
     <b>{{hex(address,5)}}</b>
-    <!-- Avoid relayout of a native text editor per byte on Android. Selection
+    <!-- Avoid relayout of a native text editor per byte. Selection
          mounts the real input before MemoryPage focuses it on the next tick. -->
     <template v-for="(cell,k) in cells" :key="k" v-memo="[cell,canWrite,bits,name]">
-      <button v-if="mobile&&!cell.chosen" type="button" class="hex-cell" :class="classes(cell)"
+      <button v-if="!cell.chosen" type="button" class="hex-cell" :class="classes(cell)"
         :style="{visibility:cell.valid?undefined:'hidden'}" :data-addr="cell.valid?cell.a:undefined"
         :disabled="cell.v===undefined" :title="cell.title"
         :aria-label="name+' '+cell.title+' '+cell.text"
+        @focus="($event.target as HTMLElement).matches(':focus-visible') && emit('move',cell.a)"
         @click="emit('move',cell.a)" @contextmenu.prevent="emit('context',cell.a)">{{cell.text}}</button>
       <input v-else
         :data-addr="cell.valid?cell.a:undefined" class="hex-cell" :style="{visibility:cell.valid?undefined:'hidden'}"

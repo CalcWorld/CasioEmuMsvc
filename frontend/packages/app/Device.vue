@@ -51,9 +51,10 @@ let prepared: ReturnType<typeof prepareSprites> = []
 const lcd = ref<HTMLCanvasElement>(), sprites = ref<HTMLCanvasElement>()
 const error = ref(''), ready = ref(false)
 const panelOpen = ref(pageParams().get('debug')==='docked')
-// Android has a single panel. Keep the cache across folds and tab switches.
+// Embedded panels share the device connection. Standalone windows release
+// their share automatically when the transport disconnects.
 watch(panelOpen,open=>{
-  if(!open && singleWindowHost())void client.tool('releaseCode').catch(()=>{})
+  if(!open)void client.tool('releaseCode').catch(()=>{})
 })
 let debuggerWindow: Window | null = null
 const menu=ref(false)
