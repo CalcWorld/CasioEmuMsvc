@@ -222,7 +222,7 @@ try {
         await before.dispose()
       })
       // Optional measured A/B workload: actual production component rendering
-      // with 60 LCD/30 memory updates/s, not an Android performance claim.
+      // with 60 LCD/60 memory updates/s, not an Android performance claim.
       if(process.env.DEBUGGER_BENCH==='1'&&!native){
         const address=panel.locator('.bar form input').first()
         await address.fill('9000');await address.press('Enter')
@@ -238,7 +238,8 @@ try {
           },ramBase)
           const begin=performance.now()
           for(let i=0;i<120;i++){
-            if(i%2===0){if(sparse)ram[0]=i/2+1;else ram.fill(i/2+1);await memory()}
+            if(sparse)ram[0]=i+1;else ram.fill(i+1)
+            await memory()
             await frame();await wait(Math.max(0,begin+(i+1)*1000/60-performance.now()))
           }
           await wait(100)

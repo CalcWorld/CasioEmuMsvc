@@ -77,7 +77,7 @@ const windowSize=computed(()=>Math.min(4096,Math.max(512,(capacity.value+3)*cols
 const {act,error}=useActions()
 const windowRange=shallowRef<[string,number,number]>()
 let scheduled=0,focusAfterRead=-1
-useStream(p.client,'memory',30,()=>p.visible?windowRange.value:undefined,(r,[,at])=>{
+useStream(p.client,'memory',()=>p.focused?60:30,()=>p.visible?windowRange.value:undefined,(r,[,at])=>{
   const previous=page.value,marks=changed.value
   let diff:Map<number,number>|undefined
   // Only clone the highlight map when a value actually changes or leaves the

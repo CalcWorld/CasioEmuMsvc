@@ -26,7 +26,7 @@ import RopCompilerPage from './RopCompilerPage.vue'
 
 const PluginPage=import.meta.env.MODE==='wasm'||import.meta.env.MODE==='debugger'
   ?null:defineAsyncComponent(()=>import('./PluginPage.vue'))
-const props = defineProps<{client:Client, frame:Frame, model:Model, id:string, standalone:boolean}>()
+const props = defineProps<{client:Client, frame:Frame, model:Model, id:string, standalone:boolean, folded:boolean}>()
 defineEmits<{pause:[],reset:[],separate:[]}>()
 const cpu = shallowRef<CpuState>()
 const editing = ref(''), draft = ref(''), error = ref('')
@@ -56,9 +56,10 @@ function label(tab:string){
 }
 const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
   dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
+const shown=(tab:string)=>!props.folded && visible.value.has(tab)
 const sides=['left','right','top','bottom'] as const
 const panel=(tab:string)=>({client:props.client,frame:props.frame,caps:caps.value!,symbols:symbols.value,
-  visible:visible.value.has(tab),focused:active.value===tab})
+  visible:shown(tab),focused:!props.folded && active.value===tab})
 const spaceMap=computed(()=>new Map(caps.value?.spaces.map(s=>[s[0],s])))
 function go(space:string,address:number,kind?:string,write?:boolean) {
   if (space==='data') {
@@ -112,11 +113,12 @@ function apply(result:CpuState,command=false){
   }
 }
 const execution=shallowRef<LiveData['position']>()
-const showPosition=computed(()=>['code','Rom','Flash'].some(tab=>visible.value.has(tab)))
-useStream(props.client,'position',30,()=>showPosition.value?[]:undefined,
+const positionTabs=['code','Rom','Flash']
+const showPosition=computed(()=>positionTabs.some(shown))
+useStream(props.client,'position',()=>positionTabs.includes(active.value)?60:30,()=>showPosition.value?[]:undefined,
   value=>execution.value=value,error)
-const watching=computed(()=>visible.value.has('watch'))
-useStream(props.client,'cpu',30,()=>watching.value?[]:undefined,
+const watching=computed(()=>shown('watch'))
+useStream(props.client,'cpu',()=>active.value==='watch'?60:30,()=>watching.value?[]:undefined,
   state=>apply({...state,error:''}),error)
 async function request(...command:DebugCommand){
   if(command[0]==='step')stepping.value=true
@@ -197,7 +199,7 @@ function finish(event:Event, [name,current,mask]:Register) {
     <div v-for="tab in opened" :key="tab" v-show="visible.has(tab)" class="dock-slot"
       :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
       <template v-if="caps">
-        <PluginPage v-if="PluginPage && plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="visible.has(tab)"/>
+        <PluginPage v-if="PluginPage && plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="shown(tab)"/>
         <HardwarePage v-if="tab==='hardware'" v-bind="panel('hardware')" :model="model" :id="id"/>
         <SnapshotPage v-if="tab==='snapshots'" v-bind="panel('snapshots')" :model="model" :id="id"/>
         <QrPage v-if="tab==='qr'" v-bind="panel('qr')"/>

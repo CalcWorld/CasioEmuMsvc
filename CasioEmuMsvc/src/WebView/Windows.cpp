@@ -10,6 +10,7 @@
 #include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include <algorithm>
 #include <filesystem>
 #include <memory>
@@ -110,6 +111,7 @@ struct Window : WindowState {
     HWND hwnd{};
     HWND parent{};
     bool checkingClose=false;
+    bool minimized=false;
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     std::shared_ptr<Bridge> bridge;
@@ -179,7 +181,17 @@ struct Desktop : WindowManager<HWND,Window> {
             }
             return 0;
         case WM_SIZE:
+            // A controller created while the HWND is hidden needs the first
+            // non-minimized notification too, even when the state did not change.
             if (w->controller) w->controller->put_IsVisible(wp!=SIZE_MINIMIZED);
+            if (w->controller && w->minimized!=(wp==SIZE_MINIMIZED)) {
+                w->minimized=wp==SIZE_MINIMIZED;
+                // Older runtimes still support hiding the controller without a memory hint.
+                ComPtr<ICoreWebView2_19> memory;
+                if (w->view && SUCCEEDED(w->view.As(&memory)))
+                    memory->put_MemoryUsageTargetLevel(w->minimized ?
+                        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+            }
             w->resize();
             break;
         case WM_MOVE:
@@ -575,7 +587,13 @@ struct Desktop : WindowManager<HWND,Window> {
         if (!tasks->receiver) return error(L"Cannot create the IPC message window.");
         backend=std::make_unique<Backend>(args,executable);
         selected=backend->selected();
-        auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),nullptr,
+        // Remote capture can leave a visible debugger classified as occluded.
+        // Limit the overrides to this environment. WM_SIZE still hides minimized views.
+        auto options=Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+        if (options) options->put_AdditionalBrowserArguments(
+            L"--disable-backgrounding-occluded-windows --disable-renderer-backgrounding "
+            L"--disable-background-timer-throttling --disable-features=CalculateNativeWinOcclusion");
+        auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),options.Get(),
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                 [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
                     if (FAILED(status) || !env) PostQuitMessage(1);

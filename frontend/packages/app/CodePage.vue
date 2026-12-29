@@ -16,6 +16,18 @@ function line(row:number){
   const pg=page.value
   return pg?.rows[row-pg.index]??emptyLine
 }
+const scope=computed(()=>{
+  const pg=page.value
+  if(!pg || first.value<pg.index || first.value>=pg.index+pg.rows.length)return ''
+  let [global,local]=pg.scope??['','']
+  for(let i=0;i<=first.value-pg.index;i++){
+    const label=pg.rows[i]![4]
+    if(!label)continue
+    if(label.startsWith('.'))local=label
+    else {global=label;local=''}
+  }
+  return [global,local].filter(Boolean).join(' > ')
+})
 const rowHeight=(row:number)=>line(row)[4]?48:24
 function display(row:number,text:string){
   const pg=page.value
@@ -210,6 +222,7 @@ async function download(){
   <div v-if="page" class="bar pager">
     <button v-if="selected>=0" @click="toggle(selected)">{{markers.has(selected)?'●':'○'}} {{codeHex(selected)}}</button>
     <button :disabled="!romDestination" @click="rom()">{{romDestination?.[0]==='Flash'?'Flash':'ROM'}} ↗</button>
+    <small v-if="scope" class="code-scope" :title="scope">{{scope}}</small>
     <small v-if="rejectedJump!==undefined" role="status">{{t('Web.Invalid')}} · {{t('AddressWindow.Address')}} 0x{{codeHex(rejectedJump)}}</small>
   </div>
   <div v-if="!page&&!error">{{t('CodeViewer.Loading')}}</div>

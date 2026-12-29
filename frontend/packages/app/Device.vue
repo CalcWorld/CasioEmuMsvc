@@ -457,8 +457,8 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <template v-if="model">
-      <DebugPanel v-if="debug || panelOpen" :standalone="debug" @close="panelOpen=false">
-        <CpuPanel v-if="frame" :key="connection" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
+      <DebugPanel v-if="debug || panelOpen" v-slot="{folded}" :standalone="debug" @close="panelOpen=false">
+        <CpuPanel v-if="frame" :folded="folded" :key="connection" :client="client" :frame="frame" :model="model" :id="id" :standalone="debug"
           @pause="pause" @reset="reset" @separate="separate"/>
       </DebugPanel>
     </template>

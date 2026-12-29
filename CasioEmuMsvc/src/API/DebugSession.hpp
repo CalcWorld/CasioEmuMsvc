@@ -296,7 +296,22 @@ public:
 			}
 			J result={{"rows",std::move(rows)},{"index",index},{"total",lines.size()},
 				{"breaks",execution()},{"pc",pc()},{"reason",executionTools.Reason()}};
-			if (present) result["display"]=std::move(display);
+			if (present) {
+				result["display"]=std::move(display);
+				// Seed the viewport with labels before the first returned instruction.
+				std::string global,local;
+				if (index<lines.size()) {
+					auto it=code.symbols.lower_bound(lines[index].pc);
+					while (it!=code.symbols.begin()) {
+						const auto& [addr,name]=*--it;
+						const auto pos=code.index(addr);
+						if (name.empty() || pos>=lines.size() || lines[pos].pc!=addr) continue;
+						if (name.front()!='.') { global=name; break; }
+						if (local.empty()) local=name;
+					}
+				}
+				result["scope"]={global,local};
+			}
 			return result;
 		}
 		if (op=="clearPoints") {

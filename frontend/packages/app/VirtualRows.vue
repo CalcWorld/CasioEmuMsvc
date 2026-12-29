@@ -62,13 +62,21 @@ function key(e:KeyboardEvent){
     PageUp:row-(p.rowHeightFor?Math.max(1,fit(row-1,-1)):capacity.value),PageDown:row+slots.value}
   if(e.key in positions){e.preventDefault();seek(positions[e.key])}
 }
+// High-resolution wheels can deliver many sub-row deltas per gesture.
+let remainder=0,lastWheel=-Infinity,lastDelta=0
 function wheel(e:WheelEvent){
   if(e.ctrlKey)return
   if(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)){
     viewport.value!.scrollLeft+=(e.deltaX||e.deltaY)/scale()
   }else if(e.deltaY){
-    const rows=e.deltaMode===1?e.deltaY:e.deltaMode===2?e.deltaY*capacity.value:e.deltaY/scale()/p.rowHeight
-    seek(first.value+Math.round(rows))
+    const pixels=e.deltaMode===1?e.deltaY*p.rowHeight:e.deltaMode===2?e.deltaY*capacity.value*p.rowHeight:e.deltaY/scale()
+    if(e.timeStamp-lastWheel>250 || pixels*lastDelta<0)remainder=0
+    lastWheel=e.timeStamp
+    lastDelta=pixels
+    const sum=pixels+remainder
+    const steps=Math.sign(sum)*Math.round(Math.abs(sum)/p.rowHeight)
+    if(steps)seek(first.value+steps)
+    remainder=(pixels<0&&first.value===0)||(pixels>0&&first.value===max.value)?0:sum-steps*p.rowHeight
   }
   e.preventDefault()
 }

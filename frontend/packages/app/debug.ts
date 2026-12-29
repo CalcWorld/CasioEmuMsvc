@@ -29,15 +29,15 @@ export function useDocumentVisible(){
 }
 
 // Scope each subscription to the visible panel and release its slot on change.
-export function useStream<K extends keyof LiveData>(client:Client,name:K,hz:number,
+export function useStream<K extends keyof LiveData>(client:Client,name:K,hz:number|(()=>number),
   source:()=>StreamArgs<K>|undefined,receive:(value:LiveData[K],args:StreamArgs<K>)=>void,
   error:{value:string}){
   const visible=useDocumentVisible()
-  watch(()=>visible.value?source():undefined,(args,_,cleanup)=>{
+  watch([()=>visible.value?source():undefined,()=>typeof hz==='number'?hz:hz()],([args,rate],_,cleanup)=>{
     if(!args)return
     const fail=()=>{error.value='Web.DebugFailed'}
     try {
-      cleanup(client.subscribe(name,hz,args,data=>{
+      cleanup(client.subscribe(name,rate,args,data=>{
         if(error.value==='Web.DebugFailed')error.value=''
         receive(data,args)
       },fail))

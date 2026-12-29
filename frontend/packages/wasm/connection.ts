@@ -62,7 +62,7 @@ export function attachDebugger(){
   }
   useLocalBackend({
     display:host.display?.bind(host),
-    connect:()=>connect(host,()=>30),
+    connect:()=>connect(host,()=>document.hidden?5:60),
     panel:id=>host.panel?.(id)??'',
     async request(){return Response.json({instances:[]})},
   })

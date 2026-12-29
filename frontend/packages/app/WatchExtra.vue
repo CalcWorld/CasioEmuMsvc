@@ -18,7 +18,7 @@ const ram=computed<Space|undefined>(()=>{
   return [s[0],sp,s[2]+s[1]-sp,s[3],s[4]]
 })
 const {act,error}=useActions()
-useStream(p.client,'watch',15,()=>p.visible?[]:undefined,data=>state.value=data,error)
+useStream(p.client,'watch',()=>p.focused?60:30,()=>p.visible?[]:undefined,data=>state.value=data,error)
 const traceStart=ref(0)
 watch(offset,n=>{
   if(n<traceStart.value+32||n>=traceStart.value+208)traceStart.value=Math.max(0,n-96)

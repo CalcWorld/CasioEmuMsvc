@@ -9,7 +9,7 @@ defineEmits<{go:[string,number]}>()
 const data=shallowRef<DebugTools['variables']>(),error=ref('')
 const showAddr=ref(false),showHex=ref(false),auto=ref(true),always=ref(false)
 const imaginary=computed(()=>always.value || auto.value && data.value?.complex)
-useStream(p.client,'variables',30,()=>p.visible?[]:undefined,value=>data.value=value,error)
+useStream(p.client,'variables',()=>p.focused?60:30,()=>p.visible?[]:undefined,value=>data.value=value,error)
 </script>
 <template>
 <section role="tabpanel" class="tools" id="panel-variables" aria-labelledby="tab-variables">

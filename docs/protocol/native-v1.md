@@ -120,10 +120,10 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 | name | args | data | 网页默认 Hz |
 | --- | --- | --- | --- |
 | plugin | 插件 id、字符串 key | 已声明 stream 的实例插件的 sample 方法返回的变量对象。$error 表示该订阅已失败并停止。暂停时按订阅频率继续采样 | 由插件指定 |
-| cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 30 |
-| position | 无 | pc，按机型附加 lr | 30 |
-| memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 30 |
-| watch | 无 | 同 watch 工具，含调用栈 | 15 |
+| cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 60（非活动分屏 30） |
+| position | 无 | pc，按机型附加 lr | 60（非活动分屏 30） |
+| memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 60（非活动分屏 30） |
+| watch | 无 | 同 watch 工具，含调用栈 | 60（非活动分屏 30） |
 | points | 无 | 同 points 工具。命中计数变化后按需读取 hits | 30 |
 | locks | 无 | 同 locks 工具 | 30 |
 | buzzer | 无 | `[sampleRate, period, high, tempo, audible, remainingMs]` | 60 |
@@ -132,7 +132,7 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 | rop | 无 | 同 rop 工具 | 10 |
 | ropCompiler | 无 | 同 ropCompiler 工具，编译、数据库变更或清空输出后复核 | 1 |
 | qr | 无 | 当前二维码和历史，按需轮询 REAL ROM | 15 |
-| variables | 无 | 同 variables 工具 | 30 |
+| variables | 无 | 同 variables 工具 | 60（非活动分屏 30） |
 | bitmap | 起始地址、字节数 | 同 bitmap 工具 | 30 |
 | files | 目录地址、条目数 | 同 files 工具 | 5 |
 | calls | 函数地址或 null、起始行号 | 同 calls 工具 | 10 |
@@ -180,7 +180,7 @@ stop() // 离开内存页时调用
 |caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr、rop、ropCompiler 指示可用工具。liveMemory 表示运行时可写内存|
 |watch|无|完整 pc、停止原因 reason、栈、跟踪状态及各架构的计数或模式。栈从内到外，行格式为 [PC,LR 或 null,SP,类型,可选 ER0,可选 ER2]|
 |labels|无|[组,地址,长度,名称] 列表。Code 为代码地址，Ram 和 SFR 为数据地址|
-|code|位置,是否按地址定位,可选行数,可选是否附显示文本|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,原始指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文；请求显示文本时另有与 rows 对齐的 display 数组|
+|code|位置,是否按地址定位,可选行数,可选是否附显示文本|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,原始指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文；请求显示文本时另有与 rows 对齐的 display 数组及 scope 数组 [首行之前的全局标签, 该作用域内最近的局部标签]，缺失的名称为空字符串，旧服务可能不返回 scope|
 |find|起始行号,搜索串,是否搜机器码,可选从地址之后继续|循环查找，返回匹配的代码地址或 null。第四个参数为 true 时，第一个参数是上次匹配的代码地址而不是行号|
 |export|起始行号|text 为最多 4096 条指令的文本，total 为总指令数|
 |run|动作,目标地址|暂停时执行 over 或 out。ePS/T4x 另支持 free、to，仅 to 使用目标，其余传 0。通过帧确认停止|

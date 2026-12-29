@@ -125,7 +125,7 @@ onBeforeUnmount(()=>{
         </svg>
       </button>
     </div>
-    <div v-if="!folded" class="debug-body"><slot/></div>
+    <div v-show="!folded" class="debug-body"><slot :folded="folded"/></div>
     <div v-if="floating && !folded" class="grip" :title="t('Web.Resize')" @pointerdown="begin($event,'resize')"></div>
   </aside>
 </template>

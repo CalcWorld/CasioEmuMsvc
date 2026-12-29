@@ -56,6 +56,9 @@ try{
   await run('fixture-browser',async({a,t,page,tab,code,row,chosen,go})=>{
     const raw=await t('code',0x180,true,32)
     assert.equal(Object.hasOwn(raw,'display'),false)
+    assert.equal(Object.hasOwn(raw,'scope'),false)
+    const next=await t('code',0x210,true,16,true)
+    assert.deepEqual(next.scope,['fixture_call',''])
     const rendered=await t('code',0x180,true,32,true)
     assert.deepEqual(raw.rows,rendered.rows)
     const [bne,visible]=match(rendered,0x180)
@@ -70,6 +73,10 @@ try{
     await row(0x180).getByRole('button',{name:'↗ .loop_target'}).click()
     await chosen(0x184)
 
+    await code.locator('.virtual').press('ArrowDown')
+    await go(0x210);await chosen(0x210)
+    await page.waitForFunction(()=>document.querySelector('.code-scope')?.textContent==='fixture_call')
+    await go(0x184);await chosen(0x184)
     await page.keyboard.press('Control+f')
     const search=code.locator('form.bar')
     await search.locator('select').selectOption({label:'Hex'})

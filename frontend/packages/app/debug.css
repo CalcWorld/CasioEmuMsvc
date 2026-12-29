@@ -35,6 +35,7 @@
 .op-line em {font-style:normal;font-weight:600;color:var(--symbol)}
 .op-label {color:var(--accent-soft);font-weight:600;height:24px;line-height:24px;white-space:pre;cursor:pointer;padding-left:1ch}
 .code-view {container-type:inline-size}
+.code-scope {flex:1 1 8ch;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .compact-bytes {display:none}
 @container (max-width:440px) {
   .compact-bytes {display:block;font:12px Consolas,monospace;margin-top:4px;color:var(--caption)}
