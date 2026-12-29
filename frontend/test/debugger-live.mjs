@@ -351,6 +351,45 @@ try {
         assert.equal(await filter.inputValue(),'test_label_1999')
         await labels.getByText('test_label_1999',{exact:true}).waitFor()
       })
+      if(native)await check('IME resize preserves calculator geometry and visible debugger controls',async()=>{
+        // A virtual keyboard changes the visual viewport only. Keep the
+        // layout viewport intact just like interactive-widget=resizes-visual.
+        const keyboard=height=>page.evaluate(h=>{
+          const v=window.visualViewport
+          if(h)Object.defineProperty(v,'height',{configurable:true,value:h})
+          else delete v.height
+          v.dispatchEvent(new Event('resize'))
+        },height)
+        const machine=page.locator('.machine'),filter=page.locator('#panel-labels input')
+        await page.locator('#tab-Ram').click()
+        const last=panel.locator('.mem-row').last().locator('button.hex-cell:enabled').first()
+        await last.click()
+        const editor=await panel.locator('input.hex-cell:focus').elementHandle()
+        const initial=await machine.boundingBox()
+        for(const h of [500,450,0]){
+          await keyboard(h)
+          await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))
+          assert.ok(await editor.evaluate(el=>el===document.activeElement&&el.getBoundingClientRect().bottom<=visualViewport.height+1))
+          assert.deepEqual(await machine.boundingBox(),initial)
+        }
+        await editor.dispose()
+        await page.locator('#tab-labels').click()
+        for(let i=0;i<2;i++){
+          if(i)await page.locator('.toggle-dock').click()
+          await filter.focus()
+          const before=await machine.boundingBox()
+          assert.ok(before?.width&&before.height)
+          for(const h of [560,350]){
+            await keyboard(h)
+            await page.waitForFunction(limit=>document.querySelector('.debug').getBoundingClientRect().bottom<=limit+1,h)
+            assert.deepEqual(await machine.boundingBox(),before)
+            const input=await filter.boundingBox()
+            assert.ok(input.y>=0&&input.y+input.height<=h)
+          }
+          await keyboard(0)
+          assert.deepEqual(await machine.boundingBox(),before)
+        }
+      })
       if(native)await check('release the code cache only on panel close',async()=>{
         assert.equal(commands.filter(m=>m[3]==='releaseCode').length,0)
         await page.locator('.debug-bar .close-panel').click()

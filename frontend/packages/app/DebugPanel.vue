@@ -27,9 +27,16 @@ function trackFocus(e:Event){
 function unfocus(){active.value=false}
 function refocus(){active.value=!!panel.value?.contains(document.activeElement)}
 
+// The keyboard reduces the visual viewport. Keep the device and its dock
+// slot in layout coordinates, and constrain only the debugger controls.
+function visibleHeight(){
+  const view=window.visualViewport
+  return view && view.scale===1 ? view.height : innerHeight
+}
+const available=ref(visibleHeight())
 function fitFloating(value:typeof layout | ReturnType<typeof fitPanel>) {
   const bar=44
-  const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,innerHeight-bar),folded.value,barHeight.value)
+  const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,available.value-bar),folded.value,barHeight.value)
   return {...rect,top:rect.top+bar}
 }
 const rect = ref(fitFloating(layout))
@@ -38,12 +45,14 @@ function save(){
   try{localStorage.setItem(storageKey,JSON.stringify({...layout,side:side.value,below:below.value}))}catch{}
 }
 const style = computed(()=>{
-  if (props.standalone) return
-  if (!floating.value) return {'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value+'%'}
+  const viewport={'--available':available.value+'px'}
+  if (props.standalone) return viewport
+  if (!floating.value) return {...viewport,'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value+'dvh'}
   const {left,top,width,height} = rect.value
   return {opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:(folded.value?barHeight.value:height)+'px'}
 })
 function fit() {
+  available.value=visibleHeight()
   bottom.value=narrow.matches
   rect.value = fitFloating(layout)
 }
@@ -82,7 +91,7 @@ function move(e:PointerEvent) {
     return
   }
   const next = mode==='resize'
-    ? {...start,width:Math.min(innerWidth-start.left,start.width+dx),height:Math.min(innerHeight-start.top,start.height+dy)}
+    ? {...start,width:Math.min(innerWidth-start.left,start.width+dx),height:Math.min(available.value-start.top,start.height+dy)}
     : {...start,left:start.left+dx,top:start.top+dy}
   rect.value = fitFloating(next)
 }
@@ -94,6 +103,7 @@ function end(e:PointerEvent) {
 }
 onMounted(()=>{
   window.addEventListener('resize',fit)
+  window.visualViewport?.addEventListener('resize',fit)
   window.addEventListener('pointerdown',trackFocus,true)
   window.addEventListener('focusin',trackFocus,true)
   window.addEventListener('blur',unfocus)
@@ -101,6 +111,7 @@ onMounted(()=>{
 })
 onBeforeUnmount(()=>{
   window.removeEventListener('resize',fit)
+  window.visualViewport?.removeEventListener('resize',fit)
   window.removeEventListener('pointerdown',trackFocus,true)
   window.removeEventListener('focusin',trackFocus,true)
   window.removeEventListener('blur',unfocus)
@@ -133,12 +144,20 @@ onBeforeUnmount(()=>{
 .debug-bar {padding:0 4px;gap:4px}
 .debug-bar .bar-icon {display:grid;place-items:center;width:36px;height:36px;padding:0;flex:none}
 .debug-bar .close-panel {font:24px/1 system-ui,sans-serif}
+.standalone,.docked {max-height:var(--available)}
 .docked {flex-basis:var(--side-size);position:relative;flex-shrink:0;max-width:85%;min-width:min(260px,45%)}
 .splitter {position:absolute;z-index:2;inset:0 auto 0 -5px;width:10px;cursor:col-resize;touch-action:none}
 .splitter::after {content:"";position:absolute;inset:calc(50% - 24px) 3px;background:var(--rail);border-radius:3px}
 .splitter:hover::after,.splitter:active::after {background:var(--primary)}
 @media(max-width:690px){
-  .docked {flex-basis:var(--bottom-size);max-width:none;min-height:min(160px,45%);max-height:85%}
+  .docked {
+    --slot:clamp(min(160px,45dvh),var(--bottom-size),85dvh);
+    --height:min(var(--slot),max(0px,calc(var(--available) - 44px)));
+    flex-basis:var(--height);max-width:none;
+    margin-bottom:calc(var(--slot) - var(--height));
+    /* Keep the original slot in the flex layout even for a tall dock. */
+    bottom:calc(100dvh - var(--available) - var(--slot) + var(--height));
+  }
   .splitter {inset:-5px 0 auto;width:auto;height:10px;cursor:row-resize}
   .splitter::after {inset:3px calc(50% - 24px)}
 }

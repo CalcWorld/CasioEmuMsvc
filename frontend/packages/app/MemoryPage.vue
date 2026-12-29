@@ -272,7 +272,8 @@ function monitor(write:boolean){
     <button @click="emit('go','code',codeAddress())">{{t('Web.Code')}} ↗</button>
     <button v-if="stack" @click="emit('go',name,sel)">{{name}} ↗</button>
   </div>
-  <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total" @capacity="capacity=$event" @before-move="leave">
+  <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total"
+    :editing-row="editing<0?undefined:Math.floor((editing-base)/cols)" @capacity="capacity=$event" @before-move="leave">
     <template #default="{row}">
       <MemoryRow v-if="rows.size" :cells="rows.get(row)??[]" :address="base+row*cols" :name="name" :bits="bits" :ascii="ascii" :can-write="canWrite"
         @select="select" @edit="edit" @finish="finish" @key="key" @context="a=>{sel=a;menu=true}" @move="a=>move(a,true)"/>

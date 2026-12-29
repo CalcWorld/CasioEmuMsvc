@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 
-const p=withDefaults(defineProps<{total:number,rowHeight?:number,inset?:number,rowHeightFor?:(row:number)=>number}>(),{rowHeight:24,inset:0})
+const p=withDefaults(defineProps<{total:number,rowHeight?:number,inset?:number,rowHeightFor?:(row:number)=>number,editingRow?:number}>(),{rowHeight:24,inset:0})
 const first=defineModel<number>('first',{required:true})
 const emit=defineEmits<{capacity:[number],beforeMove:[]}>()
 const root=ref<HTMLElement>(),rail=ref<HTMLElement>(),viewport=ref<HTMLElement>()
@@ -49,7 +49,19 @@ const observer=new ResizeObserver(([entry])=>{
 })
 onMounted(()=>observer.observe(root.value!))
 onBeforeUnmount(()=>observer.disconnect())
-watch(capacity,n=>emit('capacity',n))
+// Resize can hide the active editor when the keyboard opens. Shift the
+// window and its slot keys together so the focused input stays mounted.
+// Ordinary scrolling still recycles the same physical slots.
+const slotOffset=ref(0)
+watch(capacity,n=>{
+  const row=p.editingRow
+  if(row!==undefined){
+    const next=Math.max(0,Math.min(max.value,Math.max(first.value,row-n+1)))
+    slotOffset.value+=next-first.value
+    first.value=next
+  }
+  emit('capacity',n)
+})
 watch(max,(value,old)=>{
   // A new page can reveal labels near the end, changing how many
   // instructions actually fit there. Preserve an explicit seek to End.
@@ -115,7 +127,7 @@ function pan(e:TouchEvent){
     <div class="virtual-window" ref="viewport" @touchstart.passive="startTouch" @touchmove="pan">
       <slot v-if="$slots.surface" name="surface" :count="capacity"/>
       <div v-else class="virtual-rows">
-        <div v-for="n in slots" :key="n" :style="{height:rowSize(first+n-1)+'px'}">
+        <div v-for="n in slots" :key="n+slotOffset" :style="{height:rowSize(first+n-1)+'px'}">
           <slot v-if="first+n<=total" :row="first+n-1"/>
         </div>
       </div>

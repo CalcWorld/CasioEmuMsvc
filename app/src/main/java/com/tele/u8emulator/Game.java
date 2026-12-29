@@ -304,7 +304,7 @@ public class Game extends Activity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(),false);
         ViewCompat.setOnApplyWindowInsetsListener(container,(view,insets)->{
             Insets safe=insets.getInsets(WindowInsetsCompat.Type.systemBars() |
-                WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+                WindowInsetsCompat.Type.displayCutout());
             view.setPadding(safe.left,safe.top,safe.right,safe.bottom);
             return insets;
         });
