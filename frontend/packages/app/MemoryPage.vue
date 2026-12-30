@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,shallowRef,watch,nextTick,onMounted,onBeforeUnmount} from 'vue'
+import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
 import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} from './debug'
 import type {Space,LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
@@ -22,10 +22,9 @@ const cols=preference(pref+'cols',raw=>{
 const ascii=toggle('ascii',innerWidth>=520),grey=toggle('grey',true),upper=toggle('upper',true)
 const hexii=toggle('hexii',false),preview=toggle('preview',true),little=toggle('little',true)
 const type=preference(pref+'type',raw=>raw&&types.includes(raw)?raw:'Uint8'),options=ref(false)
-const input=ref(''),draft=ref(''),editing=ref(-1),menu=ref(false)
+const input=ref(''),draft=ref(''),editing=ref(-1),actionsOpen=ref(false)
 const grid=ref<InstanceType<typeof VirtualRows>>(),editor=ref<HTMLInputElement>()
-const view=ref<HTMLElement>(),menuButton=ref<HTMLButtonElement>(),menuBox=ref<HTMLElement>()
-const menuStyle=ref<Record<string,string>>({})
+
 let movingEditor=false,waitingValue=false,dirty=false,composing=false,compositionDone=false,compositionVersion=0
 let pendingAddress:number|undefined
 const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(0)
@@ -178,7 +177,7 @@ function move(a:number,focus=false){
   else if(keep&&editing.value!==a){finish(editing.value,false);beginEdit(a)}
   movingEditor=keep
   try{
-    sel.value=a;menu.value=false
+    sel.value=a
     if(grid.value)grid.value.reveal(row,!focus)
     else first.value=row
   }finally{movingEditor=false}
@@ -199,9 +198,8 @@ watch([()=>p.space[1],editing],([a,edit])=>{
 })
 watch(cols,(n,old)=>grid.value?.reveal(Math.floor(first.value*old/n),true))
 watch(canWrite,()=>{editing.value=-1;dirty=false;leave()})
-watch(()=>p.visible,visible=>{if(!visible){menu.value=false;leave()}},{flush:'sync'})
+watch(()=>p.visible,visible=>{if(!visible)leave()},{flush:'sync'})
 function select(){
-  menu.value=false
   beginEdit(sel.value)
 }
 function finish(a:number,endEdit=true){
@@ -220,7 +218,6 @@ function key(e:KeyboardEvent){
     PageDown:capacity.value*cols.value,PageUp:-capacity.value*cols.value,Home:base.value-a,End:end.value-1-a,
     Tab:e.shiftKey?-1:1}
   if(e.key==='Escape'){
-    if(menu.value){menu.value=false;e.preventDefault();return}
     editing.value=-1;dirty=false;editor.value?.blur();return
   }
   if(!(e.key in delta))return
@@ -274,61 +271,6 @@ function compositionEnd(e:CompositionEvent){
   })
 }
 
-function placeMenu(){
-  const el=view.value,anchor=menuButton.value,popup=menuBox.value
-  if(!menu.value||!el||!el.offsetWidth||!anchor||!popup)return
-  const r=el.getBoundingClientRect(),a=anchor.getBoundingClientRect()
-  const scale=r.width/el.offsetWidth
-  const clip=el.closest('[role=tabpanel]')?.getBoundingClientRect()??r
-  const top=Math.max(0,(clip.top-r.top)/scale)
-  const viewport=window.visualViewport
-  const visibleHeight=viewport?.scale===1?viewport.height:innerHeight
-  const bottom=Math.min(el.clientHeight,(Math.min(clip.bottom,visibleHeight)-r.top)/scale)
-  const clamp=(n:number)=>Math.min(bottom,Math.max(top,n))
-  const anchorTop=clamp((a.top-r.top)/scale),anchorBottom=clamp((a.bottom-r.top)/scale)
-  const width=Math.min(260,Math.max(0,el.clientWidth-8)),left=Math.max(4,Math.min(el.clientWidth-width-4,(a.left-r.left)/scale))
-  const above=Math.max(0,anchorTop-top-8),below=Math.max(0,bottom-anchorBottom-8)
-  const down=below>=above||popup.scrollHeight<=below
-  const height=Math.min(popup.scrollHeight,down?below:above)
-  menuStyle.value={width:width+'px',maxHeight:height+'px',left:(left+el.scrollLeft)+'px',
-    top:(el.scrollTop+(down?anchorBottom+4:anchorTop-height-4))+'px'}
-}
-function toggleMenu(e:MouseEvent){
-  menu.value=!menu.value
-  if(menu.value&&e.detail===0)void nextTick(()=>menuBox.value?.querySelector<HTMLButtonElement>('button')?.focus())
-}
-function contextMenu(a:number){
-  if(a!==sel.value){leave();sel.value=a}
-  menu.value=true
-}
-function outside(e:Event){
-  if(menu.value&&e.target instanceof Node&&!menuButton.value?.contains(e.target)&&!menuBox.value?.contains(e.target))menu.value=false
-}
-function dismissMenu(){
-  const restore=menuBox.value?.contains(document.activeElement)
-  menu.value=false
-  if(restore)void nextTick(()=>{if(p.visible)menuButton.value?.focus({preventScroll:true})})
-}
-function menuFocusOut(e:FocusEvent){
-  if(e.relatedTarget instanceof Node&&!menuButton.value?.contains(e.relatedTarget)&&!menuBox.value?.contains(e.relatedTarget))menu.value=false
-}
-function escape(e:KeyboardEvent){
-  if(!e.defaultPrevented&&e.key==='Escape'&&menu.value){dismissMenu();e.preventDefault();e.stopPropagation()}
-}
-const observer=new ResizeObserver(placeMenu)
-watch(menu,open=>{if(open)void nextTick(placeMenu)})
-onMounted(()=>{
-  if(view.value)observer.observe(view.value)
-  document.addEventListener('pointerdown',outside,true)
-  window.addEventListener('keydown',escape,true)
-  window.visualViewport?.addEventListener('resize',placeMenu)
-})
-onBeforeUnmount(()=>{
-  observer.disconnect()
-  document.removeEventListener('pointerdown',outside,true)
-  window.removeEventListener('keydown',escape,true)
-  window.visualViewport?.removeEventListener('resize',placeMenu)
-})
 // Resolve symbols only when the viewport moves, not on every CPU update.
 const visibleSymbols=computed(()=>{
   const from=start.value,to=from+capacity.value*cols.value
@@ -382,18 +324,18 @@ function monitor(write:boolean){
   void act(async()=>{
     const points=await p.client.tool('points')
     if(!points.memory.some(b=>b[0]===a&&b[1]===write))await p.client.tool('break',a,write,false,true,false,false,0,255,0)
-    menu.value=false;emit('go','points',a,'memory',write)
+    emit('go','points',a,'memory',write)
   })
 }
 </script>
 <template>
-<component :is="stack?'div':'section'" :id="stack?undefined:'panel-'+name" :role="stack?undefined:'tabpanel'" :aria-labelledby="stack?undefined:'tab-'+name" ref="view" class="tools mem-view">
+<component :is="stack?'div':'section'" :id="stack?undefined:'panel-'+name" :role="stack?undefined:'tabpanel'" :aria-labelledby="stack?undefined:'tab-'+name" class="tools mem-view">
   <div class="bar">
     <template v-if="!stack">
       <form @submit.prevent="act(async()=>move(address(input)))"><input v-model="input" :placeholder="hex(sel,5)" size="7" maxlength="8" :aria-label="t('AddressWindow.Address')"><button>↵</button></form>
     </template>
-    <button @click="options=!options">{{t('HexEditor.Options')}}</button>
-    <button ref="menuButton" aria-haspopup="true" :aria-expanded="menu" @pointerdown.prevent @click="toggleMenu">{{hex(sel,5)}} ⋯</button>
+    <button :aria-expanded="options" @click="options=!options">{{t('HexEditor.Options')}}</button>
+    <button :aria-expanded="actionsOpen" @pointerdown.prevent @click="actionsOpen=!actionsOpen">{{hex(sel,5)}} ⋯</button>
     <button v-if="!canWrite" @click="client.pause(true)">{{t('WatchWindow.Pause')}}</button>
     <small>{{pointers.get(sel)}} {{symbol(sel)?.label}}</small>
   </div>
@@ -405,7 +347,7 @@ function monitor(write:boolean){
     <label><input type="checkbox" v-model="upper">{{t('HexEditor.ContextMenu.UppercaseHex')}}</label>
     <label><input type="checkbox" v-model="preview">{{t('HexEditor.ContextMenu.ShowDataPreview')}}</label>
   </div>
-  <div v-if="menu" ref="menuBox" class="menu memory-menu" :style="menuStyle" @pointerdown.prevent @focusout="menuFocusOut" @cancel.prevent="dismissMenu" @click="menu=false">
+  <div v-if="actionsOpen" class="bar memory-actions" @pointerdown.prevent>
     <template v-if="mapped">
       <button v-if="caps.bitmap" @click="emit('go','bitmap',sel)">{{t('Web.Bitmap')}} ↗</button>
       <button @click="monitor(false)">{{t('HexEditors.ContextMenu.MonitorRead')}}</button>
@@ -415,11 +357,11 @@ function monitor(write:boolean){
     <button @click="emit('go','code',codeAddress())">{{t('Web.Code')}} ↗</button>
     <button v-if="stack" @click="emit('go',name,sel)">{{name}} ↗</button>
   </div>
-  <VirtualRows ref="grid" class="hex-view" v-model:first="first" :total="total"
+  <VirtualRows ref="grid" class="hex-view" @contextmenu.prevent.stop v-model:first="first" :total="total"
     :editing-row="editing<0?undefined:Math.floor((editing-base)/cols)" @capacity="capacity=$event" @before-move="leave">
     <template #default="{row}">
       <MemoryRow v-if="rows.size" :cells="rows.get(row)??[]" :address="base+row*cols" :name="name" :ascii="ascii" :preserve-focus="editing>=0" :tab-entry="tabEntry"
-        @context="contextMenu" @move="a=>move(a,true)"/>
+        @move="a=>move(a,true)"/>
     </template>
     <template #overlay>
       <!-- One real editor per visible memory view. Its address/position move,
@@ -430,7 +372,7 @@ function monitor(write:boolean){
         :maxlength="bits/4" :readonly="!canWrite" :disabled="selectedCell?.v===undefined&&editing<0"
         spellcheck="false" autocomplete="off" :value="selectedCell?.text??''"
         @focus="select" @click="selectText" @blur="finish(editing)" @input="edit" @keydown="key"
-        @compositionstart="compositionStart" @compositionend="compositionEnd" @contextmenu.prevent="contextMenu(sel)">
+        @compositionstart="compositionStart" @compositionend="compositionEnd">
     </template>
   </VirtualRows>
   <div v-if="preview" class="bar preview">

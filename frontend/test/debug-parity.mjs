@@ -17,6 +17,12 @@ function match(result,pc){
   assert.notEqual(i,-1,pc)
   return [result.rows[i],result.display?.[i]]
 }
+async function addressActions(page,space,address){
+  const panel=page.locator('#panel-'+space)
+  await panel.locator('.hex-cell[data-addr="'+address+'"]:enabled').click()
+  const button=panel.getByRole('button',{name:/⋯/})
+  if(await button.getAttribute('aria-expanded')==='false')await button.click()
+}
 async function run(folder,body){
   const model=models.find(m=>m.folder===folder)
   assert.equal(model?.state,'off',folder)
@@ -113,7 +119,7 @@ try{
       await tab('Ram')
       const field=page.locator('#panel-Ram form input')
       await field.fill('D040');await field.press('Enter')
-      await page.locator('#panel-Ram .hex-cell[data-addr="53312"]:enabled').click({button:'right'})
+      await addressActions(page,'Ram',0xd040)
       await page.getByRole('button',{name:write?'Find Write Access':'Find Read Access',exact:true}).click()
       await page.locator('#panel-points').waitFor()
       const b=(await t('points')).memory.find(i=>i[0]===0xd040&&i[1]===write)
@@ -124,7 +130,7 @@ try{
     }
     await t('break',0xd040,false,false,false,true,false,0,255,7)
     await tab('Ram')
-    await page.locator('#panel-Ram .hex-cell[data-addr="53312"]:enabled').click({button:'right'})
+    await addressActions(page,'Ram',0xd040)
     await page.getByRole('button',{name:'Find Read Access',exact:true}).click()
     await page.locator('#panel-points').waitFor()
     const prior=(await t('points')).memory.find(i=>i[0]===0xd040&&!i[1])
@@ -165,7 +171,7 @@ try{
     assert.deepEqual(await t('readCode','Code',0x30000,1),[0x5c5a])
     await t('writeBlock','Code',0x30000,[0x5a,0x4e])
     assert.deepEqual([...((await t('memory','Flash',0x30000,2)).data)],[0x4e,0x5a])
-    await page.locator('#panel-Flash .hex-cell[data-addr="196608"]').click({button:'right'})
+    await addressActions(page,'Flash',0x30000)
     await page.locator('#panel-Flash').getByRole('button',{name:'Code ↗',exact:true}).click()
     await chosen(0x18000)
     console.log('PASS ePS Flash boundary, symbol and code↔Flash links, physical vs logical byte order')

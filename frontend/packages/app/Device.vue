@@ -382,10 +382,6 @@ function separate() {
 }
 function mobileBack(event:Event) {
   if(event.defaultPrevented)return
-  // A memory context menu is above the debugger. Let it consume Back
-  // before closing the entire panel (the OS consumes IME Back itself).
-  const popup=document.querySelector('.memory-menu')
-  if(popup&&!popup.dispatchEvent(new Event('cancel',{cancelable:true}))){event.preventDefault();return}
   if(menu.value){menu.value=false;event.preventDefault()}
   else if(zooming.value){toggleZoom();event.preventDefault()}
   else if(panelOpen.value){panelOpen.value=false;event.preventDefault()}

@@ -123,8 +123,9 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     assert.equal((await byteText(cell)).toUpperCase(),next.toUpperCase())
     await cell.click()
     await page.keyboard.type(value)
-    await cell.click({button:'right'})
-    await page.locator('#panel-'+space+' .memory-menu button').nth(1).click()
+    await cell.click()
+    await page.locator('#panel-'+space).getByRole('button',{name:/⋯/}).click()
+    await page.locator('#panel-'+space+' .memory-actions button').nth(1).click()
     await page.locator('#panel-points .sub button.primary').waitFor()
     await capture('points')
     if(await page.locator('#tab-locks').count()){

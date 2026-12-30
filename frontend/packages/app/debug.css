@@ -69,9 +69,8 @@
 .tools .hex-view :is(input,button).hex-cell.stack-pointer {outline:2px solid var(--warning);outline-offset:-2px}
 .mem-row i {display:inline-block;width:1ch;font-style:normal;text-align:center;cursor:pointer}
 .tools .mem-view,.tools .op-line,.tools .mem-row {line-height:24px}
-.tools.mem-view {position:relative}
-.tools .memory-menu {position:absolute;box-sizing:border-box;width:min(260px,calc(100% - 8px));max-width:calc(100% - 8px);line-height:normal;overscroll-behavior:contain;touch-action:pan-y}
-.tools .memory-menu button {display:block;text-align:left;width:100%;white-space:normal;margin:0;padding:7px 10px}
+.tools .memory-actions {flex:none;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.tools .memory-actions button {flex:none;white-space:nowrap}
 .tools .hex-view input.memory-editor {position:absolute;height:24px;line-height:24px;z-index:1}
 .tools .mem-view .preview code,.tools.mem-view .preview code {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .tools.mem-view .bar small {white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
