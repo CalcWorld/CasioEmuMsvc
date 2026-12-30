@@ -1,6 +1,7 @@
 {
   "id": "PythonPlugin",
   "abi": 1,
+  "platforms": ["windows", "linux", "macos"],
   "version": "1.0.0",
   "author": "CasioEmu",
   "scope": "instance",

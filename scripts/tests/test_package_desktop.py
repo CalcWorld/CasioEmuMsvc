@@ -57,12 +57,13 @@ class TestDesktopPackaging(unittest.TestCase):
             (self.host / directory).mkdir()
             (self.host / directory / "fixture.txt").write_text("not a runtime artifact", encoding="utf-8")
 
-    def plugin(self, plugin_id, platform="linux", machine=62):
+    def plugin(self, plugin_id, platform="linux", machine=62, platforms=None):
         folder = self.install / "plugins" / plugin_id
         folder.mkdir(parents=True)
         (folder / "plugin.json").write_text(json.dumps({
             "id": plugin_id, "abi": 1, "scope": "instance", "version": "1.2.3",
-            "author": "QA", "description": "synthetic", "enabled": True
+            "author": "QA", "description": "synthetic", "enabled": True,
+            "platforms": [platform] if platforms is None else platforms,
         }), encoding="utf-8")
         (folder / "card.json").write_text("{}", encoding="utf-8")
         (folder / "assets").mkdir()
@@ -113,6 +114,19 @@ class TestDesktopPackaging(unittest.TestCase):
             self.assertEqual(set(self.names(item)), {prefix, prefix + "plugin.json", prefix + f"{plugin_id}.so",
                              prefix + "card.json", prefix + "assets/", prefix + "assets/style.txt"})
             self.assertTrue((self.install / prefix / "plugin.json").is_file())
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable mode fixture")
+    def test_platform_filter_and_pre_platforms_sdk_artifact(self):
+        elf(self.host / "CasioEmuMsvc", executable=True)
+        self.plugin("Fourth", platforms=["linux", "android"])
+        self.plugin("MobileOnly", platforms=["android"])
+        old = self.plugin("StandaloneABI1")
+        item = json.loads((old / "plugin.json").read_text(encoding="utf-8"))
+        del item["platforms"]
+        (old / "plugin.json").write_text(json.dumps(item), encoding="utf-8")
+        result = self.package()
+        self.assertEqual(set(result), {None, "Fourth", "StandaloneABI1"})
+        self.assertTrue((self.install / "plugins" / "MobileOnly" / "plugin.json").exists())
 
     @unittest.skipIf(os.name == "nt", "POSIX executable mode fixture")
     def test_linux_arm64_architecture_and_wrong_target(self):

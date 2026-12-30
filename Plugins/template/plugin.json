@@ -1,5 +1,6 @@
 {
   "abi": 1,
+  "platforms": ["windows", "linux", "macos", "android"],
   "id": "CpuBadge",
   "author": "Example",
   "version": "1.0.0",

@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from plugin_platforms import supports_platform
 
 ARCHES = {"windows": ("x86", "x64"), "linux": ("x64", "arm64"), "macos": ("universal",)}
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}\Z", re.ASCII)
@@ -128,8 +129,6 @@ def plugins(install, platform, arch):
         check(directory.is_dir() and not directory.is_symlink(), f"Invalid installed plugin directory: {directory}")
         plugin_id = directory.name
         check(IDENTIFIER.fullmatch(plugin_id), f"Invalid plugin ID: {plugin_id}")
-        check(plugin_id.casefold() not in seen, f"Duplicate case-insensitive plugin ID: {plugin_id}")
-        seen.add(plugin_id.casefold())
         manifest = regular(directory / "plugin.json", directory)
         with manifest.open(encoding="utf-8") as handle:
             item = json.load(handle)
@@ -138,6 +137,12 @@ def plugins(install, platform, arch):
               isinstance(item.get("version"), str) and bool(item["version"].strip()) and
               isinstance(item.get("author"), str) and isinstance(item.get("description"), str) and
               isinstance(item.get("enabled"), bool), f"Invalid installed plugin manifest: {manifest}")
+        # Fresh CMake installs already select the platform. Also filter an
+        # incremental stage, without rejecting old standalone SDK artifacts.
+        if "platforms" in item and not supports_platform(item, platform):
+            continue
+        check(plugin_id.casefold() not in seen, f"Duplicate case-insensitive plugin ID: {plugin_id}")
+        seen.add(plugin_id.casefold())
         library = regular(directory / (plugin_id + suffix), directory)
         architecture(library, platform, arch, plugin=True)
         result.append((plugin_id, directory))

@@ -6,6 +6,7 @@ import android.content.pm.*;
 import android.content.res.AssetManager;
 import android.os.Bundle;
 import android.util.Log;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
 import java.util.*;
@@ -46,7 +47,7 @@ final class PluginPackages {
                 byte[] manifest;
                 try(InputStream stream=assets.open("plugin.json")){manifest=read(stream);}
                 JSONObject plugin=new JSONObject(Game.text(manifest));
-                if(!id.equals(plugin.optString("id")) || plugin.optInt("abi")!=1 || !plugin.optBoolean("android"))continue;
+                if(!id.equals(plugin.optString("id")) || plugin.optInt("abi")!=1 || !supportsAndroid(plugin))continue;
                 staged=new File(root,".plugin-"+UUID.randomUUID());
                 if(!staged.mkdir())throw new IOException("Plugin staging unavailable");
                 try(OutputStream output=new FileOutputStream(new File(staged,"plugin.json"))){output.write(manifest);}
@@ -62,6 +63,19 @@ final class PluginPackages {
             finally{if(staged!=null)deleteGenerated(staged);}
         }
         return root;
+    }
+    static boolean supportsAndroid(JSONObject plugin) {
+        // Compatibility for installed ABI-v1 APKs built before platforms.
+        if(!plugin.has("platforms"))return plugin.optBoolean("android");
+        JSONArray platforms=plugin.optJSONArray("platforms");
+        if(platforms==null)return false;
+        boolean supported=false;
+        for(int i=0;i<platforms.length();i++) {
+            Object platform=platforms.opt(i);
+            if(!(platform instanceof String))return false;
+            if("android".equals(platform))supported=true;
+        }
+        return supported;
     }
     private static byte[] read(InputStream stream) throws IOException {
         ByteArrayOutputStream result=new ByteArrayOutputStream();

@@ -1,7 +1,7 @@
 {
   "id": "ExamplePlugin",
   "abi": 1,
-  "android": true,
+  "platforms": ["windows", "linux", "macos", "android"],
   "version": "2.1.0",
   "author": "CasioEmu",
   "scope": "instance",

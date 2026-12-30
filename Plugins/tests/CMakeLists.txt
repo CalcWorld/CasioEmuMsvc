@@ -36,3 +36,22 @@ foreach(id CpuBadge Probe)
         COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_PROPERTY:${id},SOURCE_DIR>/plugin.json" "${dest}")
 endforeach()
 add_test(NAME server_plugins COMMAND plugin_tests)
+
+
+# Exercise the actual module discovery CMake entry point in a private fixture,
+# including ordinary build regeneration after manifest edits and new modules.
+if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin)$")
+    add_test(NAME plugin_platform_discovery
+        COMMAND "${CMAKE_COMMAND}"
+            "-DPLUGIN_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/.."
+            "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DTEST_PLATFORM=${CMAKE_SYSTEM_NAME}"
+            "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+            "-DTEST_GENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+            "-DTEST_GENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+            "-DTEST_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DTEST_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            "-DTEST_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}"
+            "-DTEST_CONFIG=$<CONFIG>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/platform_discovery.cmake")
+endif()

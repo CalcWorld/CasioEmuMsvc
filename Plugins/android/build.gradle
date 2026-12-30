@@ -1,13 +1,18 @@
-// Each Android-capable ServerPlugins directory becomes one ordinary APK.
+// Each Android-capable module in Plugins/modules becomes one ordinary APK.
 // The C/C++ implementation and manifest stay with the existing plugin SDK.
 apply plugin:'com.android.application'
 evaluationDependsOn(':app')
 import groovy.json.JsonSlurper
 
-def plugins = rootProject.file('ServerPlugins').listFiles().findAll {
+def plugins = rootProject.file('Plugins/modules').listFiles().findAll {
     it.isDirectory() && new File(it,'plugin.json').isFile() && new File(it,'CMakeLists.txt').isFile()
 }.collect { dir -> [dir:dir, meta:new JsonSlurper().parse(new File(dir,'plugin.json'))] }
- .findAll { it.meta.android == true }.sort { it.meta.id }
+ .findAll { p ->
+    def platforms=p.meta.platforms
+    if(!(platforms instanceof List) || !platforms.every { it instanceof String })
+        throw new GradleException("platforms must be an array of platform names: "+p.dir.name)
+    platforms.contains('android')
+}.sort { it.meta.id }
 def usedNames = [] as Set
 plugins.each { p ->
     def id=p.meta.id as String
@@ -67,7 +72,7 @@ android {
         }
     }
     externalNativeBuild.cmake {
-        path '../ServerPlugins/CMakeLists.txt'
+        path '../CMakeLists.txt'
         version '4.1.2'
     }
     packagingOptions {jniLibs {useLegacyPackaging false}}

@@ -28,7 +28,7 @@ Windows MSVC、Linux 和 macOS 的默认桌面构建使用 HTML 启动器。可�
 
 桌面窗口使用进程内资源和 IPC，无需启动 HTTP/WS 主服务。Windows WebView2 支持共享缓冲区时通过只读映射接收实例数据。Linux WebKitGTK 和 macOS WKWebView 都通过进程内的 `casioemu://app/_packet/<channel>` 读取二进制数据包。二进制传输不可用时回退到 Base64。
 
-各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。启用 [MCP](../ServerPlugins/README.md#mcp) 后默认监听 `127.0.0.1:8796`。Headless 模式下同端口复用主服务的地址与端口，不同端口仅在本机独立监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。
+各窗口共享当前桌面的模拟器实例，另一进程启动的 `headless=1` 服务不与它共享实例。在线授权时会临时绑定操作系统分配的本机回调端口，授权结束后关闭。启用 [MCP](../Plugins/README.md#mcp) 后默认监听 `127.0.0.1:8796`。Headless 模式下同端口复用主服务的地址与端口，不同端口仅在本机独立监听。关闭启动器可保留模拟器窗口；关闭模拟器时关闭其调试窗口，默认保留实例。
 
 “关闭时停止实例”只适用于主动关闭模拟器窗口。渲染进程异常退出时，宿主会尝试重新加载页面。若 10 秒内再次异常退出，宿主关闭故障窗口并保留实例，可从启动器重新进入。退出整个应用时实例一并结束。
 
@@ -102,7 +102,7 @@ Vite 构建时直接读取仓库的 `CasioEmuMsvc/locales/*.lc` 和 `CasioEmuMsv
 
 刷新列表只重新读取清单。独立和内嵌调试器使用同一组插件标签页，均可停靠。首次打开 DivKit 标签页时按需加载渲染器，插件的卡片和数据由当前模拟器实例提供。支持 `emu.code-editor`、`emu.console` 和 `emu.command`。示例插件中可输入寄存器名，按 Ctrl+Enter 或 Cmd+Enter 开始监视。
 
-[安装插件](../Plugins/README.md)后，ExamplePlugin 默认启用。在调试器选择寄存器，点击刷新采样。重置只清除该实例的计数。PythonPlugin 默认关闭，启用后可用 Ctrl+Enter 或 Cmd+Enter 执行脚本，底部输入框用 Enter 执行单行命令。MCP 默认关闭，启用并重启后，把支持 Streamable HTTP 的客户端指向 `http://127.0.0.1:8796/mcp`。工具默认只读。详见[原生服务插件](../ServerPlugins/README.md)。
+[安装插件](../Plugins/README.md)后，ExamplePlugin 默认启用。在调试器选择寄存器，点击刷新采样。重置只清除该实例的计数。PythonPlugin 默认关闭，启用后可用 Ctrl+Enter 或 Cmd+Enter 执行脚本，底部输入框用 Enter 执行单行命令。MCP 默认关闭，启用并重启后，把支持 Streamable HTTP 的客户端指向 `http://127.0.0.1:8796/mcp`。工具默认只读。详见[原生服务插件](../Plugins/README.md)。
 
 ## 调试器分屏
 

@@ -1,3 +1,4 @@
 include ':app'
 
 include ':android-plugins'
+project(':android-plugins').projectDir = file('Plugins/android')

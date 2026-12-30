@@ -149,7 +149,7 @@ jobs:
       run: |
         SHORT_HASH=$(git rev-parse --short HEAD)
         python3 scripts/package_android.py --sha "$SHORT_HASH" --sdk "$ANDROID_HOME" \
-          --host-output app/build/outputs/apk/release --plugin-output android-plugins/build/outputs/apk \
+          --host-output app/build/outputs/apk/release --plugin-output Plugins/android/build/outputs/apk \
           --output packages
         for abi in universal arm64-v8a armeabi-v7a; do
           echo "$abi=packages/CasioEmuMsvc-android-$abi-$SHORT_HASH.apk" >> "$GITHUB_OUTPUT"

@@ -137,7 +137,7 @@ adb_network_isolated() {
 wait_for_android 'airplane mode and Wi-Fi off' adb_network_isolated
 # Install only x86_64 debug artifacts from this build, preserving production ARM releases.
 "$adb" install -r app/build/outputs/apk/debug/*-debug-x86_64-*.apk
-for apk in android-plugins/build/outputs/apk/*/debug/*-x86_64-debug.apk; do
+for apk in Plugins/android/build/outputs/apk/*/debug/*-x86_64-debug.apk; do
     "$adb" install -r "$apk"
 done
 "$adb" install -r app/build/outputs/apk/androidTest/debug/*.apk

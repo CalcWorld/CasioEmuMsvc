@@ -81,7 +81,7 @@ python3 CasioEmuMsvc/tests/webkit_smoke.py build/CasioEmuMsvc/CasioEmuMsvc.app/C
 ./gradlew :app:assembleRelease :android-plugins:assembleRelease
 python3 scripts/package_android.py --sha "$(git rev-parse --short HEAD)" \
   --sdk "$ANDROID_HOME" --host-output app/build/outputs/apk/release \
-  --plugin-output android-plugins/build/outputs/apk --output packages
+  --plugin-output Plugins/android/build/outputs/apk --output packages
 ```
 
 主 APK 提供 ARM64、ARMv7 和两种 ABI 的 universal 版本；不内置新版可选插件。打包脚本核对 APK 签名、各 ABI、资源、ELF 及 ZIP 的 16 KiB 对齐。每个支持 Android 的插件是单独的 universal APK。安装插件后重新启动模拟器，在插件管理器中查看/设置。仅加载声明 ABI 1 的新版插件。旧插件 APK 和用户数据不会被自动删除。

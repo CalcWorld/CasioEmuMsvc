@@ -78,8 +78,8 @@ elif tool == "gradlew":
                     ":app:assembleDebugAndroidTest", ":android-plugins:assembleDebug"]
     for rel in ("app/build/outputs/apk/debug/u8emulator-debug-x86_64-fixture.apk",
                 "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
-                "android-plugins/build/outputs/apk/example/debug/Example-x86_64-debug.apk",
-                "android-plugins/build/outputs/apk/mcp/debug/MCP-x86_64-debug.apk"):
+                "Plugins/android/build/outputs/apk/example/debug/Example-x86_64-debug.apk",
+                "Plugins/android/build/outputs/apk/mcp/debug/MCP-x86_64-debug.apk"):
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()

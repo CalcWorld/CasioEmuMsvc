@@ -28,7 +28,7 @@
 - 🖥️ **Full emulation** of nX-U8/100 & nX-U16/100 MCUs
 - 🔬 **Rich developer tools** — debugger, disassembler, hex editor
 - 📸 **Snapshot system** with branching save-states and screen previews
-- 🔌 **Plugin API** — MCP, Python, and [custom plugins with SDUI tabs](ServerPlugins/README.md)
+- 🔌 **Plugin API** — MCP, Python, and [custom plugins with SDUI tabs](Plugins/README.md)
 - 🚀 **Multi-platform** — Windows (MSVC), macOS, Linux (CMake/Ninja), Android (Gradle/NDK)
 - 🎨 **Theme manager**, localization, Discord Rich Presence, and auto-update checker
 

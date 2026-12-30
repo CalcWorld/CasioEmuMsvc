@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import zipfile
+from plugin_platforms import supports_platform
 
 PRODUCT = "CasioEmuMsvc"
 ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40)}
@@ -67,7 +68,7 @@ def verify_apk(path, expected, tools, plugin=False, plugin_source=None, debug=Fa
         if plugin:
             meta = json.loads(apk.read("assets/plugin.json"))
             plugin_id = meta["id"]
-            require(meta.get("abi") == 1 and meta.get("android") is True and
+            require(meta.get("abi") == 1 and supports_platform(meta, "android") and
                     re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", plugin_id), "Invalid plugin metadata")
             expected_package = "com.tele.u8emulator.plugin." + plugin_id.lower().replace("-", "_") + (".debug" if debug else "")
             require(f"package: name='{expected_package}'" in badging, f"Unexpected plugin package: {badging.splitlines()[0]}")
@@ -97,6 +98,12 @@ def verify_apk(path, expected, tools, plugin=False, plugin_source=None, debug=Fa
         require(not any(n == "assets/plugin.json" or n.startswith("assets/plugins/") for n in names),
                 "Host APK contains a separately distributed plugin")
 
+def declared_plugins(source):
+    return {p.parent.name.lower() for p in source.glob("*/plugin.json")
+            if (p.parent / "CMakeLists.txt").is_file() and
+            supports_platform(json.loads(p.read_text(encoding="utf-8")), "android")}
+
+
 def package(args):
     require(re.fullmatch(r"[0-9a-f]{7,40}", args.sha), "Invalid Git short SHA")
     tools = args.sdk / "build-tools" / "35.0.1"
@@ -115,8 +122,7 @@ def package(args):
         require(plugin_id.lower() not in seen, f"Duplicate plugin APK: {plugin_id}")
         seen.add(plugin_id.lower())
         files.append((apk, f"{PRODUCT}-Plugin-{plugin_id}-android-universal-{args.sha}.apk"))
-    declared = {p.parent.name.lower() for p in args.plugin_source.glob("*/plugin.json")
-                if (p.parent / "CMakeLists.txt").is_file() and json.loads(p.read_text(encoding="utf-8")).get("android") is True}
+    declared = declared_plugins(args.plugin_source)
     require(seen == declared, f"Missing or unexpected Android plugin APKs: {declared ^ seen}")
     for source, filename in files:
         shutil.copy2(source, args.output / filename)
@@ -129,5 +135,5 @@ if __name__ == "__main__":
     parser.add_argument("--host-output", required=True, type=Path)
     parser.add_argument("--plugin-output", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--plugin-source", type=Path, default=Path("ServerPlugins"))
+    parser.add_argument("--plugin-source", type=Path, default=Path("Plugins/modules"))
     package(parser.parse_args())
