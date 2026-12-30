@@ -488,14 +488,15 @@ onBeforeUnmount(() => {
         </template>
       </div>
       </section>
-      <div v-if="menu" class="menu" @pointerdown.stop @click="menu=false">
-        <button v-if="localBackend" @click="windowFocusLauncher">{{ t('Web.Models') }}</button>
-        <a v-else-if="!singleWindowHost()" href="/" target="_blank">{{ t('Web.Models') }}</a>
-        <button v-if="!debug" @click="toggleZoom">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
-        <button @click="input.release()">{{ t('Web.Release') }}</button>
+      <!-- A same-tick selection can precede Vue's bubbling listener timestamp. -->
+      <div v-if="menu" class="menu" @pointerdown.stop @click.self="menu=false">
+        <button v-if="localBackend" @click="menu=false; windowFocusLauncher()">{{ t('Web.Models') }}</button>
+        <a v-else-if="!singleWindowHost()" href="/" target="_blank" @click="menu=false">{{ t('Web.Models') }}</a>
+        <button v-if="!debug" @click="menu=false; toggleZoom()">{{ t(zooming?'Web.CloseZoom':'Web.Zoom') }}</button>
+        <button @click="menu=false; input.release()">{{ t('Web.Release') }}</button>
         <template v-if="!debug">
-          <button :aria-expanded="panelOpen" @click="panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
-          <button v-if="!singleWindowHost()" @click="separate">{{ t('Web.DebugWindow') }}</button>
+          <button :aria-expanded="panelOpen" @click="menu=false; panelOpen=!panelOpen">{{ t(panelOpen?'Web.HidePanel':'Web.ShowPanel') }}</button>
+          <button v-if="!singleWindowHost()" @click="menu=false; separate()">{{ t('Web.DebugWindow') }}</button>
         </template>
       </div>
       <div v-if="zooming" class="zoom-controls">

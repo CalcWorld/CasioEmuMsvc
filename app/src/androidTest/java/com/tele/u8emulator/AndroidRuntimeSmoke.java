@@ -100,6 +100,11 @@ public class AndroidRuntimeSmoke {
         waitJs(q+"&&!"+q+".disabled");
         eval(q+".click()");
     }
+    private void openDebugger() throws Exception {
+        click(".device-menu[aria-expanded=false]");
+        click(".device-shell .menu button[aria-expanded=false]");
+        waitJs("document.querySelector('aside.debug')&&!document.querySelector('.device-shell .menu')");
+    }
     private String card(String name) {
         return "[...document.querySelectorAll('article')].find(e=>e.querySelector('.folder')?.textContent.trim()==="+JSONObject.quote(name)+")";
     }
@@ -692,8 +697,7 @@ public class AndroidRuntimeSmoke {
             if(Build.VERSION.SDK_INT>=29)rendererRecovery();
             independentKeys();
             // The plugin's actual DivKit UI is backed by its loaded native .so.
-            click(".device-menu");
-            click(".menu button[aria-expanded]");click("#tab-plugin-ExamplePlugin");
+            openDebugger();click("#tab-plugin-ExamplePlugin");
             waitJs("document.querySelector('#panel-plugin-ExamplePlugin select')&&!document.querySelector('#panel-plugin-ExamplePlugin [role=alert]')");
             customTextReload();
             click("#tab-Ram");
@@ -708,7 +712,7 @@ public class AndroidRuntimeSmoke {
             waitJs("document.querySelector('#panel-code .op-line')");
             click(".debug-bar .close-panel");
             waitJs("!document.querySelector('aside.debug')");
-            click(".device-menu");click(".menu button[aria-expanded]");click("#tab-code");
+            openDebugger();click("#tab-code");
             waitJs("document.querySelector('#panel-code .op-line')");
             click("#tab-watch");
             waitJs("document.querySelector('#tab-watch[aria-selected=true]')&&document.querySelector('#panel-watch')?.getBoundingClientRect().width>0");

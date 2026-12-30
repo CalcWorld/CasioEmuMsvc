@@ -134,6 +134,8 @@ class TestDesktopPackaging(unittest.TestCase):
                 pe(self.host / "CasioEmuMsvc.exe", machine)
                 pe(self.host / "crashpad_handler.exe", machine)
                 pe(self.host / "CasioEmuHeadless.exe", machine)
+                for suffix in (".lib", ".exp"):
+                    (self.host / ("CasioEmuMsvc" + suffix)).write_bytes(b"stale")
                 (self.host / "CasioEmuHeadless.ps1").write_text("synthetic", encoding="utf-8")
                 for folder in (self.install, self.host):
                     pe(folder / "CasioEmuMsvc.Plugin.McpPlugin.dll", machine, dll=True)
@@ -145,6 +147,8 @@ class TestDesktopPackaging(unittest.TestCase):
                                      for name in self.names(items[None])))
                 self.assertIn("CasioEmuHeadless.ps1", self.names(items[None]))
                 self.assertNotIn("CasioEmuHeadless.exe", self.names(items[None]))
+                self.assertNotIn("CasioEmuMsvc.lib", self.names(items[None]))
+                self.assertNotIn("CasioEmuMsvc.exp", self.names(items[None]))
                 self.assertNotIn("plugins/NewPlugin/NewPlugin.dll", self.names(items[None]))
                 self.assertIn("plugins/NewPlugin/NewPlugin.dll", self.names(items["NewPlugin"]))
 

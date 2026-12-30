@@ -129,6 +129,20 @@ try{
     }
     await zoom.locator('button').click()
     await zoom.waitFor({state:'detached'})
+    // The Android smoke test can open the menu and select an action within
+    // one clock tick. The action must also dismiss the newly mounted menu.
+    const rapid=await page.evaluate(async()=>{
+      const now=Date.now, tick=now()
+      Date.now=()=>tick
+      try{
+        document.querySelector('.device-menu').click()
+        await Promise.resolve()
+        document.querySelector('.device-shell > .menu button[aria-expanded]').click()
+        await Promise.resolve()
+        return {panel:!!document.querySelector('aside.debug'),menu:!!document.querySelector('.device-shell > .menu')}
+      }finally{Date.now=now}
+    })
+    assert.deepEqual(rapid,{panel:true,menu:false})
     console.log('PASS',native?'WebView2-shaped':'HTTP','device menu and Zoom action',JSON.stringify(device))
     assert.deepEqual(errors,[]);await context.close()
   }

@@ -22,7 +22,7 @@ import zipfile
 
 ARCHES = {"windows": ("x86", "x64"), "linux": ("x64", "arm64"), "macos": ("universal",)}
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}\Z", re.ASCII)
-WINDOWS_RUNTIME_SUFFIXES = {".exe", ".dll", ".pdb", ".lib", ".exp", ".manifest"}
+WINDOWS_RUNTIME_SUFFIXES = {".exe", ".dll", ".pdb", ".manifest"}
 PRODUCT = "CasioEmuMsvc"
 
 

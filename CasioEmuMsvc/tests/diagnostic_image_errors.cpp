@@ -8,7 +8,6 @@
 #include <stdexcept>
 #include <string>
 
-SDL_Texture* bg_txt=nullptr;
 namespace {
 void require(bool okay,const char* reason) {
     if (!okay) throw std::runtime_error(reason);
@@ -20,7 +19,7 @@ void missing(const std::string& path) {
     require(error.find("SYNTHETIC_PRIVATE_PARENT")==std::string::npos,"private path reported");
 }
 }
-int main() try {
+int main(int, char**) try {
     require((IMG_Init(IMG_INIT_PNG)&IMG_INIT_PNG)!=0,"PNG support missing");
     missing((std::filesystem::absolute("SYNTHETIC_PRIVATE_PARENT")/"missing.png").string());
     missing(R"(C:\Users\SYNTHETIC_PRIVATE_PARENT\missing.png)");

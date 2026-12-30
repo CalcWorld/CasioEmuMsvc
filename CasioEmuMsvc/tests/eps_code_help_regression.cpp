@@ -13,8 +13,6 @@
 #include <stdexcept>
 #include <string_view>
 
-SDL_Texture* bg_txt = nullptr;
-
 namespace {
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 
