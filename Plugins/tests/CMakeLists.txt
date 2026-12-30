@@ -39,7 +39,7 @@ add_test(NAME server_plugins COMMAND plugin_tests)
 
 
 # Exercise the actual module discovery CMake entry point in a private fixture,
-# including ordinary build regeneration after manifest edits and new modules.
+# including manifest edits and newly added modules in an existing build tree.
 if(CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin)$")
     add_test(NAME plugin_platform_discovery
         COMMAND "${CMAKE_COMMAND}"

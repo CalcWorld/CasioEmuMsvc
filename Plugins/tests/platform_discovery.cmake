@@ -41,6 +41,14 @@ function(run)
         message(FATAL_ERROR "Fixture command failed (${result}): ${ARGN}\n${output}\n${error}")
     endif()
 endfunction()
+# IDE build tools can read the old project graph before CMake's regeneration
+# target runs. Refresh that graph explicitly after changing which modules exist;
+# command-line generators still exercise automatic build-time regeneration.
+function(refresh_ide_graph)
+    if(TEST_GENERATOR MATCHES "^(Visual Studio|Xcode)")
+        run("${CMAKE_COMMAND}" -S "${src}" -B "${build}")
+    endif()
+endfunction()
 set(names Always Selected Excluded Late Added NotAModule)
 function(check_build)
     foreach(name IN LISTS names)
@@ -98,15 +106,17 @@ if(NOT result STREQUAL "0")
 endif()
 check_build(Always Selected)
 
-# Change only a manifest; this must not need a manual configure.
+# Change only a manifest; command-line generators must regenerate automatically.
 run("${CMAKE_COMMAND}" -E sleep 1)
 manifest("${src}/modules/Selected" "\"android\"")
+refresh_ide_graph()
 check_build(Always)
 
 # An existing incomplete directory and an entirely new module both appear.
 module_target("${src}/modules/Late" Late)
 manifest("${src}/modules/Added" "\"${platform}\"")
 module_target("${src}/modules/Added" Added)
+refresh_ide_graph()
 check_build(Always Late Added)
 
 file(REMOVE_RECURSE "${fixture}")

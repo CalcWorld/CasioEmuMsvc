@@ -47,6 +47,8 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 {"platforms": ["windows", "linux", "macos", "android"]}
 ```
 
+本地使用 Visual Studio 或 Xcode 的 CMake 工程时，新增/删除模块或修改其 platforms 后，先重新配置 CMake 并加载新生成的工程，再构建；IDE 可能在构建开始时已读取旧的目标列表。CI 每次都会先配置，不需要改 workflow 或手工维护插件清单。
+
 ExamplePlugin 和 MCP 支持以上四个平台，PythonPlugin 目前支持 Windows、Linux、macOS。模板和 SDK 测试不在 modules 中，不参与常规发行。独立 SDK 编译的旧 ABI v1 插件仍可安装；新版 Android 宿主继续识别之前安装的 `android: true` ABI v1 APK，但新清单中的 platforms 优先，旧键不能覆盖它。采用 platforms 的新插件 APK 需配合支持该清单的新版宿主。
 
 ## Android 插件 APK
