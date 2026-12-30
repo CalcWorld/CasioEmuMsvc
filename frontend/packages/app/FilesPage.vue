@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {copyText} from './clipboard'
 import {computed,ref,shallowRef} from 'vue'
 import type {DebugTools} from '../sdk'
 import {useActions,useStream,hex,type Panel} from './debug'
@@ -20,7 +21,7 @@ function navigate(index:number,at?:number,count=0,name=''){
 }
 function copy(at:number){
   void act(async()=>{
-    await navigator.clipboard.writeText(hex(at,6))
+    await copyText(hex(at,6))
     copied.value=at
     setTimeout(()=>{if(copied.value===at)copied.value=-1},1200)
   })

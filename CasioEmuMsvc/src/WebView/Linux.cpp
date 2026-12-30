@@ -268,6 +268,14 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
                  (w.target.kind==WindowKind::Emulator || w.target.kind==WindowKind::Launcher))
             w.owner.requested(source);
         else if (application(uri) && w.bridge) {
+            if (pasteText(*w.bridge,cmd,[&](PasteReply reply) {
+                if (!gtk_window_is_active(GTK_WINDOW(w.hwnd))) {reply(nullptr);return;}
+                gtk_clipboard_request_text(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD),
+                    [](GtkClipboard*,const gchar* text,gpointer data) {
+                        std::unique_ptr<PasteReply> done(static_cast<PasteReply*>(data));
+                        (*done)(text);
+                    },new PasteReply(std::move(reply)));
+            })) return;
             dispatchMessage(w,*w.bridge,cmd,[&](const std::string& report) {
                 if (auto launcher=w.owner.findTarget({WindowKind::Launcher});launcher && launcher->view)
                     event(launcher->view,"casio-launch-result",report);

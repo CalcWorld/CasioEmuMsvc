@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
 import {setImmediate as tick} from 'node:timers/promises'
-import {openConnection} from '../packages/sdk/transport.ts'
+import {openConnection,pasteText} from '../packages/sdk/transport.ts'
 
 test('WebKit relay transfers binary packets and retries a failed read before credit',async t=>{
   const view=new EventTarget(), document=new EventTarget()
@@ -80,4 +80,17 @@ test('WebKit relay transfers binary packets and retries a failed read before cre
   assert.deepEqual(received.at(-1),[8,9,10])
   assert.equal(sent.at(-1).type,'credit')
   mac.close()
+
+  globalThis.location=location
+  t.after(()=>delete globalThis.location)
+  document.hasFocus=()=>true
+  handlers.casio.postMessage=value=>sent.push(value)
+  const paste=pasteText({isTrusted:true})
+  const request=sent.at(-1)
+  assert.match(request,/^paste-text:\d+$/)
+  emit({type:'paste-text',id:Number(request.split(':')[1]),payload:'A0 00'})
+  assert.equal(await paste,'A0 00')
+  document.hasFocus=()=>false
+  document.dispatchEvent(new CustomEvent('casio-native-request',{detail:'paste-text:999'}))
+  assert.equal(sent.at(-1),request)
 })

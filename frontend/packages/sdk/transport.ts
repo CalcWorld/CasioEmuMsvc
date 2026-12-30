@@ -143,6 +143,27 @@ function decoded(text:string) {
 }
 const send=(msg:object)=>nativeBridge()!.send(JSON.stringify(msg))
 
+// WebView2 handles the permission for this gesture. WebKit and Android
+// expose plain text through their document-scoped host instead.
+export async function pasteText(event:MouseEvent):Promise<string>{
+  if(!event.isTrusted || navigator.userActivation?.isActive===false)throw new Error('User action required')
+  const host=nativeBridge()
+  if(!host || (!host.mobile && location.protocol!=='casioemu:'))return navigator.clipboard.readText()
+  attach()
+  const id=nextId()
+  return new Promise<string>((resolve,reject)=>{
+    const timer=setTimeout(()=>finish(),5000)
+    function finish(text?:string){
+      clearTimeout(timer)
+      receivers.delete(id)
+      if(typeof text==='string')resolve(text)
+      else reject(new Error('Clipboard text unavailable'))
+    }
+    receivers.set(id,msg=>{if(msg.type==='paste-text' && 'payload' in msg)finish(msg.payload)})
+    try{host.send('paste-text:'+id)}catch{finish()}
+  })
+}
+
 async function nativeRequest(create:(id:number,length:number)=>object,body?:BodyInit|null,signal?:AbortSignal|null) {
   attach()
   // A chosen File is already a Blob. Keep it intact and read only the

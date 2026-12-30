@@ -16,6 +16,20 @@ function packet(request,bytes,override={}){const f={...fields(request),...overri
 const unavailable=request=>({type:'android-packet-unavailable',...fields(request)})
 const command=value=>JSON.parse(value)
 
+test('paste needs a trusted click and accepts only its own text reply',async()=>{
+  const {module:m,sent,emit}=await environment()
+  await assert.rejects(m.pasteText({isTrusted:false}))
+  assert.deepEqual(sent,[])
+  const first=m.pasteText({isTrusted:true})
+  const second=m.pasteText({isTrusted:true})
+  assert.deepEqual(sent,['paste-text:1','paste-text:2'])
+  emit({type:'paste-text',id:2,payload:null})
+  await assert.rejects(second)
+  emit({type:'paste-text',id:2,payload:'late'})
+  emit({type:'paste-text',id:1,payload:'00 0F\n中文'})
+  assert.equal(await first,'00 0F\n中文')
+})
+
 test('exact origin, real ArrayBuffer data and fallback to MessagePack bytes',async()=>{
   const {module}=await environment('https://other.invalid/');assert.equal(module.nativeBridge(),undefined)
   const env=await environment(),{host,module:m,sent,emit}=env

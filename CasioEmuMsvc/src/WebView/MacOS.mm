@@ -355,6 +355,11 @@ void menus() {
     else if (cmd=="emu-quit" && appPage(source) && w->target.kind==WindowKind::Launcher)
         [self stopLoop];
     else if (appPage(source)) {
+        if (webkit::pasteText(*w->bridge,cmd,[&](webkit::PasteReply reply) {
+            NSString* value=[w->window isKeyWindow] ?
+                [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString] : nil;
+            reply(value.UTF8String);
+        })) return;
         webkit::dispatchMessage(*w,*w->bridge,cmd,[self](const std::string& report) {
             if (auto home=self->manager.findTarget({WindowKind::Launcher})) event(home->view,@"casio-launch-result",report);
         });

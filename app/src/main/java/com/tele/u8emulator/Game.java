@@ -3,6 +3,8 @@ package com.tele.u8emulator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ClipboardManager;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -377,6 +379,15 @@ public class Game extends Activity {
         controller.setAppearanceLightNavigationBars(!dark);
         controller.show(WindowInsetsCompat.Type.systemBars());
     }
+    private String clipboardText() {
+        try {
+            ClipboardManager clipboard=getSystemService(ClipboardManager.class);
+            ClipData clip=clipboard!=null ? clipboard.getPrimaryClip() : null;
+            // Never resolve a clipboard URI or launch an Intent.
+            CharSequence text=clip!=null && clip.getItemCount()>0 ? clip.getItemAt(0).getText() : null;
+            return text!=null ? text.toString() : null;
+        } catch(SecurityException ignored){return null;}
+    }
     private void sendSystemTheme() {
         if(web!=null)web.evaluateJavascript("window.dispatchEvent(new CustomEvent('emu-system-theme',{detail:"+systemDark()+"}))",null);
     }
@@ -465,6 +476,17 @@ public class Game extends Activity {
                 String content=message.getData();
                 if(content==null || content.length()>400000)return;
                 if(content.equals("emu-close")){finish();return;}
+                if(content.startsWith("paste-text:")){
+                    String id=content.substring("paste-text:".length());
+                    if(!id.matches("[0-9]{1,10}"))return;
+                    view.evaluateJavascript("navigator.userActivation.isActive",active->{
+                        if(destroyed || view!=web || proxy!=reply)return;
+                        String text="true".equals(active) && view.hasWindowFocus()?clipboardText():null;
+                        reply.postMessage("{\"type\":\"paste-text\",\"id\":"+id+",\"payload\":"+
+                            (text==null?"null":JSONObject.quote(text))+"}");
+                    });
+                    return;
+                }
                 if(content.startsWith("android-theme:")) {
                     String theme=content.substring("android-theme:".length());
                     if(theme.equals("dark") || theme.equals("light") || theme.equals("system")) {

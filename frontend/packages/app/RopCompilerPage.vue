@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {copyText} from './clipboard'
 import {computed,onBeforeUnmount,onMounted,reactive,ref,shallowRef,watch} from 'vue'
 import type {Panel} from './debug'
 import type {RopCompilerData} from '../sdk'
@@ -171,11 +172,8 @@ function resetSource(){
   selectedCell.value=null
   void clearOutput()
 }
-async function copyText(value:string){
-  try{await navigator.clipboard.writeText(value)}catch{error.value='Web.DebugFailed'}
-}
-function copySource(){void copyText(source.value)}
-function copyHex(){void copyText(output.value)}
+function copySource(){void act(()=>copyText(source.value))}
+function copyHex(){void act(()=>copyText(output.value))}
 async function clearOutput(){
   if(pending.value)return
   pending.value=true

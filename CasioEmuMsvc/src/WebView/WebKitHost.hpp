@@ -12,6 +12,8 @@ inline constexpr const char* relay=R"JS(
 document.addEventListener('casio-native-request',async event=>{
     const message=event.detail;
     if (typeof message!=='string') return;
+    if (message.startsWith('paste-text:') &&
+        (!document.hasFocus() || navigator.userActivation?.isActive===false)) return;
     if ((location.protocol==='casioemu:' && location.hostname==='app') ||
         (location.href==='about:blank' && message==='emu-activate'))
         window.webkit.messageHandlers.casio.postMessage(globalThis.casioNativeRoute ?
@@ -35,6 +37,24 @@ document.addEventListener('casio-native-read',async event=>{
     window.postMessage({type:'casio-native-packet',id,data},'*',data?[data]:[]);
 });
 )JS";
+
+// Keep clipboard access out of the server API. Only the isolated top-frame
+// relay can reach this handler, and a navigation retires the pending reply.
+using PasteReply=std::function<void(const char*)>;
+template<class Read>
+bool pasteText(Bridge& bridge,std::string_view cmd,Read read) {
+    constexpr std::string_view prefix="paste-text:";
+    if (!cmd.starts_with(prefix)) return false;
+    cmd.remove_prefix(prefix.size());
+    unsigned id=0;
+    const auto end=cmd.data()+cmd.size();
+    auto parsed=std::from_chars(cmd.data(),end,id);
+    if (parsed.ec==std::errc{} && parsed.ptr==end)
+        read([weak=bridge.weak_from_this(),id](const char* text) {
+            if (auto active=weak.lock()) active->pasteReply(id,text);
+        });
+    return true;
+}
 
 // WebKit's opaque origins need the host to forward launch results to the launcher.
 template<class Report>

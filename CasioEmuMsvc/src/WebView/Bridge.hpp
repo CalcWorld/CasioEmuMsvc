@@ -139,6 +139,9 @@ public:
     ~Bridge();
     net::Packet binaryPacket(unsigned id) const { return id==channel ? pendingPacket : nullptr; }
     void message(std::string_view json);
+    void pasteReply(unsigned id,const char* text) {
+        emit({{"type","paste-text"},{"id",id},{"payload",text ? Json(text) : Json(nullptr)}});
+    }
     void resource(std::string uri,Resource receive);
     void close();
 };

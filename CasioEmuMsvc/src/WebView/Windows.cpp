@@ -290,6 +290,22 @@ struct Desktop : WindowManager<HWND,Window> {
         }
         EventRegistrationToken token{};
         auto hwnd=w->hwnd;
+        w->view->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>(
+            [this,hwnd](ICoreWebView2* view,ICoreWebView2PermissionRequestedEventArgs* args) -> HRESULT {
+                COREWEBVIEW2_PERMISSION_KIND kind{};
+                if (FAILED(args->get_PermissionKind(&kind)) || kind!=COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ)
+                    return S_OK;
+                Text uri,source;
+                BOOL gesture=FALSE;
+                const bool allow=GetForegroundWindow()==hwnd &&
+                    SUCCEEDED(args->get_IsUserInitiated(&gesture)) && gesture &&
+                    SUCCEEDED(args->get_Uri(&uri.value)) && (uri.str()==origin || local(uri.str())) &&
+                    SUCCEEDED(view->get_Source(&source.value)) && application(source.str());
+                ComPtr<ICoreWebView2PermissionRequestedEventArgs3> request;
+                if (SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&request))))
+                    request->put_SavesInProfile(FALSE);
+                return args->put_State(allow ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
+            }).Get(),&token);
         ComPtr<ICoreWebView2_11> menus;
         if (SUCCEEDED(w->view.As(&menus))) {
             menus->add_ContextMenuRequested(Callback<ICoreWebView2ContextMenuRequestedEventHandler>(

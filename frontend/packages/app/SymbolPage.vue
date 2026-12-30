@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {copyText} from './clipboard'
 import {ref,shallowRef,computed,watch} from 'vue'
 import type {LockRow} from '../sdk'
 import {address,hex,useStream,useActions,type Jump,type Panel} from './debug'
@@ -24,9 +25,8 @@ function finish(a:number,v:number){
   if(draft.value===hex(v))return
   void act(()=>p.client.tool('lock',a,'write',address(draft.value,255)))
 }
-async function copy(a:number){
-  try{await navigator.clipboard.writeText(hex(a));copied.value=a}
-  catch{error.value='Web.DebugFailed'}
+function copy(a:number){
+  void act(async()=>{await copyText(hex(a));copied.value=a})
 }
 </script>
 <template>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef} from 'vue'
 import type {RopData} from '../sdk'
+import {pasteText} from '../sdk/transport'
 import type {Panel} from './debug'
 import {useActions,useStream} from './debug'
 import {t} from './i18n'
@@ -79,14 +80,13 @@ function templateFile(){
 }
 function addInjector(){injectors.value.push({address:'',data:''})}
 function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
-async function pasteInjector(index:number){
+function pasteInjector(index:number,event:MouseEvent){
   const row=injectors.value[index]
   if(!row)return
-  try{
-    const text=await navigator.clipboard.readText()
+  run(async()=>{
+    const text=await pasteText(event)
     if(injectors.value.includes(row))row.data=text
-  }
-  catch{error.value='Web.DebugFailed'}
+  })
 }
 function clearInjector(index:number){injectors.value[index].data=''}
 const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperCase().padStart(5,'0'):'—')
@@ -106,7 +106,7 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
       <label>0x<input v-model="row.address" inputmode="text" :aria-label="t('Rop.Address')"></label>
       <div class="inject-data">
         <div class="inject-actions">
-          <button type="button" @click="pasteInjector(index)">{{t('Rop.Paste')}}</button>
+          <button type="button" @click="pasteInjector(index,$event)">{{t('Rop.Paste')}}</button>
           <button type="button" @click="clearInjector(index)">{{t('Rop.Clear')}}</button>
         </div>
         <textarea v-model="row.data" rows="2" spellcheck="false" :aria-label="t('Rop.InjectHex')"></textarea>

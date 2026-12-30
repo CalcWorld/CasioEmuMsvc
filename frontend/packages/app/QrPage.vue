@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {copyText} from './clipboard'
 import {ref,shallowRef} from 'vue'
 import type {DebugTools} from '../sdk'
 import {useStream,useActions,type Panel} from './debug'
@@ -12,7 +13,7 @@ const copied=ref(-1)
 useStream(p.client,'qr',15,()=>p.visible?[]:undefined,value=>data.value=value,error)
 function copy(id:number,content:string){
   void act(async()=>{
-    await navigator.clipboard.writeText(content)
+    await copyText(content)
     copied.value=id
     setTimeout(()=>copied.value=-1,1200)
   })
