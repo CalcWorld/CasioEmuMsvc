@@ -27,6 +27,7 @@ const grid=ref<InstanceType<typeof VirtualRows>>(),editor=ref<HTMLInputElement>(
 const view=ref<HTMLElement>(),menuButton=ref<HTMLButtonElement>(),menuBox=ref<HTMLElement>()
 const menuStyle=ref<Record<string,string>>({})
 let movingEditor=false,waitingValue=false,dirty=false,composing=false,compositionDone=false,compositionVersion=0
+let pendingAddress:number|undefined
 const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(0)
 const end=computed(()=>Math.min(p.space[1]+p.space[2],base.value+(p.stack??p.space[2])))
 const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
@@ -154,6 +155,7 @@ function selectText(){
 }
 function beginEdit(a:number){
   editing.value=a
+  pendingAddress=undefined
   dirty=false;composing=false;compositionDone=false;++compositionVersion
   const value=byte(a)
   waitingValue=value===undefined
@@ -162,6 +164,7 @@ function beginEdit(a:number){
 }
 function leave(){
   if(movingEditor)return
+  if(composing)finish(editing.value)
   if(editor.value===document.activeElement)editor.value.blur()
   else if(editing.value>=0)finish(editing.value)
 }
@@ -169,6 +172,8 @@ function move(a:number,focus=false){
   if(a<base.value||a>=end.value){error.value='Web.Invalid';return}
   const row=Math.floor((a-base.value)/cols.value)
   const keep=focus&&editor.value===document.activeElement
+  // The IME owns the shared input until it confirms or cancels the text.
+  if(keep&&composing){pendingAddress=a===editing.value?undefined:a;return}
   if(!focus)leave()
   else if(keep&&editing.value!==a){finish(editing.value,false);beginEdit(a)}
   movingEditor=keep
@@ -201,7 +206,8 @@ function select(){
 }
 function finish(a:number,endEdit=true){
   if(editing.value!==a||a<0)return
-  if(endEdit){editing.value=-1;waitingValue=false;composing=false;++compositionVersion}
+  if(composing)dirty=false
+  if(endEdit){pendingAddress=undefined;editing.value=-1;waitingValue=false;composing=false;++compositionVersion}
   const text=draft.value.replace(/[^a-f0-9]/gi,'')
   if(!dirty||!canWrite.value||!text||Number.parseInt(text,16)===byte(a))return
   void act(()=>p.client.tool('poke',name,a,address(text,(1<<bits)-1)))
@@ -223,12 +229,13 @@ function key(e:KeyboardEvent){
   e.preventDefault()
   move(Math.min(end.value-1,Math.max(base.value,next)),true)
 }
-function updateDraft(el:HTMLInputElement){
+function updateDraft(el:HTMLInputElement,destination?:number){
   if(editing.value<0||!canWrite.value)return
   dirty=true;waitingValue=false
   draft.value=el.value=el.value.replace(/[^a-f0-9]/gi,'').slice(0,bits/4)
   const a=editing.value
-  if(draft.value.length===bits/4){
+  if(destination!==undefined)move(destination,true)
+  else if(draft.value.length===bits/4){
     if(a+1<end.value)move(a+1,true)
     else leave()
   }
@@ -237,7 +244,7 @@ function edit(e:Event){
   if(editing.value<0||!canWrite.value)return
   const el=e.target as HTMLInputElement
   if(composing||(e instanceof InputEvent&&e.isComposing)){
-    draft.value=el.value;dirty=true;waitingValue=false;return
+    composing=true;draft.value=el.value;dirty=false;waitingValue=false;return
   }
   // Some IMEs send one more composition input after compositionend.
   if(compositionDone&&e instanceof InputEvent&&/Composition/i.test(e.inputType)){el.value=draft.value;return}
@@ -245,8 +252,17 @@ function edit(e:Event){
 }
 function compositionStart(){composing=true;compositionDone=false;++compositionVersion}
 function compositionEnd(e:CompositionEvent){
+  if(!composing)return
   composing=false
+  const destination=pendingAddress
+  pendingAddress=undefined
   if(editing.value<0||!canWrite.value)return
+  if(e.data===''){
+    beginEdit(editing.value)
+    if(destination!==undefined)move(destination,true)
+    compositionDone=true
+    return
+  }
   const el=e.target as HTMLInputElement
   draft.value=el.value;dirty=true;waitingValue=false
   const version=compositionVersion
@@ -254,7 +270,7 @@ function compositionEnd(e:CompositionEvent){
   // event; navigating must never move an unfinished composition to a new byte.
   compositionDone=true
   queueMicrotask(()=>{
-    if(version===compositionVersion&&el===document.activeElement){updateDraft(el);compositionDone=true}
+    if(version===compositionVersion&&el===document.activeElement){updateDraft(el,destination);compositionDone=true}
   })
 }
 

@@ -154,7 +154,9 @@ try {
         if(pathname in responses)return route.fulfill({json:responses[pathname]})
         if(pathname.startsWith('/api/startup'))return route.fulfill({status:204})
         if(pathname.endsWith('/panel'))return route.fulfill({contentType:'image/svg+xml',body:asset})
-        const file=resolve(modeDist,'.'+(['/','/emu/','/debugger/'].includes(pathname)?'/index.html':pathname))
+        // The standalone debugger resolves ./assets relative to its popup URL.
+        const path=wasm&&pathname.startsWith('/debugger/assets/')?pathname.slice('/debugger'.length):pathname
+        const file=resolve(modeDist,'.'+(['/','/emu/','/debugger/'].includes(path)?'/index.html':path))
         assert.ok(file.startsWith(modeDist+sep))
         const contentType={'.html':'text/html','.js':'text/javascript','.css':'text/css','.ico':'image/x-icon'}[extname(file)]||'application/octet-stream'
         try{return route.fulfill({contentType,body:await readFile(file)})}catch{return route.fulfill({status:404})}
@@ -285,6 +287,9 @@ try {
           const checkAt=async(address)=>{
             await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),address)
             assert.equal(await same(),true)
+            // A far jump can focus the editor before the virtual row has data.
+            await page.waitForFunction(a=>document.querySelector('[data-cell-addr="'+a+'"]')?.textContent.length>0,address)
+            assert.equal(await editor.evaluate(el=>el===document.activeElement&&el.dataset.addr),String(address))
             const overlap=await editor.evaluate(el=>{
               const hidden=el.parentElement.querySelector('[data-cell-addr="'+el.dataset.addr+'"]')
               if(!hidden)return {ok:false,address:el.dataset.addr}
@@ -311,6 +316,23 @@ try {
             await expectByte(ramBase+3,'CD')
             await checkAt(ramBase+4)
             assert.deepEqual(commands.filter(m=>m[3]==='poke').slice(before).map(m=>m.slice(4)),[['Ram',ramBase+3,0xcd]])
+
+            const writes=()=>commands.filter(m=>m[3]==='poke').slice(before+1).map(m=>m.slice(4))
+            await cell(ramBase+3).tap();await checkAt(ramBase+3)
+            await cdp.send('Input.imeSetComposition',{text:'A',selectionStart:1,selectionEnd:1})
+            await cell(ramBase+5).tap()
+            assert.equal(await editor.getAttribute('data-addr'),String(ramBase+3))
+            assert.deepEqual(writes(),[])
+            await cdp.send('Input.insertText',{text:'AB'})
+            await checkAt(ramBase+5)
+            await expectByte(ramBase+3,'AB')
+            assert.deepEqual(writes(),[['Ram',ramBase+3,0xab]])
+
+            await cdp.send('Input.imeSetComposition',{text:'A',selectionStart:1,selectionEnd:1})
+            await cell(ramBase+6).tap()
+            await cdp.send('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0})
+            await checkAt(ramBase+6)
+            assert.deepEqual(writes(),[['Ram',ramBase+3,0xab]])
           }finally{await cdp.detach()}
           await page.keyboard.press('Escape')
           assert.equal(await same(),false)
