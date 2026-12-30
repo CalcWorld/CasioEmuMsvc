@@ -125,7 +125,7 @@ class TestDesktopPackaging(unittest.TestCase):
             self.package(arch="x64")
         self.assertFalse(self.out.exists())
 
-    def test_windows_x86_x64_keeps_legacy_plugin_out_of_modern_split(self):
+    def test_windows_x86_x64_excludes_retired_plugins_from_host(self):
         for arch, machine in (("x86", 0x14C), ("x64", 0x8664)):
             with self.subTest(arch=arch):
                 self.install = self.root / ("plugins-" + arch)
@@ -135,13 +135,14 @@ class TestDesktopPackaging(unittest.TestCase):
                 pe(self.host / "crashpad_handler.exe", machine)
                 pe(self.host / "CasioEmuHeadless.exe", machine)
                 (self.host / "CasioEmuHeadless.ps1").write_text("synthetic", encoding="utf-8")
-                pe(self.install / packaging.LEGACY_WINDOWS[0], machine, dll=True)
-                (self.install / packaging.LEGACY_WINDOWS[1]).write_text("PDB fixture", encoding="utf-8")
+                for folder in (self.install, self.host):
+                    pe(folder / "CasioEmuMsvc.Plugin.McpPlugin.dll", machine, dll=True)
+                    (folder / "casioemumsvc.plugin.Custom.PDB").write_text("PDB fixture", encoding="utf-8")
                 self.plugin("NewPlugin", "windows", machine)
                 items = self.package(platform="windows", arch=arch)
                 self.assertEqual(set(items), {None, "NewPlugin"})
-                self.assertIn(packaging.LEGACY_WINDOWS[0], self.names(items[None]))
-                self.assertIn(packaging.LEGACY_WINDOWS[1], self.names(items[None]))
+                self.assertFalse(any(name.lower().startswith("casioemumsvc.plugin.")
+                                     for name in self.names(items[None])))
                 self.assertIn("CasioEmuHeadless.ps1", self.names(items[None]))
                 self.assertNotIn("CasioEmuHeadless.exe", self.names(items[None]))
                 self.assertNotIn("plugins/NewPlugin/NewPlugin.dll", self.names(items[None]))

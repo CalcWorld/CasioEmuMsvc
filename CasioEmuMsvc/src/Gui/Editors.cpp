@@ -152,8 +152,7 @@ inline auto Highlight_Default(auto he) {
 	return he;
 }
 inline auto EPS_Code_Hex(auto he, bool flash) {
-	// The editor displays the high byte first. The v2 plugin projects the
-	// same words low byte first; its byte-addressed ABI is unchanged.
+	// The editor displays the high byte first.
 	he->ReadFn = flash ? +[](const ImU8*, size_t off) -> ImU8 {
 		const std::lock_guard lock(m_emu->access_mx);
 		return casioemu::PeekEpsCodeByte(*m_emu->chipset.epscpu,kEpsFlashBaseByte+off);
@@ -192,12 +191,7 @@ inline auto Image_Hex(HexEditor* he,bool flash) {
 		return at<image.size()?image[at]:0xff;
 	};
 	he->WriteFn=[](ImU8* source,size_t at,ImU8 value) {
-		const std::lock_guard lock(m_emu->access_mx);
-		auto& image=source ? m_emu->chipset.flash_data : m_emu->chipset.rom_data;
-		if (at<image.size() && image[at]!=value) {
-			image[at]=value;
-			m_emu->debugEvents.rom_changed.Emit();
-		}
+		casioemu::EditDebugImageByte(*m_emu,source!=nullptr,at,value);
 	};
 	return he;
 }

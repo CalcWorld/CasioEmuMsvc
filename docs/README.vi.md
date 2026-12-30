@@ -54,9 +54,8 @@
 ### 🔌 Hệ thống Plugin
 | Plugin | Mô tả |
 |---|---|
-| **MCP Plugin** | Debugger điều khiển bởi AI qua SSE HTTP server (Model Context Protocol) |
+| **MCP Plugin** | Gỡ lỗi với AI qua HTTP bằng `POST /mcp` |
 | **Python Plugin** | Điều khiển trình giả lập bằng Python |
-| **Cw2tools Plugin** | Tích hợp chuỗi công cụ phát triển Casio |
 | **Example Plugin** | Template để xây dựng plugin tùy chỉnh |
 
 ### 🚀 Giao diện khởi động & UX

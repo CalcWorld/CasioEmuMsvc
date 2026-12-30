@@ -54,9 +54,8 @@
 ### 🔌 Plugin System
 | Plugin | Description |
 |---|---|
-| **MCP Plugin** | AI-driven debugger via SSE HTTP server (Model Context Protocol) |
+| **MCP Plugin** | AI-assisted debugging over HTTP via `POST /mcp` |
 | **Python Plugin** | Script the emulator with Python |
-| **Cw2tools Plugin** | Toolchain integration for Casio development workflows |
 | **Example Plugin** | Template for building your own plugins |
 
 ### 🚀 Startup & UX

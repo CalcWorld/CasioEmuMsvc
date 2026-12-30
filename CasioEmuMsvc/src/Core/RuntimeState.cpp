@@ -1,6 +1,6 @@
 ﻿#include "Core/RuntimeState.hpp"
 
-// These remain process-scoped for the existing plugin ABI and worker isolation.
+// Each worker has its own process-scoped device state.
 char* n_ram_buffer = nullptr;
 casioemu::MMU* me_mmu = nullptr;
 float screen_fading_blending_coefficient = 0.0f;

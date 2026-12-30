@@ -20,7 +20,7 @@ struct CodeElem {
 	uint8_t instructionOffset = 0;
 	int xref_operand = -1;
 
-	// Keep the raw listing buffer for the v2 plugin and instruction search.
+	// Keep the raw listing buffer for instruction search.
 	std::string presentation;
 	std::string_view InstructionText() const {
 		return is_label ? std::string_view{} : std::string_view(srcbuf + instructionOffset);

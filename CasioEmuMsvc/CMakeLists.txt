@@ -237,7 +237,7 @@ if(CASIOEMU_BUILD_DESKTOP AND CASIOEMU_BUILD_IMGUI AND NOT CASIOEMU_WEB)
         "${CMAKE_CURRENT_SOURCE_DIR}"
         "${SOURCE_DIR}/CrashHandler" "${SOURCE_DIR}/Ext/cam"
         "${SOURCE_DIR}/Gui" "${SOURCE_DIR}/Gui/imgui"
-        "${SOURCE_DIR}/Plugin" "${SOURCE_DIR}/Online" "${SOURCE_DIR}/StartupUi" "${SOURCE_DIR}/locales"
+        "${SOURCE_DIR}/Online" "${SOURCE_DIR}/StartupUi" "${SOURCE_DIR}/locales"
     )
 endif()
 
@@ -268,7 +268,6 @@ file(GLOB MAIN_SOURCES_GUI "${SOURCE_DIR}/Gui/*.cpp")
 file(GLOB MAIN_SOURCES_IMGUI "${SOURCE_DIR}/Gui/imgui/*.cpp")
 file(GLOB MAIN_SOURCES_JIT "${SOURCE_DIR}/JitU8/*.cpp")
 file(GLOB MAIN_SOURCES_PERIPHERAL CONFIGURE_DEPENDS "${SOURCE_DIR}/Peripheral/*.cpp")
-file(GLOB MAIN_SOURCES_PLUGIN "${SOURCE_DIR}/Plugin/*.cpp")
 file(GLOB MAIN_SOURCES_STARTUP CONFIGURE_DEPENDS "${SOURCE_DIR}/StartupUi/*.cpp")
 file(GLOB MAIN_SOURCES_WEB "${SOURCE_DIR}/Web/*.cpp")
 
@@ -322,7 +321,7 @@ elseif(CASIOEMU_BUILD_DESKTOP)
             "${SOURCE_DIR}/sdl_win32_extra.cpp"
             ${MAIN_SOURCES_EXT} ${MAIN_SOURCES_EXT_CAM}
             ${MAIN_SOURCES_GUI} ${MAIN_SOURCES_ROP} ${MAIN_SOURCES_IMGUI}
-            ${MAIN_SOURCES_PLUGIN} ${MAIN_SOURCES_STARTUP} ${MAIN_SOURCES_DESKTOP}
+            ${MAIN_SOURCES_STARTUP} ${MAIN_SOURCES_DESKTOP}
         )
     else()
         list(APPEND MAIN_SOURCES "${SOURCE_DIR}/Ext/SysDialog.cpp" ${MAIN_SOURCES_APPLE})

@@ -95,6 +95,17 @@ inline bool EditDebugByte(Emulator& emu, size_t address, uint8_t value) {
 	return EditDebugByte(emu.chipset, address, value);
 }
 
+inline bool EditDebugImageByte(Emulator& emu, bool flash, size_t address, uint8_t value) {
+	const std::lock_guard lock(emu.access_mx);
+	auto& image=flash ? emu.chipset.flash_data : emu.chipset.rom_data;
+	if (address>=image.size()) return false;
+	if (image[address]!=value) {
+		image[address]=value;
+		emu.debugEvents.rom_changed.Emit();
+	}
+	return true;
+}
+
 enum class DebugCodeByteOrder { HighByteFirst, LowByteFirst };
 inline bool IsHighCodeByte(size_t address, DebugCodeByteOrder order) {
 	return bool(address & 1) == (order == DebugCodeByteOrder::LowByteFirst);

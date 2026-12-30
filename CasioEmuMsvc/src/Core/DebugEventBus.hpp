@@ -89,9 +89,6 @@ public:
 		return DebugConnection([weak,id]{if(auto s=weak.lock())s->Remove(id);},
                                [weak,id](bool value){if(auto s=weak.lock())s->Enable(id,value);});
 	}
-	// The v2 desktop plugin API registers permanent handlers (there is no
-	// unregister ABI). They last only as long as this Emulator.
-	void ConnectForEmulator(Callback cb) { Add(std::move(cb)); }
 	bool HasSubscribers() const { return state->count.load(std::memory_order_acquire) != 0; }
 	void Emit(Args... args) {
 		if (!HasSubscribers()) return; // common case, including headless without a debugger

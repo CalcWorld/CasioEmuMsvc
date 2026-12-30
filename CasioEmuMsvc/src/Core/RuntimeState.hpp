@@ -1,6 +1,6 @@
 #pragma once
 
-// Legacy process-wide bindings shared with desktop and plugin adapters.
+// Process-wide device state shared by the core and desktop frontend.
 namespace casioemu { class MMU; }
 extern char* n_ram_buffer;
 extern casioemu::MMU* me_mmu;

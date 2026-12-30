@@ -7,6 +7,3 @@ if(MSVC)
 endif()
 
 add_subdirectory(../ServerPlugins server)
-if(WIN32)
-    add_subdirectory(../McpPlugin desktop-mcp)
-endif()

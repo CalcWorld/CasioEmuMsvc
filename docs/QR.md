@@ -306,5 +306,5 @@ QR 历史记录是本次 CasioEmuMsvc 运行内的内存状态，不写入模型
 - QR 捕获核心：`CasioEmuMsvc/src/QrCode.cpp`
 - QR 状态结构：`CasioEmuMsvc/src/QrCode.h`
 - 桌面 QR Code 窗口：`CasioEmuMsvc/src/Gui/QrCodeWindow.cpp`
-- MCP 导出：`McpPlugin/dllmain.cpp`
+- MCP 导出：`ServerPlugins/MCP/plugin.cpp`
 - Web core 导出：`CasioEmuMsvc/src/Web/core_api.cpp`

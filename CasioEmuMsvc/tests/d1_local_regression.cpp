@@ -9,9 +9,6 @@
 #include "Gui/SnapshotWindow.h"
 #include "Gui/imgui/imgui_impl_sdlrenderer2.h"
 #include "Localization.h"
-#define _NO_FUND_API
-#include "Plugin/PluginApi.h"
-#undef _NO_FUND_API
 #include <SDL.h>
 #include <array>
 #include <filesystem>
@@ -22,9 +19,6 @@
 #include <stdexcept>
 #include <cstring>
 #include <sstream>
-
-extern PluginApi* g_pluginapi;
-SDL_Texture* bg_txt=nullptr; // desktop-only background resource normally supplied by main
 
 namespace {
 void require(bool ok,const char* message) { if (!ok) throw std::runtime_error(message); }
@@ -259,9 +253,9 @@ int main(int argc,char** argv) try {
 		require(tools.Pc()==before+2,"ImGui F11 did not step the shared debugger at the synthetic NOP");
 		std::cout<<"PASS actual ImGui draw and Code F11: "<<vertices<<" vertices, PC "<<std::hex<<before<<" -> "<<tools.Pc()<<std::dec<<"\n";
 
-		auto* v2=static_cast<IDebugger*>(g_pluginapi->QueryInterface(typeid(IDebugger).name()));
-		require(g_pluginapi->GetVersion()==2 && v2,"desktop plugin debugger v2 facade");
-		v2->WriteCode(start,{0xaf,0xfe}); // change to the other benign synthetic NOP encoding
+		// Change to the other benign synthetic NOP encoding through the ROM editor.
+		require(EditDebugImageByte(emu,false,start,0xaf) && EditDebugImageByte(emu,false,start+1,0xfe),
+		        "edit synthetic ROM bytes");
 		bool edited=false;
 		for(unsigned i=0;i<120 && !edited;++i) {
 			gui_loop();
@@ -269,8 +263,8 @@ int main(int argc,char** argv) try {
 			edited=!lines.empty() && std::string_view(lines.front().srcbuf).starts_with("FEAF");
 			if(!edited) SDL_Delay(10);
 		}
-		require(edited,"legacy v2 code edit invalidated the actual ImGui disassembly");
-		std::cout<<"PASS plugin v2 code edit and live ImGui disassembly refresh\n";
+		require(edited,"ROM edit invalidated the actual ImGui disassembly");
+		std::cout<<"PASS ROM edit and live ImGui disassembly refresh\n";
 
 		require(tools.Configure(ExecutionBreakpoint{0x104,true}),"install address breakpoint");
         require(emu.debugEvents.instruction.HasSubscribers(),"execution point arms instruction hook");

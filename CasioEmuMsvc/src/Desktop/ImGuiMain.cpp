@@ -49,7 +49,6 @@
 #endif
 #include "StartupUi/StartupUi.h"
 #include <Gui.h>
-#include <Plugin/PluginMan.h>
 #include <ThemeManager.h>
 #include "DiscordRPC.h"
 
@@ -345,9 +344,6 @@ int RunImGui(std::map<std::string,std::string> argv_map) {
 	SDL_ShowWindow(frontend.window);
 	SDL_RaiseWindow(frontend.window);
 
-#if defined(_WIN32) || defined(__ANDROID__)
-	LoadPlugins();
-#endif
 	while (emulator.Running()) {
 		SDL_Event event{};
 		busy.store(false, std::memory_order_relaxed);

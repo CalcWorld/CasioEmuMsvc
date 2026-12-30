@@ -27,7 +27,6 @@
 #endif
 #ifndef TEST_BUILD
 #include "Rop/RopCompilerUI.h"
-#include "PluginLogWindow.hpp"
 #include "SnapshotWindow.h"
 #endif
 #include "imgui/imgui.h"
@@ -338,7 +337,6 @@ static CodeViewer* CreateDebuggerGuiWindows() {
 #endif
 	}
 #if !defined(TEST_BUILD) && !defined(CASIOEMU_CORE_WEB)
-	windows.push_back(new PluginLogWindow());
 #endif
 #if !defined(TEST_BUILD)
 	windows.push_back(snapshot_window = static_cast<SnapshotWindow*>(CreateSnapshotWindow()));

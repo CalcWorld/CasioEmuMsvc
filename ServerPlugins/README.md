@@ -1,6 +1,6 @@
 # 原生服务插件 v1
 
-[插件构建](../Plugins/README.md)生成 ExamplePlugin、MCP、PythonPlugin 三个独立动态库，安装在可执行文件旁的 `plugins/<id>/`（macOS 为 .app 同级目录）。ImGui 的旧插件和服务插件分别加载，二者 ABI 不通用。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
+[插件构建](../Plugins/README.md)生成 ExamplePlugin、MCP、PythonPlugin 三个独立动态库，安装在可执行文件旁的 `plugins/<id>/`（macOS 为 .app 同级目录）。只加载导出 `casio_plugin_v1` 的插件。ImGui 模式不加载插件。服务插件与宿主进程拥有相同权限，只安装信任的本地库。
 
 ## Android 插件 APK
 
@@ -218,7 +218,7 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 - Headless 模式下，端口相同时使用主服务的 `/mcp`，同时沿用主服务的监听地址。主服务若监听 `0.0.0.0`，MCP 也会对外开放。端口不同时 MCP 仅在本机独立端口提供服务。
 - 修改端口后重载插件，运行中的机型不受影响。新端口绑定失败时保留当前监听和插件配置，已保存的修改处于待重试状态。插件列表的 `activePort` 表示实际使用的端口。旧配置缺少端口或设置为 0 时使用默认值 8796。
 
-插件默认关闭，首次启用默认只读。取消只读并重载插件后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
+插件默认关闭，首次启用默认只读。取消只读并重载插件后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧版的 `/sse` 和 `/messages` 不再提供。请把客户端切换到 HTTP 的 `/mcp`，检查监听端口和只读设置。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 
 1. 调用 `list_instances`。仅一个实例时可省略 instanceId，多个时必须传列表中的字符串 id。没有实例时可用 `list_models` 选取本地机型并用 `launch` 传入 modelId，或在启动页手动启动。
 2. 通过 `get_status` 和 `get_capabilities` 确认暂停状态、架构和地址空间。内存读写使用空间名和绝对地址。`write_memory` 提交 value 或 bytes 二选一，批量写入失败可能已有部分单元生效。`read_code` 和 `write_code` 用字节地址，前者返回 16 位指令字，后者按低字节在前写入。反汇编按机型 unit 寻址。

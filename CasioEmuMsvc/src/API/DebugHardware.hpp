@@ -90,8 +90,6 @@ inline bool SetDebugHardware(Emulator& emu, HardwareDebugControl control, double
 	return false;
 }
 
-// The v2 plugin accepts a whole display configuration and clamps its legacy
-// members; dedicated UI/HTTP controls reject invalid individual requests above.
 inline void SetDebugDisplay(Emulator& emu, const DeviceDisplaySettings& settings) {
 	const std::lock_guard lock(emu.access_mx);
 	ordinary_lcd_history::UntrackedChange change;

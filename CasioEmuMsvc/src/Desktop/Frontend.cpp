@@ -149,7 +149,7 @@ namespace casioemu {
 		}
 	}
 
-	// ImGui and legacy plugins address the single locally presented device.
+	// ImGui addresses the single locally presented device.
 	// Native server instances never register a desktop frontend.
 	namespace { DesktopFrontend* active_frontend = nullptr; }
 

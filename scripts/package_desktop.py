@@ -22,7 +22,6 @@ import zipfile
 
 ARCHES = {"windows": ("x86", "x64"), "linux": ("x64", "arm64"), "macos": ("universal",)}
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,39}\Z", re.ASCII)
-LEGACY_WINDOWS = ("CasioEmuMsvc.Plugin.McpPlugin.dll", "CasioEmuMsvc.Plugin.McpPlugin.pdb")
 WINDOWS_RUNTIME_SUFFIXES = {".exe", ".dll", ".pdb", ".lib", ".exp", ".manifest"}
 PRODUCT = "CasioEmuMsvc"
 
@@ -162,7 +161,7 @@ def zip_plugin(destination, directory, plugin_id, platform, arch):
             add_tree(archive, source, PurePosixPath("plugins") / plugin_id, source)
 
 
-def zip_host(destination, product, install, platform, arch):
+def zip_host(destination, product, platform, arch):
     if platform == "macos":
         check(product.name == PRODUCT + ".app", f"Expected {PRODUCT}.app: {product}")
         executable = regular(product / "Contents" / "MacOS" / PRODUCT, product)
@@ -181,23 +180,13 @@ def zip_host(destination, product, install, platform, arch):
     architecture(executable, platform, arch)
     files = {executable_name: executable}
     if platform == "windows":
-        # Preserve the established Windows Release runtime/PDB files and root
-        # legacy ImGui MCP DLL. Exclude CMake build dirs, optional plugin dirs,
-        # user models, config and diagnostics, just as a clean installation should.
+        # Incremental Release directories may contain retired plugin binaries.
         for path in sorted(product.iterdir(), key=lambda item: item.name):
-            if path.name.lower() in {"casioemuheadless.exe", "casioemuheadless.pdb"}:
+            name = path.name.lower()
+            if name.startswith("casioemumsvc.plugin.") or name in {"casioemuheadless.exe", "casioemuheadless.pdb"}:
                 continue  # Left over from older incremental builds.
             if path.is_file() and (path.suffix.lower() in WINDOWS_RUNTIME_SUFFIXES or path.name == "CasioEmuHeadless.ps1"):
                 files[path.name] = regular(path, product)
-        for name in LEGACY_WINDOWS:
-            path = install / name
-            if path.exists():
-                item = regular(path, install)
-                if name in files and files[name] != item:
-                    raise PackageError(f"Legacy Windows plugin exists in both staging roots: {name}")
-                if item.suffix.lower() == ".dll":
-                    architecture(item, platform, arch, plugin=True)
-                files[name] = item
     else:
         crashpad = product / "crashpad_handler"
         if crashpad.exists():
@@ -207,8 +196,7 @@ def zip_host(destination, product, install, platform, arch):
         files["locales"] = product / "locales"
     with zipfile.ZipFile(destination, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
         for name, path in sorted(files.items()):
-            root = install if path.parent == install and name in LEGACY_WINDOWS else product
-            add_tree(archive, path, PurePosixPath(name), root)
+            add_tree(archive, path, PurePosixPath(name), product)
 
 
 def package(args):
@@ -231,7 +219,7 @@ def package(args):
     # CI to publish if one package fails. Source stages remain untouched.
     with tempfile.TemporaryDirectory(prefix="desktop-packages-", dir=output.parent) as tmp:
         temp = Path(tmp)
-        zip_host(temp / artifacts[0].file, product, install, platform, arch)
+        zip_host(temp / artifacts[0].file, product, platform, arch)
         for artifact, (plugin_id, directory) in zip(artifacts[1:], discovered):
             zip_plugin(temp / artifact.file, directory, plugin_id, platform, arch)
         for artifact in artifacts:
