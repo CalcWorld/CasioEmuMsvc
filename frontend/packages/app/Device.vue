@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { localBackend, singleWindowHost } from '../sdk/transport'
-import { defineAsyncComponent, computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
 import { ApiError, Client, transportReachable, watchConnectivity, stopInstance, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
@@ -15,8 +15,8 @@ import { navigateMobile, finishAttempt, pageParams, pageUrl } from './navigation
 import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
 import { displayRect, drawFace, drawLcd, drawSprites, geometry, isVectorPanel, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
-const CpuPanel=defineAsyncComponent(()=>import('./CpuPanel.vue'))
-const props = defineProps<{ id: string, debug: boolean }>()
+const props = defineProps<{ id: string, debug: boolean, cpuPanel: typeof import('./CpuPanel.vue')['default'] }>()
+const CpuPanel=props.cpuPanel
 const client = new Client()
 if(!props.debug && usesNativeWindows()) watchEffect(()=>setStopOnClose(stopOnClose.value))
 function leavingEmulator(event:PageTransitionEvent) {
