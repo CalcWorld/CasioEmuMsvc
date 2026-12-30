@@ -11,7 +11,7 @@ import { popupRect } from './windows'
 import DebugPanel from './DebugPanel.vue'
 import { t } from './i18n'
 import { panelPicture } from './panelPicture'
-import { navigateMobile, finishAttempt, pageParams, pageUrl } from './navigation'
+import { consumeBack, navigateMobile, finishAttempt, pageParams, pageUrl } from './navigation'
 import { takePreview, reportLaunch, launchReadyTimeout } from './launch'
 import { displayRect, drawFace, drawLcd, drawSprites, geometry, isVectorPanel, panelBackground, position, prepareSprites, statusImage } from '../renderer'
 
@@ -382,10 +382,10 @@ function separate() {
 }
 function mobileBack(event:Event) {
   if(event.defaultPrevented)return
-  if(menu.value){menu.value=false;event.preventDefault()}
-  else if(zooming.value){toggleZoom();event.preventDefault()}
-  else if(panelOpen.value){panelOpen.value=false;event.preventDefault()}
-  else {event.preventDefault();void goBack()}
+  if(menu.value){consumeBack(event,'device.menu');menu.value=false}
+  else if(zooming.value){consumeBack(event,'device.zoom');toggleZoom()}
+  else if(panelOpen.value){consumeBack(event,'device.panel');panelOpen.value=false}
+  else {consumeBack(event,'device.leave');void goBack()}
 }
 function mobileBackground(){mobileVisible=false;input.release();stopBuzzer()}
 function mobileForeground(){mobileVisible=true;listenBuzzer()}

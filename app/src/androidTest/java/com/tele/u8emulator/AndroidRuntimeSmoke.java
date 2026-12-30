@@ -82,7 +82,7 @@ public class AndroidRuntimeSmoke {
         // Capture only known controls/statuses in the synthetic fixture,
         // never full page HTML, input values, or application data.
         try {
-            return eval("(()=>{const q=s=>document.querySelector(s),text=e=>e?.textContent?.trim().slice(0,240),m=q('[data-plugin=MCP]');return {path:location.pathname,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({id:d.getAttribute('aria-labelledby'),heading:text(d.querySelector('h2')),busy:d.querySelector('[aria-busy=true]')!==null,buttons:[...d.querySelectorAll('button')].map(b=>({text:text(b),disabled:b.disabled}))})),mcp:m?{text:text(m),error:text(m.querySelector('[role=alert]')),pending:!!m.querySelector('.pending'),toggle:m.querySelector('.toggle')?.className}:null,toast:text(q('.operation-toast')),connection:text(q('.connection-message')),debug:!!q('aside.debug'),menu:!!q('.device-shell .menu'),zoom:!!q('.zoom-controls'),editor:document.activeElement?.matches('input.hex-cell')||false,visualHeight:window.visualViewport?.height,layoutHeight:innerHeight,backEvents:window.testBackEvents??null}})()");
+            return eval("(()=>{const q=s=>document.querySelector(s),text=e=>e?.textContent?.trim().slice(0,240),m=q('[data-plugin=MCP]');return {path:location.pathname,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>({id:d.getAttribute('aria-labelledby'),heading:text(d.querySelector('h2')),busy:d.querySelector('[aria-busy=true]')!==null,buttons:[...d.querySelectorAll('button')].map(b=>({text:text(b),disabled:b.disabled}))})),mcp:m?{text:text(m),error:text(m.querySelector('[role=alert]')),pending:!!m.querySelector('.pending'),toggle:m.querySelector('.toggle')?.className}:null,toast:text(q('.operation-toast')),connection:text(q('.connection-message')),debug:!!q('aside.debug'),menu:!!q('.device-shell .menu'),zoom:!!q('.zoom-controls'),editor:document.activeElement?.matches('input.hex-cell')||false,visualHeight:window.visualViewport?.height,layoutHeight:innerHeight,documentFocus:document.hasFocus(),active:document.activeElement?.tagName,backEvents:window.testBackEvents??null,backTrace:window.testBackTrace}})()");
         } catch (Exception|AssertionError unavailable) {
             return "WebView state unavailable: "+unavailable.getMessage();
         }
@@ -156,6 +156,46 @@ public class AndroidRuntimeSmoke {
     }
     private void back() throws Exception {
         instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+    }
+    private void backFromDebugger() throws Exception {
+        // Capture the state at dispatch too. A menu or dialog may already be
+        // gone by the time the Java assertion reports its timeout.
+        String before=eval("""
+            (()=>{
+                const state=()=>({
+                    debug:!!document.querySelector('aside.debug'),
+                    menu:!!document.querySelector('.device-shell .menu'),
+                    zoom:!!document.querySelector('.zoom-controls'),
+                    dialog:!!document.querySelector('dialog[open]'),
+                    documentFocus:document.hasFocus(),active:document.activeElement?.tagName,
+                    visualHeight:window.visualViewport?.height,layoutHeight:innerHeight
+                });
+                window.testBackEvents=0;
+                window.testBackTrace=[];
+                window.testBackListener=event=>{
+                    if(++window.testBackEvents>4)return;
+                    const entry=state();
+                    window.testBackTrace.push(entry);
+                    queueMicrotask(()=>{
+                        entry.prevented=event.defaultPrevented;
+                        entry.handler=event.backHandler??null;
+                    });
+                };
+                window.addEventListener('emu-back',window.testBackListener,true);
+                return state();
+            })()
+            """);
+        android.util.Log.i("AndroidRuntimeSmoke","Before Back: "+before+" IME="+imeVisible()+" gameFocus="+gameFocused());
+        try {
+            back();
+            waitJs("location.pathname==='/emu/'&&!document.querySelector('aside.debug')&&window.testBackEvents===1");
+        } finally {
+            android.util.Log.i("AndroidRuntimeSmoke","After Back: "+webState()+" IME="+imeVisible()+" gameFocus="+gameFocused());
+            try {
+                eval("window.removeEventListener('emu-back',window.testBackListener,true);"+
+                    "delete window.testBackListener;delete window.testBackTrace;delete window.testBackEvents");
+            } catch(Exception|AssertionError ignored){} // Navigation may have retired the document.
+        }
     }
     private static byte[] readBytes(InputStream in) throws java.io.IOException {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -681,8 +721,7 @@ public class AndroidRuntimeSmoke {
             click("#panel-watch .cpu-controls button:first-child");
             waitJs("document.querySelector('#panel-watch .cpu-controls button:nth-child(2):disabled')");
             waitFocus(true);waitImeHidden();
-            eval("window.testBackEvents=0;window.addEventListener('emu-back',()=>++window.testBackEvents,{once:true,capture:true})");
-            back();waitJs("location.pathname==='/emu/'&&!document.querySelector('aside.debug')&&window.testBackEvents===1");
+            backFromDebugger();
             File saved=new File(target.getExternalFilesDir(null),"models/fixture-browser/ram.dmp");
             key("keydown");waitLcd(true);
             long previousSave=saved.lastModified();

@@ -1,6 +1,7 @@
 import { createApp, watchEffect } from 'vue'
 import { darkMode, theme } from './preferences'
 import { nativeBridge } from '../sdk/transport'
+import { consumeBack } from './navigation'
 import './theme.css'
 import App from './App.vue'
 import { t } from './i18n'
@@ -15,7 +16,7 @@ window.addEventListener('emu-back',event=>{
   const dialogs=document.querySelectorAll<HTMLDialogElement>('dialog[open]')
   const dialog=dialogs[dialogs.length-1]
   if(!dialog)return
-  event.preventDefault()
+  consumeBack(event,'dialog')
   if(dialog.dispatchEvent(new Event('cancel',{cancelable:true})))dialog.close()
 },true)
 const host=nativeBridge()

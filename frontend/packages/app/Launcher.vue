@@ -11,6 +11,7 @@ import { importModelFiles } from './launcher/modelFiles'
 import ModelOptions from './launcher/ModelOptions.vue'
 import CloseDialog from './CloseDialog.vue'
 import { desktopActions, finishNativeClose, modelAction } from './host'
+import { consumeBack } from './navigation'
 import ModelActions from './launcher/ModelActions.vue'
 import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
 import { useEmulatorWindows } from './launcher/useEmulatorWindows'
@@ -242,7 +243,8 @@ const exitDialog=ref<InstanceType<typeof CloseDialog>>()
 let quitApplication=false
 function confirmExit(event:Event) {
   if(event.defaultPrevented)return
-  event.preventDefault()
+  if(event.type==='emu-back')consumeBack(event,'launcher.exit')
+  else event.preventDefault()
   if(editor.value?.isSaving())return
   quitApplication=event.type==='emu-before-quit'
   exitDialog.value?.open()
@@ -255,7 +257,7 @@ function exitConfirmed(){
 function mobileBack(event:Event) {
   if(event.defaultPrevented || location.pathname.startsWith('/emu'))return
   if(!editing.value){confirmExit(event);return}
-  event.preventDefault()
+  consumeBack(event,'launcher.editor')
   editor.value?.requestBack()
 }
 let refreshTimer:number

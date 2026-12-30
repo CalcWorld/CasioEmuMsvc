@@ -1,4 +1,11 @@
 import { localBackend } from '../sdk/transport.ts'
+
+// Keep the reason on this event only, so a WebView test can inspect it after dispatch.
+export function consumeBack(event:Event & {backHandler?:string},handler:string) {
+  event.backHandler=handler
+  event.preventDefault()
+}
+
 // A single Android document keeps the launcher, its scroll position and decoded images alive.
 export function navigateMobile(url:string) {
   history.replaceState(null,'',url)
