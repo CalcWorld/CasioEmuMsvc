@@ -113,6 +113,16 @@ const defs = computed(() => geometry(model.value?.defs ?? ''))
 const layout = computed(()=>model.value ?? (preview.value?.face ? preview.value : undefined))
 const vectorPanel=computed(()=>layout.value && isVectorPanel(layout.value))
 const ratio = computed(()=>layout.value ? layout.value.face[2]/layout.value.face[3] : 1)
+// Docking the debugger resizes the stage without resizing the window.
+const stage=ref<HTMLElement>()
+const stageSize=shallowRef({width:0,height:0})
+watch(stage,(el,_,onCleanup)=>{
+  if(!el)return
+  const observer=new ResizeObserver(([entry])=>{stageSize.value=entry.contentRect})
+  observer.observe(el)
+  onCleanup(()=>observer.disconnect())
+})
+const machineWidth=computed(()=>Math.min(stageSize.value.width,stageSize.value.height*ratio.value)+'px')
 const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 type PaintedPlane={canvas:HTMLCanvasElement,model:Model,width:number,height:number,alpha:Uint8Array}
 let paintedLcd:PaintedPlane|undefined
@@ -457,9 +467,9 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg>
         </button>
       </div>
-      <section v-if="layout" class="stage" :style="{backgroundColor}" :class="{zooming}"
+      <section v-if="layout" ref="stage" class="stage" :style="{backgroundColor}" :class="{zooming}"
         @touchstart="gesture" @touchmove="gesture" @touchend="gesture" @touchcancel="gesture">
-      <div class="machine" :style="{transform:zoom===100?undefined:'scale('+zoom/100+')',visibility:decoded?'visible':'hidden',aspectRatio:String(ratio),width:'min(100cqw, '+ratio*100+'cqh)'}">
+      <div class="machine" :style="{transform:zoom===100?undefined:'scale('+zoom/100+')',visibility:decoded?'visible':'hidden',aspectRatio:String(ratio),width:machineWidth}">
         <img ref="panel" :src="url || undefined" @load="decodePanel" v-show="vectorPanel" @error="panelFailed=true" draggable="false" alt="">
         <canvas v-if="!vectorPanel" ref="face" :width="layout.face[2]" :height="layout.face[3]"/>
         <template v-if="model">

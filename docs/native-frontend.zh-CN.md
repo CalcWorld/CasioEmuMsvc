@@ -87,6 +87,10 @@ ImGui 与原生服务直接调用相同的工具逻辑。窗口和浏览器标�
 
 原生 `Game` Activity 使用系统 WebView。要求 Android 7.0（API 24）及以上，系统 WebView 需支持 AndroidX WebKit 消息监听。
 
+消息监听只决定宿主能否建立通信。机身和 LCD 的显示还依赖布局，所有前端通过 `ResizeObserver` 测量机身可用区域，按机型比例缩放。回归测试在横竖屏下检查显示尺寸，防止图片已加载、LCD 数据正常但机身尺寸为零。Android 7.0 已用 WebView 101 和 116 验证，不把 101 当作最低版本分界。
+
+`AndroidRuntimeSmoke` 使用 x86_64 测试构建和独立的测试机型，需同时安装 ExamplePlugin 和 MCP 调试包。除启动器路径外，还验证机型快捷方式直接启动。按 WebView 能力检查二进制或字符串传输，主动终止渲染进程的恢复测试仅在 API 29 及以上执行。
+
 ```text
 Game Activity / WebView
     │ AndroidX WebMessage + JNI（虚拟 HTTPS 本地资源）

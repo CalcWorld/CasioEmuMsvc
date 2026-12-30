@@ -2,11 +2,13 @@ package com.tele.u8emulator;
 
 import android.app.Instrumentation;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.content.pm.ActivityInfo;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -18,9 +20,11 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.webkit.WebViewFeature;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -104,13 +108,25 @@ public class AndroidRuntimeSmoke {
         eval(card(name)+".querySelector('.primary').click()");
         waitJs("location.pathname==='/emu/'&&!document.querySelector('.connection-message')&&document.querySelector('.machine img')?.naturalWidth&&document.querySelector('.lcd')");
         waitJs("window.casioAndroid&&typeof window.casioAndroid.onmessage==='function'");
+        waitPanelSize();
         // Observe actual renderer ArrayBuffers (not hypothetical support from
         // the Android API). Keep the SDK's original callback and credit flow.
         eval("(()=>{window.__binary=0;window.__fallback=0;window.__invalidBinary=false;const host=casioAndroid;const receive=host.onmessage;host.onmessage=e=>{if(e.data instanceof ArrayBuffer){if(e.data.byteLength>8)window.__binary++;else window.__invalidBinary=true}else if(typeof e.data==='string'){try{const m=JSON.parse(e.data);if(m.type==='packet'&&typeof m.payload==='string')window.__fallback++}catch{}}receive(e)};return true})()");
         waitLcd(false);
         key("keydown");waitLcd(true);
         key("keyup");waitLcd(false);
-        waitJs("window.__binary>=2&&!window.__invalidBinary&&window.__fallback===0");
+        if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER))
+            waitJs("window.__binary>=2&&!window.__invalidBinary&&window.__fallback===0");
+        else
+            waitJs("window.__binary===0&&window.__fallback>=2");
+    }
+    private void waitPanelSize() throws Exception {
+        // A decoded image and a working LCD canvas can both have zero CSS size.
+        waitJs("(()=>{const stage=document.querySelector('.stage'),machine=document.querySelector('.machine');"
+            +"if(!stage||!machine||getComputedStyle(machine).visibility!=='visible')return false;"
+            +"const ratio=parseFloat(machine.style.aspectRatio),w=Math.min(stage.clientWidth,stage.clientHeight*ratio);"
+            +"return w>0&&machine.offsetHeight>0&&Math.abs(machine.offsetWidth-w)<=2"
+            +"&&Math.abs(machine.offsetHeight-w/ratio)<=2})()");
     }
     // The generated ROM mirrors KI1 and KI2 onto dots 6 and 5.
     // Adjacent dot 7 is their simultaneous neutral reference.
@@ -141,9 +157,15 @@ public class AndroidRuntimeSmoke {
     private void back() throws Exception {
         instrument.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
     }
+    private static byte[] readBytes(InputStream in) throws java.io.IOException {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        byte[] buffer=new byte[8192];
+        for(int n;(n=in.read(buffer))!=-1;)out.write(buffer,0,n);
+        return out.toByteArray();
+    }
     private String shell(String cmd) throws Exception {
         try(InputStream in=new ParcelFileDescriptor.AutoCloseInputStream(instrument.getUiAutomation().executeShellCommand(cmd))){
-            return new String(in.readAllBytes(),StandardCharsets.UTF_8);
+            return new String(readBytes(in),StandardCharsets.UTF_8);
         }
     }
     private String gameComponent(){return target.getPackageName()+"/com.tele.u8emulator.Game";}
@@ -221,6 +243,15 @@ public class AndroidRuntimeSmoke {
         if(!focusWithin(focused,10000))fail("Expected Game focus="+focused+"; "+focusState());
     }
     private String documentPickerPackage(boolean save) throws Exception {
+        // API 24 lacks the shell resolver flags. Package visibility filtering starts at 30.
+        if(Build.VERSION.SDK_INT<30){
+            ComponentName picker=new Intent(save?Intent.ACTION_CREATE_DOCUMENT:Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(save?"text/plain":"*/*")
+                .resolveActivity(target.getPackageManager());
+            assertNotNull("No system document picker resolved",picker);
+            assertNotEquals("Ambiguous system document picker","android",picker.getPackageName());
+            return picker.getPackageName();
+        }
         // Resolve the same action/MIME as Game, from the test shell (which
         // does not have the target app's package-visibility filtering).
         String resolved=shell("cmd package resolve-activity --brief --query-flags 65536 -a "
@@ -403,10 +434,14 @@ public class AndroidRuntimeSmoke {
             assertEquals("Retry must not reopen the picker",1,pick.getHits());
         }finally{instrument.removeMonitor(pick);}
         File original=new File(target.getExternalFilesDir(null),"models/fixture-browser");
-        for(String name:new String[]{"test.bin","face.svg"})
-            assertArrayEquals(java.nio.file.Files.readAllBytes(new File(original,name).toPath()),
-                              java.nio.file.Files.readAllBytes(new File(imported,name).toPath()));
+        for(String name:new String[]{"test.bin","face.svg"}){
+            try(InputStream expected=new FileInputStream(new File(original,name));
+                InputStream actual=new FileInputStream(new File(imported,name))){
+                assertArrayEquals(readBytes(expected),readBytes(actual));
+            }
+        }
     }
+    @androidx.annotation.RequiresApi(29)
     private void rendererRecovery() throws Exception {
         AtomicReference<WebView> old=new AtomicReference<>();
         instrument.runOnMainSync(()->{
@@ -479,7 +514,7 @@ public class AndroidRuntimeSmoke {
             byte[] body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}".getBytes(StandardCharsets.UTF_8);
             rpc.getOutputStream().write(("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:8796\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "+body.length+"\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
             rpc.getOutputStream().write(body);rpc.getOutputStream().flush();
-            String response=new String(rpc.getInputStream().readAllBytes(),StandardCharsets.UTF_8);
+            String response=new String(readBytes(rpc.getInputStream()),StandardCharsets.UTF_8);
             assertTrue(response.startsWith("HTTP/1.1 200")||response.startsWith("HTTP/1.0 200"));
             int offset=response.indexOf("\r\n\r\n");
             assertTrue(offset>=0);
@@ -490,7 +525,11 @@ public class AndroidRuntimeSmoke {
         toggleMCP(false);
         click("nav button:nth-child(2)");
     }
-    private void stop(String name) throws Exception {
+    private void backAndStop(String name) throws Exception {
+        waitFocus(true);
+        waitImeHidden();
+        instrument.waitForIdleSync();
+        back();
         waitJs("location.pathname==='/'&&"+card(name)+"?.querySelector('.stop:not(:disabled)')");
         eval(card(name)+".querySelector('.stop').click()");
         waitJs(card(name)+"?.querySelector('.primary:not(:disabled)')");
@@ -503,6 +542,20 @@ public class AndroidRuntimeSmoke {
         try(FileInputStream in=new FileInputStream(file)){return in.read();}
         catch(Exception missing){return -1;}
     }
+    @Test public void shortcutStartsWithVisibleCalculator() throws Exception {
+        fixture("fixture-browser");
+        Intent shortcut=new Intent(target,Game.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("model_path","models/fixture-browser");
+        activity=(Game)instrument.startActivitySync(shortcut);
+        try {
+            waitJs("location.pathname==='/emu/'&&document.querySelector('.lcd')");
+            waitPanelSize();
+            waitLcd(false);
+            key("keydown");waitLcd(true);
+            key("keyup");waitLcd(false);
+        } finally {instrument.runOnMainSync(activity::finish);}
+    }
+
     @Test public void runtimeTextUsesPackagedLocales() throws Exception {
         android.content.SharedPreferences prefs=target.getSharedPreferences("frontend",Context.MODE_PRIVATE);
         String saved=prefs.getString("locale",null);
@@ -592,9 +645,11 @@ public class AndroidRuntimeSmoke {
             launch("fixture-browser");
             instrument.runOnMainSync(()->activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             waitJs("innerWidth>innerHeight&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
+            waitPanelSize();
             instrument.runOnMainSync(()->activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
             waitJs("innerHeight>innerWidth&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
-            rendererRecovery();
+            waitPanelSize();
+            if(Build.VERSION.SDK_INT>=29)rendererRecovery();
             independentKeys();
             // The plugin's actual DivKit UI is backed by its loaded native .so.
             click(".device-menu");
@@ -640,14 +695,14 @@ public class AndroidRuntimeSmoke {
             waitLcd(false);
             key("keydown");waitLcd(true);
             key("keyup");waitLcd(false);
-            back();stop("fixture-browser");
+            backAndStop("fixture-browser");
             // Existing Android launcher shortcuts explicitly address Game and
             // deliver model_path, without a new component or ABI.
             String shortcut=shell("am start -W -n "+gameComponent()+" --es model_path models/fixture-second");
             assertTrue(shortcut,shortcut.contains("Status: ok"));
             waitJs("location.pathname==='/emu/'&&document.querySelector('.lcd')&&!document.querySelector('.connection-message')");
-            back();stop("fixture-second");
-            launch("fixture-browser");back();stop("fixture-browser");
+            backAndStop("fixture-second");
+            launch("fixture-browser");backAndStop("fixture-browser");
             assertFalse("No default listener after worker restart",portOpen());
         } catch(Exception|AssertionError failure) {
             // Capture the actual synthetic AVD window before finishing Game.

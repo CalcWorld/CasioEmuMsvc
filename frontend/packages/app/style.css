@@ -96,7 +96,7 @@ article.running { border-color:#69a799 }
   .launcher-tools { gap: 8px; }
   .launcher article .tool-action { min-height: 38px; }
 }
-.workspace { background:#17191a; width:100%; height:100dvh; display:flex; overflow:hidden; user-select:none }
+.workspace { background:#17191a; width:100%; height:100vh; height:100dvh; display:flex; overflow:hidden; user-select:none }
 .device-shell {--bar-height:44px;display:flex;flex-direction:column;flex:1;position:relative;min-width:0;min-height:0}
 .device-bar,.zoom-controls {display:flex;align-items:center;background:var(--surface);gap:8px;flex:none}
 .device-bar {border-bottom:1px solid var(--line);height:var(--bar-height);z-index:2}
@@ -109,7 +109,7 @@ article.running { border-color:#69a799 }
 .zoom-controls output {font-variant-numeric:tabular-nums}
 .stage.zooming {touch-action:none}
 .zooming .machine,.zooming .key {pointer-events:none}
-.stage { overflow:hidden;flex:1; min-width:0; min-height:0; container-type:size; display:grid; place-items:center }
+.stage { overflow:hidden;flex:1; min-width:0; min-height:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center }
 .machine { position:relative; isolation:isolate; touch-action:none }
 .machine>* { position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .lcd { image-rendering:pixelated }

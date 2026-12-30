@@ -316,6 +316,8 @@ public class Game extends Activity {
         if(saved!=null && trusted(Uri.parse(saved.getString("page",""))))lastUrl=saved.getString("page");
         if(saved!=null)REQUESTS.accumulateAndGet(saved.getInt("nextRequest",100),Math::max);
         readIntent(getIntent());
+        String initialModel=pendingModel;
+        pendingModel=null;
         HOST.execute(()->{
             try {
                 if (!nativeRunning) {
@@ -331,10 +333,15 @@ public class Game extends Activity {
                         utf8(pluginDirectory.getAbsolutePath()));
                     if(!nativeRunning)throw new IOException("Native runtime unavailable");
                 }
+                // A cold shortcut has no mounted launcher to receive emu-shortcut.
+                // Load one document so navigation cannot invalidate its pending IPC.
+                String initialUrl=initialModel==null?"":shortcutUrl(initialModel);
                 MAIN.post(()->{
                     if(destroyed)return;
                     nativeForeground(foreground);
-                    createWebView(lastUrl);
+                    createWebView(initialUrl.isEmpty()?lastUrl:ORIGIN+initialUrl);
+                    if(initialModel!=null&&initialUrl.isEmpty())
+                        Toast.makeText(this,RuntimeText.get(this,"StartupUI.ModelUnavailable"),Toast.LENGTH_SHORT).show();
                     consumeIntent();
                 });
             }catch(Exception failure){MAIN.post(()->showFatal(RuntimeText.get(this,"StartupUI.RuntimeFailed")));}
@@ -511,8 +518,14 @@ public class Game extends Activity {
                 WebResourceResponse response=loader.shouldInterceptRequest(uri);
                 return response==null?missing(404):response;
             }
+            // createWebView already allocated the first document before loadUrl.
+            // Its first bridge message may arrive before onPageStarted.
+            private boolean firstPage=true;
             @Override public void onPageStarted(WebView view,String url,Bitmap favicon) {
-                if(view==web && trusted(url)){lastUrl=url;invalidateDocument();}
+                if(view!=web || !trusted(url))return;
+                lastUrl=url;
+                if(!firstPage)invalidateDocument();
+                firstPage=false;
             }
             @Override public void doUpdateVisitedHistory(WebView view,String url,boolean reload) {
                 if(view==web && trusted(url))lastUrl=url;
@@ -621,19 +634,22 @@ public class Game extends Activity {
         String model=intent.getStringExtra("model_path");
         if(model!=null && !model.isEmpty()){pendingModel=model;intent.removeExtra("model_path");}
     }
+    private String shortcutUrl(String folder) {
+        File path=new File(folder);
+        if(!path.isAbsolute())path=new File(dataDirectory,folder);
+        String id=text(nativeShortcut(utf8(path.getAbsolutePath())));
+        return id.isEmpty()?"":"/emu/#?id="+Uri.encode(id);
+    }
     private void consumeIntent() {
         if(web==null)return;
         if(pendingGrant!=null){nativeApproval(utf8(pendingGrant));pendingGrant=null;}
         if(pendingModel!=null) {
             String folder=pendingModel;pendingModel=null;
             HOST.execute(()->{
-                File path=new File(folder);
-                if(!path.isAbsolute())path=new File(dataDirectory,folder);
-                String id=text(nativeShortcut(utf8(path.getAbsolutePath())));
+                String url=shortcutUrl(folder);
                 MAIN.post(()->{
                     if(destroyed || web==null)return;
-                    if(!id.isEmpty()) {
-                        String url="/emu/#?id="+Uri.encode(id);
+                    if(!url.isEmpty()) {
                         web.evaluateJavascript("window.dispatchEvent(new CustomEvent('emu-shortcut',{cancelable:true,detail:"+JSONObject.quote(url)+"}))",
                             result->{if("true".equals(result)&&web!=null)web.loadUrl(ORIGIN+url);});
                     }

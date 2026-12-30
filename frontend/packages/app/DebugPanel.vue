@@ -34,6 +34,7 @@ function visibleHeight(){
   return view && view.scale===1 ? view.height : innerHeight
 }
 const available=ref(visibleHeight())
+const layoutHeight=ref(innerHeight)
 function fitFloating(value:typeof layout | ReturnType<typeof fitPanel>) {
   const bar=44
   const rect=fitPanel({...value,top:value.top-bar},innerWidth,Math.max(1,available.value-bar),folded.value,barHeight.value)
@@ -47,12 +48,13 @@ function save(){
 const style = computed(()=>{
   const viewport={'--available':available.value+'px'}
   if (props.standalone) return viewport
-  if (!floating.value) return {...viewport,'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value+'dvh'}
+  if (!floating.value) return {...viewport,'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value,'--unit':layoutHeight.value/100+'px'}
   const {left,top,width,height} = rect.value
   return {opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:(folded.value?barHeight.value:height)+'px'}
 })
 function fit() {
   available.value=visibleHeight()
+  layoutHeight.value=innerHeight
   bottom.value=narrow.matches
   rect.value = fitFloating(layout)
 }
@@ -151,12 +153,12 @@ onBeforeUnmount(()=>{
 .splitter:hover::after,.splitter:active::after {background:var(--primary)}
 @media(max-width:690px){
   .docked {
-    --slot:clamp(min(160px,45dvh),var(--bottom-size),85dvh);
+    --slot:clamp(min(160px,45 * var(--unit)),var(--bottom-size) * var(--unit),85 * var(--unit));
     --height:min(var(--slot),max(0px,calc(var(--available) - 44px)));
     flex-basis:var(--height);max-width:none;
     margin-bottom:calc(var(--slot) - var(--height));
     /* Keep the original slot in the flex layout even for a tall dock. */
-    bottom:calc(100dvh - var(--available) - var(--slot) + var(--height));
+    bottom:calc(100 * var(--unit) - var(--available) - var(--slot) + var(--height));
   }
   .splitter {inset:-5px 0 auto;width:auto;height:10px;cursor:row-resize}
   .splitter::after {inset:3px calc(50% - 24px)}
