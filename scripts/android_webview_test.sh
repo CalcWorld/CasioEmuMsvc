@@ -124,9 +124,17 @@ immersive_confirmation=$("$adb" shell settings get secure immersive_mode_confirm
     emulator_failure "Android immersive-mode tutorial was not acknowledged"
 # Fresh synthetic test device, no live model provider or public updater traffic.
 # The explicitly enabled plugin is exercised over loopback, which stays available.
-"$adb" shell cmd connectivity airplane-mode enable
-"$adb" shell svc wifi disable
-"$adb" shell svc data disable
+# Airplane mode disables cellular data even when the phone service is still
+# starting (or absent). Wi-Fi can stay enabled independently on Android.
+"$adb" shell cmd connectivity airplane-mode enable || emulator_failure "Could not enable airplane mode"
+"$adb" shell svc wifi disable || emulator_failure "Could not disable Wi-Fi"
+adb_network_isolated() {
+    local airplane wifi
+    airplane=$(timeout 5 "$adb" shell cmd connectivity airplane-mode) || return 1
+    wifi=$(timeout 5 "$adb" shell settings get global wifi_on) || return 1
+    [ "${airplane//$'\r'/}" = enabled ] && [ "${wifi//$'\r'/}" = 0 ]
+}
+wait_for_android 'airplane mode and Wi-Fi off' adb_network_isolated
 # Install only x86_64 debug artifacts from this build, preserving production ARM releases.
 "$adb" install -r app/build/outputs/apk/debug/*-debug-x86_64-*.apk
 for apk in android-plugins/build/outputs/apk/*/debug/*-x86_64-debug.apk; do

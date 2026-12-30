@@ -111,6 +111,23 @@ elif tool == "adb":
         if mode == "immersive_get_failure": sys.exit(6)
         assert (root / "immersive-confirmed").exists()
         print("null" if mode == "immersive_not_confirmed" else "confirmed\r")
+    elif args == ["shell", "svc", "data", "disable"]:
+        print("cmd: Can't find service: phone", file=sys.stderr)
+        sys.exit(20)
+    elif args == ["shell", "cmd", "connectivity", "airplane-mode", "enable"]:
+        record("airplane-enable")
+        if mode == "airplane_failure": sys.exit(1)
+    elif args == ["shell", "svc", "wifi", "disable"]:
+        record("wifi-disable")
+        if mode == "wifi_failure": sys.exit(1)
+    elif args == ["shell", "cmd", "connectivity", "airplane-mode"]:
+        record("airplane-check")
+        print("enabled\r")
+    elif args == ["shell", "settings", "get", "global", "wifi_on"]:
+        record("wifi-check")
+        flag = root / "wifi-switching"
+        print("1" if mode == "wifi_delayed" and not flag.exists() else "0\r")
+        flag.touch()
     elif args[:2] == ["install", "-r"]:
         assert ready.exists() and pathlib.Path(args[2]).is_file()
         record("adb-install")
@@ -195,10 +212,27 @@ class AndroidWebViewBootstrap(unittest.TestCase):
         self.assertEqual(events.count("adb-install"), 4)
         self.assertLess(events.index("adb-boot"), events.index("immersive-confirm"))
         self.assertLess(events.index("immersive-confirm"), events.index("immersive-readback"))
-        self.assertLess(events.index("immersive-readback"), events.index("adb-install"))
+        self.assertLess(events.index("immersive-readback"), events.index("airplane-enable"))
+        self.assertLess(events.index("airplane-enable"), events.index("airplane-check"))
+        self.assertLess(events.index("wifi-disable"), events.index("wifi-check"))
+        self.assertLess(events.index("airplane-check"), events.index("adb-install"))
+        self.assertLess(events.index("wifi-check"), events.index("adb-install"))
         self.assertEqual(events[-2:], ["instrument", "emulator-stopped"])
         self.assertEqual(len({r["home"] for r in trace if r["event"] in
                               ("avd-create", "avd-list", "emulator-launch")}), 1)
+
+    def test_waits_for_wifi_to_turn_off(self):
+        result, trace, _ = self.run_case("wifi_delayed")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        events = [r["event"] for r in trace]
+        self.assertEqual(events[:events.index("adb-install")].count("wifi-check"), 2)
+
+    def test_network_setup_failure_stops_before_install(self):
+        for mode in ("airplane_failure", "wifi_failure"):
+            with self.subTest(mode=mode):
+                result, trace, _ = self.run_case(mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("adb-install", [r["event"] for r in trace])
 
     def test_missing_definition_and_discovery_fail_before_build(self):
         for mode, message in (("missing_ini", "definition was not created"),
