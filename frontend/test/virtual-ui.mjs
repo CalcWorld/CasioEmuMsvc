@@ -22,12 +22,12 @@ async function run(folder,color,full){
     }
     const height=id==='trace'?32:24
     const nodes=list.locator(selector)
-    await nodes.first().waitFor()
+    await nodes.first().waitFor({state:'attached'})
     await wait(200)
-    const attr=step===1?'data-line':'data-addr'
+    const attr=step===1?'data-line':'data-cell-addr'
     const head=async()=>Number(await nodes.first().getAttribute(attr))
     let n=await head()
-    const fixed=id==='trace'?'.trace-row > *':id==='code'?'.op-line > *':'.hex-cell,.mem-row i'
+    const fixed=id==='trace'?'.trace-row > *':id==='code'?'.op-line > *':'.mem-row .hex-cell,.mem-row i'
     const slots=await list.evaluateHandle((root,selector)=>{
       const box=root.getBoundingClientRect()
       return Array.from(root.querySelectorAll(selector),el=>{
@@ -61,10 +61,10 @@ async function run(folder,color,full){
         const cells=root.querySelectorAll(fixed)
         if(cells.length!==slots.length)return 'count'
         return slots.findIndex(({el,x,y},i)=>{
-          // Only the selected slot swaps its button for a text input.
+          // Every physical row cell is fixed. The single movable editor
+          // is a separate overlay and is tested by the focus regression.
           const current=cells[i],r=current.getBoundingClientRect()
-          const swapped=el.matches('.hex-cell')&&current.matches('.hex-cell')&&el.tagName!==current.tagName
-          return (!swapped&&el!==current)||x!==r.left-box.left||y!==r.top-box.top
+          return el!==current||x!==r.left-box.left||y!==r.top-box.top
         })
       },{slots,fixed})
       assert.equal(mismatch,-1,id+' changed slot '+mismatch)
@@ -106,6 +106,11 @@ async function run(folder,color,full){
     await wait(200)
     console.log(id,'fixed cells',count,'range',await head(),end)
   }
+  async function byteAt(scope,index){
+    const slot=scope.locator('.mem-row [data-cell-addr]').nth(index)
+    await slot.waitFor({state:'attached'})
+    return scope.locator('[data-addr="'+await slot.getAttribute('data-cell-addr')+'"]')
+  }
   async function change(cell){
     await cell.waitFor()
     await wait(200)
@@ -137,13 +142,13 @@ async function run(folder,color,full){
     console.log('background',folder,color)
     if(!full)return
     await page.goto(base+'/debugger/?id='+m.id)
-    await scroll('Ram','.hex-cell[data-addr]',16)
+    await scroll('Ram','.mem-row [data-cell-addr]',16)
     const addr=page.locator('#panel-Ram form input')
     await addr.fill('9188')
     await addr.press('Enter')
     await page.locator('#panel-Ram .hex-cell.marked[data-addr="37256"]').waitFor()
     const colors=await page.locator('#panel-Ram .hex-cell.marked').evaluateAll(inputs=>
-      inputs.filter(el=>Number(el.dataset.addr)>=0x9188).slice(0,6).map(el=>getComputedStyle(el).backgroundColor))
+      inputs.filter(el=>Number(el.dataset.addr)>=0x9188).sort((a,b)=>Number(a.dataset.addr)-Number(b.dataset.addr)).slice(0,6).map(el=>getComputedStyle(el).backgroundColor))
     const [blue,,green]=colors
     assert.notEqual(blue,green)
     assert.deepEqual(colors,[blue,blue,green,green,blue,blue])
@@ -151,14 +156,15 @@ async function run(folder,color,full){
     assert.ok(marked>0&&marked<await page.locator('#panel-Ram .hex-cell[data-addr]').count())
     await addr.fill('9000')
     await addr.press('Enter')
-    await change(page.locator('#panel-Ram .hex-cell[data-addr]').nth(10))
+    await change(await byteAt(page.locator('#panel-Ram'),10))
     // A second debugger must not revert a write when an untouched cell loses focus.
     const peer=await browser.newPage()
     try{
       await peer.goto(page.url())
       await peer.click('#tab-Ram')
-      const cell=page.locator('#panel-Ram .hex-cell[data-addr]').nth(10)
-      const other=peer.locator('#panel-Ram .hex-cell[data-addr]').nth(10)
+      const cell=await byteAt(page.locator('#panel-Ram'),10)
+      const selected=await cell.getAttribute('data-addr')
+      const other=peer.locator('#panel-Ram [data-addr="'+selected+'"]')
       await other.click()
       const old=await other.inputValue()
       const next=old==='AA'?'55':'AA'
@@ -172,8 +178,8 @@ async function run(folder,color,full){
       await page.keyboard.type(old)
       await wait(300)
     }finally{await peer.close()}
-    await scroll('Rom','.hex-cell[data-addr]',16)
-    await change(page.locator('#panel-Rom .hex-cell[data-addr]').nth(40))
+    await scroll('Rom','.mem-row [data-cell-addr]',16)
+    await change(await byteAt(page.locator('#panel-Rom'),40))
     await tab('watch')
     await page.locator('.cpu-controls button').first().click()
     const sp=page.locator('[aria-label="SP (HEX)"]')
@@ -187,7 +193,7 @@ async function run(folder,color,full){
     await range.selectText()
     await range.pressSequentially('2048',{delay:390})
     await range.press('Enter')
-    await scroll('stack','.hex-cell[data-addr]',16,stack.locator('.virtual'))
+    await scroll('stack','.mem-row [data-cell-addr]',16,stack.locator('.virtual'))
     await scroll('code','.op-line',1)
     assert.deepEqual(errors,[])
   }finally{await page.close();await fetch(url,{method:'DELETE'})}

@@ -1,6 +1,9 @@
 // Exercise actual production Vue in Chromium, with synthetic HTTP/WebSocket
 // and Android-shaped WebMessage/ArrayBuffer endpoints. No ROM or native device
 // is required. node frontend/test/debugger-live.mjs <dist>
+// RAM_UI_ONLY=1 exercises physical Chromium touch and mocked visual viewport;
+// WASM_DEBUGGER_DIST=<vite --mode debugger output> also exercises the actual
+// WASM debugger entry against a synthetic exchange peer (no Wasm execution).
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {readFile} from 'node:fs/promises'
@@ -16,6 +19,7 @@ const custom='fixture_entry',local='.l_4'
 const symbols=[['Ram',ramBase,16,'Named memory'],['Code',64,1,custom],['Code',84,1,longLabel]]
 for(let i=0;i<2000;i++)symbols.push(['Code',512+i*2,1,'test_label_'+i])
 const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte'}
+if(process.env.RAM_UI_ONLY)caps.spaces.push(['Rom',0,ramSize,8,false])
 const model={id:'1000',modelId:'1000',name:'Synthetic debugger',folder:'synthetic',hardware:5,real:false,
   state:'running',online:false,instanceId:'1000',activePresentation:null,width:284,height:597,
   source:[0,0,284,597],face:[0,0,284,597],board:true,panelSvg:true,panelRevision:'fixture'}
@@ -34,24 +38,27 @@ function codePage(start,byAddress,count,breaks){
   return {index,total,rows,display:rows.map(r=>r[3]>=0?'BL      '+r[5]:r[2]),breaks,pc,reason:''}
 }
 try {
-  for(const native of [false,true]){
-    const label=native?'Android-shaped IPC':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
-    const context=await browser.newContext({locale:'en-US',viewport:native?{width:420,height:900}:{width:1300,height:900}})
+  for(const mode of (process.env.RAM_UI_ONLY?(process.env.RAM_UI_MODES?.split(',')??['touch','native',...(process.env.WASM_DEBUGGER_DIST?['wasm']:[])]):['http','native'])){
+    const native=mode==='native',wasm=mode==='wasm',touch=mode!=='http'
+    const modeDist=wasm?resolve(process.env.WASM_DEBUGGER_DIST):dist
+    const label=wasm?'WASM debugger entry/fixture exchange':native?'Android-shaped IPC':touch?'HTTP/WS touch':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
+    const context=await browser.newContext({locale:'en-US',hasTouch:touch,viewport:touch?{width:420,height:900}:{width:1300,height:900}})
     context.setDefaultTimeout(10000)
     const ram=new Uint8Array(ramSize);ram[4]=0x11
     let sp=ramBase+2,cursor=ramBase+3,paused=false,seq=0,revision=0,ws,page,breaks=[]
-    const streams=new Map(),commands=[],errors=[]
+    const streams=new Map(),commands=[],errors=[],wasmQueue=[]
     let holdTool,releaseHeld
     const push=async packet=>{
       const bytes=Buffer.from(encode(packet))
       if(native)await page.evaluate(b64=>window.fixturePush(b64),bytes.toString('base64'))
+      else if(wasm)wasmQueue.push(packet)
       else ws.send(bytes)
     }
     const frame=()=>push(['frame',++seq,paused,Uint8Array.of(seq%2?255:0),new Uint8Array(),[],0,revision])
     const registers=()=>[['PC',pc,0xffffff],['SP',sp,65535]]
     const watch=()=>({pc,sp,stack:[],reason:paused?'breakpoint':'',trace:false,capacity:256,mode:'RUN'})
     function streamData([,id,generation,,name,space,start,count]){
-      const data=name==='memory'?{data:ram.slice(start-ramBase,start-ramBase+count),sp,cursor}:
+      const data=name==='memory'?{data:space==='Ram'?ram.slice(start-ramBase,start-ramBase+count):new Uint8Array(count),sp,cursor}:
         name==='position'?{pc}:name==='watch'?watch():name==='cpu'?{architecture:'nX-U16',paused,registers:registers()}:{}
       return push(['update',id,generation,revision,'',data])
     }
@@ -88,10 +95,18 @@ try {
     }
     async function check(name,fn){
       try{await fn();console.log('PASS',label,name)}
-      catch(e){failures.push(label+' '+name+': '+e.message);console.log('FAIL',label,name,e.message)}
+      catch(e){failures.push(label+' '+name+': '+e.message);console.log('FAIL',label,name,e.stack)}
     }
     try{
       await context.exposeBinding('fixtureReceive',(_,payload)=>receive(Buffer.from(payload,'base64')))
+      if(wasm)await context.exposeBinding('fixtureExchange',async(_,payload)=>{
+        const bytes=Buffer.from(payload,'base64'),message=decode(bytes)
+        if(message[0]==='attach'){
+          streams.clear();wasmQueue.length=0
+          wasmQueue.push(modelPacket,['frame',0,false,Uint8Array.of(0),new Uint8Array(),[],0,0])
+        }else if(message[0]!=='poll'&&message[0]!=='detach')await receive(bytes)
+        return Buffer.from(encode(wasmQueue.splice(0))).toString('base64')
+      })
       await context.addInitScript(({origin,native,responses,hello,first})=>{
         if(location.origin!==origin)return
         localStorage.setItem('casioemu.checkUpdates','false')
@@ -135,22 +150,34 @@ try {
       await context.route('**/*',async route=>{
         const {origin:host,pathname}=new URL(route.request().url())
         if(host!==origin)return route.abort()
+        if(wasm&&pathname==='/fixture-host')return route.fulfill({contentType:'text/html',body:'<html>WASM synthetic exchange peer</html>'})
         if(pathname in responses)return route.fulfill({json:responses[pathname]})
         if(pathname.startsWith('/api/startup'))return route.fulfill({status:204})
         if(pathname.endsWith('/panel'))return route.fulfill({contentType:'image/svg+xml',body:asset})
-        const file=resolve(dist,'.'+(['/','/emu/','/debugger/'].includes(pathname)?'/index.html':pathname))
-        assert.ok(file.startsWith(dist+sep))
+        const file=resolve(modeDist,'.'+(['/','/emu/','/debugger/'].includes(pathname)?'/index.html':pathname))
+        assert.ok(file.startsWith(modeDist+sep))
         const contentType={'.html':'text/html','.js':'text/javascript','.css':'text/css','.ico':'image/x-icon'}[extname(file)]||'application/octet-stream'
         try{return route.fulfill({contentType,body:await readFile(file)})}catch{return route.fulfill({status:404})}
       })
-      if(!native)await context.routeWebSocket('**/ws?id=1000',socket=>{
+      if(!native&&!wasm)await context.routeWebSocket('**/ws?id=1000',socket=>{
         ws=socket;socket.onMessage(data=>receive(data).catch(e=>errors.push(String(e))))
         socket.send(Buffer.from(encode(modelPacket)));socket.send(Buffer.from(encode(['frame',0,false,Uint8Array.of(0),new Uint8Array(),[],0,0])))
       })
+      if(process.env.RAM_UI_ONLY)await context.addInitScript(()=>localStorage.setItem('casioemu.debug.layout',JSON.stringify({left:8,top:570,width:400,height:320})))
       page=await context.newPage()
+      if(wasm){
+        const peer=page
+        await peer.goto(origin+'/fixture-host')
+        await peer.evaluate(()=>{
+          window.casioEmuCoreTools={exchange:async(_,packet)=>{
+            const reply=await window.fixtureExchange(btoa(String.fromCharCode(...packet)))
+            return Uint8Array.from(atob(reply),c=>c.charCodeAt(0))
+          }}
+        })
+        ;[page]=await Promise.all([peer.waitForEvent('popup'),peer.evaluate(()=>{window.open('/debugger/#?id=1000','_blank','popup,width=420,height=900')})])
+      }else await page.goto(origin+((native||touch&&process.env.RAM_UI_ONLY)?'/emu/':'/debugger/')+'#?id=1000')
       page.on('pageerror',e=>errors.push(e.message))
-      await page.goto(origin+(native?'/emu/':'/debugger/')+'#?id=1000')
-      if(native){
+      if(!wasm&&(native||touch&&process.env.RAM_UI_ONLY)){
         await page.locator('.device-menu').click()
         await page.locator('.device-shell .menu button[aria-expanded]').click()
       }
@@ -162,6 +189,190 @@ try {
       },[address,text])
       await cell(ramBase+16).waitFor({state:'visible'})
       await expectByte(ramBase+16,'00')
+      if(process.env.RAM_UI_ONLY){
+        const addressButton=panel.getByRole('button',{name:/⋯/})
+        const menuItem=panel.locator('.bar.sub,.memory-menu')
+        // Model the OS keyboard by changing only the visual viewport when the
+        // REAL text editor gains/loses focus. Never synthesize click events.
+        await page.evaluate(()=>{
+          const v=visualViewport
+          window.fixtureFocusEvents=[]
+          const resize=height=>{
+            if(height)Object.defineProperty(v,'height',{configurable:true,value:height})
+            else delete v.height
+            v.dispatchEvent(new Event('resize'))
+          }
+          const editor=el=>el?.matches?.('input.hex-cell')
+          for(const type of ['focusin','focusout','pointerdown','pointerup','click'])
+            document.addEventListener(type,e=>{
+              if(editor(e.target)||e.target?.closest?.('.mem-view')) window.fixtureFocusEvents.push([type,e.target.tagName,e.target.dataset.addr,e.target.textContent?.slice(0,24)])
+              if(type==='focusin'&&editor(e.target))resize(500)
+              if(type==='focusout'&&editor(e.target))resize(0)
+            },true)
+        })
+        const height=()=>panel.locator('.virtual').evaluate(el=>el.getBoundingClientRect().height)
+        const closeMenu=async()=>{if(await menuItem.isVisible())await addressButton.tap()}
+        await check('touch address popup first tap without keyboard, no viewport shrink',async()=>{
+          const before=await height()
+          await page.evaluate(()=>window.fixtureFocusEvents.length=0)
+          await addressButton.tap()
+          console.log('closed keyboard tap trace',JSON.stringify({opened:await menuItem.isVisible(),before,after:await height(),events:await page.evaluate(()=>window.fixtureFocusEvents)}))
+          assert.equal(await menuItem.isVisible(),true)
+          assert.equal(await height(),before)
+        })
+        await closeMenu()
+        await check('single focused editor across directions, auto-advance, Tab and physical slots',async()=>{
+          await cell(ramBase+6).tap()
+          const editor=await panel.locator('input.hex-cell:focus').elementHandle()
+          assert.ok(editor)
+          const top=await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top)
+          await page.evaluate(()=>window.fixtureFocusEvents.length=0)
+          const probe=[]
+          for(const [key,offset] of [['ArrowRight',7],['ArrowDown',15],['ArrowLeft',14],['ArrowUp',6],['Tab',7],['Shift+Tab',6]]){
+            await page.keyboard.press(key)
+            await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+offset)
+            probe.push(await editor.evaluate(el=>el===document.activeElement).catch(()=>false))
+          }
+          await page.keyboard.type('AB')
+          await expectByte(ramBase+6,'AB')
+          await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+7)
+          probe.push(await editor.evaluate(el=>el===document.activeElement).catch(()=>false))
+          const log=await page.evaluate(()=>window.fixtureFocusEvents)
+          console.log('editor trace',JSON.stringify({same:probe,focusEvents:log.filter(e=>e[0].startsWith('focus')),top,now:await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top)}))
+          assert.ok(probe.every(Boolean),'editor replaced: '+JSON.stringify(probe))
+          assert.equal(log.filter(e=>e[0]==='focusout').length,0)
+          assert.equal(await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top),top)
+          await editor.dispose()
+        })
+        await check('touch address popup while editor and keyboard active, first tap',async()=>{
+          if(!await panel.locator('input.hex-cell:focus').count())await cell(ramBase+7).tap()
+          const before=await height(),top=await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top)
+          await page.evaluate(()=>window.fixtureFocusEvents.length=0)
+          await addressButton.tap()
+          console.log('menu tap trace',JSON.stringify({opened:await menuItem.isVisible(),before,after:await height(),events:await page.evaluate(()=>window.fixtureFocusEvents),top,now:await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top)}))
+          assert.equal(await menuItem.isVisible(),true)
+          assert.equal(await height(),before)
+          assert.equal(await panel.locator('input.hex-cell:focus').count(),1)
+          assert.equal(await page.locator('.debug').evaluate(el=>el.getBoundingClientRect().top),top)
+        })
+        await check('popup lies inside panel, outside tap / Escape / Back and real action',async()=>{
+          const menuRect=await menuItem.boundingBox(),viewRect=await panel.boundingBox()
+          assert.ok(menuRect&&viewRect&&menuRect.y>=viewRect.y&&menuRect.y+menuRect.height<=viewRect.y+viewRect.height+1)
+          await page.keyboard.press('Escape')
+          assert.equal(await menuItem.isVisible(),false)
+          assert.equal(await panel.locator('input.hex-cell:focus').count(),1)
+          await addressButton.tap()
+          const back=await page.evaluate(()=>!window.dispatchEvent(new Event('emu-back',{cancelable:true})))
+          assert.ok(back)
+          assert.equal(await menuItem.isVisible(),false)
+          assert.equal(await page.locator('aside.debug').count(),1)
+          await addressButton.tap()
+          await page.locator('#tab-Ram').tap()
+          assert.equal(await menuItem.isVisible(),false)
+          await addressButton.tap()
+          await menuItem.getByRole('button',{name:/Code/}).tap()
+          await page.locator('#panel-code').waitFor({state:'visible'})
+          for(let i=0;i<100&&!commands.some(m=>m[3]==='code'&&m[4]===ramBase+7&&m[5]===true);i++)await wait(10)
+          assert.ok(commands.some(m=>m[3]==='code'&&m[4]===ramBase+7&&m[5]===true))
+          await page.locator('#tab-Ram').tap()
+          await cell(ramBase).waitFor()
+        })
+        await closeMenu()
+        await check('cross-row, unread far address, actual touch and composition retain the editor',async()=>{
+          await cell(ramBase+7).tap()
+          const editor=await panel.locator('input.hex-cell:focus').elementHandle()
+          const same=()=>editor.evaluate(el=>el===document.activeElement)
+          const checkAt=async(address)=>{
+            await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),address)
+            assert.equal(await same(),true)
+            const overlap=await editor.evaluate(el=>{
+              const hidden=el.parentElement.querySelector('[data-cell-addr="'+el.dataset.addr+'"]')
+              if(!hidden)return {ok:false,address:el.dataset.addr}
+              const a=el.getBoundingClientRect(),b=hidden.getBoundingClientRect()
+              return {ok:Math.abs(a.x-b.x)<=1&&Math.abs(a.y-b.y)<=1&&Math.abs(a.width-b.width)<=1,
+                actual:a.toJSON(),slot:b.toJSON(),address:el.dataset.addr,scrollTop:el.parentElement.scrollTop,scrollLeft:el.parentElement.scrollLeft}
+            })
+            assert.ok(overlap.ok,'editor must exactly overlay selected byte '+JSON.stringify(overlap))
+          }
+          await page.keyboard.press('ArrowRight');await checkAt(ramBase+8)
+          await page.keyboard.press('End');await checkAt(ramBase+ramSize-1)
+          await expectByte(ramBase+ramSize-1,'00')
+          await page.keyboard.press('Home');await checkAt(ramBase)
+          await expectByte(ramBase,'00')
+          await cell(ramBase+3).tap();await checkAt(ramBase+3)
+          const before=commands.filter(m=>m[3]==='poke').length
+          const cdp=await context.newCDPSession(page)
+          try{
+            await cdp.send('Input.imeSetComposition',{text:'A',selectionStart:1,selectionEnd:1})
+            assert.equal(commands.filter(m=>m[3]==='poke').length,before)
+            await cdp.send('Input.imeSetComposition',{text:'CD',selectionStart:2,selectionEnd:2})
+            assert.equal(commands.filter(m=>m[3]==='poke').length,before)
+            await cdp.send('Input.insertText',{text:'CD'})
+            await expectByte(ramBase+3,'CD')
+            await checkAt(ramBase+4)
+            assert.deepEqual(commands.filter(m=>m[3]==='poke').slice(before).map(m=>m.slice(4)),[['Ram',ramBase+3,0xcd]])
+          }finally{await cdp.detach()}
+          await page.keyboard.press('Escape')
+          assert.equal(await same(),false)
+          assert.equal(await panel.locator('input.hex-cell:focus').count(),0)
+          await editor.dispose()
+        })
+        await page.keyboard.press('Escape')
+        await check('memory display preferences survive reopen/reload, scoped to space and stack',async()=>{
+          const opt=async scope=>{const b=scope.getByRole('button',{name:'Options',exact:true});await b.tap()}
+          const columns=scope=>scope.locator('.bar:not(.preview) select').first()
+          const labels=scope=>scope.locator('.bar label input[type=checkbox]')
+          const preview=scope=>scope.locator('.preview')
+          const openRam=async()=>{await page.locator('#tab-Ram').tap();await cell(ramBase).waitFor()}
+          const reopen=async()=>{
+            if(wasm){await page.reload();await openRam()}
+            else{
+              await page.locator('.debug-bar .close-panel').tap()
+              await page.locator('aside.debug').waitFor({state:'hidden'})
+              await page.locator('.device-menu').tap()
+              await page.locator('.device-shell .menu button[aria-expanded]').tap()
+              await openRam()
+            }
+          }
+          await opt(panel)
+          assert.equal(await columns(panel).inputValue(),'8')
+          await columns(panel).selectOption('12')
+          await labels(panel).nth(0).check()
+          await labels(panel).nth(1).check()
+          await labels(panel).nth(2).uncheck()
+          await labels(panel).nth(3).uncheck()
+          await preview(panel).locator('select').first().selectOption('Uint32')
+          await preview(panel).locator('select').last().selectOption('false')
+          await labels(panel).nth(4).uncheck()
+          const stored=await page.evaluate(()=>Object.fromEntries(Object.entries(localStorage).filter(([k])=>k.startsWith('casioemu.debug.memory.Ram.')).map(([k,v])=>[k.split('.').at(-1),v])))
+          assert.deepEqual(stored,{cols:'12',ascii:'true',hexii:'true',grey:'false',upper:'false',type:'Uint32',little:'false',preview:'false'})
+          await page.locator('#tab-Rom').tap()
+          const rom=page.locator('#panel-Rom')
+          await opt(rom);assert.equal(await columns(rom).inputValue(),'8')
+          await columns(rom).selectOption('10')
+          await page.locator('#tab-watch').tap()
+          await page.locator('#panel-watch summary').filter({hasText:'Stack View Range'}).tap()
+          const stack=page.locator('#panel-watch .watch-more .mem-view')
+          await opt(stack);assert.equal(await columns(stack).inputValue(),'8')
+          await columns(stack).selectOption('6')
+          await reopen();await opt(panel)
+          assert.equal(await columns(panel).inputValue(),'12')
+          assert.deepEqual(await labels(panel).evaluateAll(els=>els.map(el=>el.checked)),[true,true,false,false,false])
+          assert.equal(await preview(panel).isVisible(),false)
+          await labels(panel).nth(4).check()
+          assert.deepEqual(await preview(panel).locator('select').evaluateAll(els=>els.map(el=>el.value)),['Uint32','false'])
+          await page.locator('#tab-Rom').tap();await opt(rom);assert.equal(await columns(rom).inputValue(),'10')
+          await page.locator('#tab-watch').tap();await page.locator('#panel-watch summary').filter({hasText:'Stack View Range'}).tap()
+          await opt(stack);assert.equal(await columns(stack).inputValue(),'6')
+          await page.evaluate(()=>{const root='casioemu.debug.memory.Ram.';for(const [k,v] of Object.entries({cols:'99',ascii:'invalid',hexii:'invalid',grey:'invalid',upper:'invalid',preview:'invalid',type:'invalid',little:'invalid'}))localStorage.setItem(root+k,v)})
+          await reopen();await opt(panel)
+          assert.equal(await columns(panel).inputValue(),'8')
+          assert.deepEqual(await labels(panel).evaluateAll(els=>els.map(el=>el.checked)),[false,false,true,true,true])
+          assert.deepEqual(await preview(panel).locator('select').evaluateAll(els=>els.map(el=>el.value)),['Uint8','true'])
+        })
+        assert.deepEqual(errors,[])
+        continue
+      }
       const visual=a=>cell(a).evaluate(el=>{
         const s=getComputedStyle(el)
         return {color:s.color,background:s.backgroundColor,outline:s.outlineStyle,outlineWidth:s.outlineWidth,title:el.title,
@@ -225,16 +436,17 @@ try {
         await node.dispose()
       })
       await check('fixed-height memory slots, Home/End and keyboard scrolling',async()=>{
-        const grid=panel.locator('.virtual'),inputs=grid.locator('[data-addr]')
+        const grid=panel.locator('.virtual'),inputs=grid.locator('[data-cell-addr]')
         await grid.press('Home')
         await cell(ramBase).waitFor()
         const before=await inputs.first().elementHandle(),count=await inputs.count()
         const y=await before.evaluate(el=>el.getBoundingClientRect().y)
         const columns=await grid.locator('.mem-row').first().locator('.hex-cell').count()
+        assert.equal(columns,native?8:16)
         await grid.press('ArrowDown')
-        await page.waitForFunction(a=>Number(document.querySelector('#panel-Ram .virtual [data-addr]')?.dataset.addr)===a,ramBase+columns)
+        await page.waitForFunction(a=>Number(document.querySelector('#panel-Ram .virtual [data-cell-addr]')?.dataset.cellAddr)===a,ramBase+columns)
         assert.equal(await inputs.count(),count)
-        assert.equal(await before.evaluate(el=>el===document.querySelector('#panel-Ram .virtual [data-addr]')),true)
+        assert.equal(await before.evaluate(el=>el===document.querySelector('#panel-Ram .virtual [data-cell-addr]')),true)
         assert.equal((await inputs.first().boundingBox()).y,y)
         await grid.press('End')
         await expectByte(ramBase+ramSize-1,'11')

@@ -1,4 +1,4 @@
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, getCurrentScope, onScopeDispose } from 'vue'
 
 // Store each preference separately so concurrent windows cannot overwrite unrelated changes.
 export function preference<T extends string|number|boolean>(name:string,parse:(raw:string|null)=>T) {
@@ -8,9 +8,11 @@ export function preference<T extends string|number|boolean>(name:string,parse:(r
     catch { return parse(null) }
   }
   const current=shallowRef<T>(read())
-  window.addEventListener('storage',event=>{
+  const sync=(event:StorageEvent)=>{
     if (event.key===key || event.key===null) current.value=read()
-  })
+  }
+  window.addEventListener('storage',sync)
+  if(getCurrentScope())onScopeDispose(()=>window.removeEventListener('storage',sync))
   return computed({
     get:()=>current.value,
     set:(value:T)=>{

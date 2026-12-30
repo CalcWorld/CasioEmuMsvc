@@ -1,36 +1,21 @@
 <script setup lang="ts">
 import {hex} from './debug'
-import type {MemoryCell} from './memory-cells'
-function classes(cell:MemoryCell){
-  return {chosen:cell.chosen,dim:cell.dim,changed:cell.changed,pointer:cell.marker,marked:cell.label,alternate:cell.alternate,'stack-pointer':cell.sp}
-}
-defineProps<{cells:MemoryCell[],address:number,name:string,bits:number,ascii:boolean,canWrite:boolean}>()
-const emit=defineEmits<{select:[FocusEvent,number],edit:[Event,number],finish:[number],key:[KeyboardEvent,number],context:[number],move:[number]}>()
+import {memoryCellClasses,type MemoryCell} from './memory-cells'
+const p=defineProps<{cells:MemoryCell[],address:number,name:string,ascii:boolean,preserveFocus:boolean,tabEntry?:number}>()
+const emit=defineEmits<{context:[number],move:[number]}>()
+function preserve(e:PointerEvent){if(p.preserveFocus&&e.button===0)e.preventDefault()}
 </script>
 <template>
   <div class="mem-row" @dragstart.prevent @dragover.prevent @drop.prevent>
     <b>{{hex(address,5)}}</b>
-    <!-- Avoid relayout of a native text editor per byte. Selection
-         mounts the real input before MemoryPage focuses it on the next tick. -->
-    <template v-for="(cell,k) in cells" :key="k" v-memo="[cell,canWrite,bits,name]">
-      <button v-if="!cell.chosen" type="button" class="hex-cell" :class="classes(cell)"
-        :style="{visibility:cell.valid?undefined:'hidden'}" :data-addr="cell.valid?cell.a:undefined"
-        :disabled="cell.v===undefined" :title="cell.title"
-        :aria-label="name+' '+cell.title+' '+cell.text"
-        @focus="($event.target as HTMLElement).matches(':focus-visible') && emit('move',cell.a)"
-        @click="emit('move',cell.a)" @contextmenu.prevent="emit('context',cell.a)">{{cell.text}}</button>
-      <input v-else
-        :data-addr="cell.valid?cell.a:undefined" class="hex-cell" :style="{visibility:cell.valid?undefined:'hidden'}"
-        :aria-label="name+' '+cell.addr+(cell.marker?' '+cell.marker:'')" :readonly="!canWrite"
-        :disabled="cell.v===undefined" :maxlength="bits/4" spellcheck="false" autocomplete="off"
-        :class="classes(cell)"
-        :title="cell.title" :value="cell.text"
-        @focus="emit('select',$event,cell.a)" @click="($event.target as HTMLInputElement).select()"
-        @input="emit('edit',$event,cell.a)" @blur="emit('finish',cell.a)"
-        @keydown="emit('key',$event,cell.a)" @contextmenu.prevent="emit('context',cell.a)">
-    </template>
-    <span v-if="ascii"><i v-for="(cell,k) in cells" :key="k" v-memo="[cell]"
+    <button v-for="(cell,k) in cells" :key="k" v-memo="[cell,name,preserveFocus,tabEntry===cell.a]"
+      type="button" class="hex-cell" :class="memoryCellClasses(cell)" :tabindex="tabEntry===cell.a?0:-1"
+      :style="{visibility:cell.valid&&!cell.chosen?undefined:'hidden'}" :data-cell-addr="cell.valid?cell.a:undefined" :data-addr="cell.valid&&!cell.chosen?cell.a:undefined"
+      :disabled="cell.chosen||cell.v===undefined" :title="cell.title"
+      :aria-label="name+' '+cell.title+' '+cell.text"
+      @pointerdown="preserve" @focus="tabEntry===cell.a && emit('move',cell.a)" @click="emit('move',cell.a)" @contextmenu.prevent="emit('context',cell.a)">{{cell.text}}</button>
+    <span v-if="ascii"><i v-for="(cell,k) in cells" :key="k" v-memo="[cell,preserveFocus]"
       :style="{visibility:cell.valid?undefined:'hidden'}" :class="{changed:cell.changed,chosen:cell.chosen}"
-      @click="emit('move',cell.a)">{{cell.character}}</i></span>
+      @pointerdown="preserve" @click="emit('move',cell.a)">{{cell.character}}</i></span>
   </div>
 </template>

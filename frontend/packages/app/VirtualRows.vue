@@ -28,10 +28,10 @@ const travel=computed(()=>height.value-thumb.value)
 const y=computed(()=>max.value?travel.value*first.value/max.value:0)
 
 // Slot indices are physical rows. Only the data offset changes during scrolling.
-function seek(index:number){
+function seek(index:number,notify=true){
   const row=Math.min(max.value,Math.max(0,Math.round(index)))
   if(row===first.value)return
-  emit('beforeMove')
+  if(notify)emit('beforeMove')
   first.value=row
 }
 function reveal(row:number,align=false,anchor=first.value){
@@ -50,7 +50,7 @@ const observer=new ResizeObserver(([entry])=>{
 onMounted(()=>observer.observe(root.value!))
 onBeforeUnmount(()=>observer.disconnect())
 // Resize can hide the active editor when the keyboard opens. Shift the
-// window and its slot keys together so the focused input stays mounted.
+// viewport and overlapping physical slots together to keep its byte visible.
 // Ordinary scrolling still recycles the same physical slots.
 const slotOffset=ref(0)
 watch(capacity,n=>{
@@ -65,7 +65,7 @@ watch(capacity,n=>{
 watch(max,(value,old)=>{
   // A new page can reveal labels near the end, changing how many
   // instructions actually fit there. Preserve an explicit seek to End.
-  if(height.value)seek(p.rowHeightFor&&old>0&&first.value===old?value:first.value)
+  if(height.value)seek(p.rowHeightFor&&old>0&&first.value===old?value:first.value,p.editingRow===undefined)
 })
 function key(e:KeyboardEvent){
   if(e.target instanceof HTMLInputElement || e.defaultPrevented)return
@@ -131,6 +131,7 @@ function pan(e:TouchEvent){
           <slot v-if="first+n<=total" :row="first+n-1"/>
         </div>
       </div>
+      <slot name="overlay"/>
     </div>
     <div v-show="max>0" ref="rail" class="virtual-rail" role="scrollbar" aria-orientation="vertical"
       :aria-valuemin="0" :aria-valuemax="max" :aria-valuenow="first" @pointerdown="begin" @pointermove="slide"

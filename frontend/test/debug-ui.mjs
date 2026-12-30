@@ -110,7 +110,9 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     const space=await page.locator('#tab-Ram').count()?'Ram':'WRAM'
     await tab(space)
     await page.locator('#panel-'+space+' .virtual').press('Home')
-    const cell=page.locator('#panel-'+space+' .mem-row .hex-cell').nth(10)
+    const slot=page.locator('#panel-'+space+' .mem-row [data-cell-addr]').nth(10)
+    await slot.waitFor({state:'attached'})
+    const cell=page.locator('#panel-'+space+' [data-addr="'+await slot.getAttribute('data-cell-addr')+'"]')
     await cell.waitFor()
     await capture('memory')
     const value=await byteText(cell)
@@ -122,7 +124,7 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
     await cell.click()
     await page.keyboard.type(value)
     await cell.click({button:'right'})
-    await page.locator('#panel-'+space+' .sub button').nth(1).click()
+    await page.locator('#panel-'+space+' .memory-menu button').nth(1).click()
     await page.locator('#panel-points .sub button.primary').waitFor()
     await capture('points')
     if(await page.locator('#tab-locks').count()){
