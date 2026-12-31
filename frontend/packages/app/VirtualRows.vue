@@ -47,7 +47,9 @@ defineExpose({reveal,root})
 const observer=new ResizeObserver(([entry])=>{
   if(entry.contentRect.height>0)height.value=entry.contentRect.height
 })
-onMounted(()=>observer.observe(root.value!))
+// A native horizontal bar takes space inside the viewport on desktop.
+// Observe its content box, not the outer listing, so rows and rail fit it.
+onMounted(()=>observer.observe(viewport.value!))
 onBeforeUnmount(()=>observer.disconnect())
 // Resize can hide the active editor when the keyboard opens. Shift the
 // viewport and overlapping physical slots together to keep its byte visible.
@@ -134,7 +136,7 @@ function pan(e:TouchEvent){
       <slot name="overlay"/>
     </div>
     <div v-show="max>0" ref="rail" class="virtual-rail" role="scrollbar" aria-orientation="vertical"
-      :aria-valuemin="0" :aria-valuemax="max" :aria-valuenow="first" @pointerdown="begin" @pointermove="slide"
+      :style="{height:height+'px'}" :aria-valuemin="0" :aria-valuemax="max" :aria-valuenow="first" @pointerdown="begin" @pointermove="slide"
       @lostpointercapture="drag=undefined" @pointerup="drag=undefined" @pointercancel="drag=undefined">
       <div :style="{height:thumb+'px',transform:'translateY('+y+'px)'}"></div>
     </div>
@@ -142,10 +144,11 @@ function pan(e:TouchEvent){
 </template>
 <style scoped>
 .tools .listing.virtual {position:relative;overflow:hidden;flex:1 1 0;min-height:72px;overscroll-behavior:contain}
-.virtual-window {position:absolute;inset:0 14px 0 0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;touch-action:none}
-.virtual-window::-webkit-scrollbar {display:none}
+.virtual-window {position:absolute;inset:0 14px 0 0;overflow-x:auto;overflow-y:hidden;touch-action:none}
+.listing:not(.hex-view) .virtual-window {scrollbar-width:none}
+.listing:not(.hex-view) .virtual-window::-webkit-scrollbar {display:none}
 .virtual-rows {width:max-content;min-width:100%}
-.virtual-rail {position:absolute;inset:0 0 0 auto;width:14px;touch-action:none;background:var(--subtle);cursor:pointer}
+.virtual-rail {position:absolute;inset:0 0 auto auto;width:14px;touch-action:none;background:var(--subtle);cursor:pointer}
 .virtual-rail div {margin:0 2px;border-radius:8px;background:var(--rail);cursor:grab}
 .virtual-rail:hover div,.virtual-rail:active div {background:var(--rail-hover)}
 .virtual-rail:active div {cursor:grabbing}

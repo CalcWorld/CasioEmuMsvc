@@ -121,7 +121,9 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
         const all=groups(tree.value)
         dockActive.value=all.find(g=>g.active===data.dockActive)?.active??all.find(g=>g.active===data.active)?.active??all[0].active
         windows.sync(list.map(p=>p.tab))
-        windows.raise(list.some(p=>p.tab===data.active)?data.active:'')
+        const owner=list.some(p=>p.tab===data.active)?data.active:''
+        windows.raise(owner)
+        windows.activate(owner)
         if(portrait!==null){
           save()
           localStorage.removeItem(legacyKey)
@@ -184,6 +186,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     const rect=fitFloat({x:point?point.x-w/2:offset,y:point?point.y-16:v.y+offset,w,h},v)
     floats.value.push({...rect,tab,anchor:anchor??groups(next)[0].active})
     windows.raise(tab)
+    windows.activate(tab)
     active.value=tab
     opened.value.add(tab)
     save()
@@ -253,6 +256,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     remember(group.active)
     remember(tab)
     active.value=dockActive.value=group.active=tab
+    windows.activate('')
     opened.value.add(tab)
     save()
     void nextTick(()=>reveal(tab))
@@ -261,6 +265,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     if(!visible.value.has(tab))return
     const floating=floatIndex(tab)>=0
     if(floating)windows.raise(tab)
+    windows.activate(floating?tab:'')
     if(active.value!==tab||!floating&&dockActive.value!==tab){
       active.value=tab
       if(!floating)dockActive.value=tab
@@ -378,6 +383,6 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     }
     el.onlostpointercapture=()=>{el.onpointermove=null;el.onlostpointercapture=null;save()}
   }
-  return {floats,floatIndex,closeWindow,dragFloat,folded,toggleFold,layer:windows.layer,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
+  return {floats,floatIndex,closeWindow,dragFloat,folded,toggleFold,layer:windows.layer,windowActive:windows.active,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
     dragged,preview,start,over,finishDrop,clearDrag,canSplit}
 }

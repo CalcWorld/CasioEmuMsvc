@@ -3,6 +3,7 @@
 // is required. node frontend/test/debugger-live.mjs <dist>
 // RAM_UI_ONLY=1 exercises physical Chromium touch and mocked visual viewport;
 // FLOAT_UI_ONLY=1 exercises embedded debugger windows and complete hex edits.
+// WINDOW_UI_ONLY=1 exercises independent opacity and wide memory scrolling.
 // WASM_DEBUGGER_DIST=<vite --mode debugger output> also exercises the actual
 // WASM debugger entry against a synthetic exchange peer (no Wasm execution).
 import assert from 'node:assert/strict'
@@ -12,9 +13,11 @@ import {resolve,extname,sep} from 'node:path'
 import {encode,decode} from '@msgpack/msgpack'
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwright')
 const dist=resolve(process.argv[2]||'frontend/dist')
-const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM,args:process.env.WINDOW_UI_ONLY?['--disable-features=OverlayScrollbar']:[],
+  ignoreDefaultArgs:process.env.WINDOW_UI_ONLY?['--hide-scrollbars']:[]})
 const failures=[],wait=ms=>new Promise(ok=>setTimeout(ok,ms))
-const floatUi=process.env.FLOAT_UI_ONLY==='1'
+const windowUi=process.env.WINDOW_UI_ONLY==='1'
+const floatUi=process.env.FLOAT_UI_ONLY==='1'||windowUi
 const ramBase=0x9000,ramSize=0x8000,total=2048
 const longLabel='custom_function_name_longer_than_the_old_fixed_instruction_column_測試'
 const custom='fixture_entry',local='.l_4'
@@ -42,10 +45,10 @@ function codePage(start,byAddress,count,breaks){
   return {index,total,rows,display:rows.map(r=>r[3]>=0?'BL      '+r[5]:r[2]),breaks,pc,reason:''}
 }
 try {
-  for(const mode of (process.env.RAM_UI_ONLY?(process.env.RAM_UI_MODES?.split(',')??['touch','native',...(process.env.WASM_DEBUGGER_DIST?['wasm']:[])]):['http','native'])){
-    const native=mode==='native',wasm=mode==='wasm',touch=mode!=='http'
+  for(const mode of (windowUi?(process.env.WINDOW_UI_MODES?.split(',')??['http','touch','native','standalone',...(process.env.WASM_DEBUGGER_DIST?['wasm']:[])]):process.env.RAM_UI_ONLY?(process.env.RAM_UI_MODES?.split(',')??['touch','native',...(process.env.WASM_DEBUGGER_DIST?['wasm']:[])]):['http','native'])){
+    const native=mode==='native',wasm=mode==='wasm',touch=!['http','standalone'].includes(mode)
     const modeDist=wasm?resolve(process.env.WASM_DEBUGGER_DIST):dist
-    const label=wasm?'WASM debugger entry/fixture exchange':native?'Android-shaped IPC':touch?'HTTP/WS touch':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
+    const label=wasm?'WASM debugger entry/fixture exchange':native?'Android-shaped IPC':touch?'HTTP/WS touch':mode==='standalone'?'HTTP standalone debugger':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
     const context=await browser.newContext({locale:'en-US',hasTouch:touch,viewport:touch?{width:420,height:900}:{width:1300,height:900}})
     context.setDefaultTimeout(10000)
     const ram=new Uint8Array(ramSize),wram=new Uint8Array(64),all=new Uint8Array(0x12000);ram[4]=0x11
@@ -177,6 +180,11 @@ try {
         ws=socket;socket.onMessage(data=>receive(data).catch(e=>errors.push(String(e))))
         socket.send(Buffer.from(encode(modelPacket)));socket.send(Buffer.from(encode(['frame',0,false,Uint8Array.of(0),new Uint8Array(),[],0,0])))
       })
+      if(windowUi)await context.addInitScript(()=>{
+        if(localStorage.getItem('casioemu.debug.opacity.active')===null)localStorage.setItem('casioemu.debug.opacity.active','75')
+        if(localStorage.getItem('casioemu.debug.opacity.idle')===null)localStorage.setItem('casioemu.debug.opacity.idle','35')
+        localStorage.setItem('casioemu.debug.layout',JSON.stringify({left:820,top:130,width:420,height:620}))
+      })
       if(process.env.RAM_UI_ONLY)await context.addInitScript(()=>localStorage.setItem('casioemu.debug.layout',JSON.stringify({left:8,top:570,width:400,height:320})))
       page=await context.newPage()
       if(wasm){
@@ -189,7 +197,7 @@ try {
           }}
         })
         ;[page]=await Promise.all([peer.waitForEvent('popup'),peer.evaluate(()=>{window.open('/debugger/#?id=1000','_blank','popup,width=420,height=900')})])
-      }else await page.goto(origin+(floatUi?'/emu/#?id=1000&debug=docked':((native||touch&&process.env.RAM_UI_ONLY)?'/emu/':'/debugger/')+'#?id=1000'))
+      }else await page.goto(origin+(floatUi?(mode==='standalone'?'/debugger/#?id=1000':'/emu/#?id=1000&debug=docked'):((native||touch&&process.env.RAM_UI_ONLY)?'/emu/':'/debugger/')+'#?id=1000'))
       page.on('pageerror',e=>errors.push(e.message))
       if(!floatUi&&!wasm&&(native||touch&&process.env.RAM_UI_ONLY)){
         await page.locator('.device-menu').click()
@@ -222,6 +230,177 @@ try {
           }else{await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x2,y2,{steps:8});await page.mouse.up()}
         }
         await el('.dock-picker select').first().waitFor()
+        if(windowUi){
+          const main=el('aside.debug'),standalone=await main.evaluate(n=>n.classList.contains('standalone'))
+          const opacity=locator=>locator.evaluate(n=>Number(getComputedStyle(n).opacity))
+          const floats=()=>el('.float-slot')
+          const makeMainFloat=async()=>{
+            if(!standalone&&!await main.evaluate(n=>n.classList.contains('floating')))await click(el('.toggle-dock'))
+          }
+          function eqOpacity(actual,wanted,message){assert.equal(Math.round(actual*100),Math.round(wanted*100),message)}
+          const state=async(ram,code,mainValue,ramValue,codeValue)=>{
+            eqOpacity(await opacity(main),mainValue,'main opacity')
+            eqOpacity(await opacity(ram),ramValue,'RAM float opacity')
+            eqOpacity(await opacity(code),codeValue,'Code float opacity')
+            assert.equal(await ram.evaluate(n=>n.classList.contains('float-active')),ramValue===.75)
+            assert.equal(await code.evaluate(n=>n.classList.contains('float-active')),codeValue===.75)
+          }
+          await check('independent window opacity, blur/restore, layering, folding and docked main',async()=>{
+            await page.setViewportSize({width:1280,height:900})
+            await reset()
+            if(!standalone){
+              // Docked and maximized containers are still opaque.
+              eqOpacity(await opacity(main),1)
+              await click(el('.maximize'));eqOpacity(await opacity(main),1)
+              await click(el('.maximize'))
+              await makeMainFloat()
+              eqOpacity(await opacity(main),.75)
+            }else{
+              await tab('instance')
+              assert.equal(await el('#panel-instance .panel-opacity').count(),0)
+            }
+            await detach('Ram')
+            const ram=floating('Ram')
+            await detach('code')
+            const code=floating('code')
+            const title=code.locator('.float-bar strong'),b=await title.boundingBox()
+            await drag(title,b.x+Math.min(20,b.width/2)+360,b.y+b.height/2)
+            await state(ram,code,standalone?1:.35,.35,.75)
+            const z=locator=>locator.evaluate(n=>Number(n.style.zIndex))
+            await click(ram.locator('.float-bar strong'))
+            await state(ram,code,standalone?1:.35,.75,.35)
+            assert.ok(await z(ram)>await z(code))
+            // A title is not an input; losing OS/document focus must not
+            // forget which actual floating window was selected by the pointer.
+            await page.evaluate(()=>window.dispatchEvent(new Event('blur')))
+            await state(ram,code,standalone?1:.35,.35,.35)
+            await page.evaluate(()=>window.dispatchEvent(new Event('focus')))
+            await state(ram,code,standalone?1:.35,.75,.35)
+            await click(code.locator('.float-bar [aria-expanded]'))
+            await el('#panel-code').waitFor({state:'hidden'})
+            await state(ram,code,standalone?1:.35,.35,.75)
+            await click(code.locator('.float-bar [aria-expanded]'))
+            await el('#panel-code').waitFor()
+            await state(ram,code,standalone?1:.35,.35,.75)
+            // Keyboard focus inside another window is independent of pointer focus.
+            const address=el('#panel-Ram form input').first()
+            await address.focus()
+            await state(ram,code,standalone?1:.35,.75,.35)
+            if(!standalone){
+              await click(el('.device-bar strong'))
+              await state(ram,code,.35,.35,.35)
+              await click(main.locator('.debug-bar strong'))
+              await state(ram,code,.75,.35,.35)
+              await click(el('.toggle-dock'))
+              await state(ram,code,1,.35,.35)
+            }
+            // The same two preferences also control floating tools in a
+            // standalone debugger, never its opaque main container.
+            await tab('instance')
+            const settings=el('#panel-instance .panel-opacity input')
+            assert.equal(await settings.count(),2)
+            await settings.nth(0).fill('85')
+            await settings.nth(1).fill('25')
+            await click(ram.locator('.float-bar strong'))
+            eqOpacity(await opacity(ram),.85);eqOpacity(await opacity(code),.25)
+            eqOpacity(await opacity(main),1)
+            // The active floating window and its z-order survive actual restore.
+            await click(ram.locator('.float-bar strong'))
+            await page.reload();await ram.waitFor();await code.waitFor()
+            eqOpacity(await opacity(ram),.85);eqOpacity(await opacity(code),.25)
+            assert.ok(await z(ram)>await z(code))
+            await reset()
+            assert.equal(await floats().count(),0)
+          })
+          await reset()
+          await check('wide hex grid has a native horizontal scrollbar, sticky addresses and correct virtual height',async()=>{
+            await page.setViewportSize({width:420,height:900})
+            if(!standalone){
+              if(await main.evaluate(n=>n.classList.contains('floating')))await click(el('.toggle-dock'))
+              if(!await main.evaluate(n=>n.classList.contains('maximized')))await click(el('.maximize'))
+            }
+            await reset();await tab('Ram')
+            const panel=el('#panel-Ram'),port=panel.locator('.hex-view .virtual-window')
+            const options=panel.getByRole('button',{name:'Options',exact:true})
+            const chooseCols=async n=>{
+              await click(options)
+              await panel.locator('.bar select').first().selectOption(String(n))
+              const ascii=panel.locator('.bar label').filter({hasText:'ASCII'}).locator('input')
+              await ascii.check()
+              await click(options)
+            }
+            await chooseCols(32)
+            const metrics=()=>port.evaluate(n=>({
+              scrollWidth:n.scrollWidth,width:n.clientWidth,height:n.clientHeight,bar:n.offsetHeight-n.clientHeight,
+              left:n.scrollLeft,style:getComputedStyle(n).scrollbarWidth,
+              rail:n.parentElement.querySelector('.virtual-rail').getBoundingClientRect().height,
+              rows:n.querySelectorAll('.mem-row').length,scale:n.getBoundingClientRect().width/n.offsetWidth,
+              sticky:n.querySelector('.mem-row b').getBoundingClientRect().left-n.getBoundingClientRect().left
+            }))
+            await page.waitForFunction(()=>document.querySelector('#panel-Ram .virtual-window .mem-row'))
+            const before=await metrics()
+            console.log('wide memory metrics',label,JSON.stringify(before))
+            assert.ok(before.scrollWidth>before.width+50)
+            assert.notEqual(before.style,'none','a real horizontal scrollbar must not be CSS-hidden')
+            const rect=await port.boundingBox()
+            if(!touch){
+              assert.ok(before.bar>0,'native non-overlay scrollbar reserves measurable space')
+              // Drag the actual platform scrollbar thumb, not a fabricated
+              // horizontal range slider and not a scripted scrollLeft change.
+              const x=rect.x+Math.min(35,before.width*before.width/before.scrollWidth/3)*before.scale
+              const y=rect.y+(before.height+before.bar/2)*before.scale
+              await page.mouse.move(x,y);await page.mouse.down()
+              await page.mouse.move(x+Math.min(125,rect.width/3),y,{steps:8});await page.mouse.up()
+            }else{
+              // Mobile overlay scrollbars can be transient. The actual touch
+              // gesture must still move the horizontally overflowing memory.
+              const cdp=await context.newCDPSession(page)
+              const x=rect.x+rect.width*.85,y=rect.y+12
+              try{
+                await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:2}]})
+                for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-25*i,y,id:2}]})
+                await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+              }finally{await cdp.detach()}
+            }
+            await page.waitForFunction(()=>document.querySelector('#panel-Ram .virtual-window').scrollLeft>40)
+            const moved=await metrics()
+            console.log('scrolled memory metrics',label,JSON.stringify(moved))
+            assert.ok(Math.abs(moved.sticky)<2,'address column remains frozen')
+            assert.ok(Math.abs(moved.rail-moved.height*moved.scale)<2,'virtual rail stops above horizontal scrollbar')
+            assert.equal(moved.rows,Math.max(1,Math.floor(moved.height/24)),'do not expose a clipped virtual row')
+            const first=()=>panel.locator('.mem-row [data-cell-addr]').first().getAttribute('data-cell-addr').then(Number)
+            const initial=await first()
+            await port.hover();await page.mouse.wheel(0,72*moved.scale)
+            await page.waitForFunction(a=>Number(document.querySelector('#panel-Ram .mem-row [data-cell-addr]').dataset.cellAddr)>a,initial)
+            assert.equal(await first(),initial+96)
+            // Navigate by keyboard across the offscreen columns and row wrap.
+            // One real focused text editor must be retained and revealed.
+            const root=await first()
+            await click(panel.locator('[data-addr="'+root+'"]'))
+            const input=panel.locator('input.hex-cell:focus'),node=await input.elementHandle()
+            for(let i=1;i<=32;i++){
+              await page.keyboard.press('ArrowRight')
+              await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),root+i)
+              const visible=await node.evaluate(n=>{
+                const port=n.parentElement,r=n.getBoundingClientRect(),p=port.getBoundingClientRect(),a=port.querySelector('.mem-row b').getBoundingClientRect()
+                return n===document.activeElement&&r.left>=a.right-2&&r.right<=p.right+2
+              })
+              assert.ok(visible,'focused cell is revealed past sticky address '+i)
+            }
+            assert.equal(await node.evaluate(n=>n===document.activeElement),true)
+            await page.keyboard.type('BA')
+            await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),root+33)
+            assert.equal(await node.evaluate(n=>n===document.activeElement),true)
+            await page.keyboard.press('Escape');await node.dispose()
+            await chooseCols(4)
+            await page.waitForFunction(()=>{const n=document.querySelector('#panel-Ram .virtual-window');return n.scrollWidth<=n.clientWidth+1})
+            const narrow=await metrics()
+            assert.equal(narrow.bar,0)
+            assert.ok(Math.abs(narrow.rail-narrow.height*narrow.scale)<2)
+          })
+          assert.deepEqual(errors,[])
+          continue
+        }
         await check('mapped calculator key is confined to device, Code shortcuts work in dock and float',async()=>{
           await el('.device-bar button').first().focus()
           let at=commands.length

@@ -55,7 +55,7 @@ function label(tab:string){
   if(plugin)return pluginText(plugin,plugin.title)
   return tabLabels[tab]?t(tabLabels[tab]):tab
 }
-const {floats,floatIndex,closeWindow,dragFloat,folded:windowFolded,toggleFold,layer,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
+const {floats,floatIndex,closeWindow,dragFloat,folded:windowFolded,toggleFold,layer,windowActive,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
   dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value,props.standalone)
 const shown=(tab:string)=>visible.value.has(tab) && (floatIndex(tab)>=0?!windowFolded(tab):!props.folded)
 function slotStyle(tab:string){
@@ -63,7 +63,7 @@ function slotStyle(tab:string){
   if(!rect)return
   if(floatIndex(tab)<0)return position(rect)
   return {...position(rect,windowFolded(tab)?Math.round(40*debugBarScale.value)+2:0),
-    zIndex:layer(tab),'--debug-scale':debugFontSize.value/13}
+    zIndex:layer(tab),opacity:(windowActive(tab)?activeOpacity.value:idleOpacity.value)/100,'--debug-scale':debugFontSize.value/13}
 }
 const sides=['left','right','top','bottom'] as const
 // Non-display debugger tabs only need execution state. Keep their frame prop
@@ -215,7 +215,8 @@ function finish(event:Event, [name,current,mask]:Register) {
     <!-- Keep the same tab component when moving it outside the main window’s stacking context. -->
     <Teleport v-for="tab in opened" :key="tab" to=".workspace" :disabled="floatIndex(tab)<0">
     <div v-show="visible.has(tab)" class="dock-slot" @contextmenu.stop
-      :class="{'float-slot':floatIndex(tab)>=0,'float-active':active===tab,'window-folded':windowFolded(tab)}"
+      :class="{'float-slot':floatIndex(tab)>=0,'float-active':floatIndex(tab)>=0&&windowActive(tab),'window-folded':windowFolded(tab)}"
+      :data-debug-window="floatIndex(tab)>=0?tab:undefined"
       :style="slotStyle(tab)" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
       <DebugWindowBar v-if="floatIndex(tab)>=0" class="float-bar" :style="{zoom:debugBarScale}"
         :label-id="'tab-'+tab" :title="label(tab)" :folded="windowFolded(tab)" foldable
@@ -267,7 +268,7 @@ function finish(event:Event, [name,current,mask]:Register) {
           <dt>{{ t('Web.Held') }}</dt><dd>{{ frame.held.join(', ') || '—' }}</dd>
         </dl>
         <div class="tools instance-settings">
-          <div v-if="!standalone" class="panel-opacity">
+          <div v-if="!standalone || floats.length" class="panel-opacity">
             <label class="setting-row">{{ t('Web.OpacityActive') }}<input type="range" min="10" max="100" v-model.number="activeOpacity"><output>{{activeOpacity}}%</output></label>
             <label class="setting-row">{{ t('Web.OpacityIdle') }}<input type="range" min="10" max="100" v-model.number="idleOpacity"><output>{{idleOpacity}}%</output></label>
           </div>

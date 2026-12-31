@@ -25,16 +25,14 @@ const barHeight=computed(()=>Math.round(40*debugBarScale.value))
 const windows=createWindowStack()
 provide(windowStackKey,windows)
 const panel=ref<HTMLElement>()
-const active=ref(true)
 function trackFocus(e:Event){
   const main=e.target instanceof Node && !!panel.value?.contains(e.target)
-  active.value=main || (e.target instanceof Element && !!e.target.closest('.float-slot'))
+  const detached=e.target instanceof Element?e.target.closest<HTMLElement>('.float-slot'):null
+  windows.activate(main?'':detached?.dataset.debugWindow)
   if(main && floating.value && !maximized.value)windows.raise()
 }
-function unfocus(){active.value=false}
-function refocus(){
-  active.value=!!panel.value?.contains(document.activeElement) || !!document.activeElement?.closest('.float-slot')
-}
+function unfocus(){windows.setForeground(false)}
+function refocus(){windows.setForeground(true)}
 
 // The keyboard reduces the visual viewport. Keep the device and its dock
 // slot in layout coordinates, and constrain only the debugger controls.
@@ -59,7 +57,7 @@ const style = computed(()=>{
   if (props.standalone || maximized.value) return viewport
   if (!floating.value) return {...viewport,'--side-size':side.value?side.value+'%':'min(330px,45%)','--bottom-size':below.value,'--unit':layoutHeight.value/100+'px'}
   const {left,top,width,height} = rect.value
-  return {zIndex:windows.layer(),opacity:(active.value?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:(folded.value?barHeight.value:height)+'px'}
+  return {zIndex:windows.layer(),opacity:(windows.active()?activeOpacity.value:idleOpacity.value)/100,left:left+'px',top:top+'px',width:width+'px',height:(folded.value?barHeight.value:height)+'px'}
 })
 function fit() {
   available.value=visibleHeight()
