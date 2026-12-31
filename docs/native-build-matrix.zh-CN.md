@@ -6,7 +6,7 @@
 |---|---|
 |默认 `CASIOEMU_BUILD_IMGUI=ON`、`CASIOEMU_BUILD_DESKTOP=ON`、`CASIOEMU_BUILD_SERVER=ON`|Windows、Linux 和 macOS 共用同一套启动参数。不带参数打开桌面，`headless=1` 启动服务，服务用同一程序启动工作进程|
 |Windows MSVC、Linux 或 macOS 桌面，同时启用原生服务|默认打开 [本地 WebView](../frontend/README.md#桌面窗口)，使用 IPC、不启动 HTTP/WS；`imgui=1` 仍可打开原界面。可用 `-DCASIOEMU_BUILD_WEBVIEW=OFF` 排除宿主。启用 Linux WebView 时必须具备 pkg-config、GTK 3 和 WebKitGTK 4.1（≥2.40）的开发依赖。默认嵌入前端资源|
-|`-DCASIOEMU_BUILD_IMGUI=OFF`|仅编入 WebView 桌面、服务和工作进程，保留 Sentry，排除 SDL、ImGui 和 Discord。要求启用原生服务与受支持的 WebView。请求 `imgui=1` 返回 2。仅供独立构建验证，发行包仍用默认配置。|
+|`-DCASIOEMU_BUILD_IMGUI=OFF`|仅编入 WebView 桌面、服务和工作进程，保留 Sentry，排除 SDL、ImGui 和内置 Discord RPC。独立的 DiscordRPC 插件仍可使用。要求启用原生服务与受支持的 WebView。请求 `imgui=1` 返回 2。仅供独立构建验证，发行包仍用默认配置。|
 |`-DCASIOEMU_BUILD_DESKTOP=OFF -DCASIOEMU_BUILD_SERVER=ON`|只构建原生核心和服务。不需要 SDL、SDL_image、ImGui、桌面启动器或插件实现。运行服务可省略 `headless=1`|
 |`-DCASIOEMU_BUILD_DESKTOP=ON -DCASIOEMU_BUILD_SERVER=OFF`|保留桌面与调试器，不编原生 HTTP/WS，不需要 Node 或网页分发目录。仍支持桌面的在线机型和更新|
 |两个都关闭|无应用目标，CMake 明确拒绝|

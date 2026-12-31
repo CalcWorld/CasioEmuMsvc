@@ -18,6 +18,7 @@ using namespace std::chrono_literals;
 struct Instance : std::enable_shared_from_this<Instance> {
 	fs::path panel;
 	Json presentation; // Immutable launch-time layout and asset identity.
+	const std::time_t startedAt=std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 	std::mutex mutex;
 	std::condition_variable changed;
 	WorkerPipe pipe;

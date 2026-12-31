@@ -37,6 +37,17 @@ foreach(id CpuBadge Probe)
 endforeach()
 add_test(NAME server_plugins COMMAND plugin_tests)
 
+# Test the actual ABI entry point without touching a developer's Discord IPC.
+add_executable(discord_presence_tests discord_presence.cpp ../modules/DiscordRPC/plugin.cpp)
+target_compile_features(discord_presence_tests PRIVATE cxx_std_20)
+target_include_directories(discord_presence_tests PRIVATE "${EMU_SDK}"
+    "${src}/../third_party/nlohmann" ../../discord-rpc/include)
+target_compile_definitions(discord_presence_tests PRIVATE DISCORD_DISABLE_IO_THREAD)
+if(MSVC)
+    target_compile_options(discord_presence_tests PRIVATE /utf-8)
+endif()
+add_test(NAME discord_presence COMMAND discord_presence_tests)
+
 
 # Exercise the actual module discovery CMake entry point in a private fixture,
 # including manifest edits and newly added modules in an existing build tree.

@@ -1,6 +1,8 @@
 #include "Server/Plugins.hpp"
 #include "Core/DebugEventBus.hpp"
 #include <fstream>
+#include <atomic>
+#include <thread>
 #include <stdexcept>
 
 using namespace casioemu;
@@ -59,6 +61,36 @@ int main(int, char** argv) {
     listener["settings"]={{"readOnly",true},{"listenPort",{{"type","integer"},{"default",8796},{"min",1},{"max",65535}}}};
     fs::create_directories(pluginRoot/"PlatformListener");
     std::ofstream(pluginRoot/"PlatformListener"/"plugin.json")<<listener.dump();
+
+    auto timer=probe;
+    timer["scope"]="service";
+    timer["settings"]={{"timer",true}};
+    stageProbe(pluginRoot,"TimerProbe",timer);
+    {
+        std::atomic<int> ticks=0,stops=0;
+        server::Plugins service(executable.string().c_str(),"service",[&](const auto& method,const auto&,const auto*)->J {
+            if (method=="stopped") ++stops;
+            if (method=="activity" && ++ticks==2) throw std::runtime_error("timer failure");
+            return nullptr;
+        });
+        auto reload=[&]{CHECK(service.reloadService("TimerProbe",[](unsigned port){CHECK(port==0);}));};
+        reload();
+        auto waitFor=[&](int count) {
+            for (int i=0;i<200 && ticks<count;++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            CHECK(ticks>=count);
+        };
+        waitFor(2);
+        bool reported=false;
+        for (const auto& item:service.list()) if (item.at("id")=="TimerProbe")
+            reported=item.at("failure")=="tick: timer failure" && !item.at("running").get<bool>();
+        CHECK(reported && ticks==2);
+        reload();
+        waitFor(3);
+        service.stopServices();
+        int finalCount=ticks;
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        CHECK(ticks==finalCount && stops==2);
+    }
 
 #ifdef __APPLE__
     // Optional plugins live beside the signed .app. A native executable outside

@@ -37,6 +37,7 @@ public:
     J sample(const std::string& id, const std::string& key, uint64_t now);
     J action(const std::string& id, const J& input);
     bool reloadService(const std::string& id,const std::function<void(unsigned)>& prepare);
+    void stopServices();
     bool endpoint(const std::string& path,unsigned port) const;
     J post(const std::string& endpoint,unsigned port,const std::string& body,const Request& handler);
 };

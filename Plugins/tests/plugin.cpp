@@ -3,6 +3,14 @@
 namespace plugin {
 Json invoke(Host host,std::string_view method,const Json& args) {
     static int count=0;
+    static bool service=false;
+    if (method=="init" && args.value("timer",false)) {
+        service=true;
+        host.request("tick",10);
+        return nullptr;
+    }
+    if (service && method=="tick") return host.request("activity");
+    if (service && method=="shutdown") return host.request("stopped");
     if (method=="init") return {{"tab",{{"renderer","divkit"},{"title","Probe"},{"stream",true}}}};
     if (method=="sample") {
         if (args.at("key")!="ok") throw std::invalid_argument("Bad key");

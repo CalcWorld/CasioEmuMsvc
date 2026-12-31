@@ -8,6 +8,8 @@
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <condition_variable>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -33,6 +35,12 @@ struct Plugins::Module {
     std::string lastKey;
     uint32_t interval=0;
     uint64_t nextTick=0;
+    struct ServiceTimer {
+        std::condition_variable_any wake;
+        std::thread thread;
+        std::string failure;
+    };
+    std::unique_ptr<ServiceTimer> timer;
     Plugins& owner;
     void fault(const char* stage,const std::exception& e) {
         auto id=manifest.at("id").get<std::string>();
@@ -123,14 +131,16 @@ struct Plugins::Module {
         return nullptr;
     }
 
-    J schedule(const J& ms) {
-        if (!events || !ms.is_number_unsigned() || ms>60000) throw std::invalid_argument("Invalid tick interval");
+    J schedule(const J& ms, std::string_view caller) {
+        if (!events && !(owner.scope=="service" && (caller=="init" || caller=="tick")))
+            throw std::invalid_argument("Service timers must be scheduled from init or tick");
+        if (!ms.is_number_unsigned() || ms>60000) throw std::invalid_argument("Invalid tick interval");
         interval=ms.get<uint32_t>();
         nextTick=0;
         return nullptr;
     }
 
-    struct CallContext { Module& module; const Request& handler; };
+    struct CallContext { Module& module; const Request& handler; std::string_view caller; };
 
     static const char* callback(void* context, const char* method, const char* args) {
         if (std::string_view(method)=="stream.v1") return R"({"result":true})";
@@ -138,11 +148,11 @@ struct Plugins::Module {
     }
 
     static const char* stream(void* context, const char* method, const char* args, const CE_Stream* io) {
-        auto& [self,handler] = *static_cast<CallContext*>(context);
+        auto& [self,handler,caller] = *static_cast<CallContext*>(context);
         try {
             auto result = std::string_view(method)=="card"
                 ? J::parse(std::ifstream(self.directory/"card.json"))
-                : std::string_view(method)=="tick" ? self.schedule(J::parse(args))
+                : std::string_view(method)=="tick" ? self.schedule(J::parse(args),caller)
                 : std::string_view(method)=="hooks" ? self.subscribe(J::parse(args))
                 : handler(method,J::parse(args),io);
             self.buffer = J{{"result",std::move(result)}}.dump();
@@ -154,7 +164,7 @@ struct Plugins::Module {
 
     J call(const char* method, const J& input, const Request* handler=nullptr) {
         std::lock_guard guard(lock);
-        CallContext context{*this,handler?*handler:owner.request};
+        CallContext context{*this,handler?*handler:owner.request,method};
         CE_Host host{1,&context,callback,stream};
         auto result = entry(&host,method,input.dump().c_str());
         if (!result) throw std::runtime_error("Plugin call failed");
@@ -175,16 +185,39 @@ struct Plugins::Module {
 #endif
         if (!entry) throw std::runtime_error("Cannot load plugin or resolve casio_plugin_v1");
         auto result = call("init",info.at("settings"));
-        if (result.is_object() && result.value("tick",false)) interval=1;
+        if (events && result.is_object() && result.value("tick",false)) interval=1;
         if (result.contains("tab")) {
             tab = result.at("tab");
             if (!tab.at("title").is_string() || !tab.at("renderer").is_string()) throw std::runtime_error("Invalid tab");
             tab["id"] = info.at("id");
             if (info.contains("locales")) tab["locales"] = info.at("locales");
         }
+        if (owner.scope=="service" && interval) {
+            // Serialize with post on this module only. Never keep a borrowed
+            // CE_Host between calls or wait for the registry lock on unload.
+            timer=std::make_unique<ServiceTimer>();
+            timer->thread=std::thread([this] {
+                std::unique_lock guard(lock);
+                while (interval) {
+                    try { call("tick",nullptr); }
+                    catch (const std::exception& e) {
+                        timer->failure=std::string("tick: ")+e.what();
+                        timer->failure.resize(std::min<size_t>(timer->failure.size(),1024));
+                        logger::Warn("Plugin","%s: %s",manifest.at("id").get_ref<const std::string&>().c_str(),timer->failure.c_str());
+                        interval=0;
+                    }
+                    if (interval) timer->wake.wait_for(guard,std::chrono::milliseconds(interval),[this]{return !interval;});
+                }
+            });
+        }
     }
 
     ~Module() {
+        if (timer && timer->thread.joinable()) {
+            { std::lock_guard guard(lock); interval=0; }
+            timer->wake.notify_one();
+            timer->thread.join();
+        }
         if (entry) try { call("shutdown",nullptr); } catch (...) {}
 #ifdef _WIN32
         if (library) FreeLibrary(library);
@@ -359,6 +392,11 @@ bool Plugins::reloadService(const std::string& id,const std::function<void(unsig
 
 Plugins::~Plugins() = default;
 
+void Plugins::stopServices() {
+    std::unique_lock guard(moduleLock);
+    if (scope=="service") loaded.clear();
+}
+
 J Plugins::list() {
     std::lock_guard guard(configLock);
     auto items = scan();
@@ -374,6 +412,15 @@ J Plugins::list() {
             item["running"] = running;
             item["pending"] = pending;
             if (failures.contains(id)) item["failure"] = failures.at(id);
+            if (running && it->second->timer) {
+                std::lock_guard guard(it->second->lock);
+                const auto& error=it->second->timer->failure;
+                if (!error.empty()) {
+                    item["running"]=false;
+                    item["pending"]=true;
+                    item["failure"]=error;
+                }
+            }
         }
         result.push_back(item);
     }

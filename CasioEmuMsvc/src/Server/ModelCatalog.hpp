@@ -71,6 +71,19 @@ struct InstanceSlots {
     }
 #endif
 
+	// Only visit live slots. The first frame publishes the immutable
+	// presentation; a reserved slot may still be under construction.
+	Json activity() {
+		std::lock_guard lock(mutex);
+		Json items=Json::array();
+		for (auto& ref:workers) if (auto worker=ref.lock()) {
+			std::lock_guard state(worker->mutex);
+			if (worker->latest && !worker->closing && !worker->exited)
+				items.push_back({{"name",worker->presentation.at("name")},{"startedAt",worker->startedAt}});
+		}
+		return items;
+	}
+
 	Json displaySettings() {
 		std::lock_guard lock(mutex);
 		return lcd;

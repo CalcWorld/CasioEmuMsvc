@@ -1,0 +1,84 @@
+{
+  "id": "DiscordRPC",
+  "abi": 1,
+  "platforms": [
+    "windows",
+    "linux",
+    "macos"
+  ],
+  "version": "1.0.0",
+  "author": "CasioEmu",
+  "scope": "service",
+  "enabled": true,
+  "description": "description",
+  "settings": {
+    "showModelName": true,
+    "showElapsedTime": true,
+    "showRepository": true
+  },
+  "locales": {
+    "en_US": {
+      "name": "Discord Rich Presence",
+      "description": "Show your calculator activity on Discord.",
+      "settings.showModelName": "Show model name",
+      "settings.showElapsedTime": "Show elapsed time",
+      "settings.showRepository": "Show repository button"
+    },
+    "zh_CN": {
+      "name": "Discord 活动状态",
+      "description": "在 Discord 中显示模拟器的运行状态。",
+      "settings.showModelName": "显示机型名称",
+      "settings.showElapsedTime": "显示运行时长",
+      "settings.showRepository": "显示仓库按钮"
+    },
+    "de_DE": {
+      "name": "Discord Rich Presence",
+      "description": "Zeigt deine Rechneraktivität auf Discord an.",
+      "settings.showModelName": "Modellnamen anzeigen",
+      "settings.showElapsedTime": "Laufzeit anzeigen",
+      "settings.showRepository": "Repository-Schaltfläche anzeigen"
+    },
+    "es_ES": {
+      "name": "Discord Rich Presence",
+      "description": "Muestra la actividad de la calculadora en Discord.",
+      "settings.showModelName": "Mostrar el nombre del modelo",
+      "settings.showElapsedTime": "Mostrar el tiempo transcurrido",
+      "settings.showRepository": "Mostrar el botón del repositorio"
+    },
+    "fr_FR": {
+      "name": "Discord Rich Presence",
+      "description": "Afficher l’activité de la calculatrice sur Discord.",
+      "settings.showModelName": "Afficher le nom du modèle",
+      "settings.showElapsedTime": "Afficher le temps écoulé",
+      "settings.showRepository": "Afficher le bouton du dépôt"
+    },
+    "ja_JP": {
+      "name": "Discord Rich Presence",
+      "description": "Discord に電卓の使用状況を表示します。",
+      "settings.showModelName": "機種名を表示",
+      "settings.showElapsedTime": "経過時間を表示",
+      "settings.showRepository": "リポジトリのボタンを表示"
+    },
+    "ko_KR": {
+      "name": "Discord Rich Presence",
+      "description": "Discord에 계산기 사용 상태를 표시합니다.",
+      "settings.showModelName": "모델 이름 표시",
+      "settings.showElapsedTime": "경과 시간 표시",
+      "settings.showRepository": "저장소 버튼 표시"
+    },
+    "ru_RU": {
+      "name": "Discord Rich Presence",
+      "description": "Показывает состояние калькулятора в Discord.",
+      "settings.showModelName": "Показывать название модели",
+      "settings.showElapsedTime": "Показывать время работы",
+      "settings.showRepository": "Показывать кнопку репозитория"
+    },
+    "vi_VN": {
+      "name": "Discord Rich Presence",
+      "description": "Hiển thị hoạt động của máy tính trên Discord.",
+      "settings.showModelName": "Hiển thị tên mẫu máy",
+      "settings.showElapsedTime": "Hiển thị thời gian đã chạy",
+      "settings.showRepository": "Hiển thị nút kho mã nguồn"
+    }
+  }
+}

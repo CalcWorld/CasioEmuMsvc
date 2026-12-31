@@ -64,6 +64,7 @@ public:
     void stop() {
         std::lock_guard lock(mutex);
         active.clear();
+        modules.stopServices();
     }
 
     bool save(const std::string& id,const nlohmann::json& config) {

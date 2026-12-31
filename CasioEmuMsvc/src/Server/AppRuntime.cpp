@@ -55,7 +55,10 @@ struct AppRuntime::State {
         : local(catalog,options.models), instances{catalog,executable,{options.instanceLimit}},
           listeners(executable,options.desktop?0:options.port,
                     [this](const auto& req,unsigned port){return routes.pluginEndpoint(req,port);},
-                    [this](const auto& method,const auto& args,const CE_Stream* io){return instances.pluginRequest(method,args,io);}),
+                    [this](const auto& method,const auto& args,const CE_Stream* io){
+                        if (method=="activity") return instances.slots.activity();
+                        return instances.pluginRequest(method,args,io);
+                    }),
           routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop),
           modelTransfer(options.modelTransfer) {
         if (fs::is_directory(options.models)) local.scan(true);
