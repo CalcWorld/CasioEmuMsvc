@@ -137,9 +137,9 @@ def plugins(install, platform, arch):
               isinstance(item.get("version"), str) and bool(item["version"].strip()) and
               isinstance(item.get("author"), str) and isinstance(item.get("description"), str) and
               isinstance(item.get("enabled"), bool), f"Invalid installed plugin manifest: {manifest}")
-        # Fresh CMake installs already select the platform. Also filter an
-        # incremental stage, without rejecting old standalone SDK artifacts.
-        if "platforms" in item and not supports_platform(item, platform):
+        # Fresh installs already select the platform. Validate manifests and
+        # filter any additional modules in an incremental install tree.
+        if not supports_platform(item, platform):
             continue
         check(plugin_id.casefold() not in seen, f"Duplicate case-insensitive plugin ID: {plugin_id}")
         seen.add(plugin_id.casefold())

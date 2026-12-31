@@ -156,7 +156,7 @@ cmake --build build -- -j$(nproc)
 Open the project root in **Android Studio** and run the standard Gradle build, or use the command line:
 
 ```bash
-./gradlew :app:assembleRelease :android-plugins:assembleRelease
+./gradlew :app:assembleRelease :Plugins:android:assembleRelease
 ```
 
 Install optional plugins as separate APKs.

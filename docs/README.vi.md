@@ -154,7 +154,7 @@ cmake --build build -- -j$(nproc)
 Mở thư mục gốc dự án bằng **Android Studio** và chạy build Gradle, hoặc dùng lệnh:
 
 ```bash
-./gradlew :app:assembleRelease :android-plugins:assembleRelease
+./gradlew :app:assembleRelease :Plugins:android:assembleRelease
 ```
 
 Cài đặt từng plugin tùy chọn bằng APK riêng.

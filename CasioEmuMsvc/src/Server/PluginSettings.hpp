@@ -21,7 +21,8 @@ inline bool accepts(const Json& field,const Json& value) {
     return (!field.contains("min") || value>=field["min"]) && (!field.contains("max") || value<=field["max"]);
 }
 
-// Normalize manifest declarations once. Disk migration is lenient, HTTP writes are strict.
+// Normalize manifest declarations once. Saved settings follow the current schema;
+// HTTP writes must provide complete validated values.
 inline void normalize(Json& item) {
     auto& values=item.at("settings");
     if (!values.is_object()) throw std::invalid_argument("Expected settings object");

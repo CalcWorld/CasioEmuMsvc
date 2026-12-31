@@ -28,7 +28,7 @@ cmake --install build --config Release --prefix /path/to/server
 ## 开发自己的插件
 
 1. 同步修改 CMakeLists.txt 的项目名、server_plugin 参数和 plugin.json 的 id。保持 ABI 为 1。在 plugin.json 的 platforms 数组声明实际支持的平台；复制到主仓库 Plugins/modules/<id>/ 后会自动参与对应平台的构建。
-2. 在 plugin.json 声明默认设置和语言词条。宿主会按字段校验新值并合并旧配置。
+2. 在 plugin.json 声明默认设置和语言词条。宿主按当前清单校验设置值并读取已保存的配置。
 3. 在 card.json 声明布局及变量。插件的 open 返回文档，sample 只返回变量。插件宿主不执行外部 JS。
 4. plugin.cpp 的 invoke 只在当前调用中借用 Host。init 接收设置值，shutdown 负责释放资源。Instance 包装了 CPU、内存、按键和定时调用。不要将 Host 或 Instance 保存到下次调用。
 

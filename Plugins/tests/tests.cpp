@@ -18,7 +18,63 @@ int main(int, char** argv) {
     auto missing=executable.parent_path()/"plugins"/"Missing";
     fs::create_directories(missing);
     std::ofstream(missing/"plugin.json")
-        << R"({"id":"Missing","abi":1,"author":"Test","description":"","version":"1","enabled":true,"scope":"instance","settings":{}})";
+        << R"({"id":"Missing","abi":1,"author":"Test","description":"","version":"1","enabled":true,"scope":"instance","settings":{},"platforms":["windows","linux","macos","android"]})";
+    const auto pluginRoot=executable.parent_path()/"plugins";
+    const auto probe=J::parse(std::ifstream(pluginRoot/"Probe"/"plugin.json"));
+#ifdef _WIN32
+    const std::string extension=".dll";
+#else
+    const std::string extension=".so";
+#endif
+    const auto probeFile=pluginRoot/"Probe"/("Probe"+extension);
+    auto stageProbe=[&](const auto& root,const std::string& id,J manifest) {
+        manifest["id"]=id;
+        const auto path=root/id;
+        fs::create_directories(path);
+        fs::copy_file(probeFile,path/(id+extension),fs::copy_options::overwrite_existing);
+        std::ofstream(path/"plugin.json")<<manifest.dump();
+    };
+    auto invalid=probe;
+    invalid.erase("platforms");
+    stageProbe(pluginRoot,"PlatformMissing",invalid);
+    invalid["android"]=true;
+    stageProbe(pluginRoot,"PlatformLegacy",invalid);
+    invalid=probe;
+    invalid["platforms"]="android";
+    stageProbe(pluginRoot,"PlatformShape",invalid);
+    invalid["platforms"]=J::array({"windows","linux","macos",1});
+    stageProbe(pluginRoot,"PlatformType",invalid);
+    invalid["platforms"]=J::array({"windows","linux","macos","Android"});
+    stageProbe(pluginRoot,"PlatformUnknown",invalid);
+    invalid["platforms"]=J::array({"windows","linux","macos",std::string("linux\0",6)});
+    stageProbe(pluginRoot,"PlatformNul",invalid);
+    invalid["platforms"]=J::array({"android"});
+    stageProbe(pluginRoot,"PlatformForeign",invalid);
+    auto listener=probe;
+    listener["id"]="PlatformListener";
+    listener["scope"]="service";
+    listener["enabled"]=false;
+    listener["endpoint"]="test";
+    listener["listener"]={{"portSetting","listenPort"}};
+    listener["settings"]={{"readOnly",true},{"listenPort",{{"type","integer"},{"default",8796},{"min",1},{"max",65535}}}};
+    fs::create_directories(pluginRoot/"PlatformListener");
+    std::ofstream(pluginRoot/"PlatformListener"/"plugin.json")<<listener.dump();
+
+#ifdef __APPLE__
+    // Optional plugins live beside the signed .app. A native executable outside
+    // a bundle still uses its own directory, as in the rest of this SDK test.
+    const auto app=fs::current_path()/"bundle-test"/"Test.app";
+    fs::create_directories(app/"Contents"/"MacOS");
+    stageProbe(app/"Contents"/"MacOS"/"plugins","EmbeddedProbe",probe);
+    stageProbe(app.parent_path()/"plugins","SidecarProbe",probe);
+    {
+        server::Plugins bundled((app/"Contents"/"MacOS"/"Test").string().c_str(),"instance",
+            [](const auto&,const auto&,const auto*)->J {return nullptr;});
+        CHECK(bundled.tabs().size()==1);
+        CHECK(bundled.tabs().at(0).at("id")=="SidecarProbe");
+        CHECK(bundled.list().size()==1);
+    }
+#endif
     DebugEventBus bus;
     server::Plugins plugins(executable.string().c_str(),"instance",[](const auto&,const auto&,const auto*)->J {
         return {{"architecture","TestCPU"},{"paused",false},{"registers",J::array()}};
@@ -26,7 +82,19 @@ int main(int, char** argv) {
     CHECK(plugins.takeFailures().contains("Missing"));
     CHECK(plugins.tabs().size()==2);
     auto items=plugins.list();
-    auto item=items.at(0);
+    J manifests=J::object();
+    for (const auto& entry:items) manifests[entry.at("id").get<std::string>()]=entry;
+    for (const char* id:{"PlatformMissing","PlatformLegacy","PlatformShape","PlatformType","PlatformUnknown","PlatformNul"}) {
+        CHECK(manifests.contains(id) && manifests.at(id).contains("error"));
+        CHECK(!plugins.save(id,{{"enabled",true},{"settings",J::object()}}));
+    }
+    CHECK(!manifests.contains("PlatformForeign"));
+    CHECK(!plugins.save("PlatformForeign",{{"enabled",true},{"settings",J::object()}}));
+    auto saved=J{{"enabled",false},{"settings",{{"readOnly",true}}}};
+    CHECK(!plugins.save("PlatformListener",saved));
+    saved["settings"]["listenPort"]=8796;
+    CHECK(plugins.save("PlatformListener",saved));
+    auto item=manifests.at("CpuBadge");
     CHECK(item["id"]=="CpuBadge" && item["enabled"]==true);
     auto values=item.at("settings");
     CHECK(values.size()==5 && values["prefix"]=="saved" && values["rate"]==2);

@@ -116,17 +116,26 @@ class TestDesktopPackaging(unittest.TestCase):
             self.assertTrue((self.install / prefix / "plugin.json").is_file())
 
     @unittest.skipIf(os.name == "nt", "POSIX executable mode fixture")
-    def test_platform_filter_and_pre_platforms_sdk_artifact(self):
+    def test_platform_filter_requires_explicit_valid_manifest(self):
         elf(self.host / "CasioEmuMsvc", executable=True)
         self.plugin("Fourth", platforms=["linux", "android"])
         self.plugin("MobileOnly", platforms=["android"])
-        old = self.plugin("StandaloneABI1")
-        item = json.loads((old / "plugin.json").read_text(encoding="utf-8"))
-        del item["platforms"]
-        (old / "plugin.json").write_text(json.dumps(item), encoding="utf-8")
+        standalone = self.plugin("StandaloneABI1", platforms=["linux"])
+        manifest = standalone / "plugin.json"
+        item = json.loads(manifest.read_text(encoding="utf-8"))
         result = self.package()
         self.assertEqual(set(result), {None, "Fourth", "StandaloneABI1"})
         self.assertTrue((self.install / "plugins" / "MobileOnly" / "plugin.json").exists())
+        self.out = self.root / "rejected"
+        del item["platforms"]
+        for candidate in (item, dict(item, android=True), dict(item, platforms="linux"),
+                          dict(item, platforms=["linux", 1]),
+                          dict(item, platforms=["linux", "Linux"])):
+            with self.subTest(candidate=candidate):
+                manifest.write_text(json.dumps(candidate), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "platforms must be"):
+                    self.package()
+                self.assertFalse(self.out.exists())
 
     @unittest.skipIf(os.name == "nt", "POSIX executable mode fixture")
     def test_linux_arm64_architecture_and_wrong_target(self):

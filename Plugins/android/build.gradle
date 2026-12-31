@@ -9,8 +9,8 @@ def plugins = rootProject.file('Plugins/modules').listFiles().findAll {
 }.collect { dir -> [dir:dir, meta:new JsonSlurper().parse(new File(dir,'plugin.json'))] }
  .findAll { p ->
     def platforms=p.meta.platforms
-    if(!(platforms instanceof List) || !platforms.every { it instanceof String })
-        throw new GradleException("platforms must be an array of platform names: "+p.dir.name)
+    if(!(platforms instanceof List) || !platforms.every { it instanceof String && it in ['windows','linux','macos','android'] })
+        throw new GradleException("platforms must be an array of platform names (windows, linux, macos, android): "+p.dir.name)
     platforms.contains('android')
 }.sort { it.meta.id }
 def usedNames = [] as Set

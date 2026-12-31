@@ -78,7 +78,7 @@ grep -Fxq "$avd" <<< "$avds" ||
 
 # Finish the test APK build before starting the emulator; a failing emulator
 # must not be hidden behind compilation followed by a blind ADB timeout.
-./gradlew -PandroidTestAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :android-plugins:assembleDebug
+./gradlew -PandroidTestAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :Plugins:android:assembleDebug
 "$adb" start-server || emulator_failure "Could not start ADB server"
 devices=$("$adb" devices) || emulator_failure "Could not list ADB devices"
 if awk -v serial="$ANDROID_SERIAL" '$1 == serial { found=1 } END { exit !found }' <<< "$devices"; then

@@ -94,6 +94,10 @@ def run(executable, webroot):
                     return next(p for p in request(main,"/api/plugins")[1] if p["id"]=="MCP")
                 assert mcp()["activePort"] == old_port
                 assert mcp()["schema"]["listenPort"]["default"] == 8796
+                assert request(main,plugin,"PUT",{
+                    "enabled":True,"settings":{"readOnly":True}
+                })[0] == 400
+                assert mcp()["activePort"] == old_port and not mcp()["pending"]
                 for port in (0,-1,65536,1.5):
                     assert request(main,plugin,"PUT",{
                         "enabled":True,"settings":{"readOnly":True,"listenPort":port}

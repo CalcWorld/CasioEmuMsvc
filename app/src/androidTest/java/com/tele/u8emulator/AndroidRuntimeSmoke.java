@@ -587,14 +587,17 @@ public class AndroidRuntimeSmoke {
         try(FileInputStream in=new FileInputStream(file)){return in.read();}
         catch(Exception missing){return -1;}
     }
-    @Test public void installedPluginPlatformManifestCompatibility() throws Exception {
+    @Test public void installedPluginPlatformManifest() throws Exception {
         assertTrue(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"android\",\"linux\"]}")));
-        assertTrue(PluginPackages.supportsAndroid(new JSONObject("{\"android\":true}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"android\":true}")));
         assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"android\":false}")));
         assertFalse(PluginPackages.supportsAndroid(new JSONObject("{}")));
         assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"linux\"],\"android\":true}")));
-        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":\"android\",\"android\":true}")));
-        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"android\",1],\"android\":true}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[]}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":\"android\"}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"android\",1]}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"android\",\"Android\"]}")));
+        assertFalse(PluginPackages.supportsAndroid(new JSONObject("{\"platforms\":[\"android\",\"android\\u0000\"]}")));
     }
     @Test public void shortcutStartsWithVisibleCalculator() throws Exception {
         fixture("fixture-browser");

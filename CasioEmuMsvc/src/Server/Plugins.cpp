@@ -198,27 +198,38 @@ static fs::path configFile(const std::string& id) {
     return fs::path("config")/"plugins"/(id+".json");
 }
 
-fs::path Plugins::directory(const std::string& id) const {
-#ifdef __APPLE__
-    if (!legacyRoot.empty()) {
-        std::error_code ec;
-        if (!fs::is_directory(root/id,ec)) return legacyRoot/id;
-    }
+static bool supportsPlatform(const J& item) {
+#if defined(__ANDROID__)
+    constexpr std::string_view current="android";
+#elif defined(_WIN32)
+    constexpr std::string_view current="windows";
+#elif defined(__APPLE__)
+    constexpr std::string_view current="macos";
+#elif defined(__linux__)
+    constexpr std::string_view current="linux";
+#else
+    constexpr std::string_view current="";
 #endif
-    return root/id;
+    auto platforms=item.find("platforms");
+    if (platforms==item.end() || !platforms->is_array())
+        throw std::invalid_argument("platforms must be an array of platform names");
+    bool supported=false;
+    for (const auto& entry:*platforms) {
+        if (!entry.is_string())
+            throw std::invalid_argument("platforms must be an array of platform names");
+        const auto& name=entry.get_ref<const std::string&>();
+        if (name!="windows" && name!="linux" && name!="macos" && name!="android")
+            throw std::invalid_argument("Unknown plugin platform: "+name);
+        if (name==current) supported=true;
+    }
+    return supported;
 }
 
 J Plugins::scan() const {
     J items = J::object();
     static const std::regex identifier("[a-zA-Z][a-zA-Z0-9_-]{0,39}");
-    std::vector<fs::path> roots;
-#ifdef __APPLE__
-    if (!legacyRoot.empty()) roots.push_back(legacyRoot);
-#endif
-    roots.push_back(root);
-    for (const auto& location:roots) {
     std::error_code ec;
-    for (fs::directory_iterator it(location,ec),end; !ec && it!=end; it.increment(ec)) {
+    for (fs::directory_iterator it(root,ec),end; !ec && it!=end; it.increment(ec)) {
         const auto& dir = it->path();
         auto name = dir.filename().u8string();
         std::string id(name.begin(),name.end());
@@ -232,6 +243,7 @@ J Plugins::scan() const {
                 !item.at("description").is_string() ||
                 !item.at("enabled").is_boolean())
                 throw std::runtime_error("Invalid manifest");
+            if (!supportsPlatform(item)) continue;
             settings::normalize(item);
             if (item.contains("locales")) {
                 const auto& locales = item.at("locales");
@@ -267,7 +279,6 @@ J Plugins::scan() const {
             items[id] = {{"id",id},{"error",e.what()}};
         }
     }
-    }
     return items;
 }
 
@@ -278,12 +289,11 @@ Plugins::Plugins(const char* executable, const char* kind, Request callback, Deb
 #else
     : root(fs::absolute(executable).parent_path()/"plugins"), request(std::move(callback)), scope(kind) {
 #ifdef __APPLE__
-    // Keep an app bundle's signature intact when installing optional plugins.
-    // Existing in-bundle plugins continue to work, unless replaced by a sidecar.
+    // Install optional plugins beside the signed app bundle.
     const auto exe=fs::absolute(executable);
     if (exe.parent_path().filename()=="MacOS" && exe.parent_path().parent_path().filename()=="Contents") {
         const auto bundle=exe.parent_path().parent_path().parent_path();
-        if (bundle.extension()==".app") {legacyRoot=root;root=bundle.parent_path()/"plugins";}
+        if (bundle.extension()==".app") root=bundle.parent_path()/"plugins";
     }
 #endif
 #endif
@@ -297,9 +307,9 @@ Plugins::Plugins(const char* executable, const char* kind, Request callback, Deb
 void Plugins::load(const std::string& id,const J& item,DebugEventBus* events) {
     try {
 #ifdef _WIN32
-        auto file = directory(id)/(id+".dll");
+        auto file = root/id/(id+".dll");
 #else
-        auto file = directory(id)/(id+".so");
+        auto file = root/id/(id+".so");
 #endif
         if (item.contains("endpoint"))
             for (auto& [_,module] : loaded)
@@ -374,22 +384,14 @@ bool Plugins::save(const std::string& id, const J& config) {
     std::lock_guard guard(configLock);
     auto items = scan();
     if (!items.contains(id) || items[id].contains("error")) return false;
-    auto values=config;
-    auto& item=items[id];
-    // Older callers that don't know the listener setting keep the current
-    // port; no unrelated schema fields are relaxed.
-    if (item.contains("listener") && values.is_object() && values.contains("settings") && values.at("settings").is_object()) {
-        const auto key=item.at("listener").at("portSetting").get<std::string>();
-        if (!values.at("settings").contains(key)) values["settings"][key]=item.at("settings").at(key);
-    }
-    if (!settings::valid(values,item["schema"])) return false;
+    if (!settings::valid(config,items.at(id).at("schema"))) return false;
     auto path = configFile(id);
     fs::create_directories(path.parent_path());
     auto temp = path;
     temp += ".tmp";
     std::ofstream out(temp);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << values.dump();
+    out << config.dump();
     out.close();
     fs::rename(temp,path);
     return true;

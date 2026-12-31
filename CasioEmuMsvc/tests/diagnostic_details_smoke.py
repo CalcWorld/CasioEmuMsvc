@@ -85,7 +85,8 @@ def plugins(root):
         directory.mkdir(parents=True)
         (directory / "plugin.json").write_text(json.dumps(dict(
             id=name, abi=1, version="1", author="Synthetic",
-            description="Synthetic", scope="instance", enabled=True, settings={}
+            description="Synthetic", scope="instance", enabled=True, settings={},
+            platforms=["windows", "linux", "macos", "android"]
         )))
         if replies is None:
             continue

@@ -154,7 +154,7 @@ cmake --build build -- -j$(nproc)
 用 **Android Studio** 打开项目根目录执行 Gradle 构建，或命令行：
 
 ```bash
-./gradlew :app:assembleRelease :android-plugins:assembleRelease
+./gradlew :app:assembleRelease :Plugins:android:assembleRelease
 ```
 
 可选插件单独安装 APK。

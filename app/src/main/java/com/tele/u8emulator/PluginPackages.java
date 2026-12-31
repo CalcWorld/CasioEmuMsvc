@@ -12,8 +12,8 @@ import java.io.*;
 import java.util.*;
 import java.util.zip.*;
 
-/** Installed Android packages are the distribution container for the same
- * native server-plugin ABI. Never load legacy ImGui APKs or their Java code. */
+/** Installed Android packages distribute native ABI v1 modules.
+ * Only their native plugin library and declared assets are loaded. */
 final class PluginPackages {
     static final String ACTION="com.tele.u8emulator.SERVER_PLUGIN"+(BuildConfig.DEBUG?".debug":"");
     private static final String TAG="CasioEmu";
@@ -38,16 +38,16 @@ final class PluginPackages {
                 if(metadata==null||metadata.getInt("casioemu.plugin.abi",0)!=1)continue;
                 String id=metadata.getString("casioemu.plugin.id","");
                 if(!id.matches("[A-Za-z][A-Za-z0-9_-]{0,39}"))continue;
-                if(!ids.add(id)) {
-                    deleteGenerated(new File(root,id));
-                    Log.w(TAG,"Duplicate plugin ID: "+id);
-                    continue;
-                }
                 AssetManager assets=pm.getResourcesForApplication(info).getAssets();
                 byte[] manifest;
                 try(InputStream stream=assets.open("plugin.json")){manifest=read(stream);}
                 JSONObject plugin=new JSONObject(Game.text(manifest));
                 if(!id.equals(plugin.optString("id")) || plugin.optInt("abi")!=1 || !supportsAndroid(plugin))continue;
+                if(!ids.add(id)) {
+                    deleteGenerated(new File(root,id));
+                    Log.w(TAG,"Duplicate plugin ID: "+id);
+                    continue;
+                }
                 staged=new File(root,".plugin-"+UUID.randomUUID());
                 if(!staged.mkdir())throw new IOException("Plugin staging unavailable");
                 try(OutputStream output=new FileOutputStream(new File(staged,"plugin.json"))){output.write(manifest);}
@@ -65,15 +65,13 @@ final class PluginPackages {
         return root;
     }
     static boolean supportsAndroid(JSONObject plugin) {
-        // Compatibility for installed ABI-v1 APKs built before platforms.
-        if(!plugin.has("platforms"))return plugin.optBoolean("android");
         JSONArray platforms=plugin.optJSONArray("platforms");
         if(platforms==null)return false;
         boolean supported=false;
         for(int i=0;i<platforms.length();i++) {
             Object platform=platforms.opt(i);
-            if(!(platform instanceof String))return false;
             if("android".equals(platform))supported=true;
+            else if(!"windows".equals(platform)&&!"linux".equals(platform)&&!"macos".equals(platform))return false;
         }
         return supported;
     }

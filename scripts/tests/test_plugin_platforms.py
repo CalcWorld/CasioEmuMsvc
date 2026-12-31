@@ -1,4 +1,4 @@
-"""Platform declarations are build metadata, independent of installed ABI v1."""
+"""Every native plugin declares its supported platforms in the manifest."""
 import json
 from pathlib import Path
 import sys
@@ -11,16 +11,15 @@ from plugin_platforms import supports_platform
 
 
 class TestPluginPlatforms(unittest.TestCase):
-    def test_exact_platform_membership_and_no_legacy_override(self):
+    def test_exact_platform_membership(self):
         manifest = {"id": "Fixture", "platforms": ["linux", "macos"], "android": True}
         self.assertTrue(supports_platform(manifest, "linux"))
         self.assertTrue(supports_platform(manifest, "macos"))
         self.assertFalse(supports_platform(manifest, "windows"))
         self.assertFalse(supports_platform(manifest, "android"))
-        self.assertFalse(supports_platform({"platforms": ["not-android"]}, "android"))
-        self.assertFalse(supports_platform({"platforms": ["linux;android"]}, "android"))
         self.assertFalse(supports_platform({"platforms": []}, "android"))
-        for invalid in (None, "android", True, ["android", 1]):
+        for invalid in (None, "android", True, ["android", 1], ["not-android"],
+                        ["linux;android"], ["android", "Android"], ["android", "android\0"]):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "platforms must be"):
                 supports_platform({"platforms": invalid, "android": True}, "android")
         with self.assertRaisesRegex(ValueError, "platforms must be"):
@@ -40,11 +39,16 @@ class TestPluginPlatforms(unittest.TestCase):
                 folder = root / plugin
                 folder.mkdir()
                 (folder / "plugin.json").write_text(json.dumps({
-                    "id": plugin, "platforms": platforms, "android": True,
+                    "id": plugin, "platforms": platforms,
                 }), encoding="utf-8")
                 if complete:
                     (folder / "CMakeLists.txt").touch()
             self.assertEqual(declared_plugins(root), {"exampleplugin", "mcp", "fourth"})
             fourth = root / "Fourth" / "plugin.json"
-            fourth.write_text('{"id":"Fourth","platforms":["linux"],"android":true}', encoding="utf-8")
+            fourth.write_text('{"id":"Fourth","platforms":["linux"]}', encoding="utf-8")
             self.assertEqual(declared_plugins(root), {"exampleplugin", "mcp"})
+            for invalid in ({"id":"Fourth","android":True},
+                            {"id":"Fourth","platforms":["android","unknown"]}):
+                fourth.write_text(json.dumps(invalid), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "platforms must be"):
+                    declared_plugins(root)

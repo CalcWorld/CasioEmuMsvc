@@ -5,7 +5,7 @@
 | 平台 | `Plugins` 默认构建 | 相对安装路径 |
 | --- | --- | --- |
 | Windows、Linux、macOS | 声明对应平台的 ExamplePlugin、MCP、PythonPlugin | `plugins/<id>/` 下的动态库和 plugin.json |
-| Android | 声明 `platforms` 含 `android` 的新版插件 | 每插件一个独立 APK，由宿主发现 |
+| Android | 声明 `platforms` 含 `android` 的插件 | 每插件一个独立 APK，由宿主发现 |
 
 插件统一使用 原生服务插件 ABI v1。WebView 和 Headless 支持服务插件和实例插件，调试器通过 SDUI 展示插件标签页。ImGui 模式仅提供内置功能。
 
@@ -22,7 +22,7 @@ cmake --build build-plugins --config Release --parallel
 cmake --install build-plugins --config Release --prefix build/CasioEmuMsvc/Release
 ```
 
-Linux 使用 `cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=Release` 配置插件，安装前缀为 `build/CasioEmuMsvc`。macOS 通用构建另传 `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"`，安装到 `build/CasioEmuMsvc`（即 `.app` 旁边的 `plugins/`），避免修改签名后的应用包。仍兼容旧 `.app/Contents/MacOS/plugins` 内部目录，外部同 ID 插件优先。
+Linux 使用 `cmake -S Plugins -B build-plugins -G Ninja -DCMAKE_BUILD_TYPE=Release` 配置插件，安装前缀为 `build/CasioEmuMsvc`。macOS 通用构建另传 `-DCMAKE_OSX_ARCHITECTURES="x86_64;arm64"`，安装到 `build/CasioEmuMsvc`（即 `.app` 旁边的 `plugins/`），避免修改签名后的应用包。
 
 只更新单个插件时，在配置插件工程后指定目标和安装组件。Windows 上安装前关闭已加载该 DLL 的进程。
 
@@ -41,7 +41,7 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 
 ## 插件源码与平台
 
-所有随仓库构建的插件放在 `Plugins/modules/<id>/`，各自提供 CMakeLists.txt 和 plugin.json，可附带 card.json。CMake、Gradle 和打包工具读取同一份清单，自动发现目标平台的插件，不需要修改 Actions。新模块必须用字符串数组 `platforms` 显式声明支持的平台，例如：
+所有随仓库构建的插件放在 `Plugins/modules/<id>/`，各自提供 CMakeLists.txt 和 plugin.json，可附带 card.json。CMake、Gradle、打包工具与宿主读取同一份清单，自动选择目标平台的插件，不需要修改 Actions。每个插件必须用字符串数组 `platforms` 显式声明支持的平台，允许值为 `windows`、`linux`、`macos`、`android`，例如：
 
 ```json
 {"platforms": ["windows", "linux", "macos", "android"]}
@@ -49,13 +49,13 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 
 本地使用 Visual Studio 或 Xcode 的 CMake 工程时，新增/删除模块或修改其 platforms 后，先重新配置 CMake 并加载新生成的工程，再构建；IDE 可能在构建开始时已读取旧的目标列表。CI 每次都会先配置，不需要改 workflow 或手工维护插件清单。
 
-ExamplePlugin 和 MCP 支持以上四个平台，PythonPlugin 目前支持 Windows、Linux、macOS。模板和 SDK 测试不在 modules 中，不参与常规发行。独立 SDK 编译的旧 ABI v1 插件仍可安装；新版 Android 宿主继续识别之前安装的 `android: true` ABI v1 APK，但新清单中的 platforms 优先，旧键不能覆盖它。采用 platforms 的新插件 APK 需配合支持该清单的新版宿主。
+ExamplePlugin 和 MCP 支持以上四个平台，PythonPlugin 目前支持 Windows、Linux、macOS。模板和 SDK 测试不在 modules 中，不参与常规发行。第三方作者也可[独立使用 SDK 开发插件](template/README.md)。
 
 ## Android 插件 APK
 
 - 支持 Android 的模块需提供 ABI 1、id、scope、enabled 等现有字段；id 必须匹配目录名，版本采用数字 major.minor.patch。APK 版本号、标签及包名由清单派生（标签优先 name、en_US.name 或 ID），包名为 `com.tele.u8emulator.plugin.<小写id>`，连字符转下划线。
 - CMakeLists 使用 SDK 的 `server_plugin` helper，输出自包含的 `lib<id>.so`。依赖可静态链接或使用 Android 公共系统库，无需嵌入宿主、SDL、ImGui 或其他动态依赖。
-- `./gradlew :android-plugins:assembleRelease` 为各模块生成一个 ARM64+ARMv7 APK，构建模块源码位于 `Plugins/android/`。安装/卸载后重启宿主重新扫描。插件与宿主拥有相同权限，只安装信任的插件。MCP 默认禁用，不会自动监听端口。见 [Android 宿主说明](../docs/native-frontend.zh-CN.md#android-webview-宿主)。
+- `./gradlew :Plugins:android:assembleRelease` 为各模块生成一个 ARM64+ARMv7 APK，构建模块源码位于 `Plugins/android/`。安装/卸载后重启宿主重新扫描。插件与宿主拥有相同权限，只安装信任的插件。MCP 默认禁用，不会自动监听端口。见 [Android 宿主说明](../docs/native-frontend.zh-CN.md#android-webview-宿主)。
 
 ## 回归测试
 
@@ -79,7 +79,7 @@ node frontend/test/server-plugins.mjs "fx-991CN X_emu" "ti30xb-svg"
 
 只加载导出 `casio_plugin_v1` 的插件。WebView 或 Headless 的插件与宿主进程拥有相同权限，只安装信任的本地库。
 
-每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](modules/ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、版本、作者、描述、作用域、默认启用状态和设置字段。描述与按钮可使用本地化键或纯文本。
+每个目录含 `plugin.json` 和同名的 `<id>.dll` 或 `<id>.so`。参考 [ExamplePlugin 清单](modules/ExamplePlugin/plugin.json)。id 以英文字母开头，后续允许英文字母、数字、下划线、连字符，总长度不超过 40。清单指定 ABI 1、platforms、版本、作者、描述、作用域、默认启用状态和设置字段。描述与按钮可使用本地化键或纯文本。
 
 启动页按插件保存配置到工作目录的 `config/plugins/<id>.json`。服务启动时加载 service 插件，配置变更后可单独重载，机型启动时在其工作进程加载 instance 插件。关闭网页不会卸载插件。服务级插件切换端口失败时原监听继续工作。初始化失败时宿主尝试用上次生效的配置重新初始化，插件内部临时状态可能重置。若恢复也失败，插件会停止并报告错误。已保存的配置保留，供修正或重试。刷新管理页会重新扫描磁盘，已有进程不会热重载。更换库前先停止对应进程。刷新插件管理页会显示服务和运行实例的加载错误、后台任务异常及对应机型。单次动作错误在标签页短暂提示。采样错误只结束当前订阅，可在标签页重试。tick 或 event 抛出异常时，宿主停止该插件的轮询和回调，重启所在实例可重新加载。原生崩溃不在异常捕获范围内。
 
@@ -99,7 +99,7 @@ node frontend/test/server-plugins.mjs "fx-991CN X_emu" "ti30xb-svg"
 }
 ```
 
-min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 settings.字段名，枚举选项使用 settings.字段名.选项值。init 收到校验后的值对象，不含字段声明。读取旧配置时，缺失、越界、类型错误或已删除的枚举选项回退到默认值，已删除的字段忽略。下次保存才写回。文件语法或顶层结构损坏会报错，避免意外覆盖。管理接口只接受完整、合法的值对象。
+min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 settings.字段名，枚举选项使用 settings.字段名.选项值。init 收到校验后的值对象，不含字段声明。读取已保存的插件配置时，缺失、越界、类型错误或无效的枚举选项回退到当前清单的默认值，不在当前清单中的字段忽略。下次保存才写回。文件语法或顶层结构损坏会报错，避免意外覆盖。管理接口只接受完整、合法的值对象。
 
 ## 插件本地化
 
@@ -274,9 +274,9 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 - 桌面模式下 MCP 单独监听 `127.0.0.1`。
 - Headless 模式下，端口相同时使用主服务的 `/mcp`，同时沿用主服务的监听地址。主服务若监听 `0.0.0.0`，MCP 也会对外开放。端口不同时 MCP 仅在本机独立端口提供服务。
-- 修改端口后重载插件，运行中的机型不受影响。新端口绑定失败时保留当前监听和插件配置，已保存的修改处于待重试状态。插件列表的 `activePort` 表示实际使用的端口。旧配置缺少端口或设置为 0 时使用默认值 8796。
+- 修改端口后重载插件，运行中的机型不受影响。新端口绑定失败时保留当前监听和插件配置，已保存的修改处于待重试状态。插件列表的 `activePort` 表示实际使用的端口。监听端口默认值为 8796，设置范围为 1～65535。
 
-插件默认关闭，首次启用默认只读。取消只读并重载插件后可以操作实例。切换模式或从桌面插件迁移后，请让客户端重新连接并调用 `tools/list`。旧版的 `/sse` 和 `/messages` 不再提供。请把客户端切换到 HTTP 的 `/mcp`，检查监听端口和只读设置。旧工具名保留，参数和返回值以当前服务为准。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
+插件默认关闭，首次启用默认只读。取消只读并重载插件后可以操作实例。客户端使用 HTTP POST `/mcp`，根据实际监听端口连接；切换模式或只读设置后重新连接并调用 `tools/list` 获取当前工具及其参数。普通结果同时提供 JSON 文本和 structuredContent，数组或标量在 structuredContent 中包为 result。
 
 1. 调用 `list_instances`。仅一个实例时可省略 instanceId，多个时必须传列表中的字符串 id。没有实例时可用 `list_models` 选取本地机型并用 `launch` 传入 modelId，或在启动页手动启动。
 2. 通过 `get_status` 和 `get_capabilities` 确认暂停状态、架构和地址空间。内存读写使用空间名和绝对地址。`write_memory` 提交 value 或 bytes 二选一，批量写入失败可能已有部分单元生效。`read_code` 和 `write_code` 用字节地址，前者返回 16 位指令字，后者按低字节在前写入。反汇编按机型 unit 寻址。

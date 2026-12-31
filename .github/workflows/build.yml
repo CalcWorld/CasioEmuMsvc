@@ -140,7 +140,7 @@ jobs:
 
     - name: Build with Gradle
       if: matrix.platform == 'android'
-      run: ./gradlew assembleRelease
+      run: ./gradlew :app:assembleRelease :Plugins:android:assembleRelease
 
     - name: Package and verify Android APKs
       if: matrix.platform == 'android'

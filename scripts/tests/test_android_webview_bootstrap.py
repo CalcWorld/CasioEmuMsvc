@@ -75,7 +75,7 @@ elif tool == "emulator":
 elif tool == "gradlew":
     record("build-apks")
     assert args == ["-PandroidTestAbi=x86_64", ":app:assembleDebug",
-                    ":app:assembleDebugAndroidTest", ":android-plugins:assembleDebug"]
+                    ":app:assembleDebugAndroidTest", ":Plugins:android:assembleDebug"]
     for rel in ("app/build/outputs/apk/debug/u8emulator-debug-x86_64-fixture.apk",
                 "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk",
                 "Plugins/android/build/outputs/apk/example/debug/Example-x86_64-debug.apk",

@@ -119,4 +119,24 @@ module_target("${src}/modules/Added" Added)
 refresh_ide_graph()
 check_build(Always Late Added)
 
+# All metadata consumers require the same four exact platform names.
+# Even an otherwise supported module with an invalid extra entry is rejected.
+function(reject_manifest json)
+    file(WRITE "${src}/modules/Always/plugin.json" "${json}")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${src}" -B "${build}"
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(result STREQUAL "0" OR NOT error MATCHES "platforms must be an array|unknown plugin platform")
+        message(FATAL_ERROR "Expected invalid platform declaration to fail:\n${output}\n${error}")
+    endif()
+endfunction()
+reject_manifest("{}")
+reject_manifest("{\"android\":true}")
+reject_manifest("{\"platforms\":\"android\"}")
+reject_manifest("{\"platforms\":[\"${platform}\",1]}")
+reject_manifest("{\"platforms\":[\"${platform}\",\"Android\"]}")
+reject_manifest("{\"platforms\":[\"${platform}\",\"${platform}\\u0000\"]}")
+manifest("${src}/modules/Always" "\"windows\",\"linux\",\"macos\",\"android\"")
+run("${CMAKE_COMMAND}" -S "${src}" -B "${build}")
+check_build(Always Late Added)
+
 file(REMOVE_RECURSE "${fixture}")
