@@ -23,7 +23,7 @@ for(let i=0;i<2000;i++)symbols.push(['Code',512+i*2,1,'test_label_'+i])
 const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte'}
 if(process.env.RAM_UI_ONLY)caps.spaces.push(['Rom',0,ramSize,8,false])
 // T4x explicitly exposes 4-bit WRAM cells; the fixture exercises that same capability.
-if(floatUi)caps.spaces.push(['WRAM',0x100,64,4,true])
+if(floatUi)caps.spaces.push(['WRAM',0x100,64,4,true],['All',0,0x12000,8,true])
 const model={id:'1000',modelId:'1000',name:'Synthetic debugger',folder:'synthetic',hardware:5,real:false,
   state:'running',online:false,instanceId:'1000',activePresentation:null,width:284,height:597,
   source:[0,0,284,597],face:[0,0,284,597],board:true,panelSvg:true,panelRevision:'fixture'}
@@ -48,7 +48,8 @@ try {
     const label=wasm?'WASM debugger entry/fixture exchange':native?'Android-shaped IPC':touch?'HTTP/WS touch':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
     const context=await browser.newContext({locale:'en-US',hasTouch:touch,viewport:touch?{width:420,height:900}:{width:1300,height:900}})
     context.setDefaultTimeout(10000)
-    const ram=new Uint8Array(ramSize),wram=new Uint8Array(64);ram[4]=0x11
+    const ram=new Uint8Array(ramSize),wram=new Uint8Array(64),all=new Uint8Array(0x12000);ram[4]=0x11
+    const bank=space=>space==='Ram'?[ram,ramBase]:space==='WRAM'?[wram,0x100]:space==='All'?[all,0]:undefined
     let sp=ramBase+2,cursor=ramBase+3,paused=false,seq=0,revision=0,ws,page,breaks=[]
     const streams=new Map(),commands=[],errors=[],wasmQueue=[]
     let holdTool,releaseHeld
@@ -62,7 +63,8 @@ try {
     const registers=()=>[['PC',pc,0xffffff],['SP',sp,65535]]
     const watch=()=>({pc,sp,stack:[],reason:paused?'breakpoint':'',trace:false,capacity:256,mode:'RUN'})
     function streamData([,id,generation,,name,space,start,count]){
-      const data=name==='memory'?{data:space==='Ram'?ram.slice(start-ramBase,start-ramBase+count):space==='WRAM'?wram.slice(start-0x100,start-0x100+count):new Uint8Array(count),sp,cursor}:
+      const region=bank(space)
+      const data=name==='memory'?{data:region?region[0].slice(start-region[1],start-region[1]+count):new Uint8Array(count),sp,cursor}:
         name==='position'?{pc}:name==='watch'?watch():name==='cpu'?{architecture:'nX-U16',paused,registers:registers()}:{}
       return push(['update',id,generation,revision,'',data])
     }
@@ -72,6 +74,7 @@ try {
       commands.push(message)
       if(op==='subscribe'){streams.set(id,message);await streamData(message);return}
       if(op==='unsubscribe'){streams.delete(id);return}
+      if(floatUi&&op==='pause'){paused=id;revision++;await frame();return}
       if(op!=='debug')return
       let result
       if(kind==='tool'){
@@ -81,9 +84,14 @@ try {
         else if(tool==='labels')result=symbols
         else if(tool==='watch')result=watch()
         else if(tool==='code')result=codePage(...args.slice(0,3),breaks)
-        else if(tool==='poke'){if(args[0]==='WRAM')wram[args[1]-0x100]=args[2];else ram[args[1]-ramBase]=args[2];revision++;result=true}
+        else if(tool==='poke'||tool==='writeBlock'){
+          const [bytes,base]=bank(args[0]),at=args[1]-base,values=tool==='poke'?[args[2]]:args[2]
+          assert.ok(at>=0&&at+values.length<=bytes.length)
+          bytes.set(values,at);revision++;result=tool==='poke'?true:values.length
+        }
         else if(tool==='exec'){breaks=args[1]?breaks.filter(b=>b[0]!==args[0]):[[args[0],true,0,0]];revision++;result=true}
         else if(tool==='find')result=84
+        else if(floatUi&&tool==='run')result=true
         else if(tool==='export')result={text:'fixture-only\n',total:8192}
         else if(tool==='points')result={memory:[],exec:breaks,compare:0,target:0}
         else throw Error('unexpected fixture tool '+tool)
@@ -94,7 +102,7 @@ try {
         releaseHeld=undefined
       }
       await push(['debug',id,'',paused,'nX-U16',registers(),result??null])
-      if(tool==='poke'){await memory();await frame()}
+      if(tool==='poke'||tool==='writeBlock'){await memory();await frame()}
       if(tool==='exec')await frame()
     }
     async function check(name,fn){
@@ -233,6 +241,73 @@ try {
           await detach('code')
           try{await verify()}finally{await click(floating('code').locator('.close-panel'))}
         })
+        for(const detached of [false,true])await check((detached?'floating':'docked')+' Code input retains focus and debugger shortcuts',async()=>{
+          await tab('code')
+          if(detached)await detach('code')
+          try{
+            const panel=el('#panel-code'),search=panel.locator('form.bar'),query=search.locator('input')
+            const address=panel.locator('form:not(.bar) input'),step=panel.locator('button[title="F11"]')
+            await panel.locator('button[title="Ctrl+G"]').focus();await page.keyboard.press('Control+f')
+            await search.waitFor({state:'visible'})
+            let at=commands.length
+            const controls=()=>commands.slice(at).flatMap(c=>c[0]==='pause'?[[c[0],c[1]]]:
+              c[0]==='debug'&&c[2]==='step'?[['step']]:c[0]==='debug'&&c[3]==='run'?[['run',c[4]]]:[])
+            const until=async(predicate,message)=>{
+              for(let i=0;i<200;i++){if(await predicate())return;await wait(10)}
+              assert.fail(message)
+            }
+            for(const field of [address,query]){
+              await field.focus();await field.fill('');at=commands.length
+              await page.keyboard.type('1A');assert.equal(await field.inputValue(),'1A')
+              // Running-state guard is independent of input focus.
+              await until(()=>step.isDisabled(),'step must be disabled while running')
+              for(const key of ['F10','F11','Shift+F11'])await page.keyboard.press(key)
+              await wait(80);assert.deepEqual(controls(),[])
+              await page.keyboard.press('F5')
+              await until(()=>controls().length===1,'F5 from focused Code input must pause')
+              await until(()=>step.isEnabled(),'paused Code must enable stepping')
+              // Composing text belongs to the IME, not the debugger shortcuts.
+              assert.deepEqual(await field.evaluate(n=>['F5','F10','F11'].map(key=>n.dispatchEvent(
+                new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true,isComposing:true})))),[true,true,true])
+              await wait(80);assert.deepEqual(controls(),[['pause',true]])
+              await page.keyboard.press('F10')
+              await until(()=>controls().length===2,'F10 from focused Code input must step over')
+              await until(()=>step.isEnabled(),'step-over must complete')
+              await page.keyboard.press('F11')
+              await until(()=>controls().length===3,'F11 from focused Code input must step into')
+              await until(()=>step.isEnabled(),'step must complete')
+              await page.keyboard.press('Shift+F11')
+              await until(()=>controls().length===4,'Shift+F11 from focused Code input must step out')
+              await until(()=>step.isEnabled(),'step-out must complete')
+              // Holding the shortcut cannot create a second step after its first reply.
+              await page.keyboard.down('F11')
+              try{
+                await until(()=>controls().length===5,'initial F11 keydown must step')
+                await until(()=>step.isEnabled(),'initial F11 must complete')
+                await page.keyboard.down('F11');await wait(80)
+                assert.equal(controls().length,5)
+              }finally{await page.keyboard.up('F11')}
+              await page.keyboard.press('F5')
+              await until(()=>controls().length===6,'F5 from focused Code input must resume')
+              await until(()=>step.isDisabled(),'running Code must disable stepping')
+              assert.deepEqual(controls(),[['pause',true],['run','over'],['step'],['run','out'],['step'],['pause',false]])
+              assert.equal(await field.evaluate(n=>document.activeElement===n),true)
+              assert.equal(await field.inputValue(),'1A')
+              assert.deepEqual(commands.slice(at).filter(c=>c[0]==='key'),[])
+            }
+            await page.keyboard.press('Escape');await search.waitFor({state:'hidden'})
+            // Neither the calculator nor a different debugger tab is the Code window.
+            await el('.device-bar button').first().focus();at=commands.length
+            await page.keyboard.press('F5');await wait(80);assert.deepEqual(controls(),[])
+            if(detached){
+              await tab('Ram');await el('#panel-Ram .bar form input').first().focus();at=commands.length
+              await page.keyboard.press('F5');await wait(80);assert.deepEqual(controls(),[])
+            }
+          }finally{
+            if(paused){paused=false;revision++;await frame()}
+            if(detached)await click(floating('code').locator('.close-panel'))
+          }
+        })
         await check('compact dock selection survives floating focus and reload',async()=>{
           await page.setViewportSize({width:1100,height:700});await reset();await maximize()
           await tab('watch');await tab('code')
@@ -309,6 +384,146 @@ try {
           await page.waitForFunction(()=>document.activeElement?.dataset.addr==='257')
           for(let i=0;i<100&&wram[0]!==0xc;i++)await wait(10)
           assert.deepEqual(at().slice(before),[['Ram',ramBase+4,0xab],['WRAM',256,0xc]])
+        })
+        await check('fully selected clean cell tracks snapshots but a partial draft belongs to the editor',async()=>{
+          await reset();await maximize();await tab('Ram')
+          const cell=a=>el('#panel-Ram [data-addr="'+a+'"]'),a=ramBase+32,b=a+1
+          const input=el('#panel-Ram input.hex-cell:focus')
+          const text=(a,v)=>page.waitForFunction(([a,v])=>{
+            const n=document.querySelector('#panel-Ram [data-addr="'+a+'"]')
+            return (n instanceof HTMLInputElement?n.value:n?.textContent)===v
+          },[a,v])
+          ram[32]=0x22;ram[33]=0x23;await memory();await text(a,'22')
+          await click(cell(a));const node=await input.elementHandle()
+          assert.deepEqual(await input.evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,2])
+          const before=commands.filter(c=>c[3]==='poke'||c[3]==='writeBlock').length
+          ram[32]=0x33;ram[33]=0x44;await memory();await text(b,'44')
+          assert.equal(await input.inputValue(),'33')
+          assert.equal(await node.evaluate(n=>n===document.activeElement),true)
+          assert.deepEqual(await input.evaluate(n=>[n.selectionStart,n.selectionEnd]),[0,2])
+          await page.keyboard.type('F')
+          ram[32]=0x55;ram[33]=0x66;await memory();await text(b,'66')
+          assert.equal(await input.inputValue(),'F')
+          await page.keyboard.press('Escape');await text(a,'55')
+          assert.equal(commands.filter(c=>c[3]==='poke'||c[3]==='writeBlock').length,before)
+          await node.dispose()
+        })
+        const pasteText=async text=>{
+          await context.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+          await page.evaluate(value=>navigator.clipboard.writeText(value),text)
+          await page.keyboard.press('Control+v')
+        }
+        const writes=()=>commands.filter(c=>c[3]==='poke'||c[3]==='writeBlock').map(c=>c.slice(3))
+        function panelCell(name,a){return el('#panel-'+name+' [data-addr="'+a+'"]')}
+        async function go(name,a){
+          await tab(name)
+          const addr=el('#panel-'+name+' form input').first()
+          await addr.fill(a.toString(16));await addr.press('Enter')
+          await panelCell(name,a).waitFor()
+          await page.waitForFunction(([name,a])=>{
+            const n=document.querySelector('#panel-'+name+' [data-addr="'+a+'"]')
+            return !!(n instanceof HTMLInputElement?n.value:n?.textContent)
+          },[name,a])
+          await click(panelCell(name,a))
+        }
+        await check('clipboard writes complete cells at captured addresses, preserves focus, clips only boundary and incomplete tail',async()=>{
+          await reset();await maximize()
+          const a=ramBase+40,before=writes().length
+          await go('Ram',a)
+          const input=el('#panel-Ram input.hex-cell:focus'),node=await input.elementHandle()
+          await page.keyboard.type('F') // Pasting a block must not commit this partial draft.
+          await pasteText('A1 B2\nC3 D')
+          for(let n=0;n<100&&ram[42]!==0xc3;n++)await wait(20)
+          assert.deepEqual(writes().slice(before),[['writeBlock','Ram',a,[0xa1,0xb2,0xc3]]])
+          assert.deepEqual([...ram.slice(40,44)],[0xa1,0xb2,0xc3,0])
+          await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),a+3)
+          assert.equal(await node.evaluate(n=>n===document.activeElement),true);await node.dispose()
+          await pasteText('F');await pasteText('A1 ZZ B2');await wait(80)
+          assert.equal(writes().length,before+1)
+          await go('WRAM',0x105);await pasteText('D E f')
+          for(let n=0;n<100&&wram[7]!==15;n++)await wait(20)
+          assert.deepEqual(writes().at(-1),['writeBlock','WRAM',0x105,[13,14,15]])
+          await page.waitForFunction(()=>document.activeElement?.dataset.addr==='264')
+          const end=ramBase+ramSize
+          await go('Ram',end-2);await pasteText('01020304F')
+          for(let n=0;n<100&&ram[ramSize-1]!==2;n++)await wait(20)
+          assert.deepEqual(writes().at(-1),['writeBlock','Ram',end-2,[1,2]])
+          assert.deepEqual([...ram.slice(-2)],[1,2])
+        })
+        await check('existing writeBlock limit chunks a large paste without dropping or changing any valid cell',async()=>{
+          await go('All',0)
+          const count=65539,before=writes().length
+          const values=Array.from({length:count},(_,i)=>(i%253)+1)
+          await pasteText(values.map(v=>v.toString(16).padStart(2,'0')).join('')+'F')
+          for(let n=0;n<300&&writes().length<before+2;n++)await wait(20)
+          const rows=writes().slice(before)
+          assert.deepEqual(rows.map(c=>[c[0],c[1],c[2],c[3].length]),[['writeBlock','All',0,65536],['writeBlock','All',65536,3]])
+          assert.deepEqual(rows.flatMap(c=>c[3]),values)
+          assert.deepEqual([...all.slice(0,count)],values)
+          assert.equal(all[count],0)
+        })
+        await check('Uint32 preview highlights its exact range without overwriting other memory colors',async()=>{
+          await go('Ram',ramBase+2)
+          const panel=el('#panel-Ram'),type=panel.locator('.preview select').first()
+          await type.selectOption('Uint32')
+          for(let i=0;i<4;i++)assert.equal(await panelCell('Ram',ramBase+2+i).evaluate(n=>n.classList.contains('previewed')),true)
+          assert.equal(await panelCell('Ram',ramBase+6).evaluate(n=>n.classList.contains('previewed')),false)
+          assert.equal(await panelCell('Ram',ramBase+2).evaluate(n=>n.classList.contains('stack-pointer')),true)
+          assert.notEqual(await panelCell('Ram',ramBase+3).evaluate(n=>getComputedStyle(n).boxShadow),'none')
+          await type.selectOption('Uint16')
+          assert.equal(await panelCell('Ram',ramBase+4).evaluate(n=>n.classList.contains('previewed')),false)
+          await click(panel.getByRole('button',{name:'Options',exact:true}))
+          await panel.locator('.bar label input[type=checkbox]').nth(4).uncheck()
+          assert.equal(await panel.locator('.hex-cell.previewed').count(),0)
+          assert.equal(await panelCell('Ram',ramBase+2).evaluate(n=>n.classList.contains('chosen')),true)
+        })
+        await check('local reset immediately prevents subsequent paste blocks even before its frame arrives',async()=>{
+          await go('All',0)
+          const before=writes().length
+          holdTool='writeBlock'
+          await pasteText('B6'.repeat(65539))
+          for(let n=0;n<100&&!releaseHeld;n++)await wait(20)
+          assert.ok(releaseHeld)
+          try{
+            await tab('watch')
+            const at=commands.length
+            await click(el('#panel-watch .cpu-controls button').nth(2))
+            for(let n=0;n<100&&!commands.slice(at).some(c=>c[0]==='reset');n++)await wait(10)
+            assert.ok(commands.slice(at).some(c=>c[0]==='reset'))
+          }finally{releaseHeld?.()}
+          await wait(350)
+          assert.equal(writes().length,before+1)
+          assert.equal(await el('#panel-All').getAttribute('aria-busy'),'false')
+        })
+        await check('large paste pending on a disconnected window never continues on a new instance connection',async()=>{
+          await go('All',0)
+          const before=writes().length
+          holdTool='writeBlock'
+          await pasteText('A5'.repeat(65539))
+          for(let n=0;n<100&&!releaseHeld;n++)await wait(20)
+          assert.ok(releaseHeld)
+          try{
+            assert.equal(writes().length,before+1)
+            await page.reload()
+          }finally{releaseHeld?.()}
+          await wait(350)
+          assert.equal(writes().length,before+1)
+        })
+        await check('paste honors a paused-only editor capability',async()=>{
+          caps.liveMemory=false
+          try{
+            paused=false;await page.reload();await el('.dock-picker select').first().waitFor()
+            await reset();await maximize();await tab('Ram')
+            await click(panelCell('Ram',ramBase+5))
+            const before=writes().length
+            assert.equal(await el('#panel-Ram input.hex-cell').evaluate(n=>n.readOnly),true)
+            await pasteText('1234');await wait(80);assert.equal(writes().length,before)
+            paused=true;await frame()
+            await page.waitForFunction(()=>!document.querySelector('#panel-Ram input.hex-cell')?.readOnly)
+            await go('Ram',ramBase+5);await pasteText('1234')
+            for(let n=0;n<100&&writes().length===before;n++)await wait(20)
+            assert.deepEqual(writes().at(-1),['writeBlock','Ram',ramBase+5,[0x12,0x34]])
+          }finally{caps.liveMemory=true;paused=false}
         })
         assert.deepEqual(errors,[])
         continue
@@ -491,6 +706,33 @@ try {
           await editor.dispose()
         })
         await page.keyboard.press('Escape')
+        await check('touch clipboard, live clean selection and preview range on the shared memory editor',async()=>{
+          await context.grantPermissions(['clipboard-read','clipboard-write'],{origin})
+          await cell(ramBase+4).tap()
+          const input=panel.locator('input.hex-cell:focus'),node=await input.elementHandle()
+          const before=commands.filter(m=>m[3]==='poke'||m[3]==='writeBlock').length
+          await page.evaluate(()=>navigator.clipboard.writeText('A1 B2 C'))
+          await page.keyboard.press('Control+v')
+          await expectByte(ramBase+4,'A1');await expectByte(ramBase+5,'B2')
+          await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+6)
+          assert.equal(await node.evaluate(n=>n===document.activeElement),true)
+          ram[6]=0x45;await memory();await expectByte(ramBase+6,'45')
+          await page.keyboard.type('F')
+          ram[6]=0x46;ram[5]=0x66;await memory();await expectByte(ramBase+5,'66')
+          assert.equal(await input.inputValue(),'F')
+          await page.keyboard.press('Escape');await expectByte(ramBase+6,'46')
+          assert.deepEqual(commands.filter(m=>m[3]==='poke'||m[3]==='writeBlock').slice(before).map(m=>m.slice(3)),
+            [['writeBlock','Ram',ramBase+4,[0xa1,0xb2]]])
+          await node.dispose()
+          await cell(ramBase+4).tap()
+          const preview=panel.locator('.preview select').first()
+          await preview.selectOption('Uint32')
+          for(let i=0;i<4;i++)assert.equal(await cell(ramBase+4+i).evaluate(n=>n.classList.contains('previewed')),true)
+          await preview.selectOption('Uint8')
+          assert.equal(await cell(ramBase+5).evaluate(n=>n.classList.contains('previewed')),false)
+          await page.keyboard.press('Escape')
+          assert.equal(await panel.locator('input.hex-cell:focus').count(),0)
+        })
         await check('memory display preferences survive reopen/reload, scoped to space and stack',async()=>{
           const opt=async scope=>{const b=scope.getByRole('button',{name:'Options',exact:true});await b.tap()}
           const columns=scope=>scope.locator('.bar:not(.preview) select').first()

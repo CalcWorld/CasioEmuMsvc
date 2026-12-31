@@ -1,6 +1,7 @@
 #pragma once
 #include "../../third_party/nlohmann/json.hpp"
 #include "ModelInfo.h"
+#include <algorithm>
 #include <set>
 
 namespace casioemu::server {
@@ -88,6 +89,12 @@ inline bool validSize(const Json& msg,size_t bytes) {
 	return msg.size()>=5 && msg[0]==debug && msg[2]=="tool" &&
 		((msg[3]=="plugin" && msg.size()==6 && msg[4].is_string() && msg[5].is_string()) ||
 		 (msg[3]=="snapshotChunk" && msg.size()==6 && msg[5].is_binary()) ||
+		 (msg[3]=="writeBlock" && msg.size()==7 && msg[4].is_string() &&
+			msg[5].is_number_unsigned() && msg[5]<=UINT32_MAX && msg[6].is_array() &&
+			!msg[6].empty() && msg[6].size()<=65536 &&
+			std::all_of(msg[6].begin(),msg[6].end(),[](const Json& value){
+				return value.is_number_unsigned() && value<=UINT8_MAX;
+			})) ||
 		 (msg[3]=="snapshotSave" && msg.size()==6 && msg[5].is_string() && bytes<=snapshotLabelBytes) ||
 		 (msg[3]=="ropInject" && msg.size()==6 && msg[5].is_binary()) ||
 		 (msg[3]=="ropLoad" && msg.size()==5 && msg[4].is_binary()) ||

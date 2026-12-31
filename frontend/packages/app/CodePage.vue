@@ -174,7 +174,9 @@ function showSearch(){search.value=true;void nextTick(()=>finder.value?.focus())
 function shortcut(e:KeyboardEvent){
   if(!p.focused)return
   if(!document.querySelector('.debug.standalone') && !(e.target as Element)?.closest?.('.debug,.float-slot'))return
-  if(!p.visible || (!e.ctrlKey && e.target instanceof HTMLInputElement && !['Escape','F3'].includes(e.key)))return
+  // The Code window's shortcuts also work in its address and search fields.
+  // Let an active IME composition own its navigation keys.
+  if(!p.visible || e.isComposing || e.keyCode===229)return
   const k=e.ctrlKey?'Ctrl+'+e.key.toLowerCase():e.key
   const actions:Record<string,()=>void>={F5:()=>control('pause'),F10:()=>control('over'),
     F11:()=>control(e.shiftKey?'out':'step'),'Ctrl+g':current,'Ctrl+f':showSearch,

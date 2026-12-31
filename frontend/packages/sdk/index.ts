@@ -1,4 +1,4 @@
-import { apiFetch, routes, wire, requestLimit, type IncomingPacket } from './protocol.ts'
+import { apiFetch, routes, wire, requestLimit, memoryWriteBlockCells, type IncomingPacket } from './protocol.ts'
 export * from './protocol.ts'
 import { localBackend, openConnection, type BinaryConnection } from './transport.ts'
 export { transportReachable, watchConnectivity } from './transport.ts'
@@ -52,7 +52,7 @@ export async function onlineRequest(op:'models'|'status'|'login'|'logout'|'addre
   return res.status===204?null:await res.json()
 }
 type Stream = {generation:number, packet:unknown[], receive:(data:unknown)=>void, fail:()=>void}
-type Argument = string|number|boolean|null|Uint8Array
+type Argument = string|number|boolean|null|Uint8Array|number[]
 
 export class Client {
   private socket?: BinaryConnection
@@ -61,6 +61,7 @@ export class Client {
   private generation=0
   private streams=new Map<number,Stream>()
   private requestId = 0
+  private resetGeneration = 0
   private pending = new Map<number,(result?:CpuState)=>void>()
   onModel?: (model: Model) => void
   onFrame?: (frame: Frame) => void
@@ -142,6 +143,16 @@ export class Client {
     return reply.data as DebugTools[K]
   }
   debug(...command:DebugCommand) { return this.request(command) }
+  // The native writeBlock limit is per request, not per paste. Keep every
+  // segment on the same connection and stop immediately on a failed block.
+  async writeMemory(space:string,address:number,values:number[],active:()=>boolean){
+    const socket=this.socket,reset=this.resetGeneration
+    for(let i=0;i<values.length;i+=memoryWriteBlockCells){
+      if(!socket||this.socket!==socket||socket.readyState!==1||this.resetGeneration!==reset||!active())throw Error('Debug request interrupted')
+      const block=values.slice(i,i+memoryWriteBlockCells)
+      if(await this.tool('writeBlock',space,address+i,block)!==block.length)throw Error('Incomplete memory write')
+    }
+  }
   async exportSnapshots(root:number,descendants:boolean){
     const size=await this.tool('snapshotExport',root,descendants)
     const bytes=new Uint8Array(size)
@@ -186,5 +197,5 @@ export class Client {
   }
   key(code: number, down: boolean) { this.send([wire.key, code, down]) }
   pause(paused: boolean) { this.send([wire.pause, paused]) }
-  reset() { this.send([wire.reset]) }
+  reset() { ++this.resetGeneration;this.send([wire.reset]) }
 }

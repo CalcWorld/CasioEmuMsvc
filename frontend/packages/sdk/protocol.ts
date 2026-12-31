@@ -89,7 +89,7 @@ export type DebugTools = {
   caps:Capabilities, labels:SymbolRow[], watch:WatchState, points:PointList, hits:Hit[],
   code:CodePage, releaseCode:boolean, find:number|null, export:{text:string,total:number}, memory:MemoryPage,
   locks:LockRow[], lock:LockRow[], trace:{rows:number[][],total:number},
-  run:true, poke:true, exec:true, break:true, compare:true, clear:true, record:true
+  run:true, poke:true, writeBlock:number, exec:true, break:true, compare:true, clear:true, record:true
 }
 export type LiveData = Pick<DebugTools,'watch'|'locks'|'points'|'trace'|'variables'|'bitmap'|'files'|'calls'|'qr'|'hardware'|'snapshots'|'rop'|'ropCompiler'> & {
   plugin:Record<string,unknown>,
@@ -115,7 +115,9 @@ export type IncomingPacket =
      registers:CpuState['registers'], data?:unknown]
   | [typeof wire.update, id:number, generation:number, revision:number, error:string, value:unknown]
 
-const largeTools = new Set(['plugin','snapshotChunk','ropInject','ropCustomLoad','ropCompilerCompile',
+// DebugSession writeBlock validates this existing per-request cell limit.
+export const memoryWriteBlockCells=65536
+const largeTools = new Set(['plugin','snapshotChunk','writeBlock','ropInject','ropCustomLoad','ropCompilerCompile',
   'ropCompilerDatabaseLoad','ropCompilerDatabaseLoadNamed'])
 export function requestLimit(op:string) {
   if (op==='snapshotSave') return wire.snapshotLabelBytes

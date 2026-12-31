@@ -100,7 +100,7 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 | `["pause",true]` / `["pause",false]` | 暂停或继续，以帧内的 paused 确认状态 |
 | `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
 
-普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。plugin、snapshotChunk、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。plugin、snapshotChunk、writeBlock、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
 
 ## 调试数据订阅
 
@@ -196,7 +196,7 @@ stop() // 离开内存页时调用
 |lock|数据地址,动作,值|add 添加监视且保留已有锁，track 添加监视或解锁，freeze 锁定，write 更改跟踪或锁定的值，delete 移除。无须值时传 0，操作后返回列表|
 |clearPoints|exec、memory 或 locks|清空执行断点、访存断点或监视与锁定项|
 |readCode|Code,字节地址,字数|向下对齐至偶数地址，返回 16 位指令字数组|
-|writeBlock|空间名,绝对地址,值数组|返回写入单元数。Code 表示按低字节优先写逻辑代码。失败可能部分写入|
+|writeBlock|空间名,绝对地址,值数组|每次 1–65536 个单元，值须符合该空间的位宽，范围不得超出空间；返回写入单元数。Code 表示按低字节优先写逻辑代码。失败可能部分写入|
 |displaySettings|对象|空对象读取，nX 可提交部分显示及声音字段，参见 [MCP 工具定义](../../Plugins/modules/MCP/Tools.hpp)|
 |hardware|无|cps 为每秒周期数，reference 为 true 时显示相对 1 MHz 的倍率。battery_voltage 和 solar_voltage 为电池及太阳能电压（V）。nX 另有 threshold、brightness、buffer、pd|
 |configure|参数名,整数值|返回更新后的 hardware。hz 直接输入 1–268435456 Hz，cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|

@@ -15,7 +15,7 @@ function preserve(e:PointerEvent){if(p.preserveFocus)e.preventDefault()}
       :aria-label="name+' '+cell.title+' '+cell.text"
       @pointerdown="preserve" @focus="tabEntry===cell.a && emit('move',cell.a)" @click="emit('move',cell.a)">{{cell.text}}</button>
     <span v-if="ascii"><i v-for="(cell,k) in cells" :key="k" v-memo="[cell,preserveFocus]"
-      :style="{visibility:cell.valid?undefined:'hidden'}" :class="{changed:cell.changed,chosen:cell.chosen}"
+      :style="{visibility:cell.valid?undefined:'hidden'}" :class="{changed:cell.changed,chosen:cell.chosen,previewed:cell.previewed}"
       @pointerdown="preserve" @click="emit('move',cell.a)">{{cell.character}}</i></span>
   </div>
 </template>

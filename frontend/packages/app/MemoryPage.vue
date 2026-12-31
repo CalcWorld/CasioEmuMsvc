@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
 import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} from './debug'
-import type {Space,LiveData} from '../sdk'
+import {memoryWriteBlockCells,type Space,type LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
 import MemoryRow from './MemoryRow.vue'
-import {memoryCellClasses,type MemoryCell} from './memory-cells'
+import {memoryCellClasses,parseHexCells,type MemoryCell} from './memory-cells'
 import {preference} from './preferences'
 import {t} from './i18n'
 const p=defineProps<Panel & {space:Space,execution?:LiveData['position'],jump?:Jump,stack?:number}>()
@@ -22,11 +22,12 @@ const cols=preference(pref+'cols',raw=>{
 const ascii=toggle('ascii',innerWidth>=520),grey=toggle('grey',true),upper=toggle('upper',true)
 const hexii=toggle('hexii',false),preview=toggle('preview',true),little=toggle('little',true)
 const type=preference(pref+'type',raw=>raw&&types.includes(raw)?raw:'Uint8'),options=ref(false)
-const input=ref(''),draft=ref(''),editing=ref(-1),actionsOpen=ref(false)
+const input=ref(''),draft=ref(''),editing=ref(-1),actionsOpen=ref(false),bulkWriting=ref(false)
 const grid=ref<InstanceType<typeof VirtualRows>>(),editor=ref<HTMLInputElement>()
 
-let movingEditor=false,waitingValue=false,dirty=false,composing=false,compositionDone=false,compositionVersion=0
+let movingEditor=false,waitingValue=false,dirty=false,composing=false,compositionDone=false,discardedComposition=false,compositionVersion=0
 let pendingAddress:number|undefined
+let disposed=false
 const base=ref(p.space[1]),sel=ref(base.value),first=ref(0),capacity=ref(0)
 const end=computed(()=>Math.min(p.space[1]+p.space[2],base.value+(p.stack??p.space[2])))
 const total=computed(()=>Math.ceil((end.value-base.value)/cols.value))
@@ -74,10 +75,11 @@ const pointers=computed(()=>{
   }
   return marks
 })
+const previewSize=computed(()=>Number(type.value.match(/\d+/)?.[0])/8)
 const number=computed(()=>{
   const r=page.value
   if(!r)return '—'
-  const pos=sel.value-r.at,len=Number(type.value.match(/\d+/)?.[0])/8
+  const pos=sel.value-r.at,len=previewSize.value
   if(pos<0||pos+len>r.data.length)return '—'
   const view=new DataView(r.data.buffer,r.data.byteOffset,r.data.byteLength)
   const bytes=Array.from(r.data.slice(pos,pos+len))
@@ -107,9 +109,16 @@ useStream(p.client,'memory',()=>p.focused?60:30,()=>p.visible?windowRange.value:
   }
   if(diff)changed.value=diff
   page.value={...r,at}
-  if(waitingValue&&editing.value>=0){
-    const value=byte(editing.value)
-    if(value!==undefined){waitingValue=false;if(!dirty){draft.value=display(value);selectText()}}
+  if(editing.value>=0 && !dirty && !composing){
+    const value=byte(editing.value),el=editor.value
+    const fullSelection=el&&el===document.activeElement&&el.selectionStart===0&&el.selectionEnd===el.value.length
+    // ImGui keeps a fully selected, untouched value live. A partial edit,
+    // composition, or manually positioned caret still owns its draft.
+    if(value!==undefined&&(waitingValue||fullSelection)){
+      waitingValue=false
+      const text=display(value)
+      if(draft.value!==text){draft.value=text;selectText()}
+    }
   }
 },error)
 function updateRange(){
@@ -128,7 +137,7 @@ function ensure(){
     if(!scheduled)scheduled=requestAnimationFrame(updateRange)
   }
 }
-onBeforeUnmount(()=>cancelAnimationFrame(scheduled))
+onBeforeUnmount(()=>{disposed=true;cancelAnimationFrame(scheduled)})
 watch(start,ensure)
 watch([base,capacity,end,cols],updateRange,{immediate:true})
 const selectedRow=computed(()=>Math.floor((sel.value-base.value)/cols.value))
@@ -155,7 +164,7 @@ function selectText(){
 function beginEdit(a:number){
   editing.value=a
   pendingAddress=undefined
-  dirty=false;composing=false;compositionDone=false;++compositionVersion
+  dirty=false;composing=false;compositionDone=false;discardedComposition=false;++compositionVersion
   const value=byte(a)
   waitingValue=value===undefined
   draft.value=value===undefined?'':display(value)
@@ -228,10 +237,28 @@ function key(e:KeyboardEvent){
   move(Math.min(end.value-1,Math.max(base.value,next)),true)
 }
 function beforeEdit(e:InputEvent){
+  if(bulkWriting.value){e.preventDefault();return}
   // Chromium can collapse the selection after a second click, before maxlength is applied.
   if(dirty||composing||e.isComposing||e.inputType!=='insertText'||!e.data||!/^[a-f0-9]+$/i.test(e.data))return
   const el=e.currentTarget as HTMLInputElement
   if(!el.readOnly&&el.value.length===el.maxLength&&el.selectionStart===el.selectionEnd)el.select()
+}
+function paste(e:ClipboardEvent){
+  e.preventDefault()
+  if(!canWrite.value||composing||bulkWriting.value||editing.value<0||!e.clipboardData)return
+  const a=editing.value,limit=end.value
+  const values=parseHexCells(e.clipboardData.getData('text/plain'),bits/4,limit-a)
+  if(!values){error.value='Web.Invalid';return}
+  if(!values.length)return
+  // Capture the exact original address/range before moving the shared editor.
+  // A paste replaces whole cells, rather than committing a preceding draft.
+  const client=p.client,reset=p.frame.resetId,multiple=values.length>memoryWriteBlockCells
+  if(multiple)bulkWriting.value=true
+  dirty=false
+  if(a+values.length<limit)move(a+values.length,true)
+  else leave()
+  void act(()=>client.writeMemory(name,a,values,()=>!disposed&&p.client===client&&canWrite.value&&p.frame.resetId===reset))
+    .finally(()=>{if(multiple)bulkWriting.value=false})
 }
 function updateDraft(el:HTMLInputElement,destination?:number){
   if(editing.value<0||!canWrite.value)return
@@ -247,6 +274,10 @@ function updateDraft(el:HTMLInputElement,destination?:number){
 function edit(e:Event){
   if(editing.value<0||!canWrite.value)return
   const el=e.target as HTMLInputElement
+  if(bulkWriting.value||discardedComposition&&composing){
+    if(e instanceof InputEvent&&e.isComposing){composing=true;discardedComposition=true}
+    el.value=draft.value;return
+  }
   if(composing||(e instanceof InputEvent&&e.isComposing)){
     composing=true;draft.value=el.value;dirty=false;waitingValue=false;return
   }
@@ -254,14 +285,14 @@ function edit(e:Event){
   if(compositionDone&&e instanceof InputEvent&&/Composition/i.test(e.inputType)){el.value=draft.value;return}
   compositionDone=false;updateDraft(el)
 }
-function compositionStart(){composing=true;compositionDone=false;++compositionVersion}
+function compositionStart(){composing=true;compositionDone=false;discardedComposition=bulkWriting.value;++compositionVersion}
 function compositionEnd(e:CompositionEvent){
   if(!composing)return
   composing=false
   const destination=pendingAddress
   pendingAddress=undefined
   if(editing.value<0||!canWrite.value)return
-  if(e.data===''){
+  if(bulkWriting.value||discardedComposition||e.data===''){
     beginEdit(editing.value)
     if(destination!==undefined)move(destination,true)
     compositionDone=true
@@ -297,6 +328,7 @@ const rows=computed<Map<number,MemoryCell[]>>(previous=>{
   const pm=pointers.value,labels=visibleSymbols.value
   const width=cols.value,format=(upper.value?1:0)|(hexii.value?2:0)
   const selected=sel.value,edit=editing.value,typed=draft.value,limit=end.value,editable=canWrite.value
+  const previewEnd=preview.value?Math.min(limit,selected+previewSize.value):selected
   for(let row=first.value;row<first.value+capacity.value;row++){
     const from=base.value+row*width
     if(from>=limit)break
@@ -305,14 +337,14 @@ const rows=computed<Map<number,MemoryCell[]>>(previous=>{
     const cells=Array.from({length:width},(_,i)=>{
       const a=from+i,valid=a<limit,v=valid&&raw?raw.data[a-raw.at]:undefined
       const marker=pm.get(a),span=labels.get(a),label=span?.label,alternate=span?.alternate
-      const chosen=selected===a,dim=grey.value&&v===0,changed=marks.has(a),editing=editable&&edit===a?typed:undefined
+      const chosen=selected===a,previewed=valid&&a>=selected&&a<previewEnd,dim=grey.value&&v===0,changed=marks.has(a),editing=editable&&edit===a?typed:undefined
       const cell=old?.[i]
       if(cell&&cell.a===a&&cell.valid===valid&&cell.v===v&&cell.marker===marker&&cell.label===label&&
-        cell.alternate===alternate&&cell.chosen===chosen&&cell.dim===dim&&cell.changed===changed&&
+        cell.alternate===alternate&&cell.chosen===chosen&&cell.previewed===previewed&&cell.dim===dim&&cell.changed===changed&&
         cell.format===format&&cell.editing===editing)return cell
       same=false
       const addr=hex(a,5),sp=marker?.split(' · ').includes('SP')??false
-      return {a,valid,v,marker,label,alternate,chosen,dim,changed,format,editing,sp,addr,
+      return {a,valid,v,marker,label,alternate,chosen,previewed,dim,changed,format,editing,sp,addr,
         title:[addr,marker,label].filter(Boolean).join(' · '),text:editing??(v===undefined?'':show(v)),
         character:v===undefined?' ':char(v)}
     })
@@ -336,7 +368,7 @@ function monitor(write:boolean){
 }
 </script>
 <template>
-<component :is="stack?'div':'section'" :id="stack?undefined:'panel-'+name" :role="stack?undefined:'tabpanel'" :aria-labelledby="stack?undefined:'tab-'+name" class="tools mem-view">
+<component :is="stack?'div':'section'" :id="stack?undefined:'panel-'+name" :role="stack?undefined:'tabpanel'" :aria-labelledby="stack?undefined:'tab-'+name" class="tools mem-view" :aria-busy="bulkWriting">
   <div class="bar">
     <template v-if="!stack">
       <form @submit.prevent="act(async()=>move(address(input)))"><input v-model="input" :placeholder="hex(sel,5)" size="7" maxlength="8" :aria-label="t('AddressWindow.Address')"><button>↵</button></form>
@@ -378,7 +410,7 @@ function monitor(write:boolean){
         :title="selectedCell?.title" :aria-label="name+' '+(selectedCell?.addr??'')+(selectedCell?.marker?' '+selectedCell.marker:'')"
         :maxlength="bits/4" :readonly="!canWrite" :disabled="selectedCell?.v===undefined&&editing<0"
         spellcheck="false" autocomplete="off" :value="selectedCell?.text??''"
-        @focus="select" @click="selectText" @blur="finish(editing)" @beforeinput="beforeEdit" @input="edit" @keydown="key"
+        @focus="select" @click="selectText" @blur="finish(editing)" @beforeinput="beforeEdit" @input="edit" @keydown="key" @paste="paste"
         @compositionstart="compositionStart" @compositionend="compositionEnd">
     </template>
   </VirtualRows>
