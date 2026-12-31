@@ -7,9 +7,15 @@ using namespace std::chrono_literals;
 
 int main() {
     WindowManager<int,WindowState> manager;
+    WindowState launcher({WindowKind::Launcher});
     WindowState emulator({WindowKind::Emulator,"1"});
     WindowState debugger({WindowKind::Debugger,"1"});
     WindowState child;
+    // The accepted launcher request exits the host, not individual windows.
+    assert(launcher.quitsOnRequestedClose());
+    assert(!emulator.quitsOnRequestedClose() && !debugger.quitsOnRequestedClose() && !child.quitsOnRequestedClose());
+    assert(manager.afterClose(launcher,CloseReason::Failure)==CloseAction::None);
+    assert(manager.afterClose(launcher,CloseReason::Shutdown)==CloseAction::None);
     const auto start=WindowState::Clock::time_point{};
     assert(emulator.retryRenderer(start));
     assert(!emulator.retryRenderer(start+10s));
@@ -20,6 +26,7 @@ int main() {
     // The closing window has already been removed from the manager.
     assert(manager.afterClose(emulator,CloseReason::Requested)==CloseAction::ShowLauncher);
     assert(emulator.setClosePreference("emu-stop-on-close"));
+    assert(!emulator.quitsOnRequestedClose());
     assert(manager.afterClose(emulator,CloseReason::Requested)==CloseAction::StopInstance);
     assert(manager.afterClose(emulator,CloseReason::Failure)==CloseAction::ShowLauncher);
     assert(manager.afterClose(emulator,CloseReason::Shutdown)==CloseAction::None);

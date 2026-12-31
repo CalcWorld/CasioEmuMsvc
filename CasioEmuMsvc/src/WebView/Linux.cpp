@@ -395,9 +395,9 @@ struct Desktop : WindowManager<GtkWidget*,Window> {
     }
 
     void requested(const std::shared_ptr<Window>& w) {
-        if (w->target.kind==WindowKind::Launcher && hasEmulator()) {
+        if (w->quitsOnRequestedClose()) {
             backend.cancelAuthorization();
-            gtk_widget_hide(w->hwnd);
+            gtk_main_quit(); // Existing shutdown closes every view and stops all workers.
         } else close(w,CloseReason::Requested);
     }
     void close(std::shared_ptr<Window> w,CloseReason reason) {

@@ -164,9 +164,9 @@ struct Desktop : WindowManager<HWND,Window> {
             }
             [[fallthrough]];
         case closeMessage:
-            if (w->target.kind==WindowKind::Launcher && self->hasEmulator()) {
+            if (w->quitsOnRequestedClose()) {
                 self->backend->cancelAuthorization();
-                ShowWindow(hwnd,SW_HIDE);
+                PostQuitMessage(0); // Existing shutdown closes every view and stops all workers.
             }
             else self->close(w,CloseReason::Requested);
             return 0;

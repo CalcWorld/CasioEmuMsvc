@@ -3,12 +3,14 @@ import argparse
 import base64
 from contextlib import contextmanager
 import errno
+import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import secrets
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -100,7 +102,32 @@ def temporary_profile():
         cleanup_profile(directory)
 
 
-def run(exe, dist, logs):
+# Each generated program first stores a different marker into ordinary RAM,
+# then runs the existing benign LCD/key fixture. A normal worker exit saves it.
+EXIT_MODELS = {"fixture-exit-direct": 0x41, "fixture-exit-first": 0x52, "fixture-exit-second": 0x63}
+EXIT_RAM_OFFSET = 0x100
+
+
+def make_exit_models(models):
+    originals = {}
+    for folder, marker in EXIT_MODELS.items():
+        dest = models / folder
+        shutil.copytree(models / "fixture-browser", dest)
+        config = dest / "config.json"
+        data = json.loads(config.read_text(encoding="utf-8"))
+        data["model_name"] = folder
+        config.write_text(json.dumps(data), encoding="utf-8")
+        originals[folder] = config.read_bytes()
+        romfile = dest / data["rom_path"]
+        rom = bytearray(romfile.read_bytes())
+        # Initial PC -> generated marker routine -> original fixture boot.
+        struct.pack_into("<H", rom, 2, 0x300)
+        struct.pack_into("<5H", rom, 0x300, marker, 0x9011, 0x9100, 0xF000, 0x100)
+        romfile.write_bytes(rom)
+    return originals
+
+
+def run(exe, dist, logs, launcher_exit=False):
     logs.mkdir(parents=True, exist_ok=True)
     prefix = "/" + secrets.token_hex(16) + "/"
     pixel = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
@@ -112,12 +139,18 @@ def run(exe, dist, logs):
             if not path.startswith(prefix):
                 return self.send_error(404)
             stage = unquote(path[len(prefix):])
-            if stage != "debugger-ready?":
+            if stage == "debugger-ready?":
+                ready = "debugger" in seen
+            elif stage.startswith("await:"):
+                ready = stage.removeprefix("await:") in seen
+            else:
+                if launcher_exit and stage == "loaded /" and "direct window closing" not in seen:
+                    stage = "error launcher opened before direct emulator closed"
                 print(stage, flush=True)
                 seen.add(stage)
                 with (logs / "steps.log").open("a", encoding="utf-8") as steps:
                     print(stage, file=steps)
-            ready = stage != "debugger-ready?" or "debugger" in seen
+                ready = True
             self.send_response(200 if ready else 204)
             self.send_header("Content-Type", "image/gif")
             self.send_header("Cache-Control", "no-store")
@@ -142,6 +175,7 @@ def run(exe, dist, logs):
             models = exe.parent / "models"
         make_models(models)
         make_browser_model(models)
+        originals = make_exit_models(models) if launcher_exit else {}
         # A fading key-down frame can otherwise masquerade as a key release.
         config = models.parent / "config"
         config.mkdir(exist_ok=True)
@@ -154,6 +188,7 @@ def run(exe, dist, logs):
         html = index.read_text(encoding="utf-8")
         require_binary = sys.platform.startswith("linux")
         script = script.replace("__REPORT_URL__", endpoint).replace("__REQUIRE_BINARY__", "yes" if require_binary else "no")
+        script = script.replace("__LAUNCHER_EXIT__", "yes" if launcher_exit else "no")
         index.write_text(html.replace("<head>", "<head><script>" + script + "</script>", 1), encoding="utf-8")
         server.timeout = 0.25
         env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root),
@@ -168,13 +203,20 @@ def run(exe, dist, logs):
             env.update(PATH=str(opener.parent) + os.pathsep + env.get("PATH", ""),
                        CASIOEMU_TEST_OPEN_LOG_DIR=str(open_log_path))
         with (logs / "host.log").open("wb") as log:
-            process = subprocess.Popen([exe, f"webroot={web}"],
-                                       cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+            command = [exe, f"webroot={web}"]
+            if launcher_exit:
+                command.append(f"model={models / 'fixture-exit-direct'}")
+            process = subprocess.Popen(command, cwd=root, env=env, stdout=log,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 deadline = time.monotonic() + 75
-                required = {"launcher", "diagnostics", "lcd", "debugger", "stop cancelled",
-                            "stop confirmation", "stopped", "launcher close confirmation"}
+                if launcher_exit:
+                    required = {"direct ready", "direct window closing", "launcher restored with direct worker running",
+                                "fixture-exit-first ready", "fixture-exit-second ready", "exit debugger ready",
+                                "all three workers running", "launcher dirty close cancelled", "launcher exit confirmed"}
+                else:
+                    required = {"launcher", "diagnostics", "lcd", "debugger", "stop cancelled",
+                                "stop confirmation", "stopped", "launcher close confirmation"}
                 while not required.issubset(seen):
                     if process.poll() is not None or time.monotonic() >= deadline or any(
                             step.startswith("error ") for step in seen):
@@ -184,14 +226,34 @@ def run(exe, dist, logs):
                     for path in ("/emu/", "/debugger/"):
                         if not any(step.startswith(f"binary {path} ") for step in seen):
                             raise RuntimeError(f"{path} did not report real binary packets")
-                # The page now closes the launcher after the worker has
-                # stopped. Let the native host and WebKit flush and exit.
-                status = process.wait(timeout=15)
+                # The ordinary smoke closes the last launcher after stopping its
+                # worker. The launcher-exit case still owns three live workers,
+                # including one without a native emulator window.
+                if launcher_exit:
+                    # Keep receiving reports during shutdown: an unexpected
+                    # emulator close prompt is reported only after confirmation.
+                    deadline = time.monotonic() + 15
+                    while process.poll() is None:
+                        if any(step.startswith("error ") for step in seen) or time.monotonic() >= deadline:
+                            raise RuntimeError(f"Desktop host did not exit cleanly: received={seen}")
+                        server.handle_request()
+                    status = process.returncode
+                    server.handle_request()  # Drain a report already pending at exit.
+                    if any(step.startswith("error ") for step in seen):
+                        raise RuntimeError(f"Unexpected report during launcher exit: received={seen}")
+                else:
+                    status = process.wait(timeout=15)
                 if status != 0:
                     raise RuntimeError(f"Desktop host did not exit cleanly: {status}")
                 if not wait_for_group(process, 5):
                     raise RuntimeError(f"WebKit helpers still running: {live_group_members(process.pid)}")
-                if require_binary:
+                if launcher_exit:
+                    for folder, marker in EXIT_MODELS.items():
+                        saved = (models / folder / "ram.dmp").read_bytes()
+                        assert saved[EXIT_RAM_OFFSET] == marker, f"{folder} did not persist RAM"
+                        assert (models / folder / "config.json").read_bytes() == originals[folder], f"{folder} changed during cancelled/discarded edit"
+                    print("PASS all three workers saved their distinct RAM markers and model files remain unchanged")
+                elif require_binary:
                     assert open_log_path.read_text(encoding="utf-8").strip() == str(root / "logs"), "wrong log folder"
                     print("PASS native log folder action dispatched to the actual logging root")
             except Exception:
@@ -207,7 +269,10 @@ def run(exe, dist, logs):
             finally:
                 stop_group(process)
     # Do not announce success before the app and profile have been cleaned up.
-    print("PASS launcher, native IPC, LCD key down/up, debugger and worker stop")
+    if launcher_exit:
+        print("PASS direct shortcut, reopened launcher, cancelled dirty close and confirmed entire-application exit")
+    else:
+        print("PASS launcher, native IPC, LCD key down/up, debugger and worker stop")
     print("PASS graceful host/helper shutdown and temporary profile cleanup")
 
 
@@ -216,5 +281,9 @@ if __name__ == "__main__":
     parser.add_argument("executable", type=Path)
     parser.add_argument("dist", type=Path)
     parser.add_argument("--logs", type=Path, default=Path("webkit-logs"))
+    parser.add_argument("--launcher-exit-only", action="store_true")
     args = parser.parse_args()
-    run(args.executable.resolve(), args.dist.resolve(), args.logs.resolve())
+    exe, dist, logs = args.executable.resolve(), args.dist.resolve(), args.logs.resolve()
+    if not args.launcher_exit_only:
+        run(exe, dist, logs)
+    run(exe, dist, logs / "launcher-exit", launcher_exit=True)

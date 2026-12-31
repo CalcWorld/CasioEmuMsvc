@@ -3,6 +3,7 @@
 (()=>{
   const endpoint='__REPORT_URL__'
   const requireBinary='__REQUIRE_BINARY__'==='yes'
+  const launcherExit='__LAUNCHER_EXIT__'==='yes'
   const report=step=>new Promise(resolve=>{
     const img=new Image()
     img.onload=img.onerror=()=>resolve(img.naturalWidth===1)
@@ -20,7 +21,10 @@
   const fail=error=>report('error '+location.pathname+' '+String(error).slice(0,300))
   window.addEventListener('error',e=>{if(e.message)void fail(e.message)})
   window.addEventListener('unhandledrejection',e=>void fail(e.reason))
-  try{localStorage.setItem('casioemu.checkUpdates','false')}catch{}
+  try{
+    localStorage.setItem('casioemu.checkUpdates','false')
+    if(launcherExit)localStorage.setItem('casioemu.stopOnClose','false')
+  }catch{}
   const pendingLengths=new Map()
   let binaryPackets=0, binaryBytes=0, base64Packets=0, invalidBinary=''
   let skinRequests=0
@@ -88,8 +92,96 @@
     })
   }
   const find=selector=>document.querySelector(selector)
+  // Separate run starts with model= and no launcher. Its first closed window
+  // leaves a real worker alive; the next two worker windows and debugger
+  // must all be stopped by the confirmed launcher close, not hidden.
+  async function runLauncherExit(){
+    const folders=['fixture-exit-direct','fixture-exit-first','fixture-exit-second']
+    const catalog=async()=>JSON.parse(await nativeGet('/api/local/models')).models
+    const card=folder=>[...document.querySelectorAll('article')].find(el=>el.querySelector('.folder')?.textContent.trim()===folder)
+    const allRunning=async()=>{
+      const models=await catalog()
+      return folders.every(folder=>models.some(m=>m.folder===folder&&m.state==='running'))
+    }
+    if(location.pathname==='/emu/'){
+      const params=new URLSearchParams(location.hash.replace(/^#\??/,'')||location.search)
+      const model=await wait(async()=>(await catalog()).find(m=>m.id===params.get('id')),'exit fixture identity')
+      const folder=model.folder
+      if(!folders.includes(folder))throw Error('unexpected exit fixture')
+      await wait(()=>!find('.connection-message')&&find('.machine img')?.naturalWidth&&find('.lcd'),'exit fixture LCD')
+      await checkBinary(1)
+      if(folder===folders[0]){
+        // Let any incorrectly opened launcher reach its document first.
+        await delay(500)
+        await report('direct ready')
+        await report('direct window closing')
+        window.close()
+        return
+      }
+      // A global launcher exit may not dispatch separate before-close prompts
+      // to these emulators (the single launcher prompt covers the application).
+      window.addEventListener('emu-before-close',()=>void fail('extra emulator close confirmation'))
+      await report(folder+' ready')
+      if(folder===folders[1]){
+        const menu=await wait(()=>find('.device-menu:enabled'),'exit fixture device menu')
+        menu.click()
+        const debuggerButton=await wait(()=>find('.menu button:last-child'),'exit fixture debugger menu')
+        debuggerButton.click()
+      }
+      return
+    }
+    if(location.pathname==='/debugger/'){
+      await wait(()=>find('#panel-watch'),'exit fixture debugger')
+      await checkBinary(1)
+      await report('exit debugger ready')
+      return
+    }
+    if(location.pathname!=='/')throw Error('unexpected exit fixture route')
+    await wait(()=>find('.license-link'),'launcher startup metadata')
+    const notice=find('.startup-dialog[open]')
+    if(notice)notice.querySelector('button[autofocus]').click()
+    await wait(()=>!find('dialog[open]'),'launcher startup notice closed')
+    await wait(()=>card(folders[0])?.querySelector('.stop'),'direct worker retained after last emulator window closed')
+    const initial=await catalog()
+    if(initial.filter(m=>m.state==='running').length!==1||!initial.some(m=>m.folder===folders[0]&&m.state==='running'))
+      throw Error('direct worker not retained or unexpected worker launched')
+    await report('launcher restored with direct worker running')
+    for(const folder of folders.slice(1)){
+      const launch=await wait(()=>card(folder)?.querySelector('.primary:enabled'),'launch '+folder)
+      launch.click()
+      await wait(()=>report('await:'+folder+' ready'),folder+' visible window ready')
+    }
+    await wait(()=>report('await:exit debugger ready'),'debugger child ready')
+    await wait(allRunning,'three active workers')
+    await report('all three workers running')
+    // A dirty model editor must still warn before application-wide exit.
+    const options=await wait(()=>card(folders[0])?.querySelector('.model-options'),'exit fixture options')
+    options.click()
+    const edit=await wait(()=>find('[data-editor-open]'),'exit fixture editor')
+    edit.click()
+    const field=await wait(()=>find('#model-editor-panel input[type=text]:enabled'),'exit fixture name field')
+    const draft=field.value+' unsaved'
+    field.value=draft
+    field.dispatchEvent(new Event('input',{bubbles:true}))
+    await wait(()=>find('.editor-actions.dirty'),'dirty draft')
+    // Use a real native close request for cancel. A second window.close on a
+    // WebKit Window can retain a closing flag, so invoke the same cancellable
+    // notification for the next attempt; its Confirm still sends real IPC.
+    window.close()
+    const cancel=await wait(()=>find('.close-dialog[open] p')&&find('.close-dialog[open] button:not(.primary):enabled'),'dirty launcher exit cancellation')
+    cancel.click()
+    await wait(()=>!find('.close-dialog[open]'),'launcher cancel')
+    if(field.value!==draft||!find('.editor-actions.dirty')||!await allRunning())throw Error('cancel changed draft or stopped a worker')
+    await report('launcher dirty close cancelled')
+    if(window.dispatchEvent(new Event('emu-before-close',{cancelable:true})))throw Error('launcher exit was not guarded')
+    const confirm=await wait(()=>find('.close-dialog[open] p')&&find('.close-dialog[open] .primary:enabled'),'dirty launcher exit confirmation')
+    if(!await allRunning())throw Error('worker stopped before confirmation')
+    await report('launcher exit confirmed')
+    confirm.click()
+  }
   async function run(){
     await report('loaded '+location.pathname)
+    if(launcherExit)return runLauncherExit()
     if(location.pathname==='/'){
       const fixture=()=>[...document.querySelectorAll('article')].find(el=>
         el.querySelector('.folder')?.textContent.trim()==='fixture-browser')

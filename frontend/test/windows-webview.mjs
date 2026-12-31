@@ -1,11 +1,13 @@
 // Attach to a fresh desktop launcher with WebView2 remote debugging enabled for this test only.
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawn} from 'node:child_process'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {setTimeout as delay} from 'node:timers/promises'
 const {chromium}=createRequire(import.meta.url)('playwright')
 const base='https://casioemu.invalid'
-const [folder,second]=process.argv.slice(2).filter(arg=>arg!=='--direct')
+// --launcher-exit additionally closes the disposable test application.
+const launcherExit=process.argv.includes('--launcher-exit')
+const [folder,second]=process.argv.slice(2).filter(arg=>!['--direct','--launcher-exit'].includes(arg))
 assert.ok(folder && process.env.WEBVIEW_CDP,'Specify WEBVIEW_CDP and a local model folder')
 // Address exactly the test host's HWND by title and class, never the foreground app.
 function native(title,action) {
@@ -14,6 +16,11 @@ import ctypes as c,sys
 u=c.windll.user32
 h=u.FindWindowW("CasioEmu.WebView",sys.argv[1])
 assert h
+if sys.argv[2]=="pid":
+    pid=c.c_ulong()
+    u.GetWindowThreadProcessId(h,c.byref(pid))
+    print(pid.value)
+    sys.exit()
 if sys.argv[2]=="height":
     from ctypes.wintypes import RECT
     u.SetProcessDpiAwarenessContext(c.c_void_p(-4))
@@ -26,7 +33,38 @@ if sys.argv[2]=="close": u.PostMessageW(h,16,0,0)
 print(u.IsIconic(h))
 `,title,action],{encoding:'utf8'}))
 }
-let browser
+let browser,appExited=false
+// Hold a handle to the actual identified test host before confirming its
+// close. This distinguishes a clean process exit from just hiding windows.
+async function watchHostExit(pid){
+  const observer=spawn('python',['-u','-c',`
+import ctypes as c,sys
+k=c.windll.kernel32
+k.OpenProcess.restype=c.c_void_p
+handle=c.c_void_p(k.OpenProcess(0x00100000|0x1000,False,int(sys.argv[1])))
+assert handle.value
+try:
+    print("READY",flush=True)
+    assert k.WaitForSingleObject(handle,20000)==0,"host remained alive"
+    code=c.c_ulong()
+    assert k.GetExitCodeProcess(handle,c.byref(code))
+    assert code.value==0,code.value
+finally:
+    k.CloseHandle(handle)
+`,String(pid)],{stdio:['ignore','pipe','pipe']})
+  let output='',errors=''
+  observer.stdout.on('data',data=>output+=data)
+  observer.stderr.on('data',data=>errors+=data)
+  const done=new Promise(resolve=>{
+    observer.once('error',error=>resolve({error}))
+    observer.once('close',(code,signal)=>resolve({code,signal}))
+  })
+  await until(()=>output.includes('READY'),'could not observe the test host process')
+  return async()=>{
+    const result=await done
+    assert.equal(result.code,0,errors||String(result.error||result.signal||''))
+  }
+}
 // Newly created native controllers appear in the target list before Playwright
 // knows about them. Reattach after creation to pick up each WebView2 page.
 const targets=async()=> (await fetch(process.env.WEBVIEW_CDP+'/json/list')).json()
@@ -320,6 +358,35 @@ try{
   }
   await until(async()=>!(await model(pages.find(root)).locator('.stop').count()),'refresh launcher')
   console.log('PASS window and instance lifecycle')
+  if(launcherExit){
+    // The preceding lifecycle checks leave the disposable host idle. Keep
+    // actual emulator windows alive while cancelling and confirming exit.
+    await model(pages.find(root)).locator('.primary').click()
+    pages=await attach(direct)
+    await pages.find(p=>p.url().startsWith(base+'/emu/')).locator('.lcd').waitFor()
+    if(second){
+      await model(pages.find(root),second).locator('.primary').click()
+      await until(async()=> (await targets()).filter(direct).length===2,'two emulator windows before launcher exit')
+      pages=await attach(direct)
+      for(const emu of pages.filter(p=>p.url().startsWith(base+'/emu/')))await emu.locator('.lcd').waitFor()
+    }
+    const home=pages.find(root),title=await home.title(),pid=native(title,'pid')
+    const running=(await list(home)).map(i=>i.id).sort()
+    assert.equal(running.length,second?2:1)
+    native(title,'close')
+    const confirm=home.locator('.close-dialog[open]')
+    await confirm.locator('button:not(.primary)').click()
+    await until(async()=>!(await confirm.count()),'cancelled launcher dialog')
+    assert.deepEqual((await list(home)).map(i=>i.id).sort(),running)
+    native(title,'close')
+    await confirm.locator('.primary').waitFor()
+    const exited=await watchHostExit(pid)
+    await confirm.locator('.primary').click({noWaitAfter:true})
+    await exited()
+    appExited=true
+    console.log('PASS native launcher cancel keeps workers, confirmed launcher close exits the test host')
+  }
 } finally {
-  await browser?.close()
+  if(appExited)await browser?.close().catch(()=>{})
+  else await browser?.close()
 }

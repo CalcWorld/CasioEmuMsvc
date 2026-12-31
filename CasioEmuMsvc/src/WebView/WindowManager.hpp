@@ -67,6 +67,10 @@ struct WindowState {
 
     explicit WindowState(WindowTarget target={WindowKind::Child}) : target(std::move(target)) {}
 
+    // Only a confirmed/requested close of the launcher quits the desktop host.
+    // Failures and shutdown teardown never take this request path.
+    bool quitsOnRequestedClose() const { return target.kind==WindowKind::Launcher; }
+
     bool retryRenderer(Clock::time_point now=Clock::now()) {
         if (target.kind==WindowKind::Child ||
             (lastRecovery && now-*lastRecovery<=std::chrono::seconds(10))) return false;

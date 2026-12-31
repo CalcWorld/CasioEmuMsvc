@@ -146,6 +146,7 @@ void menus() {
     unsigned closingDepth;
 }
 - (WKWebView*)open:(WindowTarget)target parent:(NSWindow*)parent configuration:(WKWebViewConfiguration*)config features:(WKWindowFeatures*)features;
+- (void)stopLoop;
 @end
 
 @implementation CEWebHost
@@ -236,9 +237,9 @@ void menus() {
     return NO;
 }
 - (void)closeWindow:(const MacWindowPtr&)w {
-    if (!quitting && w->target.kind==WindowKind::Launcher && manager.hasEmulator()) {
+    if (!quitting && w->quitsOnRequestedClose()) {
         backend->cancelAuthorization();
-        [w->window orderOut:nil];
+        [self stopLoop]; // Existing shutdown closes every view and stops all workers.
     } else {
         w->reason=CloseReason::Requested;
         [w->window close];
