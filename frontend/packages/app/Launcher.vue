@@ -27,15 +27,23 @@ defineProps<{inactive?:boolean}>()
 const pageVisible=ref(!document.hidden)
 function visibility(){pageVisible.value=!document.hidden}
 onMounted(()=>document.addEventListener('visibilitychange',visibility))
-// Only the launcher sets the shared service language. Serialize rapid changes
-// so an earlier request cannot overwrite the last selection.
+// Existing catalogue reads identify the service even if a restart was too
+// fast to cause a failed poll. A stable ID never triggers another PUT.
+const serviceId=ref<number>()
+function serviceReady(id?:number){serviceId.value=id}
 if(!localBackend){
   let pending=Promise.resolve()
-  watch(locale,id=>{
+  watch([serviceId,locale],([service,id])=>{
+    if(service===undefined)return
     pending=pending.then(async()=>{
-      if(id===locale.value)await apiFetch(routes.locale,{method:'PUT',body:id})
-    }).catch(()=>{}) // Hosts predating service localization have no such route.
-  },{immediate:true})
+      if(service!==serviceId.value || id!==locale.value)return
+      try{await apiFetch(routes.locale,{method:'PUT',body:id})}
+      catch{
+        // Retry on the next successful read, without dropping newer changes.
+        if(service===serviceId.value && id===locale.value)serviceId.value=undefined
+      }
+    })
+  })
 }
 // Native lazy loading defers the first decode but keeps previously visited
 // atlases alive. Retain only nearby thumbnails in the catalogue.
@@ -62,8 +70,8 @@ const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 const editor=ref<InstanceType<typeof ModelEditor>>()
 const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
 const windows=useEmulatorWindows(notify)
-const local=useLocalModels(windows,notify)
-const remote=useOnlineModels(windows,notify)
+const local=useLocalModels(windows,notify,serviceReady)
+const remote=useOnlineModels(windows,notify,serviceReady)
 const {models,recent,onlineEnabled,modelTransferEnabled,loaded:catalogLoaded,unavailable:catalogUnavailable,refresh,rescan}=local
 const {signedIn,sessionOnly,onlinePending,onlineAddress,savedOnlineAddress,onlineFilters,onlineFamilies,onlineCards,
   stopPending,enterOnline,stopOnline,onlineAction,pollOnline,canCancelAuthorization,cancelAuthorization}=remote

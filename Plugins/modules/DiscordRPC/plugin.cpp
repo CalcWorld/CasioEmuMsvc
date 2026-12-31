@@ -14,7 +14,6 @@ struct Presence {
     bool idle=true;
 
     std::string idleText(Host host) {
-        if (locales.empty()) return "Choosing a model..."; // Older ABI v1 hosts
         const auto id=host.request("locale").get<std::string>();
         const auto it=locales.find(id);
         if (it!=locales.end() && it->contains("choosingModel")) return it->at("choosingModel");
@@ -52,8 +51,7 @@ Json invoke(Host host,std::string_view method,const Json& args) {
     if (method=="init") {
         host.request("tick",1000);
         presence=Presence{};
-        try { presence.locales=host.request("locales"); }
-        catch (const std::runtime_error&) {} // Host predates plugin localization.
+        presence.locales=host.request("locales");
         presence.showName=args.at("showModelName");
         presence.showTime=args.at("showElapsedTime");
         presence.showRepository=args.at("showRepository");

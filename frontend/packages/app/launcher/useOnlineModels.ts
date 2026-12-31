@@ -4,7 +4,7 @@ import { emptyFilters, filterOnlineModels } from './modelFilters'
 import { prepareAuthorization } from '../host'
 import type { EmulatorWindows } from './useEmulatorWindows'
 
-export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>void) {
+export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>void,serviceReady:(id:number)=>void) {
   const signedIn=ref(false), sessionOnly=ref(false)
   const onlinePending=ref(new Set<string>())
   const stopRequests=ref(new Set<string>()), stopping=ref(new Set<string>())
@@ -53,9 +53,11 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
     try {
       const result=await onlineRequest('models')
       if (read!==onlineRead) return
+      serviceReady(result.serviceId)
       if (!result.models.length) {
         const status=await onlineRequest('status')
         if (read!==onlineRead) return
+        serviceReady(status.serviceId)
         if (!status.signedIn) return clearOnline()
       }
       applyOnline(result.models)
@@ -154,6 +156,7 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
         const currentSession=onlineSession, read=++onlineRead
         const state=await onlineRequest('status')
         if(currentSession!==onlineSession)return
+        serviceReady(state.serviceId)
         const addressChanged=onlineAddress.value===savedOnlineAddress.value||op==='address'
         savedOnlineAddress.value=state.address
         if(addressChanged) onlineAddress.value=state.address

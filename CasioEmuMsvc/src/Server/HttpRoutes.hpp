@@ -8,6 +8,7 @@
 #include "Platform/Diagnostics.hpp"
 #include "Ext/3rd_licenses.h"
 #include "git_info.h"
+#include <chrono>
 #include <regex>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "OnlineModels.hpp"
@@ -42,6 +43,9 @@ class HttpRoutes {
 	std::mutex localeMutex;
 	std::string launcherLocale="en_US";
 	const unsigned generation;
+	// Unlike generation, this also changes when the whole process restarts.
+	const int64_t serviceId=std::chrono::duration_cast<std::chrono::microseconds>(
+		std::chrono::steady_clock::now().time_since_epoch()).count();
     const unsigned mainPort;
     const bool desktopMode;
 	const bool modelTransfer;
@@ -162,11 +166,15 @@ private:
 	void onlineRoutes() {
 		route("GET","/api/online/status", [this](const Request& req,Response& res) {
 			if (!localClient(req)) {res.status=403;return;}
-			reply(res,online.status());
+			auto status=online.status();
+			status["serviceId"]=serviceId;
+			reply(res,status);
 		});
 		route("GET","/api/online/models", [this](const Request& req,Response& res) {
 			if (!localClient(req)) {res.status=403;return;}
-			reply(res,online.list());
+			auto listing=online.list();
+			listing["serviceId"]=serviceId;
+			reply(res,listing);
 		});
 		route("POST","/api/online/([a-z]+)", [this](const Request& req,Response& res) {
 			if (!req.desktop && (!directOrigin(req) || req.get_header_value("X-CasioEmu-Local-Manager")!="1")) {res.status=403;return;}
@@ -194,6 +202,7 @@ private:
 	void modelRoutes() {
 		route("GET","/api/local/models", [this](const Request& req,Response& res) {
 			auto listing=catalog.list();
+			listing["serviceId"]=serviceId;
 			listing["modelTransfer"]=modelTransfer;
 #ifdef CASIOEMU_SERVER_ONLINE
 			listing["onlineModels"]=localClient(req);

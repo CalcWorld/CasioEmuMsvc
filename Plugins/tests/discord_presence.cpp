@@ -39,7 +39,6 @@ static const char* request(void*,const char* method,const char* args) {
         return R"({"result":null})";
     }
     if (std::string_view(method)=="locales") {
-        if (locales.is_null()) return R"({"error":"unsupported"})";
         reply=Json{{"result",locales}}.dump();
         return reply.c_str();
     }
@@ -89,11 +88,5 @@ int main(int argc,char** argv) {
     call("init",{{"showModelName",false},{"showElapsedTime",false},{"showRepository",false}});
     call("tick");
     CHECK(details=="Using CasioEmu" && !start && !repository);
-    call("shutdown");
-    locales=nullptr;
-    activity=Json::array();
-    call("init",{{"showModelName",true},{"showElapsedTime",true},{"showRepository",true}});
-    call("tick");
-    CHECK(details=="Choosing a model...");
     call("shutdown");
 }

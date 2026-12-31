@@ -27,7 +27,7 @@ try {
       const startup={notice:'Synthetic license notice',licenses:'Synthetic full licenses',tag:'fixture',commit:'fixture'}
       const update={tag:'synthetic-release',title:'Synthetic newer release',notes:'Synthetic release notes',url:'https://example.invalid/'}
       const waiting=new Map(),outgoing=new Map()
-      const state={startup:false,update:false,received:[],launches:0,stops:0,picks:0,exports:0,locales:[]}
+      const state={startup:false,update:false,received:[],launches:0,stops:0,picks:0,exports:0,locales:[],serviceId:1}
       const localeRequests=new Set()
       if(scenario==='close-loading')localStorage.setItem('casioemu.stopOnClose','true')
       const host=window.casioAndroid={onmessage:null,postMessage(raw){
@@ -43,9 +43,9 @@ try {
               if(scenario==='late-license')return hold(m.id,'startup',startup)
               return reply(m.id,200,startup)
             case '/api/startup/update':return hold(m.id,'update',update)
-            case '/api/local/models':return reply(m.id,200,{models:scenario==='missing-instance'?[]:[
+            case '/api/local/models':return reply(m.id,200,{serviceId:state.serviceId,models:scenario==='missing-instance'?[]:[
               {id:'fixture',name:'fixture',folder:'fixture',family:'ClassWiz',state:'off',face:[0,0,20,40],source:[0,0,20,40]}
-            ],selected:'',modelTransfer:true,onlineModels:false})
+            ],selected:'',modelTransfer:true,onlineModels:false},'catalog-'+state.serviceId)
             case '/api/local/launch':
               state.launches++
               if(scenario==='close-loading')return hold(m.id,'launch',{})
@@ -136,6 +136,10 @@ try {
       await page.locator('select[name=language]').selectOption('zh_CN')
       await page.waitForFunction(()=>window.__startupQA.state.locales.length>1)
       assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN'])
+      await page.evaluate(()=>window.__startupQA.state.serviceId++)
+      await page.waitForFunction(()=>window.__startupQA.state.locales.length>2)
+      await page.waitForFunction(()=>window.__startupQA.state.received.filter(k=>k==='catalog-2').length>=2)
+      assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN','zh_CN'])
     }else if(scenario==='import-menu'){
       // Mirror the Android instrumentation click helper (actual enabled
       // Vue handlers); the dropdown alone must never invoke the OS picker.

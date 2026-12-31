@@ -4,7 +4,7 @@ import { readRecent, rememberRecent } from '../launch'
 import { localBackend } from '../../sdk/transport'
 import type { EmulatorWindows } from './useEmulatorWindows'
 
-export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void) {
+export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void,serviceReady:(id?:number)=>void) {
   const models=ref<Entry[]>([])
   const recent=ref(readRecent()), selected=ref('')
   const ready=ref(new Set<string>())
@@ -22,6 +22,7 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   async function readCatalog() {
     try {
       const result=await catalog()
+      serviceReady(result.serviceId)
       if(localBackend)for(const m of result.models){
         if(windows.isOpen(m.id))m.state=windows.isOpening(m.id)?'starting':'running'
       }
