@@ -1,5 +1,5 @@
 import {windowStackKey} from './debugWindows'
-import {computed,inject,nextTick,onBeforeUnmount,onMounted,ref,watch,type ComputedRef} from 'vue'
+import {computed,inject,nextTick,onBeforeUnmount,onMounted,reactive,ref,watch,type ComputedRef} from 'vue'
 import {debugBarScale,debugFontSize} from './preferences'
 
 type Group={tabs:string[],active:string}
@@ -93,8 +93,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     viewport.value={x:0,y,w:innerWidth,h:Math.max(1,(view?.scale===1?view.height:innerHeight)-y)}
   }
   fitViewport()
-  const portrait=ref(innerHeight>innerWidth)
-  const key=computed(()=>'casioemu.dock.v1.'+tabs.value.join('.')+(portrait.value?'.portrait':''))
+  const key=computed(()=>'casioemu.dock.v1.'+tabs.value.join('.'))
   function save(){
     if(!ready())return
     try{localStorage.setItem(key.value,JSON.stringify({tree:tree.value,active:active.value,floats:floats.value}))}catch{}
@@ -102,7 +101,11 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
   function restore(){
     if(!ready())return false
     try{
-      const data=JSON.parse(localStorage.getItem(key.value)||'null')
+      // Keep the layout for the current orientation on first load, then share it.
+      const legacyKey=key.value+'.portrait'
+      const portrait=localStorage.getItem(legacyKey)
+      const wide=localStorage.getItem(key.value)
+      const data=JSON.parse((innerHeight>innerWidth?portrait??wide:wide??portrait)??'null')
       const remaining=new Set(tabs.value)
       const list:Floating[]=data?.floats??[]
       if(data && valid(data.tree,remaining) && Array.isArray(list) &&
@@ -112,6 +115,10 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
         floats.value=list
         for(const p of list)opened.value.add(p.tab)
         active.value=data.active
+        if(portrait!==null){
+          localStorage.setItem(key.value,JSON.stringify(data))
+          localStorage.removeItem(legacyKey)
+        }
         return true
       }
     }catch{}
@@ -125,31 +132,23 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     remember('watch')
     restore()
   },{immediate:true})
-  function resizeViewport(){
-    fitViewport()
-    const next=innerHeight>innerWidth
-    if(next===portrait.value)return
-    save()
-    portrait.value=next
-    restore()
-  }
-  // Rotate an otherwise unusable split before collapsing to a single tab strip.
-  watch([bounds,paneMin],()=>{
-    if(fits(tree.value,bounds.value)||!('axis' in tree.value)||!bounds.value.w||!bounds.value.h)return
+  // Adapt split directions for display without overwriting the user's layout.
+  const fitted=computed<Tree>(()=>{
+    if(fits(tree.value,bounds.value)||!('axis' in tree.value)||!bounds.value.w||!bounds.value.h)return tree.value
     const rotate=(t:Tree):Tree=>'tabs' in t?t:{...t,axis:t.axis==='x'?'y':'x',a:rotate(t.a),b:rotate(t.b)}
     const rotated=rotate(tree.value)
-    if(fits(rotated,bounds.value)){tree.value=rotated;return}
+    if(fits(rotated,bounds.value))return reactive(rotated)
     // A mixed grid may need one column on a phone, or one row in landscape.
     const panes=groups(tree.value)
     const axis=bounds.value.w>=bounds.value.h?'x':'y'
     const line=panes.slice(0,-1).reduceRight<Tree>((b,a,i)=>({axis,a,b,ratio:1/(panes.length-i)}),panes.at(-1)!)
-    if(fits(line,bounds.value))tree.value=line
+    return fits(line,bounds.value)?reactive(line):tree.value
   })
-  const compact=computed(()=>'axis' in tree.value&&!fits(tree.value,bounds.value))
+  const compact=computed(()=>'axis' in fitted.value&&!fits(fitted.value,bounds.value))
   const layout=computed(()=>{
     const panes:Pane[]=[],bars:Bar[]=[]
     // A narrow window temporarily presents one strip without overwriting its splits.
-    let root=tree.value
+    let root=fitted.value
     if(compact.value){
       const all=groups(root)
       root={tabs:all.flatMap(g=>g.tabs),active:all.find(g=>g.active===active.value)?.active??all[0].active}
@@ -223,14 +222,14 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     const el=host.value!
     bounds.value={x:0,y:0,w:el.clientWidth,h:el.clientHeight}
     observer.observe(el)
-    window.addEventListener('resize',resizeViewport)
+    window.addEventListener('resize',fitViewport)
     document.addEventListener('dragover',outside)
     document.addEventListener('drop',outside)
     window.visualViewport?.addEventListener('resize',fitViewport)
   })
   onBeforeUnmount(()=>{
     observer.disconnect()
-    window.removeEventListener('resize',resizeViewport)
+    window.removeEventListener('resize',fitViewport)
     document.removeEventListener('dragover',outside)
     document.removeEventListener('drop',outside)
     window.visualViewport?.removeEventListener('resize',fitViewport)
@@ -264,7 +263,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     const fallback=src.active!==tab?src.active:
       recent.find(t=>rest.includes(t))??rest[Math.min(src.tabs.indexOf(tab),rest.length-1)]
     if(src===group&&side)dest.active=fallback
-    let next=tree.value
+    let next=fitted.value
     if(src!==group){
       next=replace(next,src,rest.length?{tabs:rest,active:fallback}:null)!
     }
@@ -358,8 +357,10 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     const start=axis==='x'?event.clientX:event.clientY
     const n=bar[axis]-bar.bounds[axis]
     const {min,max,size}=limits(bar.branch,bar.bounds)
+    const displayed=fitted.value
     el.onpointermove=e=>{
       const delta=(axis==='x'?e.clientX:e.clientY)-start
+      tree.value=displayed
       bar.branch.ratio=Math.min(max,Math.max(min,n+delta))/size
     }
     el.onlostpointercapture=()=>{el.onpointermove=null;el.onlostpointercapture=null;save()}
