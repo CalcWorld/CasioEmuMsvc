@@ -57,6 +57,7 @@ struct AppRuntime::State {
                     [this](const auto& req,unsigned port){return routes.pluginEndpoint(req,port);},
                     [this](const auto& method,const auto& args,const CE_Stream* io){
                         if (method=="activity") return instances.slots.activity();
+                        if (method=="locale") return routes.pluginLocale();
                         return instances.pluginRequest(method,args,io);
                     }),
           routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop),

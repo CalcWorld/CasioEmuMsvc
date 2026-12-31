@@ -124,6 +124,7 @@ export function requestLimit(op:string) {
 }
 
 export const routes = {
+  locale:'/api/settings/locale',
   plugins:'/api/plugins',service:'/api/service',lcd:'/api/settings/lcd',diagnostics:'/api/settings/logs/export',
   catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
   importFiles:'/api/local/import-files', importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),

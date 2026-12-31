@@ -46,7 +46,8 @@ target_compile_definitions(discord_presence_tests PRIVATE DISCORD_DISABLE_IO_THR
 if(MSVC)
     target_compile_options(discord_presence_tests PRIVATE /utf-8)
 endif()
-add_test(NAME discord_presence COMMAND discord_presence_tests)
+add_test(NAME discord_presence COMMAND discord_presence_tests
+    "${CMAKE_CURRENT_SOURCE_DIR}/../modules/DiscordRPC/plugin.json")
 
 
 # Exercise the actual module discovery CMake entry point in a private fixture,

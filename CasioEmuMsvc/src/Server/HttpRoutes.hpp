@@ -39,12 +39,21 @@ class HttpRoutes {
 	InstanceManager& instances;
 	const std::string localHost, localhostAlias;
 	PluginListeners& plugins;
+	std::mutex localeMutex;
+	std::string launcherLocale="en_US";
 	const unsigned generation;
     const unsigned mainPort;
     const bool desktopMode;
 	const bool modelTransfer;
 
 	void pluginRoutes() {
+		route("PUT","/api/settings/locale",[this](const Request& req,Response& res) {
+			static const std::regex localeId("[a-z]{2}_[A-Z]{2}");
+			if (req.body.size()!=5 || !std::regex_match(req.body,localeId)) {res.status=400;return;}
+			std::lock_guard guard(localeMutex);
+			launcherLocale=req.body;
+			res.status=204;
+		});
 		route("GET","/api/plugins",[this](const Request& req,Response& res) {
 			auto items=plugins.list();
 			catalog.pluginFailures(items,localClient(req));
@@ -346,6 +355,11 @@ private:
 	}
 
 public:
+	Json pluginLocale() {
+		std::lock_guard guard(localeMutex);
+		return launcherLocale;
+	}
+
 	HttpRoutes(LocalModels& models,InstanceManager& manager,PluginListeners& listeners,unsigned port,unsigned generation,bool modelTransfer,bool desktop)
 		: catalog(manager.catalog), local(models), instances(manager),
 		  localHost("127.0.0.1:"+std::to_string(port)), localhostAlias("localhost:"+std::to_string(port)),

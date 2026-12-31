@@ -152,6 +152,7 @@ struct Plugins::Module {
         try {
             auto result = std::string_view(method)=="card"
                 ? J::parse(std::ifstream(self.directory/"card.json"))
+                : std::string_view(method)=="locales" ? self.manifest.value("locales",J::object())
                 : std::string_view(method)=="tick" ? self.schedule(J::parse(args),caller)
                 : std::string_view(method)=="hooks" ? self.subscribe(J::parse(args))
                 : handler(method,J::parse(args),io);

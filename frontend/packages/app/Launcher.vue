@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { apiFetch, routes, modelPanelUrl, type Entry } from '../sdk'
 import { isVectorPanel, position } from '../renderer'
-import { t } from './i18n'
+import { locale, t } from './i18n'
 import SettingsPage from './SettingsPage.vue'
 import { forgetRecent, consumeSamePageResult, type LaunchResult } from './launch'
 import StartupNotices from './StartupNotices.vue'
@@ -27,7 +27,16 @@ defineProps<{inactive?:boolean}>()
 const pageVisible=ref(!document.hidden)
 function visibility(){pageVisible.value=!document.hidden}
 onMounted(()=>document.addEventListener('visibilitychange',visibility))
-const androidPicker=!!nativeBridge()?.mobile
+// Only the launcher sets the shared service language. Serialize rapid changes
+// so an earlier request cannot overwrite the last selection.
+if(!localBackend){
+  let pending=Promise.resolve()
+  watch(locale,id=>{
+    pending=pending.then(async()=>{
+      if(id===locale.value)await apiFetch(routes.locale,{method:'PUT',body:id})
+    }).catch(()=>{}) // Hosts predating service localization have no such route.
+  },{immediate:true})
+}
 // Native lazy loading defers the first decode but keeps previously visited
 // atlases alive. Retain only nearby thumbnails in the catalogue.
 // Even a small library can contain several high-resolution bitmap skins.
@@ -132,6 +141,7 @@ function dismissToast() {
   toast.value=undefined
 }
 const packageInput=ref<HTMLInputElement>(),folderInput=ref<HTMLInputElement>(),filesInput=ref<HTMLInputElement>()
+const androidPicker=!!nativeBridge()?.mobile
 let directoryPaths:string[]=[]
 function onDirectory(event:Event){
   directoryPaths=(event as CustomEvent<string[]>).detail

@@ -57,6 +57,8 @@ DiscordRPC 是默认启用的桌面服务插件。将独立 ZIP 解压到模拟�
 
 没有运行中的机型时显示选机状态，一个实例时显示机型名称，多个实例时显示数量。计时从当前最早启动的运行实例算起。插件管理页可分别关闭机型名称、计时和仓库按钮。重载插件不会停止实例。禁用或退出时清空活动并断开连接。
 
+选机文案由插件自己的 `plugin.json` 在各语言下定义 `choosingModel`，切换语言时保留计时。单机型名称与 ImGui 一样完整传给 RPC 库。
+
 ## Android 插件 APK
 
 - 支持 Android 的模块需提供 ABI 1、id、scope、enabled 等现有字段；id 必须匹配目录名，版本采用数字 major.minor.patch。APK 版本号、标签及包名由清单派生（标签优先 name、en_US.name 或 ID），包名为 `com.tele.u8emulator.plugin.<小写id>`，连字符转下划线。
@@ -134,6 +136,8 @@ min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 
 - 实例插件可以请求 `cpu` 获取 architecture、paused 和 registers（每行依次为名称、值、掩码）。可用 `host.request("card")` 读取插件安装目录下的 card.json，或自行生成文档。详见下文。
 - 服务插件可在 `init` 中调用 `host.request("tick", 1000)` 申请定时回调。宿主在该模块的独立线程上立即调用一次 `tick`，随后按设置的毫秒间隔再次调用。可以在 `tick` 中修改间隔（1 到 60000）或传 0 停止。未申请的插件不会创建定时线程。回调与同模块的其他调用串行执行，卸载前等待回调退出。抛出异常后停止定时调用并在管理页报告错误。
 - 服务插件在 `init` 或 `tick` 中调用 `host.request("activity")`，可按启动顺序读取正在运行的本地和在线机型摘要。返回数组，每项包含 `name` 和 Unix 秒数 `startedAt`。不含面板资源或调试数据。
+- 服务插件在 `init` 或 `tick` 中调用 `host.request("locale")` 获取启动器语言，例如 `zh_CN`。桌面 WebView、Android 和 Headless 浏览器启动器在打开或切换语言时通过 `PUT /api/settings/locale` 同步语言代码。同一服务的多个客户端共用最近一次同步的语言，服务启动后首次同步前使用 `en_US`。
+- 插件可以在初始化时调用 `host.request("locales")` 读取自身清单中的翻译字典。未声明 `locales` 时返回空对象。
 - 服务插件可声明单段 `endpoint`，接受 HTTP POST。提供端点时，必须用 `listener.portSetting` 指定监听端口设置键，取值范围为 1～65535 的整数。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。

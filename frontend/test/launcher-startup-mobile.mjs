@@ -11,7 +11,7 @@ const dist=resolve(process.argv[2]||'frontend/dist')
 const origin='https://appassets.androidplatform.net'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
-  for(const scenario of ['late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance','import-menu']){
+  for(const scenario of ['locale','late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance','import-menu']){
     const context=await browser.newContext({locale:'en-US',viewport:{width:390,height:844}})
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url())
@@ -27,13 +27,18 @@ try {
       const startup={notice:'Synthetic license notice',licenses:'Synthetic full licenses',tag:'fixture',commit:'fixture'}
       const update={tag:'synthetic-release',title:'Synthetic newer release',notes:'Synthetic release notes',url:'https://example.invalid/'}
       const waiting=new Map(),outgoing=new Map()
-      const state={startup:false,update:false,received:[],launches:0,stops:0,picks:0,exports:0}
+      const state={startup:false,update:false,received:[],launches:0,stops:0,picks:0,exports:0,locales:[]}
+      const localeRequests=new Set()
       if(scenario==='close-loading')localStorage.setItem('casioemu.stopOnClose','true')
       const host=window.casioAndroid={onmessage:null,postMessage(raw){
         if(typeof raw!=='string'||!raw.startsWith('{'))return
         const m=JSON.parse(raw)
         if(m.type==='request'){
           switch(m.path){
+            case '/api/settings/locale':
+              if(m.method!=='PUT'||m.length!==5)return reply(m.id,400)
+              localeRequests.add(m.id)
+              return emit({type:'ack',id:m.id})
             case '/api/startup':
               if(scenario==='late-license')return hold(m.id,'startup',startup)
               return reply(m.id,200,startup)
@@ -51,6 +56,10 @@ try {
             case '/api/instances':return reply(m.id,200,{instances:[]})
             default:return reply(m.id,404)
           }
+        }
+        if(m.type==='upload' && localeRequests.delete(m.id)){
+          state.locales.push(atob(m.payload))
+          return reply(m.id,204)
         }
         if(m.type==='file-pick'){state.picks++;return reply(m.id,204)}
         if(m.type==='file-export'){state.exports++;return reply(m.id,204)}
@@ -121,7 +130,13 @@ try {
         await close();await noDialog()
       }
     }
-    if(scenario==='import-menu'){
+    if(scenario==='locale'){
+      await page.waitForFunction(()=>window.__startupQA.state.locales.length>0)
+      await page.locator('nav button').last().click()
+      await page.locator('select[name=language]').selectOption('zh_CN')
+      await page.waitForFunction(()=>window.__startupQA.state.locales.length>1)
+      assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN'])
+    }else if(scenario==='import-menu'){
       // Mirror the Android instrumentation click helper (actual enabled
       // Vue handlers); the dropdown alone must never invoke the OS picker.
       const count=()=>page.evaluate(()=>window.__startupQA.state.picks)
