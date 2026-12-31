@@ -151,7 +151,7 @@ onBeforeUnmount(()=>{
             <path d="M7 7V3.5A1.5 1.5 0 0 1 8.5 2h8A1.5 1.5 0 0 1 18 3.5v8A1.5 1.5 0 0 1 16.5 13H13"/>
             <rect x="2" y="7" width="11" height="11" rx="1.5"/>
           </template>
-          <rect v-else x="3" y="3" width="14" height="14" rx="1.5"/>
+          <path v-else stroke-linecap="round" d="M3 7.5V4.5A1.5 1.5 0 0 1 4.5 3H7.5M12.5 3H15.5A1.5 1.5 0 0 1 17 4.5V7.5M17 12.5V15.5A1.5 1.5 0 0 1 15.5 17H12.5M7.5 17H4.5A1.5 1.5 0 0 1 3 15.5V12.5"/>
         </svg>
       </button>
       <button v-if="!maximized" class="bar-icon toggle-dock" :title="t(floating?'Web.Dock':'Web.Float')"
