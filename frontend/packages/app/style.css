@@ -1,5 +1,7 @@
 * { box-sizing:border-box }
 html:has(.launcher):not(:has(.workspace)) { scrollbar-gutter:stable }
+/* Stop viewport pull-to-refresh only while the emulator or debugger is mounted. */
+html:has(.workspace) { overscroll-behavior-y:contain }
 body { margin:0; color:var(--text); background:var(--page); font:14px system-ui,"Microsoft YaHei",sans-serif }
 button,input,a { color:inherit; font:inherit }
 button,a { cursor:pointer; background:none; border:0; padding:0; text-decoration:none }
