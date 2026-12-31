@@ -12,7 +12,7 @@
 #include <sstream>
 #include <map>
 #include <cctype>
-#include <regex>
+#include "../Rop/CustomInjection.hpp"
 #include <vector>
 
 #include "Core/RuntimeState.hpp"
@@ -24,9 +24,9 @@ class DeviceTools {
 	Emulator& emu;
 	struct Transfer { std::string bytes; bool uploading; };
 	std::map<uint64_t,Transfer> transfers;
-	struct RopCustom { std::string name; std::vector<std::pair<uint32_t,std::vector<uint8_t>>> pairs; };
 	struct CompilerDiagnostic { std::string severity; int line=0; std::string message; };
-	std::vector<RopCustom> ropCustom;
+	std::vector<rop::CustomInjection> ropCustom;
+	uint32_t customRevision=0;
 	lc::CommandDatabase compilerDb;
 	bool compilerDbLoaded=false;
 	std::string compilerSource="home:\n    hex 30 30 30 30\nmsg:\n    str \"HELLO\"\n    0x1234\n";
@@ -41,17 +41,6 @@ class DeviceTools {
 	std::string compilerDbName;
 	static constexpr size_t chunk=256*1024, limit=128*1024*1024;
 	static void check(bool ok) { if(!ok) throw std::invalid_argument("invalid device request"); }
-	static std::vector<uint8_t> decodeHex(const std::string& text) {
-		std::string clean;
-		for (const auto c:text) if (!std::isspace(static_cast<unsigned char>(c))) clean+=c;
-		check(clean.size()%2==0 && clean.size()<=131072);
-		std::vector<uint8_t> out;
-		for (size_t i=0;i<clean.size();i+=2) {
-			check(std::isxdigit(static_cast<unsigned char>(clean[i])) && std::isxdigit(static_cast<unsigned char>(clean[i+1])));
-			out.push_back(static_cast<uint8_t>(std::stoul(clean.substr(i,2),nullptr,16)));
-		}
-		return out;
-	}
 	void requireRop() const { check(nx() && HasInputArea(emu.hardware_id)); }
 	uint32_t ropBase() const { return static_cast<uint32_t>(GetInputAreaOffset(emu.hardware_id)); }
 	uint32_t ropLimit() const {
@@ -65,37 +54,27 @@ class DeviceTools {
 		J custom=J::array();
 		for (const auto& inj:ropCustom) {
 			J pairs=J::array();
-			for (const auto& [address,data]:inj.pairs) pairs.push_back({address,J::binary(data)});
+			for (const auto& [text,address,data]:inj.pairs) pairs.push_back({address,J::binary(data)});
 			custom.push_back({inj.name,std::move(pairs)});
 		}
-		return {{"base",ropBase()},{"size",count},{"input",J::binary(std::move(input))},{"custom",std::move(custom)}};
+		return {{"base",ropBase()},{"size",count},{"input",J::binary(std::move(input))},{"custom",std::move(custom)},{"customRevision",customRevision}};
 	}
 	void ropInject(uint32_t address,const std::vector<uint8_t>& bytes) {
 		requireRop();
 		check(!bytes.empty() && bytes.size()<=65536 && address<ropLimit() && bytes.size()<=ropLimit()-address);
 		for (size_t i=0;i<bytes.size();++i) emu.chipset.mmu.WriteData(address+static_cast<uint32_t>(i),bytes[i]);
 	}
-	void parseRopCustom(const std::string& text) {
+	J parseRopCustom(const std::string& text) {
 		check(text.size()<=256*1024);
-		std::string source;
-		bool comment=false;
-		for(const char c:text) {
-			if(c=='#') { comment=true; continue; }
-			if(c=='\n') { comment=false; source+=' '; continue; }
-			if(!comment) source+=c;
+		try {
+			auto parsed=rop::InjectionParser(text).parse();
+			if (parsed.empty()) return {{"empty",true}};
+			ropCustom=std::move(parsed);
+			++customRevision;
+			return true;
+		} catch (const rop::ParseError& error) {
+			return {{"line",error.line},{"expected",error.expected}};
 		}
-		std::vector<RopCustom> parsed;
-		const std::regex block(R"(([A-Za-z0-9_][A-Za-z0-9_]*)\s*=\s*\{([^}]*)\})");
-		const std::regex pair("((0[xX])?[0-9A-Fa-f]+\\s*=\\s*\\\"([0-9A-Fa-f\\s]+)\\\")");
-		for (std::sregex_iterator it(source.begin(),source.end(),block),end;it!=end;++it) {
-			RopCustom item; item.name=(*it)[1].str();
-			for (std::sregex_iterator p((*it)[2].first,(*it)[2].second,pair),e;p!=e;++p) {
-				auto addr=(*p)[0].str(); const auto equal=addr.find('=');
-				item.pairs.push_back({static_cast<uint32_t>(std::stoul(addr.substr(0,equal),nullptr,16)),decodeHex((*p)[3].str())});
-			}
-			if (!item.pairs.empty()) parsed.push_back(std::move(item));
-		}
-		ropCustom=std::move(parsed);
 	}
 	void loadCompilerDatabase(const std::string& text,const std::string& name={}) {
 		std::istringstream input(text);
@@ -176,11 +155,25 @@ class DeviceTools {
 			check(q.size()==7 && q[4].is_number_unsigned() && q[5].is_binary());
 			ropInject(q[4].get<uint32_t>(),q[5].get_binary()); return true;
 		}
-		if (op=="ropCustomLoad") { check(q.size()==6 && q[4].is_string()); parseRopCustom(q[4].get<std::string>()); return true; }
-		if (op=="ropCustomApply") {
+		if (op=="ropTemplate") return rop::injectionTemplate;
+		if (op=="ropCustomLoad") {
 			check(q.size()==6 && q[4].is_string());
-			for (const auto& inj:ropCustom) if (inj.name==q[4].get<std::string>()) { for (const auto& [a,b]:inj.pairs) ropInject(a,b); return true; }
-			throw std::invalid_argument("unknown injection");
+			return parseRopCustom(q[4].get_ref<const std::string&>());
+		}
+		if (op=="ropCustomApply") {
+			// A file watcher can replace or reorder the list between render and click.
+			check(q.size()==6 || (q.size()==7 && q[5]==customRevision));
+			size_t index=0;
+			if (q[4].is_string()) {
+				while (index<ropCustom.size() && ropCustom[index].name!=q[4].get_ref<const std::string&>()) ++index;
+			} else {
+				check(q[4].is_number_unsigned() && q[4].get<uint64_t>()<ropCustom.size());
+				index=q[4].get<size_t>();
+			}
+			check(index<ropCustom.size());
+			const auto& entry=ropCustom[index];
+			for (const auto& pair:entry.pairs) ropInject(pair.addr_value,pair.data_bytes);
+			return true;
 		}
 		if(op=="ropCompiler") return compilerState();
 		if(op=="ropCompilerCompile") {

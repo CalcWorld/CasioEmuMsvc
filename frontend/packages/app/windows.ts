@@ -21,9 +21,9 @@ export function popupRect(host:Rect, screen:Rect) {
   return {width,height,left:clamp(left,screen.left,right-width-frame),top:clamp(top,screen.top,bottom-height-toolbar)}
 }
 
-export function fitPanel(rect:Rect, width:number, height:number, folded:boolean, foldedHeight=40) {
-  const w = clamp(rect.width,Math.min(260,width),width)
-  const h = clamp(rect.height,Math.min(210,height),height)
+export function fitPanel(rect:Rect, width:number, height:number, folded:boolean, foldedHeight=40,scale=1) {
+  const w = clamp(rect.width,Math.min(260*scale,width),width)
+  const h = clamp(rect.height,Math.min(210*scale,height),height)
   return { width:w, height:h, left:clamp(rect.left,0,width-w),
     top:clamp(rect.top,0,height-(folded ? foldedHeight : h)) }
 }

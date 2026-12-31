@@ -4,7 +4,7 @@ import type {RopData} from '../sdk'
 import {pasteText} from '../sdk/transport'
 import type {Panel} from './debug'
 import {useActions,useStream} from './debug'
-import {t} from './i18n'
+import {format,t} from './i18n'
 import {download} from '../renderer/capture'
 import {useTextSource} from './useTextSource'
 
@@ -51,32 +51,32 @@ async function loadInput(){
   try{return p.client.tool('ropLoad',parseHex(inputText.value))}
   catch{error.value='Web.Invalid';throw Error('invalid')}
 }
-// Reject incomplete editor saves before replacing the last working list.
-// The core still parses the text. Loading never applies a list entry.
-function withoutComments(text:string){return text.replace(/#[^\n]*/g,'').trim()}
-function loadFile(text:string){
-  const body=withoutComments(text)
-  const block=/[A-Za-z0-9_]+\s*=\s*\{([^}]*)\}\s*/y
-  const pair=/(?:0[xX])?[\da-fA-F]+\s*=\s*"([\da-fA-F\s]+)"\s*,?\s*/y
-  if(!body)return Promise.resolve()
-  while(block.lastIndex<body.length){
-    const fields=block.exec(body)?.[1].trim()
-    if(!fields)throw Error('Invalid list')
-    pair.lastIndex=0
-    while(pair.lastIndex<fields.length){
-      const hex=pair.exec(fields)?.[1].replace(/\s/g,'')
-      if(!hex || hex.length%2)throw Error('Invalid entry')
-    }
-  }
-  return p.client.tool('ropCustomLoad',text)
+const invalid=ref<{line:number,expected:string}>()
+const emptyFile=ref(false)
+const parseMessage=computed(()=>{
+  if(!invalid.value)return t('Rop.BadFormat')
+  const {line,expected}=invalid.value
+  const hint=expected==='byte'?'00–FF':expected==='size'?'≤ 65536 B':
+    expected==='name'?'A–Z, a–z, 0–9, _, -':expected==='address'?t('Rop.Address'):expected
+  return format('RopCompiler.DiagLine',line)+' '+format('Rop.Expected',hint)
+})
+async function loadFile(text:string){
+  invalid.value=undefined
+  emptyFile.value=false
+  const result=await p.client.tool('ropCustomLoad',text)
+  if(result===true)return
+  if('empty' in result){emptyFile.value=true;return}
+  invalid.value=result
+  throw Error('invalid')
 }
 const {source,input,automatic,busy,failure,preview,live,choose,selected,manual,refresh,remembered,grantFailure,toggleRemember}=
   useTextSource(()=>p.visible && active.value==='custom',loadFile)
-const emptyFile=computed(()=>!withoutComments(preview.value))
-function loadCustom(){return source.value?refresh():p.client.tool('ropCustomLoad',customText.value)}
-function templateFile(){
-  const sample='# name = {\n#   0000 = "AA BB"\n# }\n'
-  void download(new Blob([sample],{type:'text/plain'}),'hc-inj.txt').catch(()=>error.value='Web.SaveFailed')
+function loadCustom(){return source.value?refresh():loadFile(customText.value)}
+async function templateFile(){
+  try{
+    const sample=await p.client.tool('ropTemplate')
+    await download(new Blob([sample],{type:'text/plain'}),'hc-inj.txt')
+  }catch{error.value='Web.SaveFailed'}
 }
 function addInjector(){injectors.value.push({address:'',data:''})}
 function removeInjector(index:number){if(injectors.value.length>1)injectors.value.splice(index,1)}
@@ -133,16 +133,16 @@ const inputAddress=computed(()=>data.value?data.value.base.toString(16).toUpperC
       </template>
     </div>
     <p v-if="grantFailure" role="alert">{{t('Rop.GrantFailed')}}</p>
-    <p v-if="failure" role="alert">{{t(failure)}}</p>
-    <p v-else-if="source && !busy && emptyFile" role="status">{{t('Rop.NoEntries')}}</p>
+    <p v-if="failure" role="alert">{{failure==='Rop.BadFormat'?parseMessage:t(failure)}}</p>
+    <p v-else-if="!busy && emptyFile" role="status">{{t('Rop.NoEntries')}}</p>
     <textarea v-if="source" readonly :value="preview" rows="7" spellcheck="false" :aria-label="source.name"></textarea>
     <textarea v-else v-model="customText" rows="7" spellcheck="false" placeholder="name = { 0000 = &quot;AA BB&quot; }"></textarea>
     <button :disabled="busy" @click="run(loadCustom)">{{t('Rop.ReloadCustomInjects')}}</button>
     <div class="rop-custom" v-if="data?.custom.length">
-      <button v-for="item in data.custom" :key="item[0]" @click="run(()=>p.client.tool('ropCustomApply',item[0]))">{{item[0]}}</button>
+      <button v-for="(item,index) in data.custom" :key="index" @click="run(()=>p.client.tool('ropCustomApply',index,data!.customRevision))">{{item[0]}}</button>
     </div>
   </div>
-  <p v-if="error" role="alert">{{t(error)}}</p>
+  <p v-if="error" role="alert">{{active==='custom' && error==='Web.Invalid' && invalid?parseMessage:t(error)}}</p>
 </section>
 </template>
 

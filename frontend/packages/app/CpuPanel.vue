@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { activeOpacity, idleOpacity, debugFontSize } from './preferences'
+import DebugWindowBar from './DebugWindowBar.vue'
+import { activeOpacity, idleOpacity, debugFontSize, debugBarScale } from './preferences'
 import {singleWindowHost} from '../sdk/transport'
 import { defineAsyncComponent, nextTick, computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Client, LiveData, CpuState, DebugCommand, Frame, Model, Register } from '../sdk'
@@ -54,9 +55,16 @@ function label(tab:string){
   if(plugin)return pluginText(plugin,plugin.title)
   return tabLabels[tab]?t(tabLabels[tab]):tab
 }
-const {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
-  dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value)
-const shown=(tab:string)=>!props.folded && visible.value.has(tab)
+const {floats,floatIndex,closeWindow,dragFloat,folded:windowFolded,toggleFold,layer,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
+  dragged,preview,start,over,finishDrop,clearDrag,canSplit}=useDock(tabs,()=>!!caps.value,props.standalone)
+const shown=(tab:string)=>visible.value.has(tab) && (floatIndex(tab)>=0?!windowFolded(tab):!props.folded)
+function slotStyle(tab:string){
+  const rect=visible.value.get(tab)
+  if(!rect)return
+  if(floatIndex(tab)<0)return position(rect)
+  return {...position(rect,windowFolded(tab)?Math.round(40*debugBarScale.value)+2:0),
+    zIndex:layer(tab),'--debug-scale':debugFontSize.value/13}
+}
 const sides=['left','right','top','bottom'] as const
 // Non-display debugger tabs only need execution state. Keep their frame prop
 // stable when an LCD pixel/indicator alone changes, even for retained tabs.
@@ -66,7 +74,7 @@ const frameState=computed<PanelFrame>(previous=>{
     ?previous:{paused,resetId,revision}
 })
 const panel=(tab:string)=>({client:props.client,frame:frameState.value,caps:caps.value!,symbols:symbols.value,
-  visible:shown(tab),focused:!props.folded && active.value===tab})
+  visible:shown(tab),focused:shown(tab) && active.value===tab})
 const spaceMap=computed(()=>new Map(caps.value?.spaces.map(s=>[s[0],s])))
 function go(space:string,address:number,kind?:string,write?:boolean) {
   if (space==='data') {
@@ -194,7 +202,8 @@ function finish(event:Event, [name,current,mask]:Register) {
         <select :aria-label="t('Web.Layout')" @change="command(pane.group,$event)">
           <option disabled value="" selected>{{t('Web.Layout')}}</option>
           <option v-for="side in sides" :key="side" :value="side" :disabled="compact||pane.group.tabs.length<2||!canSplit(pane,side)">{{t('Web.Split.'+side)}}</option>
-          <option value="merge" :disabled="!compact&&!layout.bars.length">{{t('Web.Merge')}}</option>
+          <option value="float" :disabled="floats.length>=tabs.length-1">{{t('Web.Separate')}}</option>
+          <option value="merge" :disabled="!compact&&!layout.bars.length&&!floats.length">{{t('Web.Merge')}}</option>
           <option value="reset">{{t('Web.DefaultLayout')}}</option>
         </select>
       </label>
@@ -203,8 +212,14 @@ function finish(event:Event, [name,current,mask]:Register) {
       :aria-label="t('Web.Resize')" :aria-orientation="bar.branch.axis==='x'?'vertical':'horizontal'"
       :style="position(bar)" @pointerdown.prevent="resize($event,bar)"></div>
     <div v-if="dragged && preview" class="dock-preview" :style="position(preview)"></div>
-    <div v-for="tab in opened" :key="tab" v-show="visible.has(tab)" class="dock-slot"
-      :style="visible.has(tab)?position(visible.get(tab)!):undefined" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
+    <!-- Keep the same tab component when moving it outside the main window’s stacking context. -->
+    <Teleport v-for="tab in opened" :key="tab" to=".workspace" :disabled="floatIndex(tab)<0">
+    <div v-show="visible.has(tab)" class="dock-slot" @contextmenu.stop
+      :class="{'float-slot':floatIndex(tab)>=0,'float-active':active===tab,'window-folded':windowFolded(tab)}"
+      :style="slotStyle(tab)" @pointerdown.capture="focus(tab)" @focusin="focus(tab)">
+      <DebugWindowBar v-if="floatIndex(tab)>=0" class="float-bar" :style="{zoom:debugBarScale}"
+        :label-id="'tab-'+tab" :title="label(tab)" :folded="windowFolded(tab)" foldable
+        @close="closeWindow(tab)" @fold="toggleFold(tab)" @move="dragFloat($event,tab)"/>
       <template v-if="caps">
         <PluginPage v-if="PluginPage && plugins[tab]" :plugin="plugins[tab]" :client="client" :visible="shown(tab)"/>
         <HardwarePage v-if="tab==='hardware'" v-bind="{...panel('hardware'),frame}" :model="model" :id="id"/>
@@ -271,9 +286,11 @@ function finish(event:Event, [name,current,mask]:Register) {
             </select>
           </div>
         </div>
-        <button v-if="!standalone && !singleWindowHost()" @click="$emit('separate')">{{ t('Web.Separate') }}</button>
+        <button v-if="!standalone && !singleWindowHost()" @click="$emit('separate')">{{ t('Web.DebugWindow') }}</button>
       </section>
+      <div v-if="floatIndex(tab)>=0 && !windowFolded(tab)" class="grip" :title="t('Web.Resize')" @pointerdown.prevent="dragFloat($event,tab,true)"></div>
     </div>
+    </Teleport>
   </div>
 </template>
 
@@ -309,6 +326,10 @@ function finish(event:Event, [name,current,mask]:Register) {
 .debug .dock-picker {padding:0;color:var(--secondary)}
 .tab-picker:hover,.tab-picker:focus-within {background:var(--selected)}
 .dock-slot {display:flex;flex-direction:column;padding-top:v-bind("stripHeight+'px'");overflow:hidden}
+.dock-slot.float-slot {position:fixed;padding:0;background:var(--field);border:1px solid var(--line);border-radius:6px;box-shadow:0 4px 18px #0004}
+.float-slot.float-active {border-color:var(--primary)}
+.float-slot {overflow-wrap:anywhere}
+.float-slot.window-folded > :deep([role=tabpanel]) {display:none}
 .dock-divider {background:var(--line);touch-action:none;z-index:2}
 .dock-divider.x {cursor:col-resize}
 .dock-divider.y {cursor:row-resize}

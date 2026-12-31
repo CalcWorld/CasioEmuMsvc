@@ -77,11 +77,12 @@ try {
       assert.equal(await list.innerText(),'second')
       await panel.locator('button:has-text("Reload")').click()
       await list.getByText('third',{exact:true}).waitFor()
-      assert.equal(commands.filter(cmd=>cmd==='ropCustomLoad').length,4)
+      assert.equal(commands.filter(cmd=>cmd==='ropCustomLoad').length,6)
     }else{
       const [dialog]=await Promise.all([page.waitForEvent('filechooser'),open.click()])
-      await dialog.setFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('fallback = { 0000 = "00" }')})
+      await dialog.setFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('fallback = { 0000 = "00" },\nsecond = { 0001 = "01" },')})
       await list.getByText('fallback',{exact:true}).waitFor()
+      await list.getByText('second',{exact:true}).waitFor()
       assert.equal(await automatic.count(),0)
     }
     assert(!commands.includes('ropCustomApply'))

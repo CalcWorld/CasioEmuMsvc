@@ -1,5 +1,6 @@
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch,type ComputedRef} from 'vue'
-import {debugFontSize} from './preferences'
+import {windowStackKey} from './debugWindows'
+import {computed,inject,nextTick,onBeforeUnmount,onMounted,ref,watch,type ComputedRef} from 'vue'
+import {debugBarScale,debugFontSize} from './preferences'
 
 type Group={tabs:string[],active:string}
 type Branch={axis:'x'|'y',ratio:number,a:Tree,b:Tree}
@@ -9,7 +10,18 @@ type Pane=Rect & {group:Group}
 type Bar=Rect & {branch:Branch,bounds:Rect}
 type Side='left'|'right'|'top'|'bottom'
 type Drop={group:Group,side?:Side,before?:string}
-const gap=7,minWidth=245,minHeight=165
+const gap=7
+const paneMin=computed(()=>({
+  w:Math.round(28+217*debugFontSize.value/13),
+  h:Math.round(30+120*debugFontSize.value/13)
+}))
+type Floating=Rect & {tab:string,anchor:string,folded?:boolean}
+function fitFloat(rect:Rect,viewport:Rect,folded=false){
+  const w=Math.min(viewport.w,Math.max(paneMin.value.w,rect.w))
+  const h=Math.min(viewport.h,Math.max(paneMin.value.h,rect.h))
+  const visibleHeight=folded?Math.round(40*debugBarScale.value)+2:h
+  return {w,h,x:Math.max(0,Math.min(viewport.w-w,rect.x)),y:Math.max(viewport.y,Math.min(viewport.y+viewport.h-visibleHeight,rect.y))}
+}
 export const stripHeight=computed(()=>Math.round(46*debugFontSize.value/13))
 function groups(tree:Tree):Group[]{
   return 'tabs' in tree?[tree]:[...groups(tree.a),...groups(tree.b)]
@@ -20,7 +32,7 @@ function replace(tree:Tree,from:Group,to:Tree|null):Tree|null{
   return a&&b?{...tree,a,b}:a||b
 }
 function minimum(tree:Tree):{w:number,h:number}{
-  if('tabs' in tree)return {w:minWidth,h:minHeight}
+  if('tabs' in tree)return paneMin.value
   const a=minimum(tree.a),b=minimum(tree.b)
   return tree.axis==='x'?{w:a.w+b.w+gap,h:Math.max(a.h,b.h)}:{h:a.h+b.h+gap,w:Math.max(a.w,b.w)}
 }
@@ -52,7 +64,7 @@ function valid(tree:Tree,remaining:Set<string>,depth=0):boolean{
     valid(tree.a,remaining,depth+1)&&valid(tree.b,remaining,depth+1)
 }
 
-export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
+export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:boolean){
   const host=ref<HTMLElement>()
   const bounds=ref({x:0,y:0,w:0,h:0})
   const active=ref('watch')
@@ -65,34 +77,133 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
   const opened=ref(new Set(['watch']))
   const fresh=():Group=>({tabs:[...tabs.value],active:'watch'})
   const tree=ref<Tree>(fresh())
-  const key=computed(()=>'casioemu.dock.v1.'+tabs.value.join('.'))
+  const floats=ref<Floating[]>([])
+  const windows=inject(windowStackKey)!
+  watch(()=>floats.value.map(p=>p.tab),tabs=>windows.sync(tabs))
+  function folded(tab:string){return !!floats.value.find(p=>p.tab===tab)?.folded}
+  function toggleFold(tab:string){
+    const p=floats.value[floatIndex(tab)]
+    p.folded=!p.folded
+    save()
+  }
+  const viewport=ref({x:0,y:0,w:0,h:0})
+  function fitViewport(){
+    const y=standalone?0:44
+    const view=window.visualViewport
+    viewport.value={x:0,y,w:innerWidth,h:Math.max(1,(view?.scale===1?view.height:innerHeight)-y)}
+  }
+  fitViewport()
+  const portrait=ref(innerHeight>innerWidth)
+  const key=computed(()=>'casioemu.dock.v1.'+tabs.value.join('.')+(portrait.value?'.portrait':''))
   function save(){
     if(!ready())return
-    try{localStorage.setItem(key.value,JSON.stringify({tree:tree.value,active:active.value}))}catch{}
+    try{localStorage.setItem(key.value,JSON.stringify({tree:tree.value,active:active.value,floats:floats.value}))}catch{}
   }
-  watch([tabs,ready],()=>{
-    tree.value=fresh()
-    active.value='watch'
-    recent.length=0
-    remember('watch')
-    if(!ready())return
+  function restore(){
+    if(!ready())return false
     try{
       const data=JSON.parse(localStorage.getItem(key.value)||'null')
       const remaining=new Set(tabs.value)
-      if(data&&valid(data.tree,remaining)&&!remaining.size&&groups(data.tree).some(g=>g.active===data.active)){
+      const list:Floating[]=data?.floats??[]
+      if(data && valid(data.tree,remaining) && Array.isArray(list) &&
+        list.every(p=>[p.x,p.y,p.w,p.h].every(Number.isFinite)&&remaining.delete(p.tab)) &&
+        !remaining.size && (groups(data.tree).some(g=>g.active===data.active)||list.some(p=>p.tab===data.active))){
         tree.value=data.tree
+        floats.value=list
+        for(const p of list)opened.value.add(p.tab)
         active.value=data.active
+        return true
       }
     }catch{}
+    return false
+  }
+  watch([tabs,ready],()=>{
+    tree.value=fresh()
+    floats.value=[]
+    active.value='watch'
+    recent.length=0
+    remember('watch')
+    restore()
   },{immediate:true})
+  function resizeViewport(){
+    fitViewport()
+    const next=innerHeight>innerWidth
+    if(next===portrait.value)return
+    save()
+    portrait.value=next
+    restore()
+  }
+  // Rotate an otherwise unusable split before collapsing to a single tab strip.
+  watch([bounds,paneMin],()=>{
+    if(fits(tree.value,bounds.value)||!('axis' in tree.value)||!bounds.value.w||!bounds.value.h)return
+    const rotate=(t:Tree):Tree=>'tabs' in t?t:{...t,axis:t.axis==='x'?'y':'x',a:rotate(t.a),b:rotate(t.b)}
+    const rotated=rotate(tree.value)
+    if(fits(rotated,bounds.value)){tree.value=rotated;return}
+    // A mixed grid may need one column on a phone, or one row in landscape.
+    const panes=groups(tree.value)
+    const axis=bounds.value.w>=bounds.value.h?'x':'y'
+    const line=panes.slice(0,-1).reduceRight<Tree>((b,a,i)=>({axis,a,b,ratio:1/(panes.length-i)}),panes.at(-1)!)
+    if(fits(line,bounds.value))tree.value=line
+  })
   const compact=computed(()=>'axis' in tree.value&&!fits(tree.value,bounds.value))
   const layout=computed(()=>{
     const panes:Pane[]=[],bars:Bar[]=[]
     // A narrow window temporarily presents one strip without overwriting its splits.
-    geometry(compact.value?{tabs:groups(tree.value).flatMap(g=>g.tabs),active:active.value}:tree.value,bounds.value,panes,bars)
+    let root=tree.value
+    if(compact.value){
+      const all=groups(root)
+      root={tabs:all.flatMap(g=>g.tabs),active:all.find(g=>g.active===active.value)?.active??all[0].active}
+    }
+    geometry(root,bounds.value,panes,bars)
     return {panes,bars}
   })
-  const visible=computed(()=>new Map(layout.value.panes.map(p=>[p.group.active,p])))
+  const visible=computed(()=>{
+    const map=new Map<string,Rect>(layout.value.panes.map(p=>[p.group.active,p]))
+    for(const p of floats.value)map.set(p.tab,fitFloat(p,viewport.value,p.folded))
+    return map
+  })
+  function floatIndex(tab:string){return floats.value.findIndex(p=>p.tab===tab)}
+  function detach(tab:string,point?:{x:number,y:number}){
+    const src=groups(tree.value).find(g=>g.tabs.includes(tab))
+    if(!src)return
+    const rest=src.tabs.filter(t=>t!==tab)
+    const anchor=src.active===tab?recent.find(t=>rest.includes(t))??rest[0]:src.active
+    const next=replace(tree.value,src,rest.length?{tabs:rest,active:anchor}:null)
+    if(!next)return
+    tree.value=next
+    const offset=12+(floats.value.length%6)*32
+    const v=viewport.value
+    const w=Math.min(360,v.w*.86),h=Math.min(380,v.h*.46)
+    const rect=fitFloat({x:point?point.x-w/2:offset,y:point?point.y-16:v.y+offset,w,h},v)
+    floats.value.push({...rect,tab,anchor:anchor??groups(next)[0].active})
+    windows.raise(tab)
+    active.value=tab
+    opened.value.add(tab)
+    save()
+  }
+  function closeWindow(tab:string){
+    const [item]=floats.value.splice(floatIndex(tab),1)
+    const all=groups(tree.value)
+    const group=all.find(g=>g.tabs.includes(item.anchor))??all[0]
+    group.tabs.splice(group.tabs.indexOf(item.anchor)+1,0,tab)
+    switchTab(tab)
+  }
+  function dragFloat(event:PointerEvent,tab:string,size=false){
+    if(event.button!==0)return
+    const el=event.currentTarget as HTMLElement
+    const item=floats.value[floatIndex(tab)]
+    const start=visible.value.get(tab)!
+    el.setPointerCapture(event.pointerId)
+    el.onpointermove=e=>{
+      if(e.pointerId!==event.pointerId)return
+      const dx=e.clientX-event.clientX,dy=e.clientY-event.clientY
+      const r=size?{...start,w:Math.min(viewport.value.w-start.x,start.w+dx),
+        h:Math.min(viewport.value.h+viewport.value.y-start.y,start.h+dy)}:
+        {...start,x:start.x+dx,y:start.y+dy}
+      Object.assign(item,fitFloat(r,viewport.value,item.folded))
+    }
+    el.onlostpointercapture=()=>{el.onpointermove=null;el.onlostpointercapture=null;save()}
+  }
   function reveal(tab:string){
     const button=document.getElementById('tab-'+tab)
     const strip=button?.parentElement
@@ -112,9 +223,24 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     const el=host.value!
     bounds.value={x:0,y:0,w:el.clientWidth,h:el.clientHeight}
     observer.observe(el)
+    window.addEventListener('resize',resizeViewport)
+    document.addEventListener('dragover',outside)
+    document.addEventListener('drop',outside)
+    window.visualViewport?.addEventListener('resize',fitViewport)
   })
-  onBeforeUnmount(()=>observer.disconnect())
+  onBeforeUnmount(()=>{
+    observer.disconnect()
+    window.removeEventListener('resize',resizeViewport)
+    document.removeEventListener('dragover',outside)
+    document.removeEventListener('drop',outside)
+    window.visualViewport?.removeEventListener('resize',fitViewport)
+  })
   function switchTab(tab:string){
+    if(floatIndex(tab)>=0){
+      if(folded(tab))toggleFold(tab)
+      focus(tab)
+      return
+    }
     const group=groups(tree.value).find(g=>g.tabs.includes(tab))
     if(!group)return
     remember(group.active)
@@ -125,7 +251,9 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     void nextTick(()=>reveal(tab))
   }
   function focus(tab:string){
-    if(active.value!==tab&&visible.value.has(tab)){active.value=tab;save()}
+    if(!visible.value.has(tab))return
+    if(floatIndex(tab)>=0)windows.raise(tab)
+    if(active.value!==tab){active.value=tab;save()}
   }
   function move(tab:string,target:Drop){
     const src=groups(tree.value).find(g=>g.tabs.includes(tab))
@@ -158,8 +286,10 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     const select=event.target as HTMLSelectElement
     const action=select.value
     select.value=''
+    if(action==='float')return detach(group.active)
     if(action==='reset'||action==='merge'){
-      tree.value={tabs:action==='reset'?[...tabs.value]:groups(tree.value).flatMap(g=>g.tabs),active:group.active}
+      tree.value={tabs:action==='reset'?[...tabs.value]:groups(tree.value).flatMap(g=>g.tabs).concat(floats.value.map(p=>p.tab)),active:group.active}
+      floats.value=[]
       switchTab(group.active)
     }else if(action)move(group.active,{group,side:action as Side})
   }
@@ -170,6 +300,14 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     dragged.value=tab
     event.dataTransfer!.effectAllowed='move'
     event.dataTransfer!.setData('application/x-debug-tab',tab)
+  }
+  function outside(event:DragEvent){
+    if(!dragged.value||host.value?.contains(event.target as Node))return
+    event.preventDefault()
+    if(event.type==='drop'){
+      detach(dragged.value,{x:event.clientX,y:event.clientY})
+      clearDrag()
+    }
   }
   function over(event:DragEvent){
     if(!dragged.value||compact.value)return
@@ -209,6 +347,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     clearDrag()
   }
   function canSplit(p:Pane,side:Side){
+    const {w:minWidth,h:minHeight}=paneMin.value
     return p.w>=minWidth && p.h>=minHeight && (side==='left'||side==='right'?p.w>=2*minWidth+gap:p.h>=2*minHeight+gap)
   }
   function resize(event:PointerEvent,bar:Bar){
@@ -225,6 +364,6 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean){
     }
     el.onlostpointercapture=()=>{el.onpointermove=null;el.onlostpointercapture=null;save()}
   }
-  return {host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
+  return {floats,floatIndex,closeWindow,dragFloat,folded,toggleFold,layer:windows.layer,host,layout,visible,active,opened,compact,switchTab,focus,command,resize,
     dragged,preview,start,over,finishDrop,clearDrag,canSplit}
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {base,models,connect,until} from './debug-client.mjs'
 
-const model=models.find(m=>m.state==='off' && m.folder==='fx-991CN X_emu') || models.find(m=>m.state==='off' && !String(m.folder).startsWith('svg-test-') && m.hardware===models.find(x=>x.folder==='fx-991CN X_emu')?.hardware)
+const model=models.find(m=>m.state==='off' && m.folder==='fixture-cwii') || models.find(m=>m.state==='off' && m.folder==='fx-991CN X_emu') || models.find(m=>m.state==='off' && !String(m.folder).startsWith('svg-test-') && m.hardware===models.find(x=>x.folder==='fx-991CN X_emu')?.hardware)
 assert.ok(model,'No nX model available')
 const url=base+'/api/instances/'+model.id
 assert.equal((await fetch(base+'/api/local/launch',{method:'POST',body:model.id})).status,204)
@@ -34,6 +34,20 @@ try {
   assert.ok(loaded.custom.some(([name])=>name==='demo'))
   await tool('ropCustomApply','demo')
   assert.deepEqual(Array.from(await read(state.base,4)),[0xde,0xad,0xbe,0xef])
+  assert.match(await tool('ropTemplate'),/second = /)
+  const entries=`same={${baseHex}="11"},\r\n# comment\r\nsame={0x${baseHex}="22"},`
+  assert.equal(await tool('ropCustomLoad',entries),true)
+  assert.deepEqual(await tool('ropCustomLoad',entries+'\nbad={1234="A"}'),{line:4,expected:'byte'})
+  assert.deepEqual(await tool('ropCustomLoad','# comments'),{empty:true})
+  const stale=await client.debug('tool','ropCustomApply',1,loaded.customRevision)
+  assert.ok(stale.error)
+  await tool('ropCustomApply',1,(await tool('rop')).customRevision)
+  assert.equal((await read(state.base,1))[0],0x22)
+  const large='first={1000="'+'AA '.repeat(65536)+'"},second={1000="BB"}'
+  assert.equal(await tool('ropCustomLoad',large.padEnd(256*1024)),true)
+  const big=(await tool('rop')).custom
+  assert.equal(big[0][1][0][1].length,65536)
+  assert.equal(big[1][1][0][1][0],0xbb)
   const initialCompiler=await tool('ropCompiler')
   assert.equal(initialCompiler.compiled,false)
   assert.equal(initialCompiler.database,false)

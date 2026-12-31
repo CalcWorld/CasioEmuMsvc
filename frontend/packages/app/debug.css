@@ -4,7 +4,7 @@
 .debug .tab-picker,.tools label {width:auto;border:0;border-radius:0;background:none;padding:0;gap:4px}
 .debug .tab-picker {position:relative;flex:0 0 32px;justify-content:center;padding:0 12px;cursor:pointer}
 .tab-picker select {position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
-.debug-body [role=tabpanel] {flex:1;min-height:0;scrollbar-gutter:stable}
+:is(.debug-body,.float-slot) [role=tabpanel] {flex:1;min-height:0;scrollbar-gutter:stable}
 .tools {font-size:13px;min-width:0}
 .tools .bar {display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:0 0 8px}
 .tools .bar form,.tools label {display:inline-flex;align-items:center;gap:4px}

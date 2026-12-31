@@ -90,7 +90,7 @@ export function useTextSource(visible:()=>boolean,load:(text:string)=>Promise<un
       if(data.byteLength>limit)throw new TooLarge()
       problem='Rop.BadEncoding'
       const text=new TextDecoder('utf-8',{fatal:true}).decode(data)
-      if(!force && text===last){
+      if(!force && text===last && preview.value===text){
         preview.value=text
         failure.value=''
         return

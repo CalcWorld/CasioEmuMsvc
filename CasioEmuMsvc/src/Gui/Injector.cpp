@@ -20,7 +20,6 @@
 #include <fstream>
 #include <future>
 #include <iostream>
-#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -79,30 +78,6 @@ void Injector::AsyncLoadCustomInjections() {
 	}
 }
 
-void Injector::TrimString(std::string& str) {
-	// Trim from start
-	str.erase(str.begin(), std::find_if(str.begin(), str.end(), [](unsigned char ch) {
-		return !std::isspace(ch);
-	}));
-
-	// Trim from end
-	str.erase(std::find_if(str.rbegin(), str.rend(), [](unsigned char ch) {
-		return !std::isspace(ch);
-	}).base(),
-		str.end());
-}
-
-bool Injector::IsHexString(const std::string& str) {
-	if (str.empty())
-		return false;
-	std::string processed = str;
-	if (processed.substr(0, 2) == "0x" || processed.substr(0, 2) == "0X") {
-		processed = processed.substr(2);
-	}
-	return !processed.empty() &&
-		   processed.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
-}
-
 void Injector::InitCustomInjectionsFile() {
 	const std::filesystem::path filepath = injectionFilePath;
 	if (filepath.has_parent_path()) {
@@ -113,13 +88,7 @@ void Injector::InitCustomInjectionsFile() {
 		return;
 	}
 
-	const std::string template_content = R"(# Custom Injection Template
-# Format: name = {
-#     address = "hex_data",
-#     address = "hex_data"
-# }
-)";
-
+	const auto template_content=casioemu::rop::injectionTemplate;
 	try {
 		std::ofstream file(filepath);
 		if (!file) {
@@ -205,247 +174,14 @@ void Injector::BackgroundReload() {
 	isReloading.store(false);
 }
 
-void Injector::PrecomputeInjectionValues(InjectionPair& pair) {
-	// Process address
-	std::string addr = pair.address;
-	if (addr.substr(0, 2) == "0x" || addr.substr(0, 2) == "0X") {
-		addr = addr.substr(2);
-	}
-	pair.addr_value = std::stoul(addr, nullptr, 16);
-
-	// Process data - remove all whitespace
-	std::string cleaned_data = pair.data;
-	cleaned_data.erase(
-		std::remove_if(cleaned_data.begin(), cleaned_data.end(),
-			[](char c) { return std::isspace(c); }),
-		cleaned_data.end());
-
-	pair.data_bytes.clear();
-	pair.data_bytes.reserve(cleaned_data.length() / 2);
-
-	for (size_t i = 0; i + 1 < cleaned_data.length(); i += 2) {
-		std::string byte_str = cleaned_data.substr(i, 2);
-		if (IsHexString(byte_str)) {
-			pair.data_bytes.push_back(HexToByte(byte_str));
-		}
-	}
-}
-
 bool Injector::ParseCustomInjections(const std::string& content) {
-	std::vector<CustomInjection> newInjections;
-
-	// State machine for robust parsing
-	enum class ParseState {
-		NAME,		 // Looking for name
-		EQUALS,		 // Looking for equals sign after name
-		OPEN_BRACE,	 // Looking for opening brace
-		KEY,		 // Looking for address
-		KEY_EQUALS,	 // Looking for equals sign after address
-		VALUE_START, // Looking for quote
-		VALUE,		 // Reading value data
-		AFTER_VALUE, // Looking for comma or close brace
-	};
-
-	// First pass: preprocess to handle comments and normalize content
-	std::string preprocessed;
-	bool in_comment = false;
-
-	for (size_t i = 0; i < content.length(); ++i) {
-		char c = content[i];
-
-		if (c == '#') {
-			in_comment = true;
-		}
-		else if (c == '\n') {
-			in_comment = false;
-			preprocessed += ' '; // Convert newlines to spaces
-		}
-		else if (!in_comment) {
-			preprocessed += c;
-		}
-	}
-
-	// Second pass: parse with state machine
-	ParseState state = ParseState::NAME;
-	std::string current_name;
-	std::string current_address;
-	std::string current_value;
-	CustomInjection current_injection;
-	bool in_quotes = false;
-	int brace_level = 0;
-
-	for (size_t i = 0; i < preprocessed.length(); ++i) {
-		char c = preprocessed[i];
-
-		switch (state) {
-		case ParseState::NAME:
-			if (std::isalnum(c) || c == '_') {
-				current_name += c;
-			}
-			else if (c == '=' && !current_name.empty()) {
-				TrimString(current_name);
-				state = ParseState::EQUALS;
-			}
-			else if (!std::isspace(c)) {
-				// Invalid character, reset
-				current_name.clear();
-			}
-			break;
-
-		case ParseState::EQUALS:
-			if (c == '{') {
-				current_injection = CustomInjection();
-				current_injection.name = current_name;
-				current_name.clear();
-				brace_level = 1;
-				state = ParseState::KEY;
-			}
-			else if (!std::isspace(c) && c != '=') {
-				// Unexpected character
-				state = ParseState::NAME;
-				current_name.clear();
-			}
-			break;
-
-		case ParseState::OPEN_BRACE:
-			if (c == '{') {
-				current_injection = CustomInjection();
-				current_injection.name = current_name;
-				current_name.clear();
-				brace_level = 1;
-				state = ParseState::KEY;
-			}
-			else if (!std::isspace(c)) {
-				// Unexpected character
-				state = ParseState::NAME;
-				current_name.clear();
-			}
-			break;
-
-		case ParseState::KEY:
-			if (std::isxdigit(c) || c == 'x' || c == 'X' || c == '0') {
-				current_address += c;
-			}
-			else if (c == '=' && !current_address.empty()) {
-				TrimString(current_address);
-				state = ParseState::VALUE_START;
-			}
-			else if (c == '}' && brace_level == 1) {
-				// End of block
-				if (!current_injection.pairs.empty()) {
-					newInjections.push_back(std::move(current_injection));
-				}
-				brace_level = 0;
-				state = ParseState::NAME;
-			}
-			else if (!std::isspace(c)) {
-				// Reset on unexpected char
-				current_address.clear();
-			}
-			break;
-
-		case ParseState::VALUE_START:
-			if (c == '"') {
-				in_quotes = true;
-				current_value.clear();
-				state = ParseState::VALUE;
-			}
-			else if (!std::isspace(c)) {
-				// Reset on unexpected char
-				state = ParseState::KEY;
-				current_address.clear();
-			}
-			break;
-
-		case ParseState::VALUE:
-			if (c == '"' && in_quotes) {
-				in_quotes = false;
-				// Process the pair
-				if (IsHexString(current_address)) {
-					InjectionPair pair;
-					pair.address = current_address;
-					pair.data = current_value;
-
-					try {
-						PrecomputeInjectionValues(pair);
-						if (!pair.data_bytes.empty()) {
-							current_injection.pairs.push_back(std::move(pair));
-						}
-					}
-					catch (...) {
-						// Invalid hex, skip
-					}
-				}
-
-				current_address.clear();
-				current_value.clear();
-				state = ParseState::AFTER_VALUE;
-			}
-			else if (in_quotes) {
-				// Accept any character inside quotes
-				current_value += c;
-			}
-			break;
-
-		case ParseState::AFTER_VALUE:
-			if (c == ',') {
-				state = ParseState::KEY;
-			}
-			else if (c == '}' && brace_level == 1) {
-				if (!current_injection.pairs.empty()) {
-					newInjections.push_back(std::move(current_injection));
-				}
-				brace_level = 0;
-				state = ParseState::NAME;
-			}
-			else if (c == '{') {
-				brace_level++;
-			}
-			else if (c == '}') {
-				brace_level--;
-				if (brace_level == 0) {
-					if (!current_injection.pairs.empty()) {
-						newInjections.push_back(std::move(current_injection));
-					}
-					state = ParseState::NAME;
-				}
-			}
-			break;
-
-		case ParseState::KEY_EQUALS:
-			if (c == '=') {
-				state = ParseState::VALUE_START;
-			}
-			else if (!std::isspace(c)) {
-				state = ParseState::KEY;
-				current_address.clear();
-			}
-			break;
-		}
-	}
-
-	// Handle case where file ends in a valid state
-	if (state == ParseState::AFTER_VALUE && brace_level == 1) {
-		if (!current_injection.pairs.empty()) {
-			newInjections.push_back(std::move(current_injection));
-		}
-	}
-
-	customInjections = std::move(newInjections);
+	auto parsed=casioemu::rop::InjectionParser(content).parse();
+	if (parsed.empty()) return false;
+	customInjections=std::move(parsed);
 	return true;
 }
 
-bool Injector::ValidateHexPair(const std::string& hex) {
-	if (hex.length() % 2 != 0)
-		return false;
-	return IsHexString(hex);
-}
-
-uint8_t Injector::HexToByte(const std::string& hex) {
-	return static_cast<uint8_t>(std::stoul(hex, nullptr, 16));
-}
-
-bool Injector::ApplyInjection(const CustomInjection& inj, bool& show_info, std::string& info_msg) {
+bool Injector::ApplyInjection(const casioemu::rop::CustomInjection& inj, bool& show_info, std::string& info_msg) {
 	try {
 		for (const auto& pair : inj.pairs) {
 			for (size_t i = 0; i < pair.data_bytes.size(); ++i) {
@@ -501,7 +237,9 @@ void Injector::RenderCustomInjectTab(bool& show_info, std::string& info_msg) {
 
 	ImGui::Separator();
 
-	for (const auto& inj : customInjections) {
+	for (size_t index=0;index<customInjections.size();++index) {
+		const auto& inj=customInjections[index];
+		ImGui::PushID(static_cast<int>(index));
 		if (ImGui::CollapsingHeader(inj.name.c_str())) {
 			ImGui::Text("%s:", "Rop.Address"_lc);
 			for (const auto& pair : inj.pairs) {
@@ -518,6 +256,7 @@ void Injector::RenderCustomInjectTab(bool& show_info, std::string& info_msg) {
 
 			ImGui::Separator();
 		}
+		ImGui::PopID();
 	}
 
 	if (autoCheckFileChanges && !isReloading.load() && !isShuttingDown.load()) {

@@ -52,7 +52,7 @@ export type LockRow = [number,number,boolean]
 type VariablePart = [address:number,value:string,hex:string]
 export type Hardware = {factory_test?:boolean,cps:number,reference:boolean,threshold?:number,brightness?:number,buffer?:number,pd?:number}
 export type RopPair = [address:number,data:Uint8Array]
-export type RopData = {base:number,size:number,input:Uint8Array,custom:[string,RopPair[]][]}
+export type RopData = {base:number,size:number,input:Uint8Array,customRevision:number,custom:[string,RopPair[]][]}
 export type RopDiagnostic = {severity:'info'|'warning'|'error',line:number,message:string}
 export type RopCompilerData = {source:string,bytes:Uint8Array,base:number,requestedBase:number,ok:boolean,compiled:boolean,diagnostics:RopDiagnostic[],database:boolean,databaseName:string,databaseCommands:number,databaseLabels:number}
 export type Snapshot = [id:number,parent:number,label:string,time:number,rawSize:number,size:number,preview:number]
@@ -75,7 +75,7 @@ export type ServerPlugin = PluginTranslations & {
 }
 export type DebugTools = {
   plugins:PluginTab[],plugin:PluginView,
-  hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropCustomLoad:true,ropCustomApply:true,
+  hardware:Hardware,configure:Hardware,reload:true,rop:RopData,ropInputAn:true,ropLoad:true,ropInject:true,ropTemplate:string,ropCustomLoad:true|{empty:true}|{line:number,expected:string},ropCustomApply:true,
   ropCompiler:RopCompilerData,ropCompilerCompile:RopCompilerData,ropCompilerDatabaseLoad:RopCompilerData,ropCompilerDatabaseLoadNamed:RopCompilerData,ropCompilerDatabaseUnload:RopCompilerData,ropCompilerClearOutput:RopCompilerData,ropCompilerInject:true,
   snapshots:Snapshot[],snapshotSave:number,snapshotLoad:true,snapshotDelete:true,snapshotPreview:Uint8Array,
   snapshotExport:number,snapshotRead:Uint8Array,snapshotChunk:number,snapshotImport:true,

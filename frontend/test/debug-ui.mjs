@@ -34,6 +34,8 @@ for(const folder of process.argv.slice(2).length?process.argv.slice(2):['fx-991C
         assert.equal(old.length,width)
         for(const value of [(parseInt(old,16)^1).toString(16).padStart(width,'0').toUpperCase(),old]){
           await cell.click()
+          // Reproduce a collapsed caret on restore even on browsers that retain the selection.
+          if(value===old)await cell.evaluate(el=>el.setSelectionRange(0,0))
           await page.keyboard.type(value)
           await page.waitForTimeout(400)
           assert.equal(await byteText(cell),value,name)

@@ -226,6 +226,12 @@ function key(e:KeyboardEvent){
   e.preventDefault()
   move(Math.min(end.value-1,Math.max(base.value,next)),true)
 }
+function beforeEdit(e:InputEvent){
+  // Chromium can collapse the selection after a second click, before maxlength is applied.
+  if(dirty||composing||e.isComposing||e.inputType!=='insertText'||!e.data||!/^[a-f0-9]+$/i.test(e.data))return
+  const el=e.currentTarget as HTMLInputElement
+  if(!el.readOnly&&el.value.length===el.maxLength&&el.selectionStart===el.selectionEnd)el.select()
+}
 function updateDraft(el:HTMLInputElement,destination?:number){
   if(editing.value<0||!canWrite.value)return
   dirty=true;waitingValue=false
@@ -371,7 +377,7 @@ function monitor(write:boolean){
         :title="selectedCell?.title" :aria-label="name+' '+(selectedCell?.addr??'')+(selectedCell?.marker?' '+selectedCell.marker:'')"
         :maxlength="bits/4" :readonly="!canWrite" :disabled="selectedCell?.v===undefined&&editing<0"
         spellcheck="false" autocomplete="off" :value="selectedCell?.text??''"
-        @focus="select" @click="selectText" @blur="finish(editing)" @input="edit" @keydown="key"
+        @focus="select" @click="selectText" @blur="finish(editing)" @beforeinput="beforeEdit" @input="edit" @keydown="key"
         @compositionstart="compositionStart" @compositionend="compositionEnd">
     </template>
   </VirtualRows>

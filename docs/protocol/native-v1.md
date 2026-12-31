@@ -206,8 +206,9 @@ stop() // 离开内存页时调用
 |ropInputAn|输入区长度|以 X "an" 模式填充输入区并写入结束标记。长度范围为 0 至输入区上限减 2|
 |ropLoad|二进制数据|将数据写入输入区起始地址，最多覆盖输入区范围|
 |ropInject|绝对地址,二进制数据|将至多 65536 字节写入映射内存。地址和长度必须完全落在可用范围内|
-|ropCustomLoad|配置文本|解析 `name = { address = "AA BB" }` 形式的多个注入配置并替换当前列表|
-|ropCustomApply|配置名称|按名称应用已加载的注入配置|
+|ropTemplate|无|返回带注释的多条目配置模板|
+|ropCustomLoad|配置文本|解析 `name = { address = "AA BB" }`，条目和地址间可用逗号分隔。成功返回 true，空文件返回 `{empty:true}`，语法错误返回 `{line,expected}`。仅完整且非空的列表替换当前配置|
+|ropCustomApply|从 0 开始的序号或配置名称|按序号区分同名配置。序号后可传 `rop` 返回的 `customRevision`，列表更新后拒绝过期操作。传名称时应用第一个匹配项|
 |ropCompiler|无|返回源码、编译输出、实际基址、请求基址、成功状态、结构化诊断、数据库状态、文件名以及命令/数据标签数量|
 |ropCompilerCompile|源码文本,可选基地址|编译 Rop Compiler DSL；未指定基地址时使用 `0x8154`。源码上限 256 KiB，`home:` 指令仍可覆盖请求基地址|
 |ropCompilerDatabaseLoad|数据库文本|加载地址和名称列表，支持命令行及 `d_` 数据标签。文本上限 256 KiB|

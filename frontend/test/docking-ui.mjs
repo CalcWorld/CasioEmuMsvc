@@ -73,6 +73,9 @@ async function check(folder,mem){
     assert.equal(saved.x,box.x+100)
     assert.equal(cpuStarts,beforeResize)
     await page.setViewportSize({width:380,height:620})
+    await el('.dock-divider.y').nth(1).waitFor()
+    await panes(3)
+    await page.setViewportSize({width:380,height:420})
     await panes(1)
     await tab(mem).click()
     await page.setViewportSize(wide)
@@ -125,7 +128,7 @@ async function check(folder,mem){
     await pick.selectOption('reset')
     await panes(1)
     await page.evaluate(()=>{
-      const key=Object.keys(localStorage).find(k=>k.startsWith('casioemu.dock.v1.'))
+      const key=Object.keys(localStorage).find(k=>k.startsWith('casioemu.dock.v1.')&&!k.endsWith('.portrait'))
       localStorage.setItem(key,JSON.stringify({tree:{tabs:['watch','watch'],active:'watch'},active:'watch'}))
     })
     await page.reload()
