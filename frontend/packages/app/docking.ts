@@ -68,6 +68,9 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
   const host=ref<HTMLElement>()
   const bounds=ref({x:0,y:0,w:0,h:0})
   const active=ref('watch')
+  // Floating-window focus must not change which docked tool is displayed
+  // when the split tree temporarily collapses to one strip.
+  const dockActive=ref('watch')
   const recent:string[]=[]
   function remember(tab:string){
     const i=recent.indexOf(tab)
@@ -96,7 +99,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
   const key=computed(()=>'casioemu.dock.v1.'+tabs.value.join('.'))
   function save(){
     if(!ready())return
-    try{localStorage.setItem(key.value,JSON.stringify({tree:tree.value,active:active.value,floats:floats.value}))}catch{}
+    try{localStorage.setItem(key.value,JSON.stringify({tree:tree.value,active:active.value,dockActive:dockActive.value,floats:floats.value}))}catch{}
   }
   function restore(){
     if(!ready())return false
@@ -115,8 +118,12 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
         floats.value=list
         for(const p of list)opened.value.add(p.tab)
         active.value=data.active
+        const all=groups(tree.value)
+        dockActive.value=all.find(g=>g.active===data.dockActive)?.active??all.find(g=>g.active===data.active)?.active??all[0].active
+        windows.sync(list.map(p=>p.tab))
+        windows.raise(list.some(p=>p.tab===data.active)?data.active:'')
         if(portrait!==null){
-          localStorage.setItem(key.value,JSON.stringify(data))
+          save()
           localStorage.removeItem(legacyKey)
         }
         return true
@@ -127,7 +134,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
   watch([tabs,ready],()=>{
     tree.value=fresh()
     floats.value=[]
-    active.value='watch'
+    active.value=dockActive.value='watch'
     recent.length=0
     remember('watch')
     restore()
@@ -151,7 +158,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     let root=fitted.value
     if(compact.value){
       const all=groups(root)
-      root={tabs:all.flatMap(g=>g.tabs),active:all.find(g=>g.active===active.value)?.active??all[0].active}
+      root={tabs:all.flatMap(g=>g.tabs),active:all.find(g=>g.active===dockActive.value)?.active??all[0].active}
     }
     geometry(root,bounds.value,panes,bars)
     return {panes,bars}
@@ -170,6 +177,7 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     const next=replace(tree.value,src,rest.length?{tabs:rest,active:anchor}:null)
     if(!next)return
     tree.value=next
+    if(!groups(next).some(g=>g.active===dockActive.value))dockActive.value=anchor??groups(next)[0].active
     const offset=12+(floats.value.length%6)*32
     const v=viewport.value
     const w=Math.min(360,v.w*.86),h=Math.min(380,v.h*.46)
@@ -244,15 +252,20 @@ export function useDock(tabs:ComputedRef<string[]>,ready:()=>boolean,standalone:
     if(!group)return
     remember(group.active)
     remember(tab)
-    active.value=group.active=tab
+    active.value=dockActive.value=group.active=tab
     opened.value.add(tab)
     save()
     void nextTick(()=>reveal(tab))
   }
   function focus(tab:string){
     if(!visible.value.has(tab))return
-    if(floatIndex(tab)>=0)windows.raise(tab)
-    if(active.value!==tab){active.value=tab;save()}
+    const floating=floatIndex(tab)>=0
+    if(floating)windows.raise(tab)
+    if(active.value!==tab||!floating&&dockActive.value!==tab){
+      active.value=tab
+      if(!floating)dockActive.value=tab
+      save()
+    }
   }
   function move(tab:string,target:Drop){
     const src=groups(tree.value).find(g=>g.tabs.includes(tab))

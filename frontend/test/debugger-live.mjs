@@ -2,6 +2,7 @@
 // and Android-shaped WebMessage/ArrayBuffer endpoints. No ROM or native device
 // is required. node frontend/test/debugger-live.mjs <dist>
 // RAM_UI_ONLY=1 exercises physical Chromium touch and mocked visual viewport;
+// FLOAT_UI_ONLY=1 exercises embedded debugger windows and complete hex edits.
 // WASM_DEBUGGER_DIST=<vite --mode debugger output> also exercises the actual
 // WASM debugger entry against a synthetic exchange peer (no Wasm execution).
 import assert from 'node:assert/strict'
@@ -13,6 +14,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT||'playwri
 const dist=resolve(process.argv[2]||'frontend/dist')
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 const failures=[],wait=ms=>new Promise(ok=>setTimeout(ok,ms))
+const floatUi=process.env.FLOAT_UI_ONLY==='1'
 const ramBase=0x9000,ramSize=0x8000,total=2048
 const longLabel='custom_function_name_longer_than_the_old_fixed_instruction_column_測試'
 const custom='fixture_entry',local='.l_4'
@@ -20,6 +22,8 @@ const symbols=[['Ram',ramBase,16,'Named memory'],['Code',64,1,custom],['Code',84
 for(let i=0;i<2000;i++)symbols.push(['Code',512+i*2,1,'test_label_'+i])
 const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte'}
 if(process.env.RAM_UI_ONLY)caps.spaces.push(['Rom',0,ramSize,8,false])
+// T4x explicitly exposes 4-bit WRAM cells; the fixture exercises that same capability.
+if(floatUi)caps.spaces.push(['WRAM',0x100,64,4,true])
 const model={id:'1000',modelId:'1000',name:'Synthetic debugger',folder:'synthetic',hardware:5,real:false,
   state:'running',online:false,instanceId:'1000',activePresentation:null,width:284,height:597,
   source:[0,0,284,597],face:[0,0,284,597],board:true,panelSvg:true,panelRevision:'fixture'}
@@ -27,7 +31,7 @@ const asset='<svg xmlns="http://www.w3.org/2000/svg" width="284" height="597"><r
 const responses={'/api/local/models':{models:[model],selected:'',modelTransfer:true,onlineModels:false},
   '/api/instances':{instances:[model]},'/api/settings/lcd':{fps:60,ghosting:false},'/api/desktop/actions':[],
   '/api/plugins':[]}
-const modelPacket=['model',1,model.name,model.source,model.face,[],1,1,[8,8,1,1],[8,8,1,1],[],true,'',[0,0,0],{subscriptions:true,panelSvg:true}]
+const modelPacket=['model',1,model.name,model.source,model.face,[[17,'1',[20,510,40,40],'']],1,1,[8,8,1,1],[8,8,1,1],[],true,'',[0,0,0],{subscriptions:true,panelSvg:true}]
 const pc=64
 const names=new Map([[32,custom],[34,local],[42,longLabel],[100,'f_c8'],[total-2,'.l_last'],[total-1,'last_label']])
 for(let i=36;i<42;i++)names.set(i,'dense_'+i)
@@ -44,7 +48,7 @@ try {
     const label=wasm?'WASM debugger entry/fixture exchange':native?'Android-shaped IPC':touch?'HTTP/WS touch':'HTTP/WS',origin=native?'https://appassets.androidplatform.net':'http://127.0.0.1:8796'
     const context=await browser.newContext({locale:'en-US',hasTouch:touch,viewport:touch?{width:420,height:900}:{width:1300,height:900}})
     context.setDefaultTimeout(10000)
-    const ram=new Uint8Array(ramSize);ram[4]=0x11
+    const ram=new Uint8Array(ramSize),wram=new Uint8Array(64);ram[4]=0x11
     let sp=ramBase+2,cursor=ramBase+3,paused=false,seq=0,revision=0,ws,page,breaks=[]
     const streams=new Map(),commands=[],errors=[],wasmQueue=[]
     let holdTool,releaseHeld
@@ -58,7 +62,7 @@ try {
     const registers=()=>[['PC',pc,0xffffff],['SP',sp,65535]]
     const watch=()=>({pc,sp,stack:[],reason:paused?'breakpoint':'',trace:false,capacity:256,mode:'RUN'})
     function streamData([,id,generation,,name,space,start,count]){
-      const data=name==='memory'?{data:space==='Ram'?ram.slice(start-ramBase,start-ramBase+count):new Uint8Array(count),sp,cursor}:
+      const data=name==='memory'?{data:space==='Ram'?ram.slice(start-ramBase,start-ramBase+count):space==='WRAM'?wram.slice(start-0x100,start-0x100+count):new Uint8Array(count),sp,cursor}:
         name==='position'?{pc}:name==='watch'?watch():name==='cpu'?{architecture:'nX-U16',paused,registers:registers()}:{}
       return push(['update',id,generation,revision,'',data])
     }
@@ -77,7 +81,7 @@ try {
         else if(tool==='labels')result=symbols
         else if(tool==='watch')result=watch()
         else if(tool==='code')result=codePage(...args.slice(0,3),breaks)
-        else if(tool==='poke'){ram[args[1]-ramBase]=args[2];revision++;result=true}
+        else if(tool==='poke'){if(args[0]==='WRAM')wram[args[1]-0x100]=args[2];else ram[args[1]-ramBase]=args[2];revision++;result=true}
         else if(tool==='exec'){breaks=args[1]?breaks.filter(b=>b[0]!==args[0]):[[args[0],true,0,0]];revision++;result=true}
         else if(tool==='find')result=84
         else if(tool==='export')result={text:'fixture-only\n',total:8192}
@@ -177,11 +181,137 @@ try {
           }}
         })
         ;[page]=await Promise.all([peer.waitForEvent('popup'),peer.evaluate(()=>{window.open('/debugger/#?id=1000','_blank','popup,width=420,height=900')})])
-      }else await page.goto(origin+((native||touch&&process.env.RAM_UI_ONLY)?'/emu/':'/debugger/')+'#?id=1000')
+      }else await page.goto(origin+(floatUi?'/emu/#?id=1000&debug=docked':((native||touch&&process.env.RAM_UI_ONLY)?'/emu/':'/debugger/')+'#?id=1000'))
       page.on('pageerror',e=>errors.push(e.message))
-      if(!wasm&&(native||touch&&process.env.RAM_UI_ONLY)){
+      if(!floatUi&&!wasm&&(native||touch&&process.env.RAM_UI_ONLY)){
         await page.locator('.device-menu').click()
         await page.locator('.device-shell .menu button[aria-expanded]').click()
+      }
+      if(floatUi){
+        const el=q=>page.locator(q),pick=el('.dock-picker select').first()
+        const click=async(locator,options)=>touch?locator.tap(options):locator.click(options)
+        const floating=id=>el('.float-slot:has(#panel-'+id+')')
+        const tab=async id=>{
+          const choice=el('.tab-picker:not(.dock-picker) select').filter({has:el('option[value="'+id+'"]')}).first()
+          await choice.selectOption(id);await el('#panel-'+id).waitFor({state:'visible'})
+        }
+        const detach=async id=>{
+          await tab(id)
+          await el('.tab-strip').filter({has:el('#tab-'+id)}).locator('.dock-picker select').selectOption('float')
+          await floating(id).waitFor()
+        }
+        const maximize=async()=>{if(!await el('.debug.maximized').count())await click(el('.maximize'))}
+        const reset=async()=>{await pick.selectOption('reset');await el('.dock-picker select').first().waitFor()}
+        const drag=async(locator,x2,y2)=>{
+          const box=await locator.boundingBox(),x=box.x+Math.min(20,box.width/2),y=box.y+box.height/2
+          if(touch){
+            const cdp=await context.newCDPSession(page)
+            try{
+              await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y,id:1}]})
+              for(let i=1;i<=8;i++)await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+(x2-x)*i/8,y:y+(y2-y)*i/8,id:1}]})
+              await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+            }finally{await cdp.detach()}
+          }else{await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x2,y2,{steps:8});await page.mouse.up()}
+        }
+        await el('.dock-picker select').first().waitFor()
+        await check('mapped calculator key is confined to device, Code shortcuts work in dock and float',async()=>{
+          await el('.device-bar button').first().focus()
+          let at=commands.length
+          await page.keyboard.press('1');await wait(100)
+          assert.deepEqual(commands.slice(at).filter(c=>c[0]==='key'),[['key',17,true],['key',17,false]])
+          await tab('code')
+          const pcBtn=el('#panel-code button[title="Ctrl+G"]')
+          const verify=async()=>{
+            await pcBtn.focus();at=commands.length
+            await page.keyboard.press('1');await wait(80)
+            assert.deepEqual(commands.slice(at).filter(c=>c[0]==='key'),[])
+            await page.keyboard.press('Control+f')
+            await el('#panel-code form.bar').waitFor({state:'visible'})
+            await page.keyboard.press('Escape');await el('#panel-code form.bar').waitFor({state:'hidden'})
+          }
+          await verify()
+          await detach('code')
+          try{await verify()}finally{await click(floating('code').locator('.close-panel'))}
+        })
+        await check('compact dock selection survives floating focus and reload',async()=>{
+          await page.setViewportSize({width:1100,height:700});await reset();await maximize()
+          await tab('watch');await tab('code')
+          await pick.selectOption('right');await el('.dock-divider.x').waitFor()
+          await detach('Ram');assert.equal(await el('.dock-divider.x').count(),1)
+          const key=await page.evaluate(()=>Object.keys(localStorage).find(k=>k.startsWith('casioemu.dock.v1.')))
+          const saved=()=>page.evaluate(k=>JSON.parse(localStorage.getItem(k)),key)
+          assert.equal((await saved()).tree.axis,'x')
+          await page.setViewportSize({width:390,height:844});await el('.dock-divider.y').waitFor()
+          assert.equal((await saved()).tree.axis,'x')
+          const compact=async()=>{
+            await page.evaluate(()=>{
+              Object.defineProperty(visualViewport,'height',{configurable:true,value:280})
+              visualViewport.dispatchEvent(new Event('resize'))
+            })
+            await page.waitForFunction(()=>document.querySelectorAll('.dock-picker select').length===1&&document.querySelector('.dock-host').clientHeight<307)
+          }
+          const expand=()=>page.evaluate(()=>{delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'))})
+          await compact()
+          try{
+            const ram=floating('Ram'),title=ram.locator('.float-bar strong')
+            await click(ram.locator('.debug-bar [aria-expanded]'))
+            const b=await title.boundingBox();await drag(title,b.x+Math.min(20,b.width/2),190)
+            await tab('code')
+            const selected=()=>el('.dock-host [role=tab][aria-selected=true]').getAttribute('id')
+            assert.equal(await selected(),'tab-code')
+            await click(title)
+            assert.equal(await selected(),'tab-code')
+            await page.reload();await floating('Ram').waitFor();await maximize();await compact()
+            assert.equal(await selected(),'tab-code')
+            assert.equal((await saved()).tree.axis,'x')
+          }finally{
+            await expand();await page.setViewportSize({width:1100,height:700})
+            await reset()
+          }
+        })
+        await check('focused earlier window stays on top after reload',async()=>{
+          await page.setViewportSize({width:1100,height:700});await reset();await maximize()
+          await detach('Ram');await detach('code')
+          const ram=floating('Ram'),code=floating('code')
+          await click(ram.locator('.float-bar'),{position:{x:2,y:10}})
+          const z=locator=>locator.evaluate(n=>Number(n.style.zIndex))
+          assert.ok(await z(ram)>await z(code))
+          await page.reload();await ram.waitFor();await code.waitFor()
+          assert.equal(await ram.evaluate(n=>n.classList.contains('float-active')),true)
+          assert.ok(await z(ram)>await z(code))
+        })
+        await check('partial hex leaves never write; complete byte and TI nibble advance',async()=>{
+          await page.setViewportSize({width:1100,height:700});await reset();await maximize();await tab('Ram')
+          const panel=el('#panel-Ram'),cell=a=>panel.locator('[data-addr="'+a+'"]')
+          const at=()=>commands.filter(c=>c[3]==='poke').map(c=>c.slice(4))
+          const before=at().length,ed=panel.locator('input.hex-cell')
+          const edit=async(a,value)=>{
+            await click(cell(a));await page.keyboard.type(value)
+            assert.equal(await ed.inputValue(),value)
+          }
+          await edit(ramBase+4,'A')
+          await click(panel.locator('.bar form input').first())
+          assert.equal(at().length,before);assert.equal(ram[4],0x11)
+          for(const [key,value] of [['ArrowRight','B'],['Tab','C'],['Enter','D'],['Escape','E']]){
+            await edit(ramBase+4,value);await page.keyboard.press(key)
+            assert.equal(at().length,before);assert.equal(ram[4],0x11)
+          }
+          await click(cell(ramBase+4));const node=await ed.elementHandle()
+          await page.keyboard.type('AB')
+          await page.waitForFunction(a=>document.activeElement?.dataset.addr===String(a),ramBase+5)
+          assert.equal(await node.evaluate(n=>n===document.activeElement),true)
+          for(let i=0;i<100&&ram[4]!==0xab;i++)await wait(10)
+          assert.deepEqual(at().slice(before),[['Ram',ramBase+4,0xab]])
+          await node.dispose()
+          await tab('WRAM')
+          await click(el('#panel-WRAM [data-addr="256"]'))
+          await page.keyboard.type('C')
+          await page.waitForFunction(()=>document.activeElement?.dataset.addr==='257')
+          for(let i=0;i<100&&wram[0]!==0xc;i++)await wait(10)
+          assert.deepEqual(at().slice(before),[['Ram',ramBase+4,0xab],['WRAM',256,0xc]])
+        })
+        assert.deepEqual(errors,[])
+        continue
       }
       await page.locator('#tab-Ram').click()
       const panel=page.locator('#panel-Ram'),cell=a=>panel.locator('[data-addr="'+a+'"]')
@@ -345,6 +475,14 @@ try {
             await cell(ramBase+6).tap()
             await cdp.send('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0})
             await checkAt(ramBase+6)
+            assert.deepEqual(writes(),[['Ram',ramBase+3,0xab]])
+
+            // Confirming one digit after a touch moved to another cell must
+            // discard that incomplete byte, not silently write 0Dh.
+            await cdp.send('Input.imeSetComposition',{text:'D',selectionStart:1,selectionEnd:1})
+            await cell(ramBase+7).tap()
+            await cdp.send('Input.insertText',{text:'D'})
+            await checkAt(ramBase+7)
             assert.deepEqual(writes(),[['Ram',ramBase+3,0xab]])
           }finally{await cdp.detach()}
           await page.keyboard.press('Escape')

@@ -47,10 +47,18 @@ export function useOnlineModels(windows:EmulatorWindows,notify:(key:string)=>voi
   async function pollOnline() {
     // Cached reads must neither overlap a current cache read nor supersede a
     // provider refresh (including its status check or address change).
-    if(!signedIn.value || onlinePending.value.has('refresh') || resettingSession() || activePoll===onlineRead) return
+    if(onlinePending.value.has('refresh') || resettingSession() || activePoll===onlineRead) return
+    if(!signedIn.value&&(authorizationDeadline||onlinePending.value.has('login')))return
     const read=++onlineRead
     activePoll=read
     try {
+      // Even a signed-out online tab must see a restarted local service.
+      // This status read uses the native cached state, not the provider.
+      if(!signedIn.value){
+        const status=await onlineRequest('status')
+        if(read===onlineRead)serviceReady(status.serviceId)
+        return
+      }
       const result=await onlineRequest('models')
       if (read!==onlineRead) return
       serviceReady(result.serviceId)

@@ -24,7 +24,7 @@
 #include <string>
 #include <thread>
 
-Injector::Injector() : UIWindow("Rop"), needsReload(false), isReloading(false), isShuttingDown(false) {
+Injector::Injector() : UIWindow("Rop"), needsReload(true), isReloading(false), isShuttingDown(false) {
 	injectors.push_back(InjectorData());
 	injectionFilePath = ThemeManager::Instance().Settings().injectionFilePath;
 	InitCustomInjectionsFile();
@@ -41,40 +41,52 @@ Injector::~Injector() {
 	}
 }
 
-std::string Injector::GetFileModifiedTime(const std::string& filepath) {
-	try {
-		auto ftime = std::filesystem::last_write_time(filepath);
-		auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
-		return std::to_string(std::chrono::system_clock::to_time_t(sctp));
+std::optional<Injector::FileTime> Injector::GetFileModifiedTime(const std::string& filepath) {
+	std::error_code error;
+	auto modified = std::filesystem::last_write_time(filepath, error);
+	if (error) return std::nullopt;
+	return modified;
+}
+
+void Injector::ConsumeReload() {
+	std::optional<ReloadResult> result;
+	{
+		std::lock_guard lock(injectionMutex);
+		result.swap(pendingReload);
 	}
-	catch (...) {
-		return "";
-	}
+	if (!result || result->path != injectionFilePath) return;
+	if (result->state == ReloadState::Loaded)
+		customInjections = std::move(result->entries);
+	// Record every checked file version, including an empty or malformed one.
+	// A manual reload can still retry it without a modification.
+	checkedReload = std::move(*result);
 }
 
 void Injector::AsyncLoadCustomInjections() {
+	if (isShuttingDown.load() || isReloading.load()) return;
+	ConsumeReload();
+	const auto path = injectionFilePath;
+	const auto modified = GetFileModifiedTime(path);
+	if (!needsReload && checkedReload.path == path && checkedReload.modified == modified)
+		return;
+
+	needsReload = false;
+	isReloading.store(true);
 	try {
-		if (isShuttingDown.load()) {
-			return;
-		}
-
-		if (reloadThread.joinable()) {
-			reloadThread.join();
-		}
-
-		reloadThread = std::thread([this]() {
+		if (reloadThread.joinable()) reloadThread.join();
+		reloadThread = std::thread([this, path, modified]() {
 			try {
-				if (!isShuttingDown.load()) {
-					BackgroundReload();
-				}
+				BackgroundReload(path, modified);
 			}
 			catch (...) {
-				// Catch exceptions
+				// Never let a background exception escape the reader thread.
 			}
+			isReloading.store(false);
 		});
 	}
 	catch (...) {
-		// Thread creation error handling
+		isReloading.store(false);
+		checkedReload = {path, modified, ReloadState::ReadFailed};
 	}
 }
 
@@ -105,80 +117,29 @@ void Injector::InitCustomInjectionsFile() {
 	}
 }
 
-void Injector::BackgroundReload() {
+void Injector::BackgroundReload(const std::string& path, std::optional<FileTime> modified) {
+	if (isShuttingDown.load()) return;
+	ReloadResult result{path, modified, ReloadState::ReadFailed};
 	try {
-		if (isShuttingDown.load()) {
-			return;
-		}
-
-		if (isReloading.exchange(true)) {
-			return; // If it is reloading then exit
-		}
-
-		std::string currentModTime;
-		try {
-			currentModTime = GetFileModifiedTime(injectionFilePath);
-		}
-		catch (...) {
-			isReloading.store(false);
-			return;
-		}
-
-		if (currentModTime == lastModifiedTime && !needsReload) {
-			isReloading.store(false);
-			return;
-		}
-
-		if (isShuttingDown.load()) {
-			isReloading.store(false);
-			return;
-		}
-
-		std::string content;
-		try {
-			std::ifstream file(injectionFilePath, std::ios::binary);
-			if (!file.is_open()) {
-				isReloading.store(false);
-				return;
-			}
-
-			content = std::string(
-				(std::istreambuf_iterator<char>(file)),
-				std::istreambuf_iterator<char>());
-			file.close();
-		}
-		catch (...) {
-			isReloading.store(false);
-			return;
-		}
-
-		if (isShuttingDown.load()) {
-			isReloading.store(false);
-			return;
-		}
-
-		try {
-			std::lock_guard<std::mutex> lock(injectionMutex);
-			if (ParseCustomInjections(content)) {
-				lastModifiedTime = currentModTime;
-				needsReload = false;
+		std::ifstream file(path, std::ios::binary);
+		if (file) {
+			std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+			if (!file.bad()) {
+				result.entries = casioemu::rop::InjectionParser(content).parse();
+				result.state = result.entries.empty() ? ReloadState::Empty : ReloadState::Loaded;
 			}
 		}
-		catch (...) {
-			// Handling analysis errors
-		}
+	}
+	catch (const casioemu::rop::ParseError& error) {
+		result.state = ReloadState::Invalid;
+		result.error = error;
 	}
 	catch (...) {
-		// Catch any exception
+		result.state = ReloadState::ReadFailed;
 	}
-	isReloading.store(false);
-}
-
-bool Injector::ParseCustomInjections(const std::string& content) {
-	auto parsed=casioemu::rop::InjectionParser(content).parse();
-	if (parsed.empty()) return false;
-	customInjections=std::move(parsed);
-	return true;
+	if (isShuttingDown.load()) return;
+	std::lock_guard lock(injectionMutex);
+	pendingReload = std::move(result);
 }
 
 bool Injector::ApplyInjection(const casioemu::rop::CustomInjection& inj, bool& show_info, std::string& info_msg) {
@@ -224,15 +185,36 @@ void Injector::RenderCustomInjectTab(bool& show_info, std::string& info_msg) {
 			needsReload = true;
 
 			AsyncLoadCustomInjections();
-
-			SetFeedback("Rop.CustomInjectReloading"_l, false);
 			show_info = false;
 		}
 	}
 
+	ConsumeReload();
 	if (isReloading.load()) {
 		ImGui::SameLine();
 		ImGui::TextUnformatted("Rop.Loading"_lc);
+	}
+	else if (checkedReload.path == injectionFilePath) {
+		if (checkedReload.state == ReloadState::Empty) {
+			ImGui::TextWrapped("%s", "Rop.NoEntries"_lc);
+		}
+		else if (checkedReload.state == ReloadState::Invalid) {
+			const auto& error = checkedReload.error;
+			const std::string_view expected(error.expected);
+			const char* hint = expected == "byte" ? "00-FF" : expected == "size" ? "<= 65536 B" :
+				expected == "name" ? "A-Z, a-z, 0-9, _, -" : expected == "address" ? "Rop.Address"_lc : error.expected;
+			char line[128], detail[256];
+			snprintf(line, sizeof(line), "RopCompiler.DiagLine"_lc, static_cast<int>(error.line));
+			snprintf(detail, sizeof(detail), "Rop.Expected"_lc, hint);
+			ImGui::PushStyleColor(ImGuiCol_Text, UIHelpers::kColorError);
+			ImGui::TextWrapped("%s %s", line, detail);
+			ImGui::PopStyleColor();
+		}
+		else if (checkedReload.state == ReloadState::ReadFailed) {
+			ImGui::PushStyleColor(ImGuiCol_Text, UIHelpers::kColorError);
+			ImGui::TextWrapped("%s", "Rop.FileFailed"_lc);
+			ImGui::PopStyleColor();
+		}
 	}
 
 	ImGui::Separator();
@@ -259,13 +241,8 @@ void Injector::RenderCustomInjectTab(bool& show_info, std::string& info_msg) {
 		ImGui::PopID();
 	}
 
-	if (autoCheckFileChanges && !isReloading.load() && !isShuttingDown.load()) {
-		std::string currentModTime = GetFileModifiedTime(injectionFilePath);
-		if (currentModTime != lastModifiedTime) {
-			needsReload = true;
-			AsyncLoadCustomInjections();
-		}
-	}
+	if (autoCheckFileChanges)
+		AsyncLoadCustomInjections();
 }
 
 void Injector::RenderInjectorTab(InjectorData& inj, int index, bool& show_info, std::string& info_msg) {
@@ -342,27 +319,21 @@ void Injector::RenderCore() {
 	static MemoryEditor editor;
 	static bool show_info = false;
 	static std::string info_msg;
-	if (!initialLoadRequested) {
-		initialLoadRequested = true;
-		AsyncLoadCustomInjections();
+	// Check the current setting before accepting a completed read for the old path.
+	std::string currentFilePath = ThemeManager::Instance().Settings().injectionFilePath;
+	if (currentFilePath != injectionFilePath) {
+		injectionFilePath = currentFilePath;
+		InitCustomInjectionsFile();
+		needsReload = true;
 	}
+	ConsumeReload();
+	if (needsReload) AsyncLoadCustomInjections();
 	if (!m_emu || !me_mmu || !n_ram_buffer) {
 		ImGui::TextDisabled("Injector is unavailable until the emulator RAM is ready.");
 		return;
 	}
 	auto inputbase = m_emu->hardware_id == casioemu::HardwareId::HW_CLASSWIZ_II ? 0x9268 : 0xD180;
 	char* base_addr = n_ram_buffer - casioemu::GetRamBaseAddr(m_emu->hardware_id);
-
-	// Check if injection file path has changed in settings
-	std::string currentFilePath = ThemeManager::Instance().Settings().injectionFilePath;
-	if (currentFilePath != injectionFilePath) {
-		injectionFilePath = currentFilePath;
-		InitCustomInjectionsFile();
-		needsReload = true;
-		if (!isReloading.load()) {
-			AsyncLoadCustomInjections();
-		}
-	}
 
 	if (ImGui::BeginTabBar("Rop.TabBar"_lc)) {
 		if (ImGui::BeginTabItem("Rop.XAnMode"_lc)) {

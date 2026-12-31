@@ -1,9 +1,11 @@
 #pragma once
 #include "Emulator.hpp"
 #include "Ui.hpp"
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include "../Rop/CustomInjection.hpp"
@@ -24,15 +26,26 @@ private:
 	bool needsReload;
 	std::atomic<bool> isReloading;
 	std::atomic<bool> isShuttingDown;
-	std::string lastModifiedTime;
 	std::string injectionFilePath;
+	using FileTime = std::filesystem::file_time_type;
+	enum class ReloadState { None, Loaded, Empty, Invalid, ReadFailed };
+	struct ReloadResult {
+		std::string path;
+		std::optional<FileTime> modified;
+		ReloadState state = ReloadState::None;
+		casioemu::rop::ParseError error{};
+		std::vector<casioemu::rop::CustomInjection> entries;
+	};
+	// Only pendingReload is shared with the reader thread. The displayed
+	// list and last checked file are owned by the ImGui thread.
+	std::optional<ReloadResult> pendingReload;
+	ReloadResult checkedReload;
 
 	int current_tab = 0;
 	char strbuf[65536];
 	double feedback_time = 0.0;
 	std::string feedback_msg;
 	bool is_feedback_error = false;
-	bool initialLoadRequested = false;
 	void SetFeedback(const std::string& msg, bool is_error = false) {
 		feedback_msg = msg;
 		feedback_time = ImGui::GetTime();
@@ -40,11 +53,11 @@ private:
 	}
 
 	void InitCustomInjectionsFile();
-	bool ParseCustomInjections(const std::string& content);
+	void ConsumeReload();
 	bool ApplyInjection(const casioemu::rop::CustomInjection& inj, bool& show_info, std::string& info_msg);
-	std::string GetFileModifiedTime(const std::string& filepath);
+	static std::optional<FileTime> GetFileModifiedTime(const std::string& filepath);
 	void AsyncLoadCustomInjections();
-	void BackgroundReload();
+	void BackgroundReload(const std::string& path, std::optional<FileTime> modified);
 
 public:
 	Injector();

@@ -290,7 +290,7 @@ function release(e: PointerEvent, code: number) {
 }
 function keyboard(e: KeyboardEvent) {
   if (document.querySelector('.close-dialog[open]'))return
-  if (e.target instanceof HTMLInputElement || (e.target as Element)?.closest?.('.debug')) return
+  if (e.target instanceof HTMLInputElement || (e.target as Element)?.closest?.('.debug,.float-slot')) return
   if (e.key==='Escape' && menu.value) { menu.value=false; return }
   if(e.key==='Escape' && zooming.value){toggleZoom();return}
   if (e.target instanceof HTMLButtonElement && ['Enter',' '].includes(e.key)) return

@@ -45,7 +45,8 @@ try {
             case '/api/startup/update':return hold(m.id,'update',update)
             case '/api/local/models':return reply(m.id,200,{serviceId:state.serviceId,models:scenario==='missing-instance'?[]:[
               {id:'fixture',name:'fixture',folder:'fixture',family:'ClassWiz',state:'off',face:[0,0,20,40],source:[0,0,20,40]}
-            ],selected:'',modelTransfer:true,onlineModels:false},'catalog-'+state.serviceId)
+            ],selected:'',modelTransfer:true,onlineModels:scenario==='locale'},'catalog-'+state.serviceId)
+            case '/api/online/status':return reply(m.id,200,{signedIn:false,address:'https://fixture.invalid',serviceId:state.serviceId},'online-'+state.serviceId)
             case '/api/local/launch':
               state.launches++
               if(scenario==='close-loading')return hold(m.id,'launch',{})
@@ -140,6 +141,15 @@ try {
       await page.waitForFunction(()=>window.__startupQA.state.locales.length>2)
       await page.waitForFunction(()=>window.__startupQA.state.received.filter(k=>k==='catalog-2').length>=2)
       assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN','zh_CN'])
+      await page.locator('nav button').filter({hasText:'在线机型'}).click()
+      await page.waitForFunction(()=>window.__startupQA.state.received.includes('online-2'))
+      // Stay on the signed-out tab during a service restart. The periodic
+      // status read must identify the new native locale without a login.
+      await page.evaluate(()=>window.__startupQA.state.serviceId++)
+      await page.waitForFunction(()=>window.__startupQA.state.locales.length===4)
+      await page.waitForFunction(()=>window.__startupQA.state.received.filter(k=>k==='online-3').length>=2)
+      assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN','zh_CN','zh_CN'])
+      assert.equal((await page.locator('nav button.chosen').textContent()).trim(),'在线机型')
     }else if(scenario==='import-menu'){
       // Mirror the Android instrumentation click helper (actual enabled
       // Vue handlers); the dropdown alone must never invoke the OS picker.

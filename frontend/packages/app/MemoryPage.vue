@@ -207,7 +207,8 @@ function finish(a:number,endEdit=true){
   if(composing)dirty=false
   if(endEdit){pendingAddress=undefined;editing.value=-1;waitingValue=false;composing=false;++compositionVersion}
   const text=draft.value.replace(/[^a-f0-9]/gi,'')
-  if(!dirty||!canWrite.value||!text||Number.parseInt(text,16)===byte(a))return
+  // Moving to another cell or losing focus discards an unfinished value.
+  if(!dirty||!canWrite.value||text.length!==bits/4||Number.parseInt(text,16)===byte(a))return
   void act(()=>p.client.tool('poke',name,a,address(text,(1<<bits)-1)))
   dirty=false
 }
