@@ -22,10 +22,8 @@ from native_server_smoke import make_browser_model, make_models
 def live_group_members(group):
     # A reaped host can leave WebKit subprocesses alive. Zombies cannot
     # write anything and may await reaping by the runner's init process.
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return []
+    # Darwin can return EPERM from killpg even for a zombie-only group;
+    # use the process table to determine whether any member is still alive.
     rows = subprocess.check_output(["ps", "-axo", "pid=,pgid=,stat="], text=True, timeout=3)
     members = []
     for line in rows.splitlines():
@@ -53,6 +51,11 @@ def signal_group(process, sig):
         os.killpg(process.pid, sig)
     except ProcessLookupError:
         pass
+    except PermissionError as error:
+        # The last live member may have exited just before the signal.
+        # Do not suppress a real permission failure or a failed ps query.
+        if error.errno != errno.EPERM or live_group_members(process.pid):
+            raise
 
 
 def stop_group(process, term_timeout=5, kill_timeout=5):
@@ -213,7 +216,8 @@ def run(exe, dist, logs, launcher_exit=False):
                 if launcher_exit:
                     required = {"direct ready", "direct window closing", "launcher restored with direct worker running",
                                 "fixture-exit-first ready", "fixture-exit-second ready", "exit debugger ready",
-                                "all three workers running", "launcher dirty close cancelled", "launcher exit confirmed"}
+                                "all three workers running", "launcher native close cancelled",
+                                "launcher dirty close cancelled", "launcher exit confirmed"}
                 else:
                     required = {"launcher", "diagnostics", "lcd", "debugger", "stop cancelled",
                                 "stop confirmation", "stopped", "launcher close confirmation"}

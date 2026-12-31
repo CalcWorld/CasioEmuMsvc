@@ -154,6 +154,20 @@
     await wait(()=>report('await:exit debugger ready'),'debugger child ready')
     await wait(allRunning,'three active workers')
     await report('all three workers running')
+    // Exercise the native close notification while this host-created launcher
+    // is still script-closable. Opening the editor pushes a history entry,
+    // after which WebKit rejects window.close() before notifying the host.
+    if(history.length!==1)throw Error('unexpected launcher history before native close: '+history.length)
+    let nativeCloseRequest
+    window.addEventListener('emu-before-close',event=>{nativeCloseRequest=event},{once:true})
+    window.close()
+    const nativeCancel=await wait(()=>find('.close-dialog[open] h2')&&find('.close-dialog[open] button:not(.primary):enabled'),'native launcher exit cancellation')
+    if(!nativeCloseRequest?.defaultPrevented)throw Error('native launcher close was not guarded')
+    if(find('.close-dialog[open] p'))throw Error('clean launcher unexpectedly showed the discard warning')
+    nativeCancel.click()
+    await wait(()=>!find('.close-dialog[open]'),'native launcher cancel')
+    if(!await allRunning())throw Error('native cancellation stopped a worker')
+    await report('launcher native close cancelled')
     // A dirty model editor must still warn before application-wide exit.
     const options=await wait(()=>card(folders[0])?.querySelector('.model-options'),'exit fixture options')
     options.click()
@@ -164,16 +178,19 @@
     field.value=draft
     field.dispatchEvent(new Event('input',{bubbles:true}))
     await wait(()=>find('.editor-actions.dirty'),'dirty draft')
-    // Use a real native close request for cancel. A second window.close on a
-    // WebKit Window can retain a closing flag, so invoke the same cancellable
-    // notification for the next attempt; its Confirm still sends real IPC.
-    window.close()
+    // Use the native host's exact cancellable notification to exercise the
+    // dirty-editor guard. Confirm still sends the real emu-close IPC.
+    const requestClose=()=>{
+      const event=new Event('emu-before-close',{cancelable:true})
+      if(window.dispatchEvent(event)||!event.defaultPrevented)throw Error('launcher exit was not guarded')
+    }
+    requestClose()
     const cancel=await wait(()=>find('.close-dialog[open] p')&&find('.close-dialog[open] button:not(.primary):enabled'),'dirty launcher exit cancellation')
     cancel.click()
     await wait(()=>!find('.close-dialog[open]'),'launcher cancel')
     if(field.value!==draft||!find('.editor-actions.dirty')||!await allRunning())throw Error('cancel changed draft or stopped a worker')
     await report('launcher dirty close cancelled')
-    if(window.dispatchEvent(new Event('emu-before-close',{cancelable:true})))throw Error('launcher exit was not guarded')
+    requestClose()
     const confirm=await wait(()=>find('.close-dialog[open] p')&&find('.close-dialog[open] .primary:enabled'),'dirty launcher exit confirmation')
     if(!await allRunning())throw Error('worker stopped before confirmation')
     await report('launcher exit confirmed')
