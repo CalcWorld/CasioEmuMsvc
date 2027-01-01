@@ -197,6 +197,8 @@ def run(exe, dist, logs, launcher_exit=False):
         env = dict(os.environ, HOME=str(root), CFFIXED_USER_HOME=str(root),
                    XDG_DATA_HOME=str(root / "data"), XDG_CACHE_HOME=str(root / "cache"),
                    XDG_CONFIG_HOME=str(root / "config"), XDG_STATE_HOME=str(root / "state"))
+        if sys.platform == "darwin":
+            env["SENTRY_DSN"] = "http://0123456789abcdef0123456789abcdef@127.0.0.1:1/1"
         if require_binary:
             opener = root / "test-bin" / "xdg-open"
             opener.parent.mkdir()
@@ -251,6 +253,14 @@ def run(exe, dist, logs, launcher_exit=False):
                     raise RuntimeError(f"Desktop host did not exit cleanly: {status}")
                 if not wait_for_group(process, 5):
                     raise RuntimeError(f"WebKit helpers still running: {live_group_members(process.pid)}")
+                if sys.platform == "darwin":
+                    database = root / "Library/Caches/CasioEmu/sentry"
+                    assert database.is_dir() and any(database.iterdir()), "missing Sentry database"
+                    assert not any((base / ".sentry").exists() for base in (root, exe.parent))
+                    for pattern in ("host*.log", "worker-*.log"):
+                        files = list((exe.parent / "logs").rglob(pattern))
+                        assert any(b"Crash reporting initialized" in path.read_bytes() for path in files), files
+                    print("PASS host and worker initialized Sentry under the temporary user cache")
                 if launcher_exit:
                     for folder, marker in EXIT_MODELS.items():
                         saved = (models / folder / "ram.dmp").read_bytes()

@@ -3,7 +3,8 @@ import { localBackend } from '../sdk/transport'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
-import { buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
+import { supportsVibration } from './haptics'
+import { keyVibration, buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
 import { download } from '../renderer/capture'
 import { usesNativeWindows, openLogDirectory } from './host'
 
@@ -80,6 +81,10 @@ onUnmounted(()=>{lifetime.abort();window.removeEventListener('focus',refresh)})
         </select>
       </label>
     </template>
+    <label v-if="supportsVibration">
+      {{ t('Web.KeyVibration') }}
+      <input type="checkbox" role="switch" v-model="keyVibration">
+    </label>
     <label>
       {{ t('Web.BuzzerVolume') }}
       <span>

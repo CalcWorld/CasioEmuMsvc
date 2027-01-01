@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import {onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
+import {inject,onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
 import {activatePopup} from './host'
 import {singleWindowHost} from '../sdk/transport'
-import {prepareDisplay,download} from '../renderer/capture'
+import {captureKey} from './useCapture'
 import type {Frame,Model,Hardware} from '../sdk'
 import {type Panel,useStream,useActions} from './debug'
 import {t,format} from './i18n'
@@ -10,11 +10,9 @@ import {t,format} from './i18n'
 const p=defineProps<Panel & {frame:Frame,model:Model,id:string}>()
 const hw=shallowRef<Hardware>()
 const {act,error}=useActions()
-const irq=ref(5),scale=ref(3),color=ref('#d6e3d6')
-const canvas=ref<HTMLCanvasElement>(),draw=shallowRef<Awaited<ReturnType<typeof prepareDisplay>>>()
-const recording=ref(false),count=ref(0)
-const stopping=ref(false)
-let recorder:MediaRecorder|undefined,frameTimer=0,stopTimer=0,encoded=0
+const irq=ref(5)
+const canvas=ref<HTMLCanvasElement>()
+const {scale,color,draw,recording,count,stopping,prepare,capture}=inject(captureKey)!
 const mirror=shallowRef<HTMLCanvasElement>()
 function set(key:string,value:number){
   void act(()=>p.client.tool('configure',key,value))
@@ -79,10 +77,10 @@ async function reload(){
   error.value=''
   try{await p.client.tool('reload')}catch{error.value='Web.ReloadFailed'}
 }
-prepareDisplay(p.model,p.id).then(fn=>draw.value=fn).catch(()=>error.value='Web.CaptureFailed')
+void prepare()
 watchEffect(()=>{
   const c=canvas.value,other=mirror.value
-  if(!draw.value || !c || (!p.visible && !other && !recording.value))return
+  if(!draw.value || !c || (!p.visible && !other))return
   draw.value(c,p.frame,scale.value,color.value)
   if(other){
     if(!other.ownerDocument.defaultView || other.ownerDocument.defaultView.closed){mirror.value=undefined;return}
@@ -105,72 +103,7 @@ function popout(){
   w.addEventListener('pagehide',()=>{mirror.value=undefined},{once:true})
   mirror.value=screen
 }
-function screenshot(){
-  canvas.value!.toBlob(blob=>{
-    if(blob)void download(blob,p.model.name+'-'+Date.now()+'.png').catch(()=>error.value='Web.CaptureFailed')
-    else error.value='Web.CaptureFailed'
-  })
-}
-function record(){
-  if(recorder){
-    if(stopping.value||recorder.state==='inactive')return
-    stopping.value=true
-    // A cold encoder may still have no output. Repeat the last submitted frame
-    // until the first media chunk arrives, with a bound for a stalled encoder.
-    if(encoded>1)recorder.stop()
-    else stopTimer=window.setTimeout(()=>{if(recorder?.state==='recording')recorder.stop()},2500)
-    return
-  }
-  let stream:MediaStream|undefined
-  try{
-    const c=canvas.value!
-    const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype
-    const buffer=document.createElement('canvas')
-    buffer.width=c.width
-    buffer.height=c.height
-    const ctx=buffer.getContext('2d')!
-    ctx.drawImage(c,0,0)
-    stream=buffer.captureStream(manual?0:30)
-    const track=stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
-    const r=recorder=new MediaRecorder(stream)
-    const parts:Blob[]=[]
-    encoded=0
-    r.ondataavailable=e=>{
-      if(!e.data.size)return
-      parts.push(e.data)
-      encoded+=e.data.size
-      if(stopping.value&&encoded>1&&r.state==='recording')r.stop()
-    }
-    r.onerror=()=>error.value='Web.CaptureFailed'
-    r.onstop=()=>{
-      clearInterval(frameTimer)
-      clearTimeout(stopTimer)
-      stopping.value=false
-      stream?.getTracks().forEach(track=>track.stop())
-      recording.value=false
-      recorder=undefined
-      if(encoded>1)void download(new Blob(parts,{type:r.mimeType}),p.model.name+'-'+Date.now()+(r.mimeType.includes('mp4')?'.mp4':'.webm')).catch(()=>error.value='Web.CaptureFailed')
-      else error.value='Web.CaptureFailed'
-    }
-    r.start(250)
-    recording.value=true
-    count.value=0
-    // Continue to submit the still LCD when the native frame is unchanged.
-    frameTimer=window.setInterval(()=>{
-      if(r.state!=='recording')return
-      ctx.drawImage(stopping.value?buffer:c,0,0)
-      if(manual)track.requestFrame()
-      if(!stopping.value)count.value++
-    },1000/30)
-  }catch{
-    stream?.getTracks().forEach(track=>track.stop())
-    recorder=undefined
-    error.value='Web.CaptureFailed'
-  }
-}
 function close(){
-  clearTimeout(stopTimer)
-  if(recorder?.state==='recording')recorder.stop()
   mirror.value?.ownerDocument.defaultView?.close()
 }
 window.addEventListener('pagehide',close)
@@ -179,9 +112,9 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
 <template>
 <section class="tools" id="panel-hardware" aria-labelledby="tab-hardware" role="tabpanel">
   <div class="bar">
-    <button :disabled="!draw" @click="screenshot">{{t('ScreenshotBtn')}}</button>
+    <button :disabled="!draw" title="F12" @click="capture(false)">{{t('ScreenshotBtn')}}</button>
     <button v-if="!singleWindowHost()" :disabled="!draw" @click="popout">{{t('PopUpScreenBtn')}}</button>
-    <button :disabled="!draw||stopping" @click="record">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
+    <button :disabled="!draw||stopping" title="Ctrl+F12" @click="capture(true)">{{t(recording?'RecordStopBtn':'RecordStartBtn')}}</button>
     <span v-if="recording">{{format('RecordStatus',count)}}</span>
   </div>
   <div class="bar">

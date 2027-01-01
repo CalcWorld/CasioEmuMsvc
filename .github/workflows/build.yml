@@ -218,6 +218,14 @@ jobs:
       if: matrix.platform == 'linux'
       run: DEBIAN_FRONTEND=noninteractive ./build-linux.sh -y
 
+    # Temporary regression check until ImGui is retired. Only the normal build ships.
+    - name: Check desktop build without ImGui
+      if: matrix.platform == 'linux' && matrix.platform_arch == 'x64'
+      run: |
+        cmake -S . -B build-webview-only -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+          -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON -DCASIOEMU_BUILD_IMGUI=OFF
+        cmake --build build-webview-only
+
     - name: Build and install linux plugins
       if: matrix.platform == 'linux'
       run: |
@@ -434,6 +442,7 @@ jobs:
           ${{ env.CHANGELOG }}
           
           ### Notes
+          - Desktop now defaults to WebView. Keep your models and saves. Use `imgui=1` for legacy plugins or install the new plugins for your platform.
           - This is an automated build from the latest commit on the stable branch
           - Use at your own risk - this is a development build
         files: release_assets/*

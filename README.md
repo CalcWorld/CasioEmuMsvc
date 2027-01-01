@@ -23,6 +23,10 @@
 
 ---
 
+## Upgrading
+
+Keep your models and saves. Desktop builds now open the WebView interface by default (WebView2 Runtime on Windows, WebKitGTK 4.1 on Linux). Use `imgui=1` for the previous interface. Install matching WebView plugins separately. Legacy ImGui plugins only work in ImGui mode.
+
 ## ✨ At a Glance
 
 - 🖥️ **Full emulation** of nX-U8/100 & nX-U16/100 MCUs

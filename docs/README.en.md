@@ -6,9 +6,9 @@
 
 **A high-performance emulator and developer toolkit for the nX-U8/100 & nX-U16/100 MCU series.**
 
-[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-platform-support)
-[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
+[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [中文](README.zh-CN.md) · [Tiếng Việt](README.vi.md)
@@ -92,41 +92,21 @@
 
 ### Build on Windows
 
-**Option A — Visual Studio GUI**
-
-1. Clone the repository (with submodules):
-   ```bash
-   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-   ```
-2. Open `CasioEmuMsvc.sln` in Visual Studio 2022.
-3. Select the **Release / x64** configuration.
-4. Click **Build → Rebuild Solution**.
-
-**Option B — MSBuild (command line)**
+Open the repository folder in Visual Studio 2022 or use CMake below. The default UI requires WebView2 Runtime.
 
 ```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
-msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
-```
-
-**Option C — CMake (Windows)**
-
-```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-cd CasioEmuMsvc
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
+cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
 ```
-
-> **Note:** The CMake option `BUILD_EXECUTABLE=ON` links all dependencies statically, producing a single portable `.exe`.
 
 ### Build on Linux
 
 The provided script automatically installs missing dependencies (requires `apt`/`sudo`) and builds with Clang + Ninja:
 
 ```bash
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh          # interactive (prompts before installing packages)
@@ -194,4 +174,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)

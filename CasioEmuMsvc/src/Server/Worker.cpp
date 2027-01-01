@@ -93,7 +93,6 @@ struct Worker {
 		if (!LoadModelInfoFromFolder(path,model,nullptr,&error,true,&diagnostic)) throw ModelDiagnosticError(error,diagnostic);
         NativeSession core(model, path, std::move(resources));
 #ifdef __ANDROID__
-        core.setVibration([](unsigned ms){android::Vibrate(ms);});
         bool background=false, resumeAfterBackground=false;
 #endif
 		logger::Info("Worker","Model initialized; hardware %d",model.hardware_id);

@@ -618,6 +618,5 @@ SVG board 模型目录应满足：
 - `frontend/packages/wasm/worker.js`
 - `CasioEmuMsvc/src/Web/core_api.cpp`
 - `CasioEmuMsvc/CMakeLists.txt`
-- `CasioEmuMsvc/CasioEmuMsvc.vcxproj`
 - `.github/workflows/build.yml`
 - `CasioEmuMsvc/third_party/tinyxml2/`

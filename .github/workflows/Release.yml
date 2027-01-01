@@ -1,4 +1,4 @@
-name: MSBuild and Release
+name: Windows Release
 
 on:
   push:
@@ -6,7 +6,6 @@ on:
       - "v*.*.*"
 
 env:
-  SOLUTION_FILE_PATH: .
   BUILD_CONFIGURATION: Release
   CASIOEMU_ONLINE_BUILD_KEY_ID: ${{ secrets.CASIOEMU_ONLINE_BUILD_KEY_ID }}
   CASIOEMU_ONLINE_BUILD_KEY_B64: ${{ secrets.CASIOEMU_ONLINE_BUILD_KEY_B64 }}

@@ -488,6 +488,7 @@ Web.CheckUpdates=Kiểm tra cập nhật khi khởi động
 Web.LcdSettingsFailed=Không thể tải hoặc lưu cài đặt LCD
 Web.LcdGhosting=Hiệu ứng bóng mờ LCD
 Web.LcdFps=Giới hạn tốc độ khung hình LCD
+Web.KeyVibration=Rung khi nhấn phím
 Web.BuzzerVolume=Âm lượng còi
 Web.Theme=Giao diện
 Web.ThemeSystem=Hệ thống

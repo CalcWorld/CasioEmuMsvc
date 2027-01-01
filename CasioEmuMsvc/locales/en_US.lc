@@ -486,6 +486,7 @@ Web.CheckUpdates=Check for updates on startup
 Web.LcdSettingsFailed=Could not load or save LCD settings
 Web.LcdGhosting=LCD ghosting
 Web.LcdFps=LCD frame rate limit
+Web.KeyVibration=Key vibration
 Web.BuzzerVolume=Buzzer volume
 Web.Theme=Appearance
 Web.ThemeSystem=System

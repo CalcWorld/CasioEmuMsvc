@@ -486,6 +486,7 @@ Web.CheckUpdates=Buscar actualizaciones al iniciar
 Web.LcdSettingsFailed=No se pudo cargar o guardar la configuración del LCD
 Web.LcdGhosting=Persistencia del LCD
 Web.LcdFps=Límite de fotogramas del LCD
+Web.KeyVibration=Vibración de teclas
 Web.BuzzerVolume=Volumen del zumbador
 Web.Theme=Apariencia
 Web.ThemeSystem=Sistema

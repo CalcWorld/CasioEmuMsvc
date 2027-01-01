@@ -6,9 +6,9 @@
 
 **Trình giả lập hiệu suất cao và bộ công cụ phát triển cho dòng MCU nX-U8/100 & nX-U16/100.**
 
-[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-h%E1%BB%97-tr%E1%BB%A3-n%E1%BB%81n-t%E1%BA%A3ng)
-[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
+[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [English](README.en.md) · [中文](README.zh-CN.md)
@@ -92,40 +92,21 @@
 
 ### Build trên Windows
 
-**Cách A — Visual Studio GUI**
-
-1. Clone repository (bao gồm submodule):
-   ```bash
-   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-   ```
-2. Mở `CasioEmuMsvc.sln` bằng Visual Studio 2022.
-3. Chọn cấu hình **Release / x64**, nhấn **Build → Rebuild Solution**.
-
-**Cách B — MSBuild (dòng lệnh)**
+Mở thư mục dự án trong Visual Studio 2022 hoặc dùng CMake bên dưới. Giao diện mặc định cần WebView2 Runtime.
 
 ```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
-msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
-```
-
-**Cách C — CMake**
-
-```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-cd CasioEmuMsvc
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
+cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
 ```
-
-> **Lưu ý:** `BUILD_EXECUTABLE=ON` liên kết tĩnh toàn bộ phụ thuộc, tạo ra file `.exe` di động duy nhất.
 
 ### Build trên Linux
 
 Dùng script tự động cài đặt dependencies và build:
 
 ```bash
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh        # chế độ tương tác (hỏi trước khi cài)
@@ -192,4 +173,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **Email**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)

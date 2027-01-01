@@ -487,6 +487,10 @@ public class Game extends Activity {
                     });
                     return;
                 }
+                if(content.equals("key-vibration")) {
+                    if(view.hasWindowFocus())nativeVibrate(100);
+                    return;
+                }
                 if(content.startsWith("android-theme:")) {
                     String theme=content.substring("android-theme:".length());
                     if(theme.equals("dark") || theme.equals("light") || theme.equals("system")) {

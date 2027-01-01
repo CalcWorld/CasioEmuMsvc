@@ -6,9 +6,9 @@
 
 **面向 nX-U8/100 & nX-U16/100 MCU 系列的高性能模拟器与开发工具平台。**
 
-[![License](https://img.shields.io/github/license/CalcWorld/CasioEmuMsvc?style=flat-square)](../LICENSE)
+[![License](https://img.shields.io/github/license/telecomadm1145/CasioEmuMsvc?style=flat-square)](../LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=flat-square)](#-平台支持)
-[![Stars](https://img.shields.io/github/stars/CalcWorld/CasioEmuMsvc?style=flat-square)](https://github.com/CalcWorld/CasioEmuMsvc/stargazers)
+[![Stars](https://img.shields.io/github/stars/telecomadm1145/CasioEmuMsvc?style=flat-square)](https://github.com/telecomadm1145/CasioEmuMsvc/stargazers)
 [![Discord](https://img.shields.io/discord/NM39VPdJTf?label=Discord&logo=discord&style=flat-square)](https://discord.gg/NM39VPdJTf)
 
 🌐 [English](README.en.md) · [Tiếng Việt](README.vi.md)
@@ -92,40 +92,21 @@
 
 ### Windows 构建
 
-**方式 A — Visual Studio 图形界面**
-
-1. 克隆仓库（含子模块）：
-   ```bash
-   git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-   ```
-2. 用 Visual Studio 2022 打开 `CasioEmuMsvc.sln`。
-3. 选择 **Release / x64** 配置，点击 **生成 → 重新生成解决方案**。
-
-**方式 B — MSBuild 命令行**
+用 Visual Studio 2022 打开仓库文件夹，或执行下面的 CMake 命令。默认界面需要 WebView2 Runtime。
 
 ```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
-msbuild CasioEmuMsvc.sln /p:Configuration=Release /p:Platform=x64
-```
-
-**方式 C — CMake**
-
-```bat
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
-cd CasioEmuMsvc
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
+cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBUILD_EXECUTABLE=ON
 cmake --build build --config Release
 ```
-
-> **说明：** `BUILD_EXECUTABLE=ON` 将所有依赖静态链接，生成单一可移植的 `.exe` 文件。
 
 ### Linux 构建
 
 使用脚本自动安装依赖并构建（需要 `apt`/`sudo`）：
 
 ```bash
-git clone --recurse-submodules https://github.com/CalcWorld/CasioEmuMsvc.git
+git clone --recurse-submodules https://github.com/telecomadm1145/CasioEmuMsvc.git
 cd CasioEmuMsvc
 chmod +x build-linux.sh
 ./build-linux.sh        # 交互模式（安装前询问确认）
@@ -192,4 +173,4 @@ git submodule update --init --recursive
 
 - 💬 **Discord 社区**: [discord.gg/NM39VPdJTf](https://discord.gg/NM39VPdJTf)
 - 📧 **邮件**: [telecomadm1919@gmail.com](mailto:telecomadm1919@gmail.com)
-- 🐛 **Issues**: [GitHub Issues](https://github.com/CalcWorld/CasioEmuMsvc/issues)
+- 🐛 **Issues**: [GitHub Issues](https://github.com/telecomadm1145/CasioEmuMsvc/issues)

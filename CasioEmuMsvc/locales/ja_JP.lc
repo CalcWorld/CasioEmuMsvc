@@ -487,6 +487,7 @@ Web.CheckUpdates=起動時に更新を確認
 Web.LcdSettingsFailed=LCD 設定の読み込みまたは保存に失敗しました
 Web.LcdGhosting=LCD 残像シミュレーション
 Web.LcdFps=LCD フレームレート上限
+Web.KeyVibration=キー操作時の振動
 Web.BuzzerVolume=ブザー音量
 Web.Theme=外観
 Web.ThemeSystem=システム

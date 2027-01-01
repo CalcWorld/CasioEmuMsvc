@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { localBackend, singleWindowHost } from '../sdk/transport'
-import { computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
+import { pointerFeedback,vibrateKey } from './haptics'
+import { captureKey,useCapture } from './useCapture'
+import { provide, computed, onMounted, onBeforeUnmount, ref, shallowRef, reactive, watch, nextTick, watchEffect } from 'vue'
 import { ApiError, Client, transportReachable, watchConnectivity, stopInstance, catalog, instances, launchLocal, panelUrl, type Presentation, type Model, type Frame } from '../sdk'
 import { buzzerVolume, stopOnClose } from './preferences'
 import { BuzzerPlayer } from '../renderer/buzzer'
@@ -123,7 +125,16 @@ watch(stage,(el,_,onCleanup)=>{
   onCleanup(()=>observer.disconnect())
 })
 const machineWidth=computed(()=>Math.min(stageSize.value.width,stageSize.value.height*ratio.value)+'px')
-const notice=computed(()=>error.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
+const screenCapture=useCapture(model,frame,props.id)
+provide(captureKey,screenCapture)
+const {capture,recording,stopping,error:captureError}=screenCapture
+watch(captureError,(message,_,cleanup)=>{
+  if(message){
+    const timer=setTimeout(()=>captureError.value='',3000)
+    cleanup(()=>clearTimeout(timer))
+  }
+})
+const notice=computed(()=>error.value || captureError.value || (panelFailed.value?'Web.Editor.PanelError':!ready.value?'Web.Starting':''))
 type PaintedPlane={canvas:HTMLCanvasElement,model:Model,width:number,height:number,alpha:Uint8Array}
 let paintedLcd:PaintedPlane|undefined
 let paintedSprites:(PaintedPlane & {art:typeof prepared})|undefined
@@ -276,6 +287,7 @@ function press(e: PointerEvent, code: number) {
   menu.value = false
   if (!ready.value || frame.value?.paused) return
   if (e.button!==0) return
+  pointerFeedback(e)
   if (input.locked(code)) { input.toggle(code); return }
   const el = e.currentTarget as SVGElement
   el.setPointerCapture(e.pointerId)
@@ -290,7 +302,13 @@ function release(e: PointerEvent, code: number) {
 }
 function keyboard(e: KeyboardEvent) {
   if (document.querySelector('.close-dialog[open]'))return
-  if (e.target instanceof HTMLInputElement || (e.target as Element)?.closest?.('.debug,.float-slot')) return
+  if (e.isComposing || (e.target as Element)?.closest?.('input,textarea,select,[contenteditable]'))return
+  if(e.key==='F12' && !e.altKey && !e.metaKey && !e.shiftKey && ready.value && frame.value){
+    e.preventDefault()
+    if(!e.repeat)void capture(e.ctrlKey)
+    return
+  }
+  if ((e.target as Element)?.closest?.('.debug,.float-slot')) return
   if (e.key==='Escape' && menu.value) { menu.value=false; return }
   if(e.key==='Escape' && zooming.value){toggleZoom();return}
   if (e.target instanceof HTMLButtonElement && ['Enter',' '].includes(e.key)) return
@@ -303,7 +321,7 @@ function keyboard(e: KeyboardEvent) {
   const code=lookup(e.key,e.code,modifier)
   if (code===undefined) return
   e.preventDefault()
-  if (!e.repeat) input.down('k'+(e.code || e.key),code)
+  if (!e.repeat) { input.down('k'+(e.code || e.key),code); vibrateKey() }
 }
 function keyup(e:KeyboardEvent) { input.up('k'+(e.code || e.key)) }
 function blur() { input.release(true) }
@@ -458,6 +476,9 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
         </button>
         <strong>{{layout?.name ?? 'CasioEmu'}}</strong>
+        <button v-if="recording" :disabled="stopping" :aria-label="t('RecordStopBtn')" :title="t('RecordStopBtn')" @click="capture(true)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="#dc3535" stroke="none"/></svg>
+        </button>
         <button class="device-menu" :aria-label="t('Web.Menu')" :aria-expanded="menu" :disabled="!model"
           @pointerdown.stop @click="menu=!menu">
           <svg viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></svg>

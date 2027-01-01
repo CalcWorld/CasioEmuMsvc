@@ -486,6 +486,7 @@ Web.CheckUpdates=시작 시 업데이트 확인
 Web.LcdSettingsFailed=LCD 설정을 불러오거나 저장할 수 없습니다
 Web.LcdGhosting=LCD 잔상 효과
 Web.LcdFps=LCD 프레임 속도 제한
+Web.KeyVibration=키 입력 시 진동
 Web.BuzzerVolume=부저 음량
 Web.Theme=화면 모드
 Web.ThemeSystem=시스템

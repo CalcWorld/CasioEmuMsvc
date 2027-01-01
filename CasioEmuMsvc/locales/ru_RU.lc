@@ -486,6 +486,7 @@ Web.CheckUpdates=Проверять обновления при запуске
 Web.LcdSettingsFailed=Не удалось загрузить или сохранить настройки ЖКД
 Web.LcdGhosting=Инерционность ЖКД
 Web.LcdFps=Предел частоты кадров ЖКД
+Web.KeyVibration=Вибрация при нажатии клавиш
 Web.BuzzerVolume=Громкость зуммера
 Web.Theme=Оформление
 Web.ThemeSystem=Как в системе

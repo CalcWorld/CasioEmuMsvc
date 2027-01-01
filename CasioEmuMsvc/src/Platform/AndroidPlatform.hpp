@@ -9,7 +9,6 @@ namespace casioemu::android {
 // loader is captured from JNI_OnLoad rather than FindClass on a worker.
 JNIEnv* Env();
 jclass GameClass(JNIEnv*);
-void Vibrate(unsigned milliseconds);
 std::string PickShortcutIcon();
 bool CreateShortcut(const std::filesystem::path& model,const std::string& name,const std::string& icon);
 const std::filesystem::path& PluginsDirectory();

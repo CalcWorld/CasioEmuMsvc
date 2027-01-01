@@ -403,11 +403,6 @@ void cancelWorker(uint64_t token) {
 JNIEnv* Env() {thread_local Attachment attachment;return attachment.env;}
 jclass GameClass(JNIEnv* env) {return gameClass?static_cast<jclass>(env->NewLocalRef(gameClass)):nullptr;}
 const std::filesystem::path& PluginsDirectory(){return pluginRoot;}
-void Vibrate(unsigned milliseconds) {
-    auto env=Env();if(!env)return;
-    auto fn=method(env,"nativeVibrate","(J)V");if(fn)env->CallStaticVoidMethod(gameClass,fn,jlong(milliseconds));
-    exception(env);
-}
 bool CreateShortcut(const std::filesystem::path& model,const std::string& name,const std::string& icon) {
     auto env=Env();if(!env)return false;
     auto fn=method(env,"pinShortcutFromNative","([B[B[B)Z");if(!fn)return false;

@@ -177,7 +177,6 @@ public:
     bool keyPressed(uint8_t code) const { return keyboard->StateOf(code).pressed; }
     void releaseAll() { keyboard->ReleaseAll(); }
 #ifdef __ANDROID__
-    void setVibration(std::function<void(unsigned)> callback) { emu.vibration=std::move(callback); }
     void persistStorage() { emu.chipset.PersistStorage(); }
 #endif
 	bool paused() { return emu.GetPaused(); }

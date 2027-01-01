@@ -711,9 +711,6 @@ if(CASIOEMU_BUILD_DESKTOP AND NOT ANDROID AND NOT IOS AND NOT CASIOEMU_WEB)
         target_link_libraries(${TARGET_NAME} PRIVATE discord-rpc)
     endif()
     target_link_libraries(${TARGET_NAME} PRIVATE sentry::sentry)
-    # The vendored Sentry SDK (unlike the legacy VS NuGet 0.10.0) can
-    # explicitly suppress its logger callback after a crash.
-    target_compile_definitions(${TARGET_NAME} PRIVATE CASIOEMU_SENTRY_CRASH_LOG_CONTROL)
 endif()
 
 file(GLOB LOCALE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/locales/*.lc")

@@ -3,6 +3,7 @@
 #include "CrashHandler/CrashHandler.hpp"
 #include "Platform/Diagnostics.hpp"
 #include <cstdlib>
+#include <filesystem>
 #include <utility>
 #include <vector>
 #ifdef _WIN32
@@ -26,14 +27,25 @@ using namespace casioemu;
 #ifdef ENABLE_SENTRY
 static bool StartSentry(bool worker) {
 	if (std::getenv("CASIOEMU_DISABLE_SENTRY")) return false;
+#ifdef __APPLE__
+	// Finder may start the host in / and workers use a different working directory.
+	const char* home = std::getenv("HOME");
+	if (!home || !std::filesystem::path(home).is_absolute()) return false;
+	const auto database = std::filesystem::path(home) / "Library/Caches/CasioEmu/sentry";
+	std::error_code ec;
+	std::filesystem::create_directories(database, ec);
+	if (ec) return false;
+#else
+	const std::string database = ".sentry";
+#endif
 	sentry_options_t* options = sentry_options_new();
 	if (!options) return false;
 	// Workers report crashes independently without counting as user sessions.
 	if (worker) sentry_options_set_auto_session_tracking(options, 0);
-	sentry_options_set_dsn(options, "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");
-	sentry_options_set_database_path(options, ".sentry");
+	const auto* dsn = std::getenv("SENTRY_DSN");
+	sentry_options_set_dsn(options, dsn ? dsn : "https://335230bc5e18c7b25464556638c4cfdc@o4510804732018688.ingest.us.sentry.io/4510805048950784");
+	sentry_options_set_database_path(options, database.c_str());
 	sentry_options_set_release(options, "CasioEmuMsvc@" EMULATOR_VERSION);
-#ifdef CASIOEMU_SENTRY_CRASH_LOG_CONTROL
 	sentry_options_set_debug(options, 1);
 	// Sentry may call its logger while processing a fatal crash. Never take
 	// ordinary logger or file locks in that context, nor export SDK arguments.
@@ -44,12 +56,6 @@ static bool StartSentry(bool worker) {
 		logger::Write(severity,"Sentry","SDK diagnostic (details omitted)");
 	},nullptr);
 	sentry_options_set_logger_enabled_when_crashed(options,0);
-#else
-	// The legacy VS project's Sentry 0.10 SDK cannot disable callbacks only
-	// during crashes. Leave upload behavior intact, but disable its own
-	// verbose diagnostics rather than risk locking in an exception handler.
-	sentry_options_set_debug(options,0);
-#endif
 #ifdef _WIN32
 	ConfigureSentryCrashHandler(options);
 #endif

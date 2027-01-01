@@ -35,6 +35,7 @@ export const darkMode=computed(()=>theme.value==='system'?prefersDark.value:them
 export const checkUpdates=preference('checkUpdates',raw=>raw!=='false')
 export const stopOnClose=preference('stopOnClose',raw=>raw==='true')
 export const floatingPanel=preference('debug.floating',raw=>raw!=='false')
+export const keyVibration=preference('keyVibration',raw=>raw!=='false')
 export const buzzerVolume=preference('buzzerVolume',raw=>{
   const n=Number(raw)
   return raw?.trim() && Number.isInteger(n) && n>=0 && n<=100 ? n : 100

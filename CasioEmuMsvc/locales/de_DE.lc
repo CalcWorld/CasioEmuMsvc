@@ -486,6 +486,7 @@ Web.CheckUpdates=Beim Start nach Updates suchen
 Web.LcdSettingsFailed=LCD-Einstellungen konnten nicht geladen oder gespeichert werden
 Web.LcdGhosting=LCD-Nachleuchten
 Web.LcdFps=Maximale LCD-Bildrate
+Web.KeyVibration=Tastenvibration
 Web.BuzzerVolume=Summerlautstärke
 Web.Theme=Darstellung
 Web.ThemeSystem=System
