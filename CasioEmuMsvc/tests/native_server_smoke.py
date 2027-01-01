@@ -89,6 +89,84 @@ def make_browser_model(parent):
     (folder / cfg["rom_path"]).write_bytes(rom)
 
 
+def shared_import_lcd_rules(base, parent):
+    headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https",
+               "Content-Type": "application/octet-stream"}
+
+    def call(path, body=None, method=None):
+        req = urllib.request.Request(base + path, data=body, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read()
+
+    endpoint = "/api/local/import-files"
+    source = parent / "fixture-svg"
+    # The raw transfer includes the original board and binary cache, if present.
+    valid = [(name, (source / name).read_bytes()) for name in ("config.json", "face.svg", "zero.bin")]
+    def send(files, *, extra=b"", folder="shared-import", entries=None):
+        manifest = {"folder": folder, "files": entries if entries is not None else
+                    [[name, len(data)] for name, data in files]}
+        body = json.dumps(manifest).encode() + b"\n" + b"".join(data for _, data in files) + extra
+        return call(endpoint, body)
+
+    before = {p.name for p in parent.iterdir()}
+    for entries in [
+        valid + [("face.svg", b"duplicate")],
+        valid + [(f"extra{i}", b"") for i in range(126)],
+        valid + [("a/b", b"x"), ("a//b", b"y")],
+        valid + [("../outside.bin", b"bad")],
+        valid + [("bad:name", b"bad")],
+        valid + [("bad\\name", b"bad")],
+    ]:
+        assert send(entries)[0] == 400, [name for name, _ in entries][-3:]
+    assert send(valid, entries=[[name,len(data)] for name,data in valid]+[["bad", -1]])[0] == 400
+    assert send(valid, entries=[[name,len(data)] for name,data in valid]+[["bad", 0.5]])[0] == 400
+    assert send(valid, extra=b"trailing")[0] == 400
+    assert send(valid[:-1])[0] == 400, "missing ROM"
+    assert send(valid+[("config.bin",b"bad binary")])[0] == 400
+    assert send(valid, folder="x"*65536)[0] == 400, "oversized manifest"
+    assert send(valid, entries=[["huge",256*1024*1024]])[0] == 400
+    assert {p.name for p in parent.iterdir()} == before, "rejected import was published"
+
+    # Exactly 128 files, nested assets and a valid board geometry still work.
+    accepted = valid + [(f"extras/{i}", bytes([i])) for i in range(125)]
+    for dest in ("shared-import", "shared-import-2"):
+        assert send(accepted)[0] == 201
+        for name, body in accepted:
+            assert (parent / dest / name).read_bytes() == body
+        assert (parent / dest / "config.bin").is_file()
+    entries = json.loads(call("/api/local/models")[1])["models"]
+    for row in [r for r in entries if r["folder"].startswith("shared-import")]:
+        assert call("/api/local/models/"+row["id"],method="DELETE")[0] == 204
+    assert {p.name for p in parent.iterdir()} == before
+    print("PASS shared raw import bounds, duplicates, paths, bin/JSON resources, nested assets and collision rollback")
+
+    endpoint = "/api/settings/lcd"
+    original = json.loads(call(endpoint)[1])
+    rates = json.loads(call(endpoint+"/rates")[1])
+    assert rates == [15,30,60,90,120,144]
+    def put(body):
+        return call(endpoint,body,method="PUT")[0]
+    try:
+        for fps in rates:
+            settings = {"ghosting":False,"fps":fps}
+            assert put(json.dumps(settings).encode()) == 204
+            assert json.loads(call(endpoint)[1]) == settings
+        current = json.loads(call(endpoint)[1])
+        for body in (b'{"ghosting":false,"fps":0}',b'{"ghosting":false,"fps":17}',
+                     b'{"ghosting":false,"fps":60.0}',b'{"ghosting":1,"fps":60}',
+                     b'{"ghosting":false,"fps":60,"extra":0}',b'{',b'null'):
+            assert put(body) == 400, body
+            assert json.loads(call(endpoint)[1]) == current
+        assert put(b' '*256+b'{}') == 413
+        assert json.loads(call(endpoint)[1]) == current
+    finally:
+        assert put(json.dumps(original).encode()) == 204
+    print("PASS authoritative LCD rates, validation and unchanged persisted state")
+
+
 def model_editor_smoke(base, parent):
     headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https", "Content-Type": "application/json"}
 
@@ -535,6 +613,7 @@ def run(executable, webroot, use_classic_entry=True, browser=False, api_only=Fal
                     subprocess.run(["node", str(REPO / "frontend/test" / test)], env=env, cwd=REPO, timeout=45, check=True)
                 subprocess.run(["node", "--experimental-strip-types", "--test", "frontend/test/protocol.mjs"],
                                env=env, cwd=REPO, timeout=20, check=True)
+                shared_import_lcd_rules(env["EMU_URL"], model_dir)
                 model_editor_smoke(env["EMU_URL"], model_dir)
                 model_asset_path_smoke(env["EMU_URL"], model_dir)
                 editor_hardware_smoke(env["EMU_URL"], model_dir)

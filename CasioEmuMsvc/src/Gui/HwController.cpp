@@ -14,6 +14,7 @@
 #include <cmath>
 void HwController::RenderCore() {
 	using Control = casioemu::HardwareDebugControl;
+	namespace limits=casioemu::debug_constraints;
 	const auto hardware = casioemu::ReadDebugHardware(*m_emu);
 	UIHelpers::SectionHeader("Display");
 
@@ -85,20 +86,21 @@ void HwController::RenderCore() {
 
 	if (hardware.nx_controls) {
 		int threshold = hardware.display.threshold;
-		if (ImGui::SliderInt("HwController.Value1"_lc, &threshold, 0, 0x3F))
+		if (ImGui::SliderInt("HwController.Value1"_lc, &threshold, limits::threshold.min, limits::threshold.max))
 			casioemu::SetDebugHardware(*m_emu,Control::Threshold,threshold);
 		float brightness = hardware.display.brightness;
-		if (ImGui::SliderFloat("HwController.Value2"_lc, &brightness, 1.0f, 8.0f))
+		if (ImGui::SliderFloat("HwController.Value2"_lc, &brightness, limits::brightness.min, limits::brightness.max))
 			casioemu::SetDebugHardware(*m_emu,Control::Brightness,brightness);
 		int buffer = hardware.display.buffer;
-		if (ImGui::SliderInt("HwController.ScreenBufferSelect"_lc, &buffer, 0, 2))
+		if (ImGui::SliderInt("HwController.ScreenBufferSelect"_lc, &buffer, limits::buffer.min, limits::buffer.max))
 			casioemu::SetDebugHardware(*m_emu,Control::Buffer,buffer);
 	}
 
 	UIHelpers::SectionHeader("CPU & Performance");
 
-	int cps = std::clamp(static_cast<int>(std::bit_width(hardware.cycles_per_second))-1,1,28);
-	if (ImGui::SliderInt("HwController.CPS"_lc, &cps, 1, 28, "2^%d CPS")) {
+	constexpr int minCps=limits::clockExponent.min,maxCps=limits::clockExponent.max;
+	int cps = std::clamp(static_cast<int>(std::bit_width(hardware.cycles_per_second))-1,minCps,maxCps);
+	if (ImGui::SliderInt("HwController.CPS"_lc, &cps, minCps, maxCps, "2^%d CPS")) {
 		if (auto hz = casioemu::DebugClockFromExponent(cps)) casioemu::SetDebugClockHz(*m_emu,*hz);
 	}
 	if (hardware.reference_speed)
@@ -154,7 +156,7 @@ void HwController::RenderCore() {
 
 		ImGui::Spacing();
 
-		static int irq = 5;
+		static int irq = limits::irq.min;
 		ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
 		ImGui::InputInt("##irqid", &irq);
 		ImGui::SameLine();

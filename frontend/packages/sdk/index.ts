@@ -1,5 +1,6 @@
 import { apiFetch, routes, wire, requestLimit, memoryWriteBlockCells, type IncomingPacket } from './protocol.ts'
 export * from './protocol.ts'
+export * from './code-map.ts'
 import { localBackend, openConnection, type BinaryConnection } from './transport.ts'
 export { transportReachable, watchConnectivity } from './transport.ts'
 import { decode, encode } from '@msgpack/msgpack'

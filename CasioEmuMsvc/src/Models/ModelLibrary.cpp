@@ -207,26 +207,30 @@ static void publishImport(const fs::path& root,std::string name,
 	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
 }
 
-// One UTF-8 JSON manifest line followed by the unmodified file bodies.
-// Validate the configuration before publishing the entire selected tree.
-void importFiles(const fs::path& root,const std::string& bytes,
-	const std::function<void(const fs::path&)>& publish) try {
-	const auto header=bytes.find('\n');
-	if (header>65536) throw ServiceError(Failure::invalid,"invalid-model");
-	const auto manifest=Json::parse(bytes.begin(),bytes.begin()+header);
+ImportManifest parseImportManifest(std::string_view text) try {
+	if (text.size()>maxImportManifestBytes) throw ServiceError(Failure::invalid,"invalid-model");
+	const auto manifest=Json::parse(text);
 	const auto& files=manifest.at("files");
-	if (!files.is_array() || files.size()>128) throw ServiceError(Failure::invalid,"invalid-model");
-	size_t offset=header+1;
-	std::map<std::string,std::vector<uint8_t>> data;
+	if (!files.is_array() || files.size()>maxImportFiles) throw ServiceError(Failure::invalid,"invalid-model");
+	ImportManifest result{manifest.at("folder").get<std::string>(),{}};
+	std::set<fs::path> paths;
+	std::size_t total=text.size()+1;
 	for (const auto& file:files) {
-		auto name=file.at(0).get<std::string>();
-		const auto size=file.at(1).get<size_t>();
-		if (!safeRelative(name,false) || size>bytes.size()-offset || !data.try_emplace(name,bytes.begin()+offset,bytes.begin()+offset+size).second)
+		if (!file.is_array() || file.size()!=2 || !file.at(1).is_number_integer() || file.at(1)<0)
 			throw ServiceError(Failure::invalid,"invalid-model");
-		offset+=size;
+		auto name=file.at(0).get<std::string>();
+		const auto size=file.at(1).get<std::uint64_t>();
+		if (!safeRelative(name,false) || size>maxImportBytes-total ||
+			!paths.insert(fs::path(name).lexically_normal()).second)
+			throw ServiceError(Failure::invalid,"invalid-model");
+		total+=static_cast<std::size_t>(size);
+		result.files.emplace_back(std::move(name),static_cast<std::size_t>(size));
 	}
-	if (offset!=bytes.size()) throw ServiceError(Failure::invalid,"invalid-model");
-	MemoryModelResourceStore resources(std::move(data));
+	return result;
+} catch (const ServiceError&) { throw; }
+catch (const std::exception&) { throw ServiceError(Failure::invalid,"invalid-model"); }
+
+static ModelInfo validateImportResources(const ModelResourceStore& resources) {
 	ModelInfo model{};
 	const bool json=resources.Exists("config.json");
 	auto check=[&](const ModelInfo& m) {
@@ -250,10 +254,63 @@ void importFiles(const fs::path& root,const std::string& bytes,
 		check(binary);
 		model=std::move(binary);
 	}
-	auto name=manifest.at("folder").get<std::string>();
-	publishImport(root,name.empty()?model.model_name:name,[&](const fs::path& folder){
-		for (const auto& entry:files) {
-			const auto file=entry.at(0).get<std::string>();
+	return model;
+}
+
+// WASM already has an isolated staged filesystem. Check the same resources
+// there without building another buffer containing the entire ROM/flash tree.
+class StagedImportResources final : public ModelResourceStore {
+	const fs::path folder;
+	std::map<std::string,std::size_t> files;
+public:
+	StagedImportResources(const fs::path& root,const ImportManifest& manifest):folder(root) {
+		for (const auto& [name,size]:manifest.files) {
+			const auto path=folder/name;
+			if (!fs::is_regular_file(path) || fs::file_size(path)!=size)
+				throw ServiceError(Failure::invalid,"invalid-model");
+			files.emplace(name,size);
+		}
+	}
+	bool Exists(std::string_view name) const override { return files.contains(std::string(name)); }
+	std::vector<std::uint8_t> Read(std::string_view name) const override {
+		const auto it=files.find(std::string(name));
+		if (it==files.end()) throw ServiceError(Failure::invalid,"invalid-model");
+		std::vector<std::uint8_t> data(it->second);
+		std::ifstream in(folder/it->first,std::ios::binary);
+		if (!in || (!data.empty() && !in.read(reinterpret_cast<char*>(data.data()),data.size())))
+			throw ServiceError(Failure::invalid,"invalid-model");
+		return data;
+	}
+	void WriteSession(std::string_view,const std::vector<std::uint8_t>&) override {
+		throw ServiceError(Failure::invalid,"invalid-model");
+	}
+};
+
+void validateStagedImport(const fs::path& folder,const ImportManifest& manifest) try {
+	validateImportResources(StagedImportResources(folder,manifest));
+} catch (const ServiceError&) { throw; }
+catch (const std::exception&) { throw ServiceError(Failure::invalid,"invalid-model"); }
+
+// One UTF-8 JSON manifest line followed by the unmodified file bodies.
+// Validate the configuration before publishing the entire selected tree.
+void importFiles(const fs::path& root,const std::string& bytes,
+	const std::function<void(const fs::path&)>& publish) try {
+	const auto header=bytes.find('\n');
+	if (header>maxImportManifestBytes || bytes.size()>maxImportBytes)
+		throw ServiceError(Failure::invalid,"invalid-model");
+	const auto manifest=parseImportManifest(std::string_view(bytes).substr(0,header));
+	size_t offset=header+1;
+	std::map<std::string,std::vector<uint8_t>> data;
+	for (const auto& [name,size]:manifest.files) {
+		if (size>bytes.size()-offset) throw ServiceError(Failure::invalid,"invalid-model");
+		data.try_emplace(name,bytes.begin()+offset,bytes.begin()+offset+size);
+		offset+=size;
+	}
+	if (offset!=bytes.size()) throw ServiceError(Failure::invalid,"invalid-model");
+	MemoryModelResourceStore resources(std::move(data));
+	const auto model=validateImportResources(resources);
+	publishImport(root,manifest.folder.empty()?model.model_name:manifest.folder,[&](const fs::path& folder){
+		for (const auto& [file,size]:manifest.files) {
 			const auto content=resources.Read(file);
 			const auto target=folder/file;
 			fs::create_directories(target.parent_path());

@@ -15,6 +15,7 @@
 | POST `/api/instances/{id}/restart` | 使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
 | GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。可从 failure 获得实例加载及后台错误 |
 | PUT `/api/plugins/{id}` | JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
+| GET `/api/settings/lcd/rates` | 返回内核支持的 LCD 帧率数组 |
 | GET / PUT `/api/settings/lcd` | GET 返回 `{"ghosting":true,"fps":60}` 形式的当前配置。PUT 提交完整配置，ghosting 为布尔值，fps 为 15、30、60、90、120 或 144。持久化并排队通知所有实例后返回 204，参数不合法返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |

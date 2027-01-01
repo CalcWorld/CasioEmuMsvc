@@ -303,14 +303,14 @@ static std::string modelFolderBody(const std::filesystem::path& root,size_t limi
         if(++entries>1024)throw FileTooLarge();
         checkLocalPath(entry.path());
         if(entry.is_directory())continue;
-        if(!entry.is_regular_file() || files.size()>=128)throw FileTooLarge();
+        if(!entry.is_regular_file() || files.size()>=casioemu::library::maxImportFiles)throw FileTooLarge();
         auto rel=entry.path().lexically_relative(root).generic_u8string();
         auto bytes=nativePathFile(entry.path(),false)->read(limit-body.size(),cancelled);
         files.push_back({std::string(rel.begin(),rel.end()),bytes.size()});
         body.append(bytes);
     }
     auto header=Json{{"folder",pathBasename(root)},{"files",std::move(files)}}.dump();
-    if(header.size()>65536 || header.size()+1>limit-body.size())throw FileTooLarge();
+    if(header.size()>casioemu::library::maxImportManifestBytes || header.size()+1>limit-body.size())throw FileTooLarge();
     body.insert(0,header+"\n");
     return body;
 }

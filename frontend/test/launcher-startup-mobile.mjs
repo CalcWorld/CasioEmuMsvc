@@ -54,6 +54,7 @@ try {
             case '/api/instances/fixture':state.stops++;return reply(m.id,204)
             case '/api/desktop/actions':return reply(m.id,200,['native-files'])
             case '/api/settings/lcd':return reply(m.id,200,{fps:30,ghosting:false})
+            case '/api/settings/lcd/rates':return reply(m.id,200,[15,30,60,90,120,144])
             case '/api/instances':return reply(m.id,200,{instances:[]})
             default:return reply(m.id,404)
           }
@@ -134,6 +135,10 @@ try {
     if(scenario==='locale'){
       await page.waitForFunction(()=>window.__startupQA.state.locales.length>0)
       await page.locator('nav button').last().click()
+      const fps=page.locator('select[name=lcdFps]:enabled')
+      await fps.waitFor()
+      assert.deepEqual(await fps.locator('option').evaluateAll(items=>items.map(item=>Number(item.value))),[15,30,60,90,120,144])
+      assert.equal(await fps.inputValue(),'30')
       await page.locator('select[name=language]').selectOption('zh_CN')
       await page.waitForFunction(()=>window.__startupQA.state.locales.length>1)
       assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN'])

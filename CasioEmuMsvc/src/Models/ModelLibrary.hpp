@@ -1,5 +1,7 @@
 #pragma once
 #include "ModelConfig.h"
+#include "ModelImportLimits.hpp"
+#include <string_view>
 #include "../../third_party/nlohmann/json.hpp"
 #include <filesystem>
 #include <functional>
@@ -24,6 +26,13 @@ Json readEditor(const fs::path& folder);
 ModelInfo saveEditor(const fs::path& folder, const Json& change);
 Json editorSnapshot(const fs::path& folder, const ModelInfo& model);
 std::string exportPackage(const fs::path& folder, const std::string& password);
+// Raw file imports in every host use the same manifest and resource checks.
+struct ImportManifest {
+	std::string folder;
+	std::vector<std::pair<std::string,std::size_t>> files;
+};
+ImportManifest parseImportManifest(std::string_view text);
+void validateStagedImport(const fs::path& folder, const ImportManifest& manifest);
 void importFiles(const fs::path& root,const std::string& bytes,const std::function<void(const fs::path&)>& publish);
 void importPackage(const fs::path& root, const std::string& bytes, std::string name,
 	const std::string& password, const std::function<void(const fs::path&)>& publish);

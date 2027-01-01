@@ -1,7 +1,7 @@
 import { encode, decode } from '@msgpack/msgpack'
 import { maxModelBytes } from '../sdk/packageHeader'
 
-let core, fs, active, lcd, launcher
+let core, fs, active, lcd, lcdMaxBytes, launcher
 const models=new Map()
 // Each mount is a separate IndexedDB database. Never flush all mounts from
 // the launcher: the running windows may have newer RAM or snapshots.
@@ -112,7 +112,7 @@ function removeIndex(id){
   }
 }
 
-async function importModel(files,packageInfo){
+async function importModel(files,packageInfo,manifest){
   const size=packageInfo?packageInfo.bytes.byteLength:files.reduce((sum,file)=>sum+file.size,0)
   if(size>maxModelBytes)throw Error('Model too large')
   const id=crypto.getRandomValues(new Uint32Array(2)).join('-')
@@ -132,8 +132,13 @@ async function importModel(files,packageInfo){
         if(folder)removeTree('/tmp/'+folder)
       }
     }else{
-      await writeModel(root,files)
-      folder=files[0].webkitRelativePath.split('/')[0]
+      fs.writeFile('/tmp/import-files.json',manifest)
+      try{
+        const selection=command('library','fileManifest','')
+        await writeModel(root,files,selection.files)
+        command('library','validateFiles',root)
+        folder=selection.folder
+      }finally{fs.unlink('/tmp/import-files.json')}
     }
     fs.mkdir('/models/'+id)
     // Keep launcher metadata separate from the imported files.
@@ -152,11 +157,12 @@ async function importModel(files,packageInfo){
   }finally{release(root)}
 }
 
-async function writeModel(root,files){
-  for(const file of files){
-    const parts=file.webkitRelativePath?file.webkitRelativePath.split('/').slice(1):[file.name]
-    if(parts.some(part=>!part || part==='.' || part==='..' || part.includes('\\')))throw Error('Invalid filename')
-    const path=root+'/'+parts.join('/')
+async function writeModel(root,files,entries){
+  if(entries.length!==files.length)throw Error('invalid-model')
+  for(const [index,[name,size]] of entries.entries()){
+    const file=files[index]
+    if(file.size!==size)throw Error('invalid-model')
+    const path=root+'/'+name
     fs.mkdirTree(path.slice(0,path.lastIndexOf('/')))
     fs.writeFile(path,new Uint8Array(await file.arrayBuffer()))
   }
@@ -243,12 +249,23 @@ async function launch(id){
   core._casioemu_core_start()
 }
 
+function validatedSettings(body){
+  if(typeof body!=='string')throw Error('invalid')
+  if(new TextEncoder().encode(body).byteLength>lcdMaxBytes)
+    throw Object.assign(Error('invalid'),{status:413})
+  return command('library','lcdSettings',body)
+}
+
 const operations={
   async init(url,settings,id){
-    lcd=settings
     self.importScripts(url)
     core=await self.CasioEmuCoreModule({locateFile:file=>new URL(file,url).href})
     fs=core.FS
+    const policy=command('library','lcdPolicy')
+    lcdMaxBytes=policy.maxBytes
+    let accepted=true
+    try{lcd=validatedSettings(settings)}
+    catch{lcd=policy.settings;accepted=false}
     launcher=!id
     if(id){
       if(!/^\d+-\d+$/.test(id))throw Error('Invalid model ID')
@@ -260,6 +277,7 @@ const operations={
       await sync('/models',true)
       await refresh(true)
     }
+    return {settings:lcd,rates:policy.rates,accepted}
   },
   startup:()=>command('library','startup',''),
   list:()=>Array.from(models.values(),model=>({...model,state:model.id===active?'running':'off',
@@ -269,7 +287,11 @@ const operations={
     const path=launcher?cache(id)+'/panel':library(id)+'/'+file
     return new Blob([fs.readFile(path)],{type:(models.get(id).panelSvg ?? /\.svg$/i.test(file))?'image/svg+xml':'image/png'})
   },
-  settings(value){lcd=value;if(active)core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)},
+  settings(value){
+    lcd=validatedSettings(value)
+    if(active)core._casioemu_core_set_lcd_ghosting(+lcd.ghosting)
+    return lcd
+  },
   refresh,import:importModel,launch,stop,save,manage,remove,
   exchange:(channel,packet)=>core.exchange(channel,packet)
 }

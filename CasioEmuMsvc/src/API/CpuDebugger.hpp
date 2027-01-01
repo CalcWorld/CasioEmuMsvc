@@ -113,16 +113,19 @@ class CpuDebugger {
 	}
 public:
 	explicit CpuDebugger(Emulator& emulator) : emu(emulator) {}
+	std::string_view Architecture() const {
+		const auto& chip=emu.chipset;
+		return chip.t4x?"T4x":chip.epscpu?"ePS":
+			chip.cpu.cpu_model==CPU::CM_NX_U16?"nX-U16":"nX-U8";
+	}
 	CpuSnapshot snapshot(DebugSample* sample=nullptr) const {
 		const std::lock_guard lock(emu.access_mx);
 		return SnapshotWhileStopped(sample);
 	}
 	// On the CPU thread, memory-event callbacks already run under the batch lock.
 	CpuSnapshot SnapshotWhileStopped(DebugSample* sample=nullptr) const {
-		auto& chip = emu.chipset;
 		CpuSnapshot s;
-		s.architecture = chip.t4x ? "T4x" : chip.epscpu ? "ePS" :
-			chip.cpu.cpu_model == CPU::CM_NX_U16 ? "nX-U16" : "nX-U8";
+		s.architecture=Architecture();
 		visit([&](const std::string& name, uint32_t value, uint32_t mask, auto) {
 			s.registers.push_back({name,value,mask});
 		},sample);

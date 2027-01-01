@@ -81,7 +81,7 @@ export interface LocalBackend {
   connect(id:string):BinaryConnection
   panel(id:string):string
   modelWindow?:(id:string)=>Window|undefined
-  importModel?(files:File[]):Promise<void>
+  importModel?(files:File[],manifest:string):Promise<void>
   save?():Promise<void>
 }
 export let localBackend:LocalBackend|undefined

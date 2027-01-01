@@ -1,4 +1,6 @@
 #pragma once
+#include "DebugConstraints.hpp"
+#include "Chipset/CodeAddressMap.hpp"
 #include "CpuDebugger.hpp"
 #include "CallRecorder.hpp"
 #include "DebugMemory.hpp"
@@ -173,7 +175,7 @@ public:
 	}
 	bool ConfigureTrace(bool enabled,unsigned capacity,bool clear=false) {
 		const std::lock_guard lock(emu.access_mx);
-		if (!chip.epscpu || capacity>65536) return false;
+		if (!chip.epscpu || capacity>debug_constraints::traceMaxCapacity) return false;
 		if (capacity!=traceCapacity) chip.epscpu->SetTraceCapacity(capacity);
 		traceCapacity=capacity;
 		if (enabled!=traceEnabled) chip.epscpu->EnableTrace(enabled);
@@ -257,7 +259,7 @@ public:
 	bool ValidExecutionAddress(uint32_t address) const {
 		if (chip.t4x) return address < 65536;
 		if (chip.epscpu) return address < chip.epscpu->RomWordCount();
-		return !(address&1) && address < (chip.flash_data.empty()?0x80000u:0x100000u);
+		return !(address&1) && address < NxCanonicalCodeBytes(chip.flash_data.size());
 	}
 	bool Configure(ExecutionBreakpoint bp) {
 		const std::lock_guard lock(emu.access_mx);

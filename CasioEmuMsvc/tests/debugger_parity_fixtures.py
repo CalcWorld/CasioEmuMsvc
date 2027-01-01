@@ -4,6 +4,7 @@ Usage: python3 CasioEmuMsvc/tests/debugger_parity_fixtures.py /tmp/debugger-mode
 """
 import json
 from pathlib import Path
+import shutil
 import struct
 import sys
 
@@ -20,7 +21,25 @@ def make_parity_models(parent):
     struct.pack_into("<HH", rom, 0x184, 0xF001, 0x0200)  # BL 0x0200.
     struct.pack_into("<6H", rom, 0x300, 0x9010, 0xD040, 0x9011, 0xD040, 0xF000, 0x300)
     romfile.write_bytes(rom)
-    (browser / "labels.txt").write_text("0x184,.loop_target\n0x200,fixture_call\n")
+    (browser / "labels.txt").write_text("0x184,.loop_target\n0x200,fixture_call\n0x70000,mapped_entry\n")
+
+    short = parent / "fixture-cwii-short"
+    shutil.copytree(browser,short)
+    short_config=json.loads((short/"config.json").read_text())
+    short_config["model_name"]="CWII short ROM fixture"
+    (short/"config.json").write_text(json.dumps(short_config))
+    (short/"test.bin").write_bytes(rom[:0x60000])
+
+    counter = parent / "fixture-code-counter"
+    shutil.copytree(browser,counter)
+    counter_config=json.loads((counter/"config.json").read_text())
+    counter_config.update(model_name="Code fetch counter",real_hardware=False)
+    (counter/"config.json").write_text(json.dumps(counter_config))
+    counter_rom=bytearray(0x80000)
+    struct.pack_into("<HH",counter_rom,0,0x9ffe,0x100)
+    # Count guest loop iterations using R0..R3, independent of the requested clock.
+    struct.pack_into("<6H",counter_rom,0x100,0x1001,0x6100,0x6200,0x6300,0xf000,0x100)
+    (counter/"test.bin").write_bytes(counter_rom)
 
     template = json.loads((parent / "fixture-cwii/config.json").read_text())
     image = (parent / "fixture-cwii/face.svg").read_bytes()

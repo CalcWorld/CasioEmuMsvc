@@ -44,7 +44,7 @@ const tabs=computed(()=>{
   const pages=order.filter(key=>key==='watch'||key==='code'||key==='points'||c?.[key])
   const spaces=c?.spaces.map(s=>s[0])??[]
   // ePS places Flash after Rom. The nX aggregate address space comes last.
-  if(spaces.includes('Regs') && spaces.includes('Flash'))spaces.splice(1,0,...spaces.splice(spaces.indexOf('Flash'),1))
+  if(c?.architecture==='ePS' && spaces.includes('Flash'))spaces.splice(1,0,...spaces.splice(spaces.indexOf('Flash'),1))
   return [...pages,...spaces.filter(name=>name!=='All'),...spaces.filter(name=>name==='All'),'instance',...Object.keys(plugins.value)]
 })
 const tabLabels:Record<string,string> = {hardware:'Web.Hardware',snapshots:'SnapshotWindow.Title',qr:'Web.Qr',

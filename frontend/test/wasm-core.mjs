@@ -63,6 +63,49 @@ for(const [i,dir] of models.entries()){
     assert.equal(error,'',args[0])
     return data
   }
+  const caps=tool('caps')
+  assert.equal(caps.architecture,arch)
+  assert.deepEqual(caps.limits.clockExponent,[1,28])
+  assert.deepEqual(caps.limits.clockHz,[1,268435456])
+  assert.equal(!!caps.limits.nx,arch==='nX-U8'||arch==='nX-U16')
+  assert.equal(!!caps.limits.bitmap,arch!=='T4x')
+  assert.equal(!!caps.limits.traceCapacity,arch==='ePS')
+  assert(caps.codeMap.length)
+  for(const [space,code,memory,length,stride] of caps.codeMap){
+    const [,base,size]=caps.spaces.find(s=>s[0]===space)
+    assert(memory>=base&&memory+length<=base+size&&length>0)
+    assert.equal(stride,caps.unit==='word'?2:1)
+    assert(code>=0)
+  }
+  const bytes=(space,at)=>Array.from(tool('memory',space,at,2).data)
+  const readCode=at=>tool('readCode','Code',at,1)[0]
+  function mappedWrite(space,logical,physical){
+    const old=bytes(space,physical), changed=[old[0]^0x5a,old[1]]
+    assert.equal(readCode(logical),old[0]|old[1]<<8)
+    assert.equal(tool('writeBlock','Code',logical,changed),2)
+    assert.deepEqual(bytes(space,physical),changed)
+    assert.equal(readCode(logical),changed[0]|changed[1]<<8)
+    assert.equal(tool('writeBlock','Code',logical,old),2)
+    assert.deepEqual(bytes(space,physical),old)
+  }
+  if(info.hardware===5){
+    assert(caps.codeMap.some(r=>r[0]==='Rom'&&r[1]===0x70000&&r[2]===0x5e000&&r[3]===0x2000))
+    assert(caps.codeMap.some(r=>r[0]==='Rom'&&r[1]===0xf0000&&r[2]===0x5e000&&r[3]===0x2000))
+    mappedWrite('Rom',0x70000,0x5e000)
+    assert.equal(readCode(0xf0000),readCode(0x70000))
+  }
+  if(info.hardware===6){
+    assert(caps.codeMap.some(r=>r[0]==='Flash'&&r[1]===0x80000&&r[2]===0))
+    mappedWrite('Flash',0x80000,0)
+  }
+  if(arch==='ePS'||arch==='T4x'){
+    for(const [space,code,memory,length] of caps.codeMap){
+      if(length<2)continue
+      const raw=bytes(space,memory)
+      assert.equal(readCode(code*2),arch==='ePS'?(raw[0]<<8)|raw[1]:raw[0]|(raw[1]<<8))
+    }
+  }
+  console.log('PASS core-supplied debugger architecture, bounds and Code ↔ image map',info.name)
   const id=tool('snapshotSave',0,'smoke')
   assert(id>0)
   const mode=tool('hardware').factory_test

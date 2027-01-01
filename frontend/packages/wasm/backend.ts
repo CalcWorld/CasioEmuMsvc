@@ -8,7 +8,8 @@ const params=new URLSearchParams(location.hash.slice(2))
 const embedded=params.has('debugger')
 const modelId=params.get('id')
 const panels=shallowReactive(new Map<string,string>())
-let lcd:LcdSettings=JSON.parse(localStorage.getItem('wasm.lcd')||'null')??{ghosting:false,fps:60}
+let lcd:LcdSettings
+let lcdRates:number[]
 
 function startWorker(){
   const worker=new Worker(new URL('./worker.js',import.meta.url))
@@ -33,18 +34,22 @@ function startWorker(){
       pending.set(id,{resolve,reject})
     })
   }
-  const ready=call('init',new URL('./CasioEmuCore.js',location.href).href,lcd,modelId)
+  const raw=localStorage.getItem('wasm.lcd')
+  const ready=call('init',new URL('./CasioEmuCore.js',location.href).href,raw,modelId).then(result=>{
+    lcd=result.settings
+    lcdRates=result.rates
+    if(raw!==null&&!result.accepted&&localStorage.getItem('wasm.lcd')===raw)localStorage.removeItem('wasm.lcd')
+  })
   const request=(op:string,...args:unknown[])=>ready.then(()=>call(op,...args))
   const save=()=>void request('save').catch(console.error)
-  if(!modelId)return request
+  if(!modelId)return {request,ready}
   window.addEventListener('storage',event=>{
     if(event.key!=='wasm.lcd'||!event.newValue)return
-    lcd=JSON.parse(event.newValue)
-    void request('settings',lcd).catch(console.error)
+    void request('settings',event.newValue).then(value=>{lcd=value}).catch(console.warn)
   })
   window.addEventListener('pagehide',save)
   document.addEventListener('visibilitychange',()=>{if(document.hidden)save()})
-  return request
+  return {request,ready}
 }
 
 export function install(){
@@ -56,7 +61,7 @@ export function install(){
       if(preview)panels.set(modelId,preview)
     }catch{ /* A cross-origin opener cannot supply a preview. */ }
   }
-  const call=startWorker()
+  const {request:call,ready}=startWorker()
   const host:Host={exchange:(channel,packet)=>call('exchange',channel,packet)}
   host.panel=id=>panels.get(id)??''
   ;(window as Peer).casioEmuCoreTools=host
@@ -115,7 +120,7 @@ export function install(){
     connect:()=>connect(host,()=>lcd.fps),
     panel:id=>panels.get(id)??'',
     async save(){await call('save')},
-    async importModel(files){await call('import',files)},
+    async importModel(files,manifest){await call('import',files,null,manifest)},
     async request(path,options){
       if(path===routes.startup)return Response.json(await call('startup'))
       if(path===routes.update)return done()
@@ -137,11 +142,21 @@ export function install(){
         await call('stop',decodeURIComponent(path.slice(routes.instances.length+1)))
         return done()
       }
+      if(path===routes.lcdRates){
+        await ready
+        return Response.json(lcdRates)
+      }
       if(path===routes.lcd){
+        await ready
         if(options?.method==='PUT'){
-          lcd=JSON.parse(String(options.body))
-          localStorage.setItem('wasm.lcd',JSON.stringify(lcd))
-          await call('settings',lcd)
+          try{
+            lcd=await call('settings',String(options.body))
+          }catch(error){
+            return new Response(null,{status:(error as {status?:number}).status||400})
+          }
+          try{localStorage.setItem('wasm.lcd',JSON.stringify(lcd))}
+          catch(error){console.warn('LCD settings',error)}
+          return done()
         }
         return Response.json(lcd)
       }

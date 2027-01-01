@@ -10,6 +10,7 @@
 namespace casioemu
 {
 	class Emulator;
+	struct CodeImageLocation;
 
 	class MMU
 	{
@@ -30,6 +31,9 @@ namespace casioemu
 		void SetupInternals();
 		void GenerateSegmentDispatch(size_t segment_index);
 		uint16_t ReadCode(size_t offset);
+		// Resolve an exact debugger byte address through the current nX mapping.
+		// ReadCode additionally aligns the instruction word where required.
+		CodeImageLocation ResolveCodeImage(size_t offset,size_t width=1) const;
 		uint8_t ReadData(size_t offset, bool softwareRead = true);
 		void WriteData(size_t offset, uint8_t data, bool softwareWrite = true);
 		// Absolute debugger access bypasses DSR, unmapped warnings and CPU hooks.

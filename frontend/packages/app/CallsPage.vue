@@ -13,7 +13,7 @@ const pc=ref<number|null>(null),first=ref(0),start=ref(0),loaded=ref(0)
 const stack=ref<string>(),selected=ref(-1)
 const filters=ref([{key:'CallAnalysis.CallerFilter',enabled:false,value:''},{key:'CallAnalysis.CalleeFilter',enabled:false,value:''}])
 const symbols=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1],s[3]])))
-const ti=computed(()=>p.caps.spaces.some(([name])=>name==='WRAM'))
+const ti=computed(()=>p.caps.architecture==='T4x')
 const pair=(v:number)=>ti.value?hex((v&15)|((v>>>8)&15)<<4,4):hex(v&65535,4)
 let summaryRow=0
 function view(target:number|null){
@@ -91,7 +91,7 @@ function line(row:number){
             <span>#{{row}}</span>
             <button @click="showStack(row)">{{t('CallAnalysis.Stacktrace')}}</button>
             <button class="addr" :title="t('CallAnalysis.Caller')" @click="$emit('go','code',a)">LR {{hex(a,5)}} ↗</button>
-            <span v-if="caps.trace">ACC {{hex(v)}}</span>
+            <span v-if="caps.architecture==='ePS'">ACC {{hex(v)}}</span>
             <template v-else>
               <span v-for="i in 4" :key="i">R{{i-1}} {{hex((v>>>((i-1)*8))&255)}}</span>
               <span>{{ti?'P0':'ER0'}} {{pair(v)}}</span><span>{{ti?'P2':'ER2'}} {{pair(v>>>16)}}</span>

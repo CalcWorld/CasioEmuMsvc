@@ -25,7 +25,7 @@ public:
 		ImGui::InputText("BitmapViewer.Address"_lc, bufaddr, sizeof(bufaddr));
 		// 从输入框获取起始地址（十六进制）
 		uint32_t addr = static_cast<uint32_t>(strtol(bufaddr, nullptr, 16));
-		addr = addr & 0xfffff;
+		addr = addr & casioemu::kBitmapAddressMask;
 		if (ImGui::InputInt("BitmapViewer.Address_2"_lc, (int*)&addr)) {
             snprintf(bufaddr, sizeof(bufaddr), "%08X", addr);
 		}
@@ -94,7 +94,7 @@ public:
 						ImVec2(endPos.x + tickLength, y),
 						IM_COL32(255, 255, 255, 255));
 					char rowLabel[16];
-                    snprintf(rowLabel, sizeof(rowLabel), "%06X", (row + addr) & 0xfffff);
+                    snprintf(rowLabel, sizeof(rowLabel), "%06X", (row + addr) & casioemu::kBitmapAddressMask);
 					drawList->AddText(ImVec2(endPos.x + tickLength, y - 6),
 						IM_COL32(255, 255, 255, 255), rowLabel);
 				}
@@ -103,7 +103,7 @@ public:
 		// —— 2. 添加“虚拟滚动条”用于快速跳转（此滚动条并非窗口的实际滚动条）
 		{
 			// 示例中设定内存范围为 1MB（可根据需要调整）
-			constexpr uint32_t MEMORY_SIZE = 0x100000;
+			constexpr uint32_t MEMORY_SIZE = casioemu::kBitmapAddressMask+1;
 			// 可见区域包含的位数及字节数（向上取整）
 			int visibleBits = width * rows;
 			int visibleBytes = (bitOffset + visibleBits + 7) / 8;

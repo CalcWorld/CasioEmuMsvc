@@ -38,7 +38,17 @@ export type CpuState = { error:string, paused:boolean, architecture:string, regi
 export type DebugCommand = ['read'] | ['step'] | ['write',string,number]
 
 export type Space = [name:string,base:number,size:number,bits:number,mapped:boolean]
-export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,rop:boolean,ropCompiler:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte'}
+export type DebugArchitecture = 'nX-U8'|'nX-U16'|'ePS'|'T4x'
+// The core advertises the canonical program image in native PC units and
+// absolute editor byte offsets. Mirrored PC ranges follow their canonical one.
+export type CodeImageRange = [space:'Rom'|'Flash',code:number,memory:number,byteLength:number,addressBytes:number]
+type DebugRange = [min:number,max:number]
+export type DebugLimits = {
+  clockExponent:DebugRange,clockHz:DebugRange,
+  nx?:{threshold:DebugRange,brightness:DebugRange,brightnessScale:number,buffer:DebugRange,pd:DebugRange,irq:DebugRange},
+  bitmap?:{addressMask:number,maxBytes:number},traceCapacity?:DebugRange
+}
+export type Capabilities = {hardware:boolean,snapshots:boolean,qr:boolean,rop:boolean,ropCompiler:boolean,variables:boolean,bitmap:boolean,calls:boolean,files:boolean,liveMemory:boolean,spaces:Space[],labels:boolean,locks:boolean,trace:boolean,advanced:boolean,unit:'word'|'byte',architecture:DebugArchitecture,codeMap:CodeImageRange[],limits:DebugLimits}
 export type SymbolRow = [string,number,number,string]
 export type ExecPoint = [number,boolean,number,number]
 export type DataPoint = [number,boolean,boolean,boolean,boolean,number,number,number,number]
@@ -127,7 +137,7 @@ export function requestLimit(op:string) {
 
 export const routes = {
   locale:'/api/settings/locale',
-  plugins:'/api/plugins',service:'/api/service',lcd:'/api/settings/lcd',diagnostics:'/api/settings/logs/export',
+  plugins:'/api/plugins',service:'/api/service',lcd:'/api/settings/lcd',lcdRates:'/api/settings/lcd/rates',diagnostics:'/api/settings/logs/export',
   catalog:'/api/local/models', refresh:'/api/local/refresh', launch:'/api/local/launch',
   importFiles:'/api/local/import-files', importPackage:'/api/local/import', exportPackage:(id:string)=>'/api/local/export/'+encodeURIComponent(id),
   deleteModel:(id:string)=>'/api/local/models/'+encodeURIComponent(id),
@@ -138,8 +148,7 @@ export const routes = {
   socket:(origin:string,id:string)=>origin.replace(/^http/,'ws')+'/ws?id='+encodeURIComponent(id)
 } as const
 
-export const lcdFrameRates=[15,30,60,90,120,144] as const
-export type LcdSettings={ghosting:boolean,fps:typeof lcdFrameRates[number]}
+export type LcdSettings={ghosting:boolean,fps:number}
 
 export async function exportDiagnostics():Promise<Blob> {
   return (await apiFetch(routes.diagnostics)).blob()
@@ -147,6 +156,10 @@ export async function exportDiagnostics():Promise<Blob> {
 
 export async function getLcdSettings():Promise<LcdSettings> {
   return (await apiFetch(routes.lcd)).json()
+}
+
+export async function getLcdFrameRates():Promise<number[]> {
+  return (await apiFetch(routes.lcdRates)).json()
 }
 
 export async function setLcdSettings(value:LcdSettings) {

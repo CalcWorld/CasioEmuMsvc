@@ -1,9 +1,12 @@
 #pragma once
 #include "Emulator.hpp"
 #include "Chipset/Chipset.hpp"
+#include "Chipset/CodeAddressMap.hpp"
+#include "Chipset/ModelFirmware.hpp"
 #include "Chipset/MMU.hpp"
 #include "Chipset/T4xCore.hpp"
 #include "Chipset/ePSCpu.h"
+#include "DebugConstraints.hpp"
 #include "Models.h"
 #include <algorithm>
 #include <cstdint>
@@ -22,7 +25,7 @@ struct DebugMemorySpace {
 	bool mapped;
 };
 
-inline constexpr uint32_t kEpsFlashBaseWord=0x18000;
+inline constexpr uint32_t kEpsFlashBaseWord=EpsMaximumRomWords;
 inline constexpr size_t kEpsFlashBaseByte=kEpsFlashBaseWord*2;
 
 inline size_t EpsRomImageBytes(const Chipset& chip) {
@@ -48,6 +51,20 @@ inline std::vector<DebugMemorySpace> DebugMemorySpaces(Emulator& emu) {
 		spaces.push_back({"Flash",0,chip.flash_data.size(),8,false});
 	}
 	return spaces;
+}
+
+inline std::vector<CodeImageRange> DebugCodeImageRanges(Emulator& emu,const std::vector<DebugMemorySpace>& spaces) {
+	auto& chip=emu.chipset;
+	if (!chip.t4x && !chip.epscpu)
+		return NxCodeImageRanges(emu.hardware_id,chip.rom_data.size(),chip.flash_data.size(),true);
+	std::vector<CodeImageRange> ranges;
+	for(const auto& space:spaces) {
+		const std::string_view name=space.name;
+		if(space.size && (name=="Rom" || name=="Flash"))
+			ranges.push_back({name=="Rom"?CodeStorage::Rom:CodeStorage::Flash,
+				space.base,space.base,space.size,2});
+	}
+	return ranges;
 }
 
 // Caller holding access_mx (or a single-threaded native worker) can build a
@@ -137,8 +154,8 @@ inline bool EditEpsCodeByte(Chipset& chip, size_t address, uint8_t value,
 		:eps.WriteRomImageWord(chip.rom_data,index,word);
 }
 
-inline constexpr uint32_t kBitmapAddressMask = 0xfffff;
-inline constexpr uint32_t kMaxDebugBitmapBytes = 131073;
+inline constexpr uint32_t kBitmapAddressMask = debug_constraints::bitmapAddressMask;
+inline constexpr uint32_t kMaxDebugBitmapBytes = debug_constraints::bitmapMaxBytes;
 inline std::vector<uint8_t> PeekDebugBitmap(Emulator& emu, uint32_t address, size_t count) {
 	if (emu.chipset.t4x || count > kMaxDebugBitmapBytes || address > kBitmapAddressMask) return {};
 	const std::lock_guard lock(emu.access_mx);

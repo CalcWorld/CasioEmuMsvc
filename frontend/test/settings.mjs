@@ -42,6 +42,9 @@ try {
     await ready()
   }
   await ready()
+  const rates=await (await fetch(endpoint+'/rates')).json()
+  assert.deepEqual(rates,[15,30,60,90,120,144])
+  assert.deepEqual(await fps.locator('option').evaluateAll(items=>items.map(item=>Number(item.value))),rates)
   assert.equal(await settings.locator('[name=openLogs]').count(),0,'ordinary browser cannot open the server filesystem')
   const savedDiagnostics=page.waitForEvent('download')
   await settings.locator('[name=exportLogs]').click()
@@ -56,7 +59,7 @@ try {
   console.log('PASS public diagnostic download and export failure toast; no system access in browser')
   assert.equal(await ghost.isChecked(),initial.ghosting)
   assert.equal(await fps.inputValue(),String(initial.fps))
-  for(const bad of [{fps:0},{...initial,fps:60.5},{...initial,fps:145},{...initial,ghosting:1}]){
+  for(const bad of [{fps:0},{...initial,fps:0},{...initial,fps:17},{...initial,fps:60.5},{...initial,fps:145},{...initial,ghosting:1},{...initial,extra:true}]){
     assert.equal((await putDisplay(bad)).status,400)
   }
   assert.deepEqual(await getDisplay(),initial)

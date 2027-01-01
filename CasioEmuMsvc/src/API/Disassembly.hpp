@@ -2,7 +2,9 @@
 #include "BranchTarget.hpp"
 #include "DisassemblyPresentation.hpp"
 #include "Chipset/Chipset.hpp"
+#include "Chipset/CodeAddressMap.hpp"
 #include "Chipset/T4xCore.hpp"
+#include "Emulator.hpp"
 #include "Ext/U8Disas.h"
 #include "Ext/ePSDisas.h"
 #include <sstream>
@@ -20,6 +22,7 @@ public:
 		Architecture arch;
 		std::vector<uint8_t> rom, flash;
 		std::vector<uint16_t> words;
+		HardwareId hardware=HW_CLASSWIZ_II;
 	};
 	static Source Capture(Chipset& chip) {
 		if (chip.t4x) return {Architecture::T4x,chip.rom_data,{},{}};
@@ -28,7 +31,7 @@ public:
 			for (size_t i=0;i<words.size();++i) words[i]=eps->ReadCodeWord(static_cast<uint32_t>(i));
 			return {Architecture::Eps,{},{},std::move(words)};
 		}
-		return {Architecture::Nx,chip.rom_data,chip.flash_data,{}};
+		return {Architecture::Nx,chip.rom_data,chip.flash_data,{},chip.emulator.hardware_id};
 	}
 	struct Line {
 		uint32_t pc;
@@ -94,12 +97,12 @@ public:
 				if (wide) ++i;
 			}
 		} else {
-			const size_t limit=source.flash.empty()?0x80000:0x100000;
+			const size_t limit=NxCanonicalCodeBytes(source.flash.size());
 			std::vector<uint8_t> image(limit+256,255);
-			if (limit>0x80000) std::copy_n(source.flash.begin(),std::min<size_t>(0x80000,source.flash.size()),image.begin()+0x80000);
-			std::copy_n(source.rom.begin(),std::min<size_t>(0x5e000,source.rom.size()),image.begin());
-			if (source.rom.size()>=0x60000)
-				std::copy_n(source.rom.begin()+0x5e000,0x2000,image.begin()+0x70000);
+			for (const auto& range:NxCodeImageRanges(source.hardware,source.rom.size(),source.flash.size())) {
+				const auto& backing=range.storage==CodeStorage::Rom?source.rom:source.flash;
+				std::copy_n(backing.data()+range.memoryByte,range.byteLength,image.data()+range.codeByte);
+			}
 			auto* p=image.data();
 			std::ostringstream out;
 			std::map<int,bool> labels;

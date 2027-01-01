@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {inject,onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
+import {computed,inject,onBeforeUnmount,ref,shallowRef,watchEffect} from 'vue'
 import {activatePopup} from './host'
 import {singleWindowHost} from '../sdk/transport'
 import {captureKey} from './useCapture'
@@ -10,7 +10,9 @@ import {t,format} from './i18n'
 const p=defineProps<Panel & {frame:Frame,model:Model,id:string}>()
 const hw=shallowRef<Hardware>()
 const {act,error}=useActions()
-const irq=ref(5)
+const limits=computed(()=>p.caps.limits),nxLimits=computed(()=>limits.value.nx)
+const irq=ref(nxLimits.value?.irq[0]??0)
+const pdBits=computed(()=>Math.ceil(Math.log2((nxLimits.value?.pd[1]??0)+1)))
 const canvas=ref<HTMLCanvasElement>()
 const {scale,color,draw,recording,count,stopping,prepare,capture}=inject(captureKey)!
 const mirror=shallowRef<HTMLCanvasElement>()
@@ -124,23 +126,23 @@ onBeforeUnmount(()=>{close();window.removeEventListener('pagehide',close)})
   <canvas ref="canvas" v-show="draw"/>
   <p v-if="error" role="alert">{{t(error)}}</p>
   <template v-if="hw">
-    <div class="sliders sub" v-memo="[hw,sliderDraft]">
-      <label>{{t('HwController.CPS')}}<input type="range" min="1" max="28" :value="sliderDraft.cps??Math.log2(hw.cps)" @input="sliderInput('cps',$event)" @change="sliderCommit('cps',$event)" @pointercancel="sliderCancel('cps')">
+    <div class="sliders sub" v-memo="[hw,sliderDraft,limits]">
+      <label>{{t('HwController.CPS')}}<input type="range" :min="limits.clockExponent[0]" :max="limits.clockExponent[1]" :value="sliderDraft.cps??Math.log2(hw.cps)" @input="sliderInput('cps',$event)" @change="sliderCommit('cps',$event)" @pointercancel="sliderCancel('cps')">
         <output :title="shownCps()+' CPS'">{{hw.reference?(shownCps()/1e6).toFixed(3)+'×':(shownCps()/1048576).toFixed(6)+' MHz'}}</output>
       </label>
-      <template v-if="hw.threshold!==undefined">
-        <label>{{t('HwController.Value1')}}<input type="range" min="0" max="63" :value="sliderDraft.threshold??hw.threshold" @input="sliderInput('threshold',$event)" @change="sliderCommit('threshold',$event)" @pointercancel="sliderCancel('threshold')"><output>{{sliderDraft.threshold??hw.threshold}}</output></label>
-        <label>{{t('HwController.Value2')}}<input type="range" min="100" max="800" :value="sliderDraft.brightness??Math.round(hw.brightness!*100)" @input="sliderInput('brightness',$event)" @change="sliderCommit('brightness',$event)" @pointercancel="sliderCancel('brightness')"><output>{{(sliderDraft.brightness===undefined?hw.brightness!:sliderDraft.brightness/100).toFixed(2)}}</output></label>
-        <label>{{t('HwController.ScreenBufferSelect')}}<input type="range" min="0" max="2" :value="sliderDraft.buffer??hw.buffer" @input="sliderInput('buffer',$event)" @change="sliderCommit('buffer',$event)" @pointercancel="sliderCancel('buffer')"><output>{{sliderDraft.buffer??hw.buffer}}</output></label>
+      <template v-if="nxLimits&&hw.threshold!==undefined">
+        <label>{{t('HwController.Value1')}}<input type="range" :min="nxLimits.threshold[0]" :max="nxLimits.threshold[1]" :value="sliderDraft.threshold??hw.threshold" @input="sliderInput('threshold',$event)" @change="sliderCommit('threshold',$event)" @pointercancel="sliderCancel('threshold')"><output>{{sliderDraft.threshold??hw.threshold}}</output></label>
+        <label>{{t('HwController.Value2')}}<input type="range" :min="nxLimits.brightness[0]*nxLimits.brightnessScale" :max="nxLimits.brightness[1]*nxLimits.brightnessScale" :value="sliderDraft.brightness??Math.round(hw.brightness!*nxLimits.brightnessScale)" @input="sliderInput('brightness',$event)" @change="sliderCommit('brightness',$event)" @pointercancel="sliderCancel('brightness')"><output>{{(sliderDraft.brightness===undefined?hw.brightness!:sliderDraft.brightness/nxLimits.brightnessScale).toFixed(2)}}</output></label>
+        <label>{{t('HwController.ScreenBufferSelect')}}<input type="range" :min="nxLimits.buffer[0]" :max="nxLimits.buffer[1]" :value="sliderDraft.buffer??hw.buffer" @input="sliderInput('buffer',$event)" @change="sliderCommit('buffer',$event)" @pointercancel="sliderCancel('buffer')"><output>{{sliderDraft.buffer??hw.buffer}}</output></label>
       </template>
     </div>
-    <div v-if="hw.pd!==undefined" class="bar sub">PD
-      <label v-for="n in 8" :key="n">{{8-n}}<input type="checkbox" :checked="!!(hw.pd & (1<<(8-n)))" @change="set('pd',hw.pd!^(1<<(8-n)))"></label>
+    <div v-if="nxLimits&&hw.pd!==undefined" class="bar sub">PD
+      <label v-for="n in pdBits" :key="n">{{pdBits-n}}<input type="checkbox" :checked="!!(hw.pd & (1<<(pdBits-n)))" @change="set('pd',hw.pd!^(1<<(pdBits-n)))"></label>
     </div>
     <div class="bar sub">
-      <template v-if="hw.pd!==undefined">
-        <label>IRQ<input type="number" min="5" max="63" v-model.number="irq"></label>
-        <button :disabled="!Number.isInteger(irq)||irq<5||irq>63" @click="set('irq',irq)">{{t('HwController.Interrupt')}}</button>
+      <template v-if="nxLimits&&hw.pd!==undefined">
+        <label>IRQ<input type="number" :min="nxLimits.irq[0]" :max="nxLimits.irq[1]" v-model.number="irq"></label>
+        <button :disabled="!Number.isInteger(irq)||irq<nxLimits.irq[0]||irq>nxLimits.irq[1]" @click="set('irq',irq)">{{t('HwController.Interrupt')}}</button>
       </template>
       <button @click="reload">{{t('HwController.HotReload')}}</button>
     </div>

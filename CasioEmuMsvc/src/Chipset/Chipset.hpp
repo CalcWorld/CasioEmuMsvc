@@ -165,7 +165,7 @@ namespace casioemu {
 		bool UserInput_level_Port0[3], UserInput_level_Port1[7]; // The voltage attached directly to the pins
 		bool UserInput_state_Port0[3], UserInput_state_Port1[7]; // Marks if there is user input
 
-		bool SegmentAccess;
+		bool SegmentAccess=false;
 
 		bool isMIBlocked;
 

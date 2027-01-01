@@ -2,11 +2,11 @@
 import { download as saveDownload } from '../renderer/capture'
 import {computed,ref,shallowRef,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {address,hex,usePage,type Jump,type Panel} from './debug'
-import type {CodePage} from '../sdk'
+import {codeToMemory,type CodePage} from '../sdk'
 import {t} from './i18n'
 import VirtualRows from './VirtualRows.vue'
 const p=defineProps<Panel & {jump?:Jump,pc?:number}>()
-const codeHex=(n:number)=>hex(n,p.caps.unit==='word'&&!p.caps.trace?4:5)
+const codeHex=(n:number)=>hex(n,p.caps.architecture==='T4x'?4:5)
 const emit=defineEmits<{pause:[],go:[string,number,string?,boolean?]}>()
 const page=shallowRef<CodePage>(), selected=ref(-1), list=ref<InstanceType<typeof VirtualRows>>()
 const input=ref(''), key=ref(''), hexMode=ref(false), search=ref(false), help=ref(false), finder=ref<HTMLInputElement>()
@@ -121,18 +121,7 @@ function move(n:number){
 function current(){if(!disposed){target=undefined;follow=true;epoch++;void refresh()}}
 watch([()=>p.frame.paused,()=>p.frame.resetId],()=>{if(p.frame.paused)current()})
 watch(()=>p.jump,j=>{if(j?.space==='code')move(j.address)},{immediate:true})
-const romDestination=computed(()=>{
-  const a=selected.value
-  if(a<0)return
-  const word=p.caps.unit==='word'
-  const flash=p.caps.spaces.find(s=>s[0]==='Flash')
-  const rom=p.caps.spaces.find(s=>s[0]==='Rom')
-  const byte=word?a*2:a
-  const flashByte=word?byte:byte-0x80000
-  if(flash && flashByte>=flash[1] && flashByte<flash[1]+flash[2])return ['Flash',flashByte] as const
-  const romByte=!word && byte>=0x70000 && byte<0x72000?byte-0x12000:byte
-  if(rom && romByte>=rom[1] && romByte<rom[1]+rom[2])return ['Rom',romByte] as const
-})
+const romDestination=computed(()=>codeToMemory(p.caps.codeMap,selected.value))
 function rom(){
   const dest=romDestination.value
   if(dest)emit('go',dest[0],dest[1])

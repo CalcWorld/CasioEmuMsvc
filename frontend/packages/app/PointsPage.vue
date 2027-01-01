@@ -88,7 +88,7 @@ function change(b:DataPoint,i:number,e:Event){
       :class="{primary:mode===id}" @click="mode=id;refresh()">{{t('Web.'+id)}}</button>
   </div>
   <form v-if="mode==='register'" class="bar" @submit.prevent="act(()=>client.tool('compare',cmp,address(sp)))">
-    {{caps.trace?'STKPTR':'SP'}}
+    {{caps.architecture==='ePS'?'STKPTR':'SP'}}
     <select v-model="cmp"><option v-for="(s,i) in ['—','=','≠','>','<','≥','≤']" :key="i" :value="i">{{s}}</option></select>
     <input size="5" v-model="sp" maxlength="4"><button>↵</button>
   </form>

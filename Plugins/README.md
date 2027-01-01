@@ -292,6 +292,7 @@ node frontend/test/python-plugin.mjs "fx-991CN X_emu"
 
 1. 调用 `list_instances`。仅一个实例时可省略 instanceId，多个时必须传列表中的字符串 id。没有实例时可用 `list_models` 选取本地机型并用 `launch` 传入 modelId，或在启动页手动启动。
 2. 通过 `get_status` 和 `get_capabilities` 确认暂停状态、架构和地址空间。内存读写使用空间名和绝对地址。`write_memory` 提交 value 或 bytes 二选一，批量写入失败可能已有部分单元生效。`read_code` 和 `write_code` 用字节地址，前者返回 16 位指令字，后者按低字节在前写入。反汇编按机型 unit 寻址。
+   `get_capabilities` 还提供 `architecture`、`limits` 和 `codeMap`。`codeMap` 的每段为 `[空间名, 指令地址起点, 内存绝对字节地址起点, 字节长度, 每指令地址字节数]`，表示普通 ROM/Flash 映射；未映射的地址没有目标，别名反向定位采用首个匹配段。实时 `read_code` / `write_code` 使用当前核心映射（包括 nX 的硬件重映射），原始 Rom/Flash 内存空间仍直接按字节访问。
 3. 通过 `list_keys` 查找键码，`press_key` 点按，`keyboard_code` 或 `keyboard_key` 按住及释放。`keyboard_release_all` 仅释放服务插件持有的按键。
 4. 调试工具覆盖寄存器、反汇编、执行和访存断点、命中记录、调用栈、调用记录、地址锁、标签、变量、快照、硬件、显示配置及二维码。可用操作受机型和 CPU 状态限制。
 

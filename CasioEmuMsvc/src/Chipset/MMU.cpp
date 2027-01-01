@@ -2,11 +2,13 @@
 
 #include "CPU.hpp"
 #include "Chipset.hpp"
+#include "CodeAddressMap.hpp"
 #include "ePSCpu.h"
 #include "Emulator.hpp"
 #include "Core/DebugEvents.hpp"
 #include "Core/RuntimeState.hpp"
 #include "Logger.hpp"
+#include <bit>
 #include <cstring>
 
 namespace casioemu {
@@ -36,79 +38,29 @@ namespace casioemu {
 		real_hardware = emulator.ModelDefinition.real_hardware;
 	}
 
-	inline uint16_t le_read(uint8_t& a) {
-		return *(uint16_t*)&a;
+	CodeImageLocation MMU::ResolveCodeImage(size_t offset,size_t width) const {
+		const auto& chip=emulator.chipset;
+		return ResolveNxCodeImage(emulator.hardware_id,offset,chip.rom_data.size(),
+			chip.flash_data.size(),chip.SegmentAccess,chip.remap,width);
 	}
 
 	uint16_t MMU::ReadCode(size_t offset) {
-		// if (offset >= (1 << 20))
-		//	PANIC("offset doesn't fit 20 bits\n");
-		// if (offset & 1)
-		//	PANIC("offset has LSB set\n");
-
-		size_t segment_index = offset >> 16;
-		size_t segment_offset = offset & 0xFFFE;
-
-		// if (emulator.hardware_id == HW_FX_5800P && segment_index > 7) {
-		//	auto off = (segment_index & 7) << 16;
-		//	return (((uint16_t)emulator.chipset.flash_data[off + segment_offset + 1]) << 8) | emulator.chipset.flash_data[off + segment_offset];
-		// }
-		//  Read from rom data?
-
-		auto rom = emulator.chipset.rom_data.data();
-		auto rom_size = emulator.chipset.rom_data.size();
-		switch (emulator.hardware_id) {
-		case HW_ES_PLUS:
-		case HW_SOLARII:
-			if (offset < rom_size)
-				return le_read(rom[offset]);
-			else
-				return 0;
-		case HW_TI_MATH_PRINT:
-		case HW_CLASSWIZ:
-			if (emulator.chipset.SegmentAccess && segment_index == 5)
-				segment_index = 0;
-			if (segment_index < 4) {
-				if (emulator.chipset.remap)
-					return le_read(rom[offset + ((segment_index == 0 && segment_offset < 0x200) ? 0xFE00 : 0)]);
-				else
-					return (segment_index == 0 && segment_offset >= 0xFE00) ? 0xFFFF : le_read(rom[offset]);
-			}
-			return 0;
-		case HW_CLASSWIZ_II: {
-			// The highest code-address bit is ignored; align the instruction word.
-			offset &= 0x7FFFE;
-			segment_index &= 7;
-			if (segment_index == 7) {
-				if (segment_offset >= 0x2000)
-					return 0xFFFF;
-				offset = 0x5E000 + segment_offset;
-			}
-			else if (segment_index == 5 && segment_offset >= 0xE000)
-				return 0xFFFF;
-			// In particular, segments 6/E have no backing in a 0x60000-byte ROM.
-			if (offset >= rom_size || rom_size - offset < sizeof(uint16_t))
-				return 0xFFFF;
-			return le_read(rom[offset]);
-		}
-		case HW_FX_5800P:
-			if (segment_index < 2)
-				return le_read(rom[offset]);
-			if (segment_index >= 8)
-				return le_read(emulator.chipset.flash_data[offset & 0x7ffff]);
-			return 0xFFFF;
-		case HW_EPS6800:
-		case HW_EPS6009:
-		case HW_EPS9500:
-		case HW_EPS6800_W192:
-			return emulator.chipset.epscpu
-				/* ReadCode uses byte offsets on the legacy paths; convert to the
-				 * word address expected by the EPS core. */
-				? emulator.chipset.epscpu->ReadCodeWord(static_cast<uint32_t>(offset >> 1))
-				: 0xffff;
-		default:
-			return 0;
-		}
+		auto& chip=emulator.chipset;
+		// ReadCode uses byte offsets on the legacy paths; ePS owns its words.
+		if (auto* eps=chip.epscpu) return eps->ReadCodeWord(static_cast<uint32_t>(offset>>1));
+		if (emulator.hardware_id==HW_CLASSWIZ_II) offset&=~size_t(1);
+		// Keep the constant-width instruction fetch inline. The debugger's
+		// byte-oriented ResolveCodeImage entry shares the same mapping rules.
+		const auto location=ResolveNxCodeImage(emulator.hardware_id,offset,chip.rom_data.size(),
+			chip.flash_data.size(),chip.SegmentAccess,chip.remap,sizeof(uint16_t));
+		if(!location.backed())return location.storage==CodeStorage::Ones?0xffff:0;
+		const auto& image=location.storage==CodeStorage::Rom?chip.rom_data:chip.flash_data;
+		const auto at=location.offset;
+		if constexpr(std::endian::native==std::endian::little) {
+			uint16_t word;
+			std::memcpy(&word,image.data()+at,sizeof(word));
+			return word;
+		} else return uint16_t(image[at])|(uint16_t(image[at+1])<<8);
 	}
 	uint8_t MMU::ReadData(size_t offset, bool softwareRead) {
 		if (IsEpsFamily(emulator.hardware_id)) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "Plugin.hpp"
+#include "DebugConstraints.hpp"
 #include <map>
 #include <cmath>
 
@@ -11,6 +12,7 @@ struct Tool {
 };
 
 inline std::map<std::string,Tool> defineTools() {
+    using namespace casioemu::debug_constraints;
     std::map<std::string,Tool> tools;
     auto integer=[](uint32_t max,uint32_t min=0)->Json {
         return {{"type","integer"},{"minimum",min},{"maximum",max}};
@@ -30,7 +32,7 @@ inline std::map<std::string,Tool> defineTools() {
     add("launch","Launch or reuse a local model from list_models. Returns active instances.",true,{{"modelId",str}},{"modelId"},false);
     add("stop","Stop an instance. Temporary debug state will be lost.",true);
     add("get_status","Read model, architecture, pause state, PC, registers, clock, LCD and recording status.");
-    add("get_capabilities","Discover memory spaces [name,base,size,bits,mapped], instruction unit and model features.");
+    add("get_capabilities","Discover memory spaces [name,base,size,bits,mapped], architecture, canonical code-to-image ranges, instruction unit, limits and model features.");
     add("pause","Pause CPU execution.",true);
     add("resume","Continue CPU execution.",true);
     add("reset","Reset the calculator and release held keys.",true);
@@ -89,17 +91,17 @@ inline std::map<std::string,Tool> defineTools() {
     add("clear_call_recording","Clear recorded function calls.",true);
     add("list_function_calls","Read up to 256 function groups or calls for one function. Use offset for pagination.",false,
         {{"function",address},{"offset",address}});
-    add("set_cycles_per_second","Set CPU clock rate in Hz.",true,{{"cps",integer(268435456,1)}},{"cps"});
-    add("set_pd_value","Set the hardware PD byte on supported models.",true,{{"value",byte}},{"value"});
+    add("set_cycles_per_second","Set CPU clock rate in Hz.",true,{{"cps",integer(clockHz.max,clockHz.min)}},{"cps"});
+    add("set_pd_value","Set the hardware PD byte on supported models.",true,{{"value",integer(pd.max,pd.min)}},{"value"});
     add("get_display_settings","Read display, fading, residual and audio parameters.");
     add("set_display_settings","Update one or more display parameters on nX models.",true,
-        {{"flashing_threshold",integer(63)},{"buffer_select",integer(2)},
-         {"flashing_brightness",{{"type","number"},{"minimum",1},{"maximum",8}}},
+        {{"flashing_threshold",integer(threshold.max,threshold.min)},{"buffer_select",integer(buffer.max,buffer.min)},
+         {"flashing_brightness",{{"type","number"},{"minimum",brightness.min},{"maximum",brightness.max}}},
          {"fading_enabled",flag},{"fading_coefficient",{{"type","number"},{"minimum",0},{"maximum",1}}},
          {"residual_enabled",flag},{"residual_alpha_scale",{{"type","number"},{"minimum",0},{"maximum",8}}},
          {"audio_enabled",flag}});
     add("get_qr_code","Read current calculator QR data, version and multi-page progress.");
-    add("raise_interrupt","Raise a manual maskable interrupt on supported models.",true,{{"index",integer(63,5)}},{"index"});
+    add("raise_interrupt","Raise a manual maskable interrupt on supported models.",true,{{"index",integer(irq.max,irq.min)}},{"index"});
     add("list_keys","List valid model key codes and keyboard bindings. Use code with press_key or keyboard_code.");
     add("press_key","Tap one key, including release. Use list_keys to find its code.",true,{{"code",byte}},{"code"});
     add("keyboard_key","Hold or release a key by matrix coordinates.",true,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { localBackend } from '../sdk/transport'
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getLcdSettings, setLcdSettings, lcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
+import { getLcdSettings, setLcdSettings, getLcdFrameRates, exportDiagnostics, saveNativeDiagnostics, type LcdSettings } from '../sdk/protocol'
 import { t, languages, locale } from './i18n'
 import { supportsVibration } from './haptics'
 import { keyVibration, buzzerVolume, checkUpdates, stopOnClose, theme } from './preferences'
@@ -12,6 +12,7 @@ const emit=defineEmits<{error:[key:string]}>()
 const props=withDefaults(defineProps<{nativeFiles?:boolean,filePickerReady?:boolean}>(),{nativeFiles:false,filePickerReady:true})
 const lifetime=new AbortController()
 const lcd=ref<LcdSettings>()
+const lcdFrameRates=ref<number[]>([])
 let saved:LcdSettings|undefined
 const busy=ref(false)
 const native=usesNativeWindows(), exporting=ref(false), opening=ref(false)
@@ -35,8 +36,14 @@ async function syncLcd(next?:LcdSettings) {
   if(busy.value)return
   busy.value=true
   try {
-    if(next)await setLcdSettings(next)
-    saved=next??await getLcdSettings()
+    if(next){
+      await setLcdSettings(next)
+      saved=next
+    }else{
+      const [settings,rates]=await Promise.all([getLcdSettings(),lcdFrameRates.value.length?lcdFrameRates.value:getLcdFrameRates()])
+      saved=settings
+      lcdFrameRates.value=rates
+    }
   } catch {
     emit('error','Web.LcdSettingsFailed')
   } finally {

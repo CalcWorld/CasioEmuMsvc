@@ -264,7 +264,7 @@ public:
 			return;
 		}
 		if(name=="hz"){
-			check(value && value<=268435456);
+			check(debug_constraints::clockHz.contains(value));
 			SetDebugClockHz(emu,value);
 			return;
 		}
@@ -276,7 +276,7 @@ public:
 		}
 		using Control=HardwareDebugControl;
 		if(name=="threshold") check(SetDebugHardware(emu,Control::Threshold,value));
-		else if(name=="brightness") check(SetDebugHardware(emu,Control::Brightness,value/100.0));
+		else if(name=="brightness") check(SetDebugHardware(emu,Control::Brightness,value/double(debug_constraints::brightnessScale)));
 		else if(name=="buffer") check(SetDebugHardware(emu,Control::Buffer,value));
 		else if(name=="pd") check(SetDebugHardware(emu,Control::Pd,value));
 		else if(name=="irq") check(SetDebugHardware(emu,Control::Irq,value));

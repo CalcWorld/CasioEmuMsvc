@@ -5,7 +5,7 @@
 #include "Models/ModelLibrary.hpp"
 #include <random>
 #include <fstream>
-#include "Peripheral/LcdPlatform.hpp"
+#include "Peripheral/LcdSettings.hpp"
 #include <thread>
 #ifdef CASIOEMU_SERVER_ONLINE
 #include "Online/OnlineModelPackage.h"
@@ -23,20 +23,13 @@ inline Json panelMetadata(const ModelInfo& model, const std::string& revision) {
 		{"panelSvg",IsSvgInterface(model.interface_path)},{"panelRevision",revision}};
 }
 
-inline bool validLcdSettings(const Json& value) {
-	if (!value.is_object() || value.size()!=2 || !value.contains("ghosting") ||
-		!value.at("ghosting").is_boolean() || !value.contains("fps") || !value.at("fps").is_number_integer()) return false;
-	const auto& fps=value.at("fps");
-	return fps==15 || fps==30 || fps==60 || fps==90 || fps==120 || fps==144;
-}
-
 inline Json readLcdSettings() {
 	std::ifstream file("config/lcd.json");
 	if (file) {
 		auto value=Json::parse(file,nullptr,false);
-		if (validLcdSettings(value)) return value;
+		if (lcd_platform::ValidSettings(value)) return value;
 	}
-	return {{"ghosting",lcd_platform::kDefaultGhosting},{"fps",60}};
+	return lcd_platform::DefaultSettings();
 }
 
 // Tracks live workers, including those removed from the catalog during logout.

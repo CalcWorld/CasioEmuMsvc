@@ -23,8 +23,8 @@ const longLabel='custom_function_name_longer_than_the_old_fixed_instruction_colu
 const custom='fixture_entry',local='.l_4'
 const symbols=[['Ram',ramBase,16,'Named memory'],['Code',64,1,custom],['Code',84,1,longLabel]]
 for(let i=0;i<2000;i++)symbols.push(['Code',512+i*2,1,'test_label_'+i])
-const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte'}
-if(process.env.RAM_UI_ONLY)caps.spaces.push(['Rom',0,ramSize,8,false])
+const caps={spaces:[['Ram',ramBase,ramSize,8,true]],labels:true,liveMemory:true,unit:'byte',architecture:'nX-U16',codeMap:[],limits:{clockExponent:[1,28],clockHz:[1,268435456]}}
+if(process.env.RAM_UI_ONLY){caps.spaces.push(['Rom',0,ramSize,8,false]);caps.codeMap.push(['Rom',0,0,ramSize,1])}
 // T4x explicitly exposes 4-bit WRAM cells; the fixture exercises that same capability.
 if(floatUi)caps.spaces.push(['WRAM',0x100,64,4,true],['All',0,0x12000,8,true])
 const model={id:'1000',modelId:'1000',name:'Synthetic debugger',folder:'synthetic',hardware:5,real:false,

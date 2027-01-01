@@ -5,13 +5,14 @@ import VirtualRows from './VirtualRows.vue'
 import {t} from './i18n'
 
 const p=defineProps<Panel & {jump?:Jump}>()
+const limits=computed(()=>p.caps.limits.bitmap!)
 const width=ref(16),scale=ref(10),first=ref(0),phase=ref(0),capacity=ref(1)
 const canvas=ref<HTMLCanvasElement>(),error=ref('')
 const top=computed(()=>first.value*width.value+phase.value)
 const at=computed(()=>top.value>>>3)
 const offset=computed(()=>top.value&7)
-const rows=computed(()=>Math.min(capacity.value,4096))
-const total=computed(()=>Math.ceil((0x800000-phase.value)/width.value)+capacity.value-1)
+const rows=computed(()=>Math.min(capacity.value,4096,Math.floor((limits.value.maxBytes*8-offset.value)/width.value)))
+const total=computed(()=>Math.ceil(((limits.value.addressMask+1)*8-phase.value)/width.value)+capacity.value-1)
 const ruler=computed(()=>scale.value>3?20:0)
 function seek(bit:number){
   first.value=Math.floor(bit/width.value)
@@ -28,8 +29,8 @@ function setAddress(e:Event,decimal=false){
   if(!(key in draft.value))return
   delete draft.value[key]
   try{
-    const n=decimal?Number(el.value):address(el.value,0xfffff)
-    if(!el.value || !Number.isInteger(n) || n<0 || n>0xfffff)throw Error()
+    const n=decimal?Number(el.value):address(el.value,limits.value.addressMask)
+    if(!el.value || !Number.isInteger(n) || n<0 || n>limits.value.addressMask)throw Error()
     seek(n*8+offset.value)
     error.value=''
   }catch{error.value='Web.Invalid'}
@@ -69,7 +70,7 @@ watchEffect(()=>{
 <section class="tools analysis-view" role="tabpanel" id="panel-bitmap" aria-labelledby="tab-bitmap">
   <div class="bar" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()">
     <label>{{t('BitmapViewer.Address')}}<input size="6" :value="draft.hex??hex(at,5)" @input="edit($event,'hex')" @blur="setAddress($event)"></label>
-    <label>{{t('BitmapViewer.Address_2')}}<input type="number" min="0" max="1048575" :value="draft.dec??at" @input="edit($event,'dec')" @blur="setAddress($event,true)"></label>
+    <label>{{t('BitmapViewer.Address_2')}}<input type="number" min="0" :max="limits.addressMask" :value="draft.dec??at" @input="edit($event,'dec')" @blur="setAddress($event,true)"></label>
   </div>
   <div class="bar sliders">
     <label v-for="(val,key) in options" :key="key">{{t('BitmapViewer.'+key)}}
@@ -83,7 +84,7 @@ watchEffect(()=>{
       <canvas ref="canvas" :style="{width:width*scale+'px',height:rows*scale+'px',marginTop:ruler+'px'}"/>
       <template v-if="ruler">
         <span v-for="n in Math.ceil(width/8)" :key="'x'+n" :style="{left:(n-1)*8*scale+'px',top:0}">{{hex((n-1)*8)}}</span>
-        <span v-for="n in Math.ceil(rows/8)" :key="'y'+n" :style="{left:width*scale+4+'px',top:ruler+(n-1)*8*scale+'px'}">{{hex((at+(n-1)*width)&0xfffff,6)}}</span>
+        <span v-for="n in Math.ceil(rows/8)" :key="'y'+n" :style="{left:width*scale+4+'px',top:ruler+(n-1)*8*scale+'px'}">{{hex((at+(n-1)*width)&limits.addressMask,6)}}</span>
       </template>
     </template>
   </VirtualRows>

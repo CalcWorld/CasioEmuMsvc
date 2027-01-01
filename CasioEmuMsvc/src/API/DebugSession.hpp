@@ -228,8 +228,22 @@ public:
 		if (op=="caps") {
 			J list=J::array();
 			for (auto& s:spaces) if(s.size) list.push_back({s.name,s.base,s.size,s.bits,s.mapped});
+			J codeMap=J::array();
+			for(const auto& range:DebugCodeImageRanges(emu,spaces))
+				codeMap.push_back({range.storage==CodeStorage::Rom?"Rom":"Flash",
+					range.codeByte/range.addressBytes,range.memoryByte,range.byteLength,range.addressBytes});
+			using namespace debug_constraints;
+			auto bounds=[](auto range){return J::array({range.min,range.max});};
+			J limits={{"clockExponent",bounds(clockExponent)},{"clockHz",bounds(clockHz)}};
+			if(HasNxDeviceControls(emu))
+				limits["nx"]={{"threshold",bounds(threshold)},{"brightness",bounds(brightness)},
+					{"brightnessScale",brightnessScale},{"buffer",bounds(buffer)},
+					{"pd",bounds(pd)},{"irq",bounds(irq)}};
+			if(!chip.t4x)limits["bitmap"]={{"addressMask",bitmapAddressMask},{"maxBytes",bitmapMaxBytes}};
+			if(chip.epscpu)limits["traceCapacity"]=bounds(traceRequestCapacity);
 			// SOLAR II has no supported Rop input area; keep its unusable Rop pages hidden.
 			return {{"spaces",list},{"labels",!chip.t4x},{"locks",!chip.t4x},{"trace",!!chip.epscpu},
+				{"architecture",CpuDebugger(emu).Architecture()},{"codeMap",std::move(codeMap)},{"limits",std::move(limits)},
 				{"hardware",true},{"snapshots",true},{"qr",SupportsDebugQr(emu.hardware_id)},
 				{"rop",nx() && HasInputArea(emu.hardware_id)},
 				{"ropCompiler",nx() && HasInputArea(emu.hardware_id)},
@@ -240,7 +254,7 @@ public:
 		if (op=="files") return directory(num(4),num(5));
 		if (op=="bitmap") {
 			require(!chip.t4x);
-			auto at=num(4,0xfffff);
+			auto at=num(4,kBitmapAddressMask);
 			return J::binary(PeekDebugBitmap(emu,at,num(5,kMaxDebugBitmapBytes)));
 		}
 		auto filter=[&](size_t i)->std::optional<uint32_t>{
@@ -368,7 +382,8 @@ public:
 			const auto size=reading?num(6,32768)*2:q.at(6).size();
 			// "Code" is the existing logical MCP code space. The two
 			// physical editor panes must not truncate its Flash coverage.
-			const auto limit=logical && chip.epscpu?chip.epscpu->RomWordCount()*2:it->base+it->size;
+			const auto limit=logical && nx()?kNxCodeAddressBytes:
+				logical && chip.epscpu?chip.epscpu->RomWordCount()*2:it->base+it->size;
 			require(at>=it->base && uint64_t(at)+size<=limit);
 			if (reading) {
 				J words=J::array();
@@ -382,10 +397,19 @@ public:
 			const auto& data=q.at(6);
 			require(data.is_array() && size && size<=65536);
 			for (const auto& byte:data) require(byte.is_number_unsigned() && byte<(1u<<it->bits));
+			// A logical nX write follows the same live program mapping as ReadCode.
+			// Validate every byte before changing any image; raw Rom/Flash editor
+			// writes still address their own storage directly.
+			if(logical && nx())
+				for(size_t i=0;i<size;++i)require(chip.mmu.ResolveCodeImage(at+i).backed());
 			if (!it->mapped) code.invalidate();
 			changed();
 			for (const auto& byte:data) {
-				if (logical && chip.epscpu) {
+				if (logical && nx()) {
+					const auto destination=chip.mmu.ResolveCodeImage(at);
+					auto& image=destination.storage==CodeStorage::Rom?chip.rom_data:chip.flash_data;
+					image[destination.offset]=byte.get<uint8_t>();
+				} else if (logical && chip.epscpu) {
 					const bool flash=at>=kEpsFlashBaseByte && at-kEpsFlashBaseByte<chip.flash_data.size();
 					require(EditEpsCodeByte(chip,at,byte,flash,DebugCodeByteOrder::LowByteFirst,false));
 				} else cell(*it,at,byte.get<int>());
@@ -473,7 +497,8 @@ public:
 		if (op=="run") run(q.at(4).get<std::string>(),num(5));
 		else if (op=="record") {
 			require(chip.epscpu!=nullptr);
-			auto cap=num(5,65536); require(cap>0);
+			auto cap=num(5,debug_constraints::traceRequestCapacity.max);
+			require(cap>=debug_constraints::traceRequestCapacity.min);
 			require(executionTools.ConfigureTrace(flag(4),cap,flag(6)));
 		} else if (op=="exec") {
 			uint32_t a=num(4,chip.t4x?65535:0xffffff);

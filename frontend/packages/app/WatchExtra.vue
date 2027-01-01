@@ -13,7 +13,7 @@ watch(range,n=>rangeDraft.value=n)
 const records=shallowRef<{at:number,total:number,rows:number[][]}>()
 const ram=computed<Space|undefined>(()=>{
   const s=p.caps.spaces.find(s=>s[0]==='Ram')
-  const sp=p.caps.trace?0:state.value?.sp
+  const sp=p.caps.architecture==='ePS'?0:state.value?.sp
   if(!s||sp===undefined||sp<s[1]||sp>=s[1]+s[2])return
   return [s[0],sp,s[2]+s[1]-sp,s[3],s[4]]
 })
@@ -38,7 +38,7 @@ function resizeRange(event:Event){
 function record(enabled:boolean,cap:number,clear=false){
   void act(()=>p.client.tool('record',enabled,cap,clear))
 }
-const ti=computed(()=>p.caps.unit==='word'&&!p.caps.trace)
+const ti=computed(()=>p.caps.architecture==='T4x')
 const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1],s[3]])))
 </script>
 <template>
@@ -64,10 +64,10 @@ const names=computed(()=>new Map(p.symbols.filter(s=>s[0]==='Code').map(s=>[s[1]
         @change="resizeRange" @keydown.enter="($event.target as HTMLInputElement).blur()"></div>
     <MemoryPage v-if="show" v-bind="p" :space="ram" :stack="range" @go="(s,a,k,w)=>emit('go',s,a,k,w)"/>
   </details>
-  <details v-if="caps.trace" @toggle="trace=($event.target as HTMLDetailsElement).open"><summary>{{t('Web.Trace')}}</summary>
+  <details v-if="caps.limits.traceCapacity" @toggle="trace=($event.target as HTMLDetailsElement).open"><summary>{{t('Web.Trace')}}</summary>
     <div class="bar">
       <input type="checkbox" :checked="state.trace" @change="record(!state.trace,state.capacity)">
-      <input type="number" min="1" max="65536" :key="state.capacity" :defaultValue="state.capacity" @change="record(state.trace,+($event.target as HTMLInputElement).value)">
+      <input type="number" :min="caps.limits.traceCapacity[0]" :max="caps.limits.traceCapacity[1]" :key="state.capacity" :defaultValue="state.capacity" @change="record(state.trace,+($event.target as HTMLInputElement).value)">
       <button @click="offset=0;record(state.trace,state.capacity,true)">{{t('MemBP.ClearRec')}}</button>
       {{records?.total}}
     </div>

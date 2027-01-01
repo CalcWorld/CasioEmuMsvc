@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,shallowRef,watch,nextTick,onBeforeUnmount} from 'vue'
 import {address,hex,useActions,useStream,useHighlights,type Jump,type Panel} from './debug'
-import {memoryWriteBlockCells,type Space,type LiveData} from '../sdk'
+import {memoryWriteBlockCells,codeToMemory,memoryToCode,type Space,type LiveData} from '../sdk'
 import VirtualRows from './VirtualRows.vue'
 import MemoryRow from './MemoryRow.vue'
 import {memoryCellClasses,parseHexCells,type MemoryCell} from './memory-cells'
@@ -41,17 +41,11 @@ const display=(n:number)=>upper.value?hex(n,bits/4):hex(n,bits/4).toLowerCase()
 const char=(b:number)=>b>=32&&b<127?String.fromCharCode(b):'.'
 const show=(v:number)=>!hexii.value?display(v):v===0?'  ':v===255?'##':char(v)==='.'?display(v):'.'+char(v)
 // Match GetCommonMemLabels declaration order, independent of the viewport.
-const spans=computed(()=>p.symbols.filter(l=>
-  mapped?l[0]==='Ram'||(l[0]==='SFR'&&l[2]<=512):name==='Rom'&&l[0]==='Code'
-).map((l,i)=>{
-  const from=mapped?l[1]:romOffset(l[1])
-  return {from,end:from+(mapped?l[2]:2),label:l[3],alternate:i%2===1}
-}))
-function romOffset(addr:number){
-  if(p.caps.unit==='word')return addr*2
-  if(addr>=0x70000&&addr<0x72000&&p.space[2]===0x60000)return addr-0x12000
-  return addr
-}
+const spans=computed(()=>p.symbols.flatMap(l=>{
+  if(mapped)return l[0]==='Ram'||(l[0]==='SFR'&&l[2]<=512)?[{from:l[1],end:l[1]+l[2],label:l[3]}]:[]
+  const dest=l[0]==='Code'?codeToMemory(p.caps.codeMap,l[1]):undefined
+  return dest&&dest[0]===name?[{from:dest[1],end:dest[1]+2,label:l[3]}]:[]
+}).map((span,i)=>({...span,alternate:i%2===1})))
 const symbol=(a:number)=>spans.value.find(l=>l.from<=a&&a<l.end)
 function byte(a:number){
   const r=page.value
@@ -69,9 +63,13 @@ const pointers=computed(()=>{
   }
   if(p.execution){
     const r=p.execution
-    const shift=name==='Flash'&&!p.caps.advanced?0x80000:0
-    if(r.lr!==undefined)mark(romOffset(r.lr)-shift,'LR')
-    mark(romOffset(r.pc)-shift,'PC')
+    function markCode(a:number|undefined,label:string){
+      if(a===undefined)return
+      const dest=codeToMemory(p.caps.codeMap,a)
+      if(dest?.[0]===name)mark(dest[1],label)
+    }
+    markCode(r.lr,'LR')
+    markCode(r.pc,'PC')
   }
   return marks
 })
@@ -352,12 +350,12 @@ const rows=computed<Map<number,MemoryCell[]>>(previous=>{
   }
   return result
 })
-function codeAddress(){
+const codeAddress=computed(()=>{
   const a=sel.value
-  if(name==='Flash'&&!p.caps.advanced)return a+0x80000
-  if(name==='Rom'&&!p.caps.advanced&&a>=0x5e000&&a<0x60000)return a+0x12000
+  if(name==='Rom'||name==='Flash')return memoryToCode(p.caps.codeMap,name,a)
+  // The existing jump from non-code data is a numeric address convenience.
   return Math.floor(a/(p.caps.unit==='word'&&!mapped?2:1))
-}
+})
 function monitor(write:boolean){
   const a=sel.value
   void act(async()=>{
@@ -393,7 +391,7 @@ function monitor(write:boolean){
       <button @click="monitor(true)">{{t('HexEditors.ContextMenu.MonitorWrite')}}</button>
       <button v-if="caps.locks" @click="emit('go','locks',sel)">{{t('Web.Locks')}}</button>
     </template>
-    <button @click="emit('go','code',codeAddress())">{{t('Web.Code')}} ↗</button>
+    <button :disabled="codeAddress===undefined" @click="codeAddress!==undefined&&emit('go','code',codeAddress)">{{t('Web.Code')}} ↗</button>
     <button v-if="stack" @click="emit('go',name,sel)">{{name}} ↗</button>
   </div>
   <VirtualRows ref="grid" class="hex-view" @contextmenu.prevent.stop v-model:first="first" :total="total"

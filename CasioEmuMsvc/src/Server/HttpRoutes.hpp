@@ -264,10 +264,13 @@ private:
 		route("GET","/api/settings/lcd",[this](const Request&,Response& res) {
 			reply(res,instances.slots.displaySettings());
 		});
+		route("GET","/api/settings/lcd/rates",[](const Request&,Response& res) {
+			reply(res,lcd_platform::kFrameRates);
+		});
 		route("PUT","/api/settings/lcd",[this](const Request& req,Response& res) {
-			if (req.body.size()>256) { res.status=413; return; }
+			if (req.body.size()>lcd_platform::kSettingsBytes) { res.status=413; return; }
 			auto value=Json::parse(req.body,nullptr,false);
-			if (!validLcdSettings(value)) { res.status=400; return; }
+			if (!lcd_platform::ValidSettings(value)) { res.status=400; return; }
 			instances.slots.saveDisplaySettings(value);
 			res.status=204;
 		});

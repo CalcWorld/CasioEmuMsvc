@@ -290,7 +290,8 @@ void WatchWindow::RenderCore() {
 		ImGui::SameLine();
 		const bool clear=ImGui::Button("Clear trace");
 		if (flip || resize || clear)
-			debugger.ConfigureTrace(active,static_cast<unsigned>(std::clamp(capacity,0,65536)),clear);
+			debugger.ConfigureTrace(active,static_cast<unsigned>(std::clamp(capacity,0,
+				static_cast<int>(casioemu::debug_constraints::traceMaxCapacity))),clear);
 	}
 	if (!m_emu->GetPaused()) {
 		ShowRX();

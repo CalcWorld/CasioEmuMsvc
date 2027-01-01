@@ -3,7 +3,7 @@
 #include "Models/ModelLibrary.hpp"
 #include "Ext/3rd_licenses.h"
 #include "API/NativeSession.hpp"
-#include "Peripheral/LcdPlatform.hpp"
+#include "Peripheral/LcdSettings.hpp"
 #include "Platform/Clock.hpp"
 #include <unordered_map>
 #include "API/DebugHardware.hpp"
@@ -981,7 +981,30 @@ namespace {
 		if (!channel && op == "library") {
 			// The worker stages large input files in MEMFS, outside the command stack.
 			const auto action = cmd.at(1).get<std::string>();
+			if (action == "lcdPolicy")
+				return {{"settings",lcd_platform::DefaultSettings()},{"rates",lcd_platform::kFrameRates},
+					{"maxBytes",lcd_platform::kSettingsBytes}};
+			if (action == "lcdSettings") {
+				const auto body=cmd.at(2).get<std::string>();
+				if (body.size()>lcd_platform::kSettingsBytes) return {{"error","invalid"},{"status",413}};
+				auto value=Json::parse(body,nullptr,false);
+				if (!lcd_platform::ValidSettings(value)) throw library::ServiceError(library::Failure::invalid,"invalid");
+				return value;
+			}
 			const auto path = cmd.at(2).get<std::string>();
+			if (action == "fileManifest" || action == "validateFiles") {
+				std::ifstream input("/tmp/import-files.json",std::ios::binary);
+				if (!input) throw library::ServiceError(library::Failure::invalid,"invalid-model");
+				std::string text(library::maxImportManifestBytes+1,'\0');
+				input.read(text.data(),text.size());
+				text.resize(static_cast<std::size_t>(input.gcount()));
+				const auto manifest=library::parseImportManifest(text);
+				if (action == "validateFiles") {
+					library::validateStagedImport(path,manifest);
+					return true;
+				}
+				return {{"folder",manifest.folder},{"files",manifest.files}};
+			}
 			if (action == "startup") return Json{{"notice",startup_copyright_warn},{"licenses",licenses_str},{"tag",""},{"commit",""}};
 			if (action == "editor") return library::readEditor(path);
 			if (action == "save") {
