@@ -190,6 +190,10 @@ def model_editor_smoke(base, parent):
     cfg.write_text(json.dumps(data))
     code, original = call(route)
     assert code == 200
+    known = ["cycles_per_second","timer1_source_hz","timer_cycle_divisor","ice_timer_scheduling",
+             "limit_spd","is_unpacked_nibbles","ti_dram_banks","port_b_input_mask","port_b_input_value",
+             "port_c_input_mask","port_c_input_value"]
+    assert original["knownExtraKeys"] == known
     _, draft = call(route)
     draft["general"]["name"] += " saved"
     draft["keys"][0]["keyname"] = "F8"
@@ -201,11 +205,15 @@ def model_editor_smoke(base, parent):
     assert (cfg.parent / "config.json.bak").is_file()
     assert (cfg.parent / "config.bin.bak").is_file()
     assert call(route, original)[0] == 409
-    draft = dict(saved, extra=[["custom", "one"], ["custom", "two"]])
-    assert call(route, draft)[0] == 422
+    before_extra = cfg.read_bytes(), (cfg.parent / "config.bin").read_bytes()
+    for invalid in [[["custom", "one"], ["custom", "two"]], [["", "x"]], [[" \t", "x"]]]:
+        code, problem = call(route, dict(saved, extra=invalid))
+        assert code == 422 and problem["error"] == "extra" and problem["field"] == "extra"
+        assert (cfg.read_bytes(), (cfg.parent / "config.bin").read_bytes()) == before_extra
+    draft = dict(saved)
     draft["extra"] = [["custom", "one"]]
     code, saved = call(route, draft)
-    assert code == 200 and saved["extra"] == draft["extra"]
+    assert code == 200 and saved["extra"] == draft["extra"] and saved["knownExtraKeys"] == known
     assert json.loads(cfg.read_bytes())["extra"] == {"custom": "one"}
     saved["extra"] = []
     assert call(route, saved)[0] == 200
@@ -224,7 +232,7 @@ def model_editor_smoke(base, parent):
     assert cache.read_bytes() == previous
     cfg.write_bytes(source)
     code, loaded = call(route, {"reloadJson": True})
-    assert code == 200 and loaded["general"]["name"] == data["model_name"]
+    assert code == 200 and loaded["general"]["name"] == data["model_name"] and loaded["knownExtraKeys"] == known
     assert cfg.read_bytes() == source and cache.read_bytes() != previous
     assert call(route)[1]["general"]["name"] == data["model_name"]
     good_config = cfg.read_bytes()
@@ -624,6 +632,8 @@ def run(executable, webroot, use_classic_entry=True, browser=False, api_only=Fal
                     env["CASIOEMU_TEST_PAUSED_PID"] = str(work / "paused-worker.pid")
                     subprocess.run(["node", "frontend/test/model-editor-native.mjs"],
                                    env=env, cwd=REPO, timeout=65, check=True)
+                    subprocess.run(["node", "frontend/test/model-editor-extra.mjs"],
+                                   env=env, cwd=REPO, timeout=95, check=True)
                 assert not list(model_dir.rglob(".casioemu-session.lock")), "Unexpected model writer lock file"
             finally:
                 # If the Node test itself timed out after pausing its own

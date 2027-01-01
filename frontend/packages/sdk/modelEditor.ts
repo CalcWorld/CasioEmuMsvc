@@ -11,7 +11,7 @@ export type EditorGeneral = {
 }
 export type EditorModel = {
   panelRevision:string, revision:string, folder:string, board:boolean, panelSvg?:boolean, boardSource:boolean, boardPath:string,
-  hasJson:boolean, extra:[string,string][], general:EditorGeneral, keys:EditorKey[], sprites:EditorSprite[], status:EditorStatus[],
+  hasJson:boolean, knownExtraKeys:string[], extra:[string,string][], general:EditorGeneral, keys:EditorKey[], sprites:EditorSprite[], status:EditorStatus[],
   defs:string, hardwareOptions:[number,string][]
 }
 export class ModelEditError extends Error {

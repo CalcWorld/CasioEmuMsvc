@@ -1,3 +1,4 @@
+#include "Models/ModelExtraKeys.hpp"
 #include "Server/DebugCommand.hpp"
 #include "Server/Subscriptions.hpp"
 #include "Models/ModelLibrary.hpp"
@@ -251,23 +252,23 @@ namespace {
 				std::snprintf(buffer, sizeof(buffer), "0x%02X", static_cast<unsigned int>(value));
 				return std::string(buffer);
 			};
-			model.extra["port_b_input_mask"] = hexByte(g_web_eps_config.port_b_mask);
-			model.extra["port_b_input_value"] = hexByte(g_web_eps_config.port_b_value);
-			model.extra["port_c_input_mask"] = hexByte(g_web_eps_config.port_c_mask);
-			model.extra["port_c_input_value"] = hexByte(g_web_eps_config.port_c_value);
+			model.extra[casioemu::model_extra::PortBInputMask] = hexByte(g_web_eps_config.port_b_mask);
+			model.extra[casioemu::model_extra::PortBInputValue] = hexByte(g_web_eps_config.port_b_value);
+			model.extra[casioemu::model_extra::PortCInputMask] = hexByte(g_web_eps_config.port_c_mask);
+			model.extra[casioemu::model_extra::PortCInputValue] = hexByte(g_web_eps_config.port_c_value);
 			if (g_web_eps_config.cycles_per_second > 0)
-				model.extra["cycles_per_second"] = std::to_string(g_web_eps_config.cycles_per_second);
+				model.extra[casioemu::model_extra::CyclesPerSecond] = std::to_string(g_web_eps_config.cycles_per_second);
 			if (g_web_eps_config.timer1_source_hz > 0)
-				model.extra["timer1_source_hz"] = std::to_string(g_web_eps_config.timer1_source_hz);
+				model.extra[casioemu::model_extra::Timer1SourceHz] = std::to_string(g_web_eps_config.timer1_source_hz);
 			if (g_web_eps_config.timer_cycle_divisor > 0)
-				model.extra["timer_cycle_divisor"] = std::to_string(g_web_eps_config.timer_cycle_divisor);
+				model.extra[casioemu::model_extra::TimerCycleDivisor] = std::to_string(g_web_eps_config.timer_cycle_divisor);
 			if (g_web_eps_config.ice_timer_scheduling)
-				model.extra["ice_timer_scheduling"] = "1";
+				model.extra[casioemu::model_extra::IceTimerScheduling] = "1";
 		}
 		if (hardware_id == casioemu::HW_TI_MULTI_VIEW)
-			model.extra["ti_dram_banks"] = std::to_string(g_web_ti_dram_banks);
+			model.extra[casioemu::model_extra::TiDramBanks] = std::to_string(g_web_ti_dram_banks);
 		if (!real_hardware) {
-			model.extra["limit_spd"] = "1";
+			model.extra[casioemu::model_extra::LimitSpeed] = "1";
 		}
 		const int ko_count = casioemu::IsEpsFamily(hardware_id) ? 16 : 8;
 		const int ki_count = hardware_id == casioemu::HW_TI_MATH_PRINT || hardware_id == casioemu::HW_TI_MULTI_VIEW ? 16 : 8;

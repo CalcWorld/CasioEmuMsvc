@@ -1,3 +1,4 @@
+#include "Models/ModelExtraKeys.hpp"
 #include "ModelFirmware.hpp"
 #include "Platform/Clock.hpp"
 #include "Chipset.hpp"
@@ -83,17 +84,17 @@ namespace casioemu {
 			}
 			return fallback;
 		};
-		const uint8_t port_c_input_mask = parse_byte_extra("port_c_input_mask", 0);
-		const uint8_t port_c_input_value = parse_byte_extra("port_c_input_value", 0);
-		const uint8_t port_b_input_mask = parse_byte_extra("port_b_input_mask", 0);
-		const uint8_t port_b_input_value = parse_byte_extra("port_b_input_value", 0);
+		const uint8_t port_c_input_mask = parse_byte_extra(model_extra::PortCInputMask, 0);
+		const uint8_t port_c_input_value = parse_byte_extra(model_extra::PortCInputValue, 0);
+		const uint8_t port_b_input_mask = parse_byte_extra(model_extra::PortBInputMask, 0);
+		const uint8_t port_b_input_value = parse_byte_extra(model_extra::PortBInputValue, 0);
 		epscpu->SetPortBInput(port_b_input_mask, port_b_input_value);
 		epscpu->SetPortCInput(port_c_input_mask, port_c_input_value);
-		const auto ice_timer_entry = emulator.ModelDefinition.extra.find("ice_timer_scheduling");
+		const auto ice_timer_entry = emulator.ModelDefinition.extra.find(model_extra::IceTimerScheduling);
 		const bool ice_timer_scheduling = ice_timer_entry != emulator.ModelDefinition.extra.end() &&
 			ice_timer_entry->second != "0" && ice_timer_entry->second != "false";
 		epscpu->SetIceTimerScheduling(ice_timer_scheduling);
-		const auto timer_divisor = emulator.ModelDefinition.extra.find("timer_cycle_divisor");
+		const auto timer_divisor = emulator.ModelDefinition.extra.find(model_extra::TimerCycleDivisor);
 		if (timer_divisor != emulator.ModelDefinition.extra.end()) {
 			try {
 				size_t consumed = 0;
@@ -180,7 +181,7 @@ namespace casioemu {
 				mmu.GenerateSegmentDispatch(segment_index);
 		}
 		else if (emulator.hardware_id == HW_TI_MULTI_VIEW) {
-			const auto banks = emulator.ModelDefinition.extra.find("ti_dram_banks");
+			const auto banks = emulator.ModelDefinition.extra.find(model_extra::TiDramBanks);
 			unsigned dram_banks = 8;
 			if (banks != emulator.ModelDefinition.extra.end()) {
 				const auto& value = banks->second;

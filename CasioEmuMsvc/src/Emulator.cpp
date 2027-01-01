@@ -1,3 +1,4 @@
+#include "Models/ModelExtraKeys.hpp"
 #include "Emulator.hpp"
 #include "Peripheral/Screen.hpp"
 #include "Chipset/T4xCore.hpp"
@@ -37,7 +38,7 @@ namespace casioemu {
 
 		unsigned int GetEpsCyclesPerSecond(const ModelInfo& model) {
 			constexpr unsigned int default_cycles_per_second = 100000;
-			const auto iter = model.extra.find("cycles_per_second");
+			const auto iter = model.extra.find(model_extra::CyclesPerSecond);
 			if (iter == model.extra.end())
 				return default_cycles_per_second;
 
@@ -56,7 +57,7 @@ namespace casioemu {
 		}
 
 		unsigned int GetEpsTimer1SourceHz(const ModelInfo& model) {
-			const auto iter = model.extra.find("timer1_source_hz");
+			const auto iter = model.extra.find(model_extra::Timer1SourceHz);
 			if (iter == model.extra.end())
 				return 0;
 
@@ -76,7 +77,7 @@ namespace casioemu {
 
 		bool ShouldLimitSpeed(const ModelInfo& model) {
 			return model.hardware_id == HW_TI_MULTI_VIEW || IsEpsFamily(model.hardware_id) || model.real_hardware ||
-				model.extra.find("limit_spd") != model.extra.end();
+				model.extra.find(model_extra::LimitSpeed) != model.extra.end();
 		}
 
 		unsigned int GetTimerInterval(int hardware_id) {

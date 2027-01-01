@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Models/ModelExtraKeys.hpp"
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +18,7 @@ inline constexpr bool ValidT4xRomSize(std::uintmax_t bytes) {
 }
 
 inline bool UnpackedEpsRom(const ModelInfo& model) {
-    const auto it = model.extra.find("is_unpacked_nibbles");
+    const auto it = model.extra.find(model_extra::UnpackedNibbles);
     return it != model.extra.end() && it->second != "0" && it->second != "false";
 }
 

@@ -70,6 +70,31 @@ expectOk(manifest([entries[0],entries[1]]))
 expectInvalid(command('validateFiles','/test-import')) // ROM not in selected manifest
 console.log('PASS real WASM shared manifest limits, duplicate/unsafe paths, resources, bin-first startup and strict imports')
 
+const editor=()=>expectOk(command('editor','/test-import'))
+const saveEditor=change=>{
+  FS.writeFile('/tmp/editor.json',JSON.stringify(change))
+  return command('save','/test-import')
+}
+const edit0=editor(), keys=['cycles_per_second','timer1_source_hz','timer_cycle_divisor','ice_timer_scheduling',
+  'limit_spd','is_unpacked_nibbles','ti_dram_banks','port_b_input_mask','port_b_input_value','port_c_input_mask','port_c_input_value']
+assert.deepEqual(edit0.knownExtraKeys,keys)
+const configBefore=FS.readFile('/test-import/config.json'), binBefore=FS.readFile('/test-import/config.bin')
+for(const extra of [[['custom','a'],['custom','b']],[['','bad']],[[' \t','bad']]]){
+  const error=saveEditor({...edit0,extra})
+  assert.equal(error.status,422)
+  assert.equal(error.field,'extra')
+  assert.deepEqual(FS.readFile('/test-import/config.json'),configBefore)
+  assert.deepEqual(FS.readFile('/test-import/config.bin'),binBefore)
+}
+const arbitrary=[['custom-unknown','opaque']]
+assert.deepEqual(expectOk(saveEditor({...edit0,extra:arbitrary})).extra,arbitrary)
+assert.deepEqual(editor().extra,arbitrary)
+assert.deepEqual(expectOk(saveEditor({reloadJson:true})).knownExtraKeys,keys)
+FS.writeFile('/test-import/config.json',configBefore)
+expectOk(saveEditor({reloadJson:true}))
+assert.deepEqual(editor().extra,edit0.extra)
+console.log('PASS real WASM editor core suggestions, arbitrary extras, atomic invalid rejection and explicit JSON reload')
+
 const policy=expectOk(command('lcdPolicy'))
 assert.deepEqual(policy.settings,{ghosting:false,fps:60})
 assert.deepEqual(policy.rates,[15,30,60,90,120,144])

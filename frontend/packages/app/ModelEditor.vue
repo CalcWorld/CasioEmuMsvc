@@ -4,6 +4,7 @@ import type { Rect } from '../sdk'
 import { normalizeBinding } from '../sdk/input'
 import { bindingName, kikoHex, loadEditorModel, reloadEditorJson, ModelEditError, saveEditorModel, type EditorModel } from '../sdk/modelEditor'
 import EditorRect from './EditorRect.vue'
+import ExtraKeyInput from './ExtraKeyInput.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
 import { t } from './i18n'
 
@@ -15,6 +16,7 @@ const loading=ref(true), saving=ref(false), saved=ref(false), problem=ref<ModelE
 const keyIndex=ref(-1), spriteName=ref(''), statusName=ref(''), query=ref(''), statusQuery=ref('')
 const capture=ref(false), captureField=ref<HTMLElement>(), binding=ref<HTMLInputElement>()
 const heading=ref<HTMLElement>(), tabs=ref<HTMLElement>(), confirmation=ref<HTMLDialogElement>()
+const extraDetails=ref<HTMLDetailsElement>()
 const confirmAction=ref<'back'|'revert'|'reload'|'json'>('back')
 const keyText=ref('')
 const copy=(m:EditorModel):EditorModel=>JSON.parse(JSON.stringify(m))
@@ -28,15 +30,59 @@ const status=computed(()=>model.value?.status.find(s=>s.name===statusName.value)
 const statusChanged=computed(()=>status.value?.index!==original.value?.status.find(s=>s.name===statusName.value)?.index)
 const selectedSprite=computed(()=>model.value?.sprites.find(s=>s.name===(tab.value==='status'?
   (statusChanged.value?'':statusName.value):spriteName.value)))
-const extraKeys=['cycles_per_second','timer1_source_hz','timer_cycle_divisor','ice_timer_scheduling',
-  'limit_spd','is_unpacked_nibbles','ti_dram_banks','port_b_input_mask','port_b_input_value','port_c_input_mask','port_c_input_value']
-const invalidExtra=computed(()=>{
-  const keys=model.value?.extra.map(([key])=>key.trim())??[]
-  return keys.includes('') || new Set(keys).size!==keys.length
+type ExtraPair=EditorModel['extra'][number]
+const extraIds=new WeakMap<ExtraPair,number>()
+let nextExtraId=0
+const editedExtra=new Set<number>()
+const checkedExtra=ref(new Set<number>())
+function extraId(pair:ExtraPair) {
+  let id=extraIds.get(pair)
+  if(id===undefined){id=++nextExtraId;extraIds.set(pair,id)}
+  return id
+}
+const extraCounts=computed(()=>{
+  const counts=new Map<string,number>()
+  for(const [key] of model.value?.extra??[]){
+    const name=key.trim()
+    counts.set(name,(counts.get(name)??0)+1)
+  }
+  return counts
 })
-const valid=computed(()=>{
+function invalidKey(pair:ExtraPair) {
+  const name=pair[0].trim()
+  return !name || (extraCounts.value.get(name)??0)>1
+}
+const invalidExtra=computed(()=>model.value?.extra.some(invalidKey)??false)
+function extraOptions(pair:ExtraPair) {
+  const own=pair[0].trim()
+  return (model.value?.knownExtraKeys??[]).filter(key=>(extraCounts.value.get(key)??0)-Number(key===own)===0)
+}
+function editExtraKey(pair:ExtraPair,text:string) {
+  if(pair[0]===text) return
+  pair[0]=text
+  const id=extraId(pair)
+  editedExtra.add(id)
+  checkedExtra.value.delete(id)
+}
+function finishExtra(pair:ExtraPair) {
+  const id=extraId(pair)
+  if(editedExtra.has(id)&&invalidKey(pair)) checkedExtra.value.add(id)
+}
+function finishExtraValue(pair:ExtraPair) {
+  editedExtra.add(extraId(pair))
+  finishExtra(pair)
+}
+async function checkExtras() {
+  const bad=model.value?.extra.filter(invalidKey)??[]
+  for(const pair of bad) checkedExtra.value.add(extraId(pair))
+  chooseTab('general')
+  await nextTick()
+  if(extraDetails.value) extraDetails.value.open=true
+  extraDetails.value?.querySelector<HTMLInputElement>('[aria-invalid=true]')?.focus()
+}
+const validNumbers=computed(()=>{
   const m=model.value
-  return !m || !invalidExtra.value && [m.general.hardware,m.general.csrMask,m.general.pdValue,...m.general.ink,
+  return !m || [m.general.hardware,m.general.csrMask,m.general.pdValue,...m.general.ink,
     ...m.keys.flatMap(k=>[k.kiko,...k.rect]),...m.sprites.flatMap(s=>[...s.source,...s.dest]),
     ...m.status.map(s=>s.index)].every(Number.isInteger)
 })
@@ -61,6 +107,8 @@ const color=computed(()=>{
 function setData(data:EditorModel) {
   original.value=data
   model.value=copy(data)
+  editedExtra.clear()
+  checkedExtra.value.clear()
   if (keyIndex.value>=data.keys.length) keyIndex.value=-1
   if (!data.sprites.some(s=>s.name===spriteName.value))
     spriteName.value=data.sprites.find(s=>s.name!=='rsd_interface')?.name??data.sprites[0]?.name??''
@@ -75,7 +123,8 @@ async function load() {
   finally {loading.value=false}
 }
 async function save(fromJson=false) {
-  if (!model.value || saving.value || (!fromJson && (!dirty.value || !valid.value))) return
+  if (!model.value || saving.value || (!fromJson && (!dirty.value || !validNumbers.value))) return
+  if (!fromJson && invalidExtra.value) {void checkExtras();return}
   saving.value=true
   saved.value=false
   problem.value=undefined
@@ -216,7 +265,7 @@ const fieldLabel:Record<string,string> = {
           <button class="tool-action revert" type="button" @click="confirm('revert')" :disabled="saving||!dirty">
             {{ t('Web.Editor.Revert') }}
           </button>
-          <button class="tool-action primary save" type="button" @click="save()" :disabled="!dirty||!valid||saving||loading">
+          <button class="tool-action primary save" type="button" @click="save()" :disabled="!dirty||!validNumbers||saving||loading">
             {{ t(saving?'Web.Editor.Saving':saved&&!dirty?'Web.Editor.Saved':'Button.Save') }}
           </button>
         </div>
@@ -250,7 +299,7 @@ const fieldLabel:Record<string,string> = {
           <p v-if="problem.detail" class="native-detail">{{ problem.detail }}</p>
           <button v-if="problem.code==='stale'" class="tool-action" type="button" @click="confirm('reload')">{{ t('Button.Refresh') }}</button>
         </div>
-        <p v-else-if="!valid" class="editor-alert" role="status">{{ t(invalidExtra?'Web.Editor.ExtraError':'Web.Editor.RangeError') }}</p>
+        <p v-else-if="!validNumbers" class="editor-alert" role="status">{{ t('Web.Editor.RangeError') }}</p>
         <p v-if="running" class="editor-note running-note">{{ t('Web.Editor.NextLaunch') }}</p>
         <fieldset class="inspector-fields" :disabled="saving">
           <template v-if="tab==='general'">
@@ -305,12 +354,14 @@ const fieldLabel:Record<string,string> = {
                 </label>
               </div>
             </details>
-            <details class="editor-details">
+            <details ref="extraDetails" class="editor-details">
               <summary>{{ t('Web.Editor.Extra') }}</summary>
-              <datalist id="extra-keys"><option v-for="key in extraKeys" :key="key" :value="key"/></datalist>
-              <div v-for="(pair,i) in model.extra" :key="i" class="extra-row field">
-                <input v-model="pair[0]" list="extra-keys" :aria-label="t('Web.Editor.Param')" :placeholder="t('Web.Editor.Param')" spellcheck="false" autocomplete="off">
-                <input v-model="pair[1]" :aria-label="t('Web.Editor.ParamValue')" :placeholder="t('Web.Editor.ParamValue')" spellcheck="false">
+              <div v-for="(pair,i) in model.extra" :key="extraId(pair)" class="extra-row field">
+                <ExtraKeyInput :model-value="pair[0]" :options="extraOptions(pair)"
+                  :invalid="checkedExtra.has(extraId(pair))&&invalidKey(pair)"
+                  @update:model-value="editExtraKey(pair,$event)" @finish="finishExtra(pair)"/>
+                <input v-model="pair[1]" :aria-label="t('Web.Editor.ParamValue')" :placeholder="t('Web.Editor.ParamValue')" spellcheck="false"
+                  @change="finishExtraValue(pair)" @blur="finishExtra(pair)">
                 <button type="button" class="tool-action" :aria-label="t('Rop.Remove')" @click="model.extra.splice(i,1)">×</button>
               </div>
               <button type="button" class="tool-action" @click="model.extra.push(['',''])">＋ {{ t('Web.Editor.AddParam') }}</button>
@@ -451,14 +502,14 @@ const fieldLabel:Record<string,string> = {
 .rom-names a { color:var(--accent); text-decoration:underline; text-underline-offset:3px; }
 .form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .field { display:block; width:100%; min-width:0; max-width:none; margin:0; border:0; border-radius:0; background:none; padding:0; color:var(--secondary); font-weight:600; }
-.field input,.field select,.binding-row input { display:block; margin-top:5px; width:100%; min-width:0; min-height:41px; padding:7px 10px; border:1px solid var(--outline); border-radius:4px; background:var(--surface); font:inherit; color:var(--text); }
-.field input:focus-visible,.field select:focus-visible,.binding-row input:focus-visible,.check-field input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.field input,.field :deep(.extra-key input),.field select,.binding-row input { display:block; margin-top:5px; width:100%; min-width:0; min-height:41px; padding:7px 10px; border:1px solid var(--outline); border-radius:4px; background:var(--surface); font:inherit; color:var(--text); }
+.field input:focus-visible,.field :deep(.extra-key input:focus-visible),.field select:focus-visible,.binding-row input:focus-visible,.check-field input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .field .path { font:13px ui-monospace,monospace; }
 .field.ink { grid-column:1/-1; }
 .ink span { display:flex; align-items:center; gap:8px; margin-top:5px; font-weight:400; }
 .field.ink input { width:42px; margin:0; padding:3px; cursor:pointer; }
-.field.extra-row { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr) auto; gap:8px; margin-bottom:8px; }
-.extra-row input { margin:0; font-weight:400; }
+.field.extra-row { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr) auto; align-items:start; gap:8px; margin-bottom:8px; }
+.extra-row input,.extra-row :deep(.extra-key input) { margin:0; font-weight:400; }
 .field.code-field { max-width:250px; }
 .asset-fields { border:0; border-top:1px solid var(--control); margin:2px 0 0; padding:9px 0 0; min-width:0; display:grid; gap:10px; }
 .asset-fields legend { padding:0 9px 0 0; font-weight:600; }
@@ -509,7 +560,7 @@ const fieldLabel:Record<string,string> = {
   .editor-tabs { border-radius:6px; gap:10px; padding:0 9px; }
   .editor-tabs button { padding:8px 6px; min-height:44px; }
   .editor-inspector { border:1px solid var(--line); border-radius:6px; padding:12px; }
-  .field input,.field select,.binding-row input { font-size:16px; }
+  .field input,.field :deep(.extra-key input),.field select,.binding-row input { font-size:16px; }
   .field .path { font-size:16px; }
   .flags { grid-template-columns:1fr; }
 }

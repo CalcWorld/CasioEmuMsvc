@@ -2,6 +2,7 @@
 
 #include "KeyboardLayout.hpp"
 #include "ModelConfig.h"
+#include "ModelExtraKeys.hpp"
 #include "../../third_party/nlohmann/json.hpp"
 #include <algorithm>
 #include <climits>
@@ -91,6 +92,7 @@ namespace casioemu::local_editor {
 			{"board",!m.board_path.empty()},{"boardSource",HasBoardSource(folder,m)},{"boardPath",m.board_path},
 			{"hasJson",fs::is_regular_file(folder / MODEL_CONFIG_JSON)},
 			{"extra",std::vector<std::pair<std::string,std::string>>(m.extra.begin(),m.extra.end())},
+			{"knownExtraKeys",model_extra::Known},
 			{"panelSvg",IsSvgInterface(m.interface_path)},
 			{"hardwareOptions",std::move(hardware)},{"keys",std::move(keys)},{"sprites",std::move(sprites)},
 			{"status",std::move(status)},{"defs",std::move(defs)},

@@ -22,7 +22,7 @@ import { usePackageManagement } from './launcher/usePackageManagement'
 import { localBackend, nativeBridge, nativeFileRequest } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
-defineProps<{inactive?:boolean}>()
+const props=defineProps<{inactive?:boolean}>()
 // Keep card geometry and the filter state while the WebView is hidden.
 const pageVisible=ref(!document.hidden)
 function visibility(){pageVisible.value=!document.hidden}
@@ -69,6 +69,22 @@ const PluginManager=import.meta.env.MODE==='wasm'?null:defineAsyncComponent(()=>
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 const editor=ref<InstanceType<typeof ModelEditor>>()
 const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
+// Android Chrome can miss native overflow scrolling while the keyboard pans
+// a resizes-visual viewport. Only the visible editor needs layout resizing;
+// the retained launcher and emulator must keep their normal viewport policy.
+watch(()=>!!editing.value&&!props.inactive,(active,_,cleanup)=>{
+  if(!active)return
+  const viewport=document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
+  if(!viewport)return
+  const content=viewport.content
+  viewport.content=content.replace('interactive-widget=resizes-visual','interactive-widget=resizes-content')
+  cleanup(()=>{
+    // Release an editor field before restoring the viewport on exit/hide.
+    const focused=document.activeElement
+    if(focused instanceof HTMLElement&&focused.closest('.model-editor'))focused.blur()
+    viewport.content=content
+  })
+},{immediate:true,flush:'post'})
 const windows=useEmulatorWindows(notify)
 const local=useLocalModels(windows,notify,serviceReady)
 const remote=useOnlineModels(windows,notify,serviceReady)

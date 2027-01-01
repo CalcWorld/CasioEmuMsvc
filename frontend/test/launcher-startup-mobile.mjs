@@ -11,7 +11,7 @@ const dist=resolve(process.argv[2]||'frontend/dist')
 const origin='https://appassets.androidplatform.net'
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
-  for(const scenario of ['locale','late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance','import-menu']){
+  for(const scenario of ['locale','late-update','open-update','late-license','open-licenses','disabled-update','close-loading','missing-instance','import-menu','editor-viewport']){
     const context=await browser.newContext({locale:'en-US',viewport:{width:390,height:844}})
     await context.route('**/*',async route=>{
       const url=new URL(route.request().url())
@@ -44,7 +44,7 @@ try {
               return reply(m.id,200,startup)
             case '/api/startup/update':return hold(m.id,'update',update)
             case '/api/local/models':return reply(m.id,200,{serviceId:state.serviceId,models:scenario==='missing-instance'?[]:[
-              {id:'fixture',name:'fixture',folder:'fixture',family:'ClassWiz',state:'off',face:[0,0,20,40],source:[0,0,20,40]}
+              {id:scenario==='editor-viewport'?'1000':'fixture',name:'fixture',folder:'fixture',family:'ClassWiz',state:'off',face:[0,0,20,40],source:[0,0,20,40]}
             ],selected:'',modelTransfer:true,onlineModels:scenario==='locale'},'catalog-'+state.serviceId)
             case '/api/online/status':return reply(m.id,200,{signedIn:false,address:'https://fixture.invalid',serviceId:state.serviceId},'online-'+state.serviceId)
             case '/api/local/launch':
@@ -52,6 +52,10 @@ try {
               if(scenario==='close-loading')return hold(m.id,'launch',{})
               return reply(m.id,204)
             case '/api/instances/fixture':state.stops++;return reply(m.id,204)
+            case '/api/local/editor/1000':return reply(m.id,200,{panelRevision:'fixture',revision:'fixture',folder:'fixture',board:false,panelSvg:false,
+              boardSource:false,boardPath:'',hasJson:false,knownExtraKeys:['cycles_per_second'],extra:[],
+              general:{name:'fixture',hardware:5,interfacePath:'fixture.png',romPath:'fixture.rom',flashPath:'',csrMask:0,pdValue:0,
+                real:false,sampleRom:false,newScreen:false,legacyKo:false,ink:[0,0,0]},keys:[],sprites:[],status:[],defs:'',hardwareOptions:[[5,'fixture']]})
             case '/api/desktop/actions':return reply(m.id,200,['native-files'])
             case '/api/settings/lcd':return reply(m.id,200,{fps:30,ghosting:false})
             case '/api/settings/lcd/rates':return reply(m.id,200,[15,30,60,90,120,144])
@@ -155,6 +159,42 @@ try {
       await page.waitForFunction(()=>window.__startupQA.state.received.filter(k=>k==='online-3').length>=2)
       assert.deepEqual(await page.evaluate(()=>window.__startupQA.state.locales),['en_US','zh_CN','zh_CN','zh_CN'])
       assert.equal((await page.locator('nav button.chosen').textContent()).trim(),'在线机型')
+    }else if(scenario==='editor-viewport'){
+      const viewport=page.locator('meta[name="viewport"]')
+      const original=await viewport.getAttribute('content')
+      assert(original.includes('interactive-widget=resizes-visual'))
+      const home=original+', maximum-scale=2'
+      await viewport.evaluate((el,value)=>el.content=value,home)
+      const expected=home.replace('resizes-visual','resizes-content')
+      const expectViewport=content=>page.waitForFunction(value=>document.querySelector('meta[name="viewport"]')?.content===value,content)
+      const card=page.locator('article').first()
+      await card.locator('.model-options').click()
+      await card.locator('[data-editor-open]').click()
+      const editor=page.locator('.model-editor')
+      await editor.getByText('Extra parameters',{exact:true}).waitFor()
+      assert.equal(await viewport.getAttribute('content'),expected)
+      const field=editor.locator('input[type=text]').first()
+      await field.focus()
+      assert.equal(await field.evaluate(el=>document.activeElement===el),true)
+      // Android launches from a shortcut in the same retained launcher.
+      // The mounted editor becomes hidden, and must stop owning the meta tag.
+      await page.evaluate(()=>{
+        window.__viewportEditor=document.querySelector('.model-editor')
+        window.dispatchEvent(new CustomEvent('emu-shortcut',{detail:'/emu/#?id=1000'}))
+      })
+      await page.waitForURL('**/emu/**')
+      await editor.waitFor({state:'hidden'})
+      await expectViewport(home)
+      assert.equal(await field.evaluate(el=>document.activeElement===el),false)
+      assert.equal(await page.evaluate(()=>window.__viewportEditor===document.querySelector('.model-editor')),true)
+      await returnHome()
+      await editor.waitFor()
+      await expectViewport(expected)
+      assert.equal(await page.evaluate(()=>window.__viewportEditor===document.querySelector('.model-editor')),true)
+      await editor.locator('.editor-back').click()
+      await page.locator('.launcher').waitFor()
+      await expectViewport(home)
+      assert.equal(await editor.count(),0)
     }else if(scenario==='import-menu'){
       // Mirror the Android instrumentation click helper (actual enabled
       // Vue handlers); the dropdown alone must never invoke the OS picker.
