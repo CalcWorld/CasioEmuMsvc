@@ -15,7 +15,7 @@ try {
     }
   })
   let signedIn=false, launchGate, localState='running', modelTransfer
-  const model={name:'Example',width:750,height:1270,state:'running'}
+  const model={name:'Example',family:'CWX',familyOrder:19,width:750,height:1270,state:'running'}
   await page.route('**/api/startup',route=>route.fulfill({status:204}))
   await page.route('**/api/local/models',route=>route.fulfill({json:{
     models:[{...model,id:'1',state:localState,checksum:{status:'unchecked',actual:null},folder:'demo',hardware:4,real:true,source:[0,0,750,1270],panelRevision:'1'},

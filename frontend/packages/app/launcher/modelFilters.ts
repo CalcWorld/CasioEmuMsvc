@@ -3,7 +3,11 @@ import type { Entry, OnlineModel } from '../../sdk'
 export type LauncherTab = 'all'|'recent'|'online'|'plugins'|'settings'
 export type ModelFilters = {family:string,kind:string,search:string}
 export const emptyFilters=():ModelFilters=>({family:'',kind:'',search:''})
-export const families: Record<number,string> = {3:'ES PLUS',4:'ClassWiz',5:'ClassWiz II',6:'5800P',7:'MathPrint',8:'Solar II',9:'EPS6800',10:'EPS6009',11:'EPS9500',12:'EPS6800',13:'MultiView'}
+
+export function localFamilies(models:Entry[]) {
+  const ranks=new Map(models.map(m=>[m.family,m.familyOrder]))
+  return [...ranks].sort((a,b)=>a[1]-b[1]).map(([name])=>name)
+}
 
 function matches(filters:ModelFilters, family:string, real:boolean, fields:(string|null|undefined)[]) {
   return (!filters.family || family===filters.family) &&
@@ -20,7 +24,7 @@ export function filterLocalModels(models:Entry[], filters:ModelFilters, tab:Laun
   }
   const order=(m:Entry)=>ready.has(m.id)?0:m.id===selected?1:m.name.startsWith('fx-')?2:3
   return models.filter(m=>(tab==='all'||recent.includes(m.id)) &&
-    matches(filters,String(m.hardware),m.real,[m.name,m.folder,families[m.hardware],m.version,...(m.romNames??[])]))
+    matches(filters,m.family,m.real,[m.name,m.folder,m.family,m.version,...(m.romNames??[])]))
     .sort((a,b)=>{
       const byState=runningFirst(a.state,b.state)
       if(byState) return byState

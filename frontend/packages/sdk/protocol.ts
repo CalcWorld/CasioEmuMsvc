@@ -18,7 +18,7 @@ export type Entry = Presentation & {
   romNames?: string[],
   checksum?: {status: string, actual: number|null, expected: number|null},
   id: string, folder: string,
-  hardware: number, real: boolean, state: 'off'|'starting'|'closing'|'running'
+  hardware: number, family: string, familyOrder: number, real: boolean, state: 'off'|'starting'|'closing'|'running'
 }
 export type OnlineModel = Partial<Presentation> & {
   id:string, name:string, family:string, real:boolean, instanceId:string|null,

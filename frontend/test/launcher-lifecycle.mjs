@@ -17,7 +17,7 @@ try {
     if(read===1) await new Promise(resolve=>setTimeout(resolve,3100))
     if(read===2) await pollGate
     await route.fulfill({json:{models:[{id:'1',folder:'A',name:'A',width:750,height:1270,
-      hardware:4,real:true,state,source:[0,0,750,1270],panelRevision:'1'}]}})
+      hardware:4,family:'CWX',familyOrder:19,real:true,state,source:[0,0,750,1270],panelRevision:'1'}]}})
   })
   await page.route('**/api/instances/1',route=>{
     state='off'

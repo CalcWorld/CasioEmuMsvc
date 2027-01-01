@@ -252,7 +252,7 @@ struct Catalog {
 		entry->tiKeyboard=m.hardware_id==HW_TI_MATH_PRINT;
 		entry->info.update(panelMetadata(m,panelRevision(entry->image)));
 		if (deferFirmware)
-			entry->info.update(Json{{"version",nullptr},{"romNames",Json::array()},{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}});
+			entry->info.update(library::pendingFirmware(m));
 		else entry->info.update(library::inspectFirmware(folder,m));
 		for (const auto& button : m.buttons) entry->keys.insert(button.kiko);
 		std::lock_guard lock(mutex);

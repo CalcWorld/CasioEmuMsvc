@@ -18,6 +18,7 @@ struct ServiceError : std::runtime_error {
 		: std::runtime_error(code), kind(kind), field(std::move(field)), detail(std::move(detail)) {}
 };
 
+Json pendingFirmware(const ModelInfo& model);
 Json inspectFirmware(const fs::path& folder, const ModelInfo& model);
 Json readEditor(const fs::path& folder);
 ModelInfo saveEditor(const fs::path& folder, const Json& change);

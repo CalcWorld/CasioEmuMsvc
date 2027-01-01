@@ -1,21 +1,30 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyFilters, filterLocalModels, filterOnlineModels } from '../packages/app/launcher/modelFilters.ts'
+import { emptyFilters, localFamilies, filterLocalModels, filterOnlineModels } from '../packages/app/launcher/modelFilters.ts'
 
-const local=(id,name,state='off',extra={})=>({id,name,state,folder:id,hardware:5,real:true,...extra})
+const local=(id,name,state='off',extra={})=>({id,name,state,folder:id,hardware:5,family:'CWII',familyOrder:23,real:true,...extra})
 const online=(id,name,state='off',extra={})=>({id,name,state,family:'CW II',real:true,
   instanceId:state==='off'?null:id+'-active',...extra})
 const ids=models=>models.map(m=>m.id)
 
 test('local filters cover name, folder, family, firmware and version',()=>{
   const rows=[local('fixture-a','First', 'off',{version:'Release Q1',romNames:['fx-115ES PLUS','fx-991ES PLUS C']}),
-    local('fixture-b','Second','off',{hardware:3,real:false,version:'Release Q2'})]
+    local('fixture-b','Second','off',{hardware:3,family:'ESP',familyOrder:13,real:false,version:'Release Q2'})]
   const filtered=(filters)=>ids(filterLocalModels(rows,filters,'all',[],new Set(),''))
-  assert.deepEqual(filtered({family:'5',kind:'real',search:'  classWiz II  '}),['fixture-a'])
-  assert.deepEqual(filtered({family:'3',kind:'emu',search:'Q2'}),['fixture-b'])
+  assert.deepEqual(filtered({family:'CWII',kind:'real',search:'  cwII  '}),['fixture-a'])
+  assert.deepEqual(filtered({family:'ESP',kind:'emu',search:'Q2'}),['fixture-b'])
   assert.deepEqual(filtered({...emptyFilters(),search:'fixture-A'}),['fixture-a'])
   assert.deepEqual(filtered({...emptyFilters(),search:'991es plus c'}),['fixture-a'])
-  assert.deepEqual(filtered({family:'5',kind:'emu',search:''}),[])
+  assert.deepEqual(filtered({family:'CWII',kind:'emu',search:''}),[])
+})
+
+test('local series follow core order, including ROM variants and W192',()=>{
+  const rows=['EPS6800_W192','ESP2nd','ESP','ES','EPS6800','ESP'].map((family,i)=>
+    local(String(i),'Demo','off',{family,hardware:[12,3,3,3,9,3][i],familyOrder:[51,14,13,12,39,13][i]}))
+  assert.deepEqual(localFamilies(rows),['ES','ESP','ESP2nd','EPS6800','EPS6800_W192'])
+  const filtered=selection=>ids(filterLocalModels(rows,{...emptyFilters(),...selection},'all',[],new Set(),''))
+  assert.deepEqual(filtered({search:'w192'}),['0'])
+  assert.deepEqual(filtered({family:'ESP'}),['2','5'])
 })
 
 test('local order preserves running-first, confirmed recency, selection and natural sorting',()=>{

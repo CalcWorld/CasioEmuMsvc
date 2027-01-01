@@ -81,9 +81,22 @@ static std::vector<std::string> romNames(const std::string& version) {
 	return it->second;
 }
 
+// Group ROM variants under their hardware ID, with unidentified ES(P) last.
+static constexpr int familyOrder(unsigned short hardwareId, int variant = 3) {
+	return hardwareId * 4 + variant;
+}
+
+Json pendingFirmware(const ModelInfo& m) {
+	const auto* descriptor = FindHardwareDescriptor(m.hardware_id);
+	return {{"family",descriptor ? descriptor->display_name : std::to_string(m.hardware_id)},
+		{"familyOrder",familyOrder(m.hardware_id)},{"version",nullptr},{"romNames",Json::array()},
+		{"checksum",{{"status","unchecked"},{"actual",nullptr},{"expected",nullptr}}}};
+}
+
 Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
-	Json result = {{"version",nullptr},{"romNames",Json::array()},{"checksum",{{"status","unavailable"},{"actual",nullptr},{"expected",nullptr}}}};
+	auto result = pendingFirmware(m);
 	auto& sum = result["checksum"];
+	sum["status"] = "unavailable";
 	auto read = [&](const fs::path& relative, std::vector<byte>& bytes) {
 		if (relative.empty()) return false;
 		std::error_code error;
@@ -99,6 +112,14 @@ Json inspectFirmware(const fs::path& folder, const ModelInfo& m) {
 	if (!read(m.rom_path,rom) || (!m.flash_path.empty() && !read(m.flash_path,flash))) return result;
 	if (rom.size()<0x8000) return result;
 	auto ri = rom_info(rom,flash,m.real_hardware);
+	if (m.hardware_id == HW_ES_PLUS && ri.ok) {
+		switch (ri.type) {
+		case RomInfo::ES: result["family"] = "ES"; result["familyOrder"] = familyOrder(m.hardware_id, 0); break;
+		case RomInfo::ESP: result["family"] = "ESP"; result["familyOrder"] = familyOrder(m.hardware_id, 1); break;
+		case RomInfo::ESP2nd: result["family"] = "ESP2nd"; result["familyOrder"] = familyOrder(m.hardware_id, 2); break;
+		default: break;
+		}
+	}
 	if (ri.ok) {
 		std::string version(ri.ver, std::find(ri.ver,ri.ver+8,'\0'));
 		if (!version.empty() && std::all_of(version.begin(),version.end(),[](unsigned char c){return c>=32 && c<127;})) {

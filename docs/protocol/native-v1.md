@@ -18,7 +18,7 @@
 | GET / PUT `/api/settings/lcd` | GET 返回 `{"ghosting":true,"fps":60}` 形式的当前配置。PUT 提交完整配置，ghosting 为布尔值，fps 为 15、30、60、90、120 或 144。持久化并排队通知所有实例后返回 204，参数不合法返回 400 |
 | GET `/api/startup` | 返回 notice、licenses、tag、commit |
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
-| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、board、real、state、instanceId、panelRevision、activePresentation、version、romNames、checksum |
+| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、family（本地系列名称）、familyOrder（系列升序排序值）、board、real、state、instanceId、panelRevision、activePresentation、version、romNames、checksum |
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |

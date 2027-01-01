@@ -13,7 +13,7 @@ import CloseDialog from './CloseDialog.vue'
 import { desktopActions, finishNativeClose, modelAction } from './host'
 import { consumeBack } from './navigation'
 import ModelActions from './launcher/ModelActions.vue'
-import { emptyFilters, families, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
+import { emptyFilters, localFamilies, filterLocalModels, type LauncherTab } from './launcher/modelFilters'
 import { useEmulatorWindows } from './launcher/useEmulatorWindows'
 import { useLocalModels } from './launcher/useLocalModels'
 import { useOnlineModels } from './launcher/useOnlineModels'
@@ -111,7 +111,10 @@ const browsing=computed(()=>filter.value!=='plugins' && filter.value!=='settings
 const online=computed(()=>filter.value==='online')
 const localFilters=ref(emptyFilters())
 const currentFilters=computed(()=>online.value?onlineFilters.value:localFilters.value)
-const familyOptions=computed(()=>[...new Set(models.value.map(m=>m.hardware))].sort((a,b)=>a-b))
+const familyOptions=computed(()=>online.value?onlineFamilies.value:localFamilies(models.value))
+watch(familyOptions,valid=>{
+  if(!online.value && localFilters.value.family && !valid.includes(localFilters.value.family))localFilters.value.family=''
+})
 const romLabel=(m:Entry)=>[m.version, m.romNames?.join(' / ')].filter(Boolean).join(' · ')
 const sumText=(n:number|null)=>n===null?'—':n.toString(16).toUpperCase().padStart(4,'0')
 const sumStatus=(status:string)=>status==='unchecked'||status==='unsupported'?'N/A':t('Web.Checksum.'+status)
@@ -321,12 +324,7 @@ onUnmounted(()=>{
           <div class="launcher-filters">
             <select v-model="currentFilters.family" :aria-label="t('Web.HardwareFamily')">
               <option value="">{{ t('Web.AllFamilies') }}</option>
-              <template v-if="online">
-                <option v-for="name in onlineFamilies" :key="name" :value="name">{{ name }}</option>
-              </template>
-              <template v-else>
-                <option v-for="h in familyOptions" :key="h" :value="String(h)">{{ families[h] || h }}</option>
-              </template>
+              <option v-for="name in familyOptions" :key="name" :value="name">{{ name }}</option>
             </select>
             <select v-model="currentFilters.kind" :aria-label="t('Web.FirmwareType')">
               <option value="">{{ t('Web.AllFirmware') }}</option><option value="real">REAL</option><option value="emu">EMU</option>
@@ -400,7 +398,7 @@ onUnmounted(()=>{
               </span>
             </span>
             <span class="info">
-              <small>{{ families[m.hardware] }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
+              <small>{{ m.family }} · {{ m.real ? 'REAL' : 'EMU' }}</small>
               <b>{{ m.name }}</b>
               <span class="folder">{{ m.folder }}</span>
               <small v-if="m.version" :title="romLabel(m)">{{ romLabel(m) }}</small>

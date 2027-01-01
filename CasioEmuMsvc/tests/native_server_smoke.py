@@ -296,6 +296,31 @@ def editor_hardware_smoke(base, parent):
     print("PASS editor hardware preflight: no invalid writes, 5800P and 247x93 EPS6009 launch after save")
 
 
+def check_launcher_families(models, request):
+    template = models / "fixture-cwii"
+    cases = [(3, b"ROM 0001"), (3, b"LY712X02"), (3, b"CY123456"), (3, b""), (9, b""), (12, b"")]
+    for index, (hw, marker) in enumerate(cases):
+        folder = models / f"family-{index}"
+        folder.mkdir()
+        config = json.loads((template / "config.json").read_bytes())
+        config.update(hardware_id=hw, model_name=folder.name, screen_width=192 if hw == 12 else 96,
+                      screen_height=64 if hw == 12 else 32)
+        (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (folder / "face.svg").write_bytes((template / "face.svg").read_bytes())
+        data = bytearray(0x20000)
+        pos = 128 if index == 0 else 0x1fff4
+        data[pos:pos+len(marker)] = marker
+        (folder / "zero.bin").write_bytes(data)
+    assert request("/api/local/refresh", "POST", b"")[0] == 204
+    rows = {m["folder"]: m for m in json.loads(request("/api/local/models")[1])["models"]}
+    editor = json.loads(request("/api/local/editor/" + rows["fixture-cwii"]["id"])[1])
+    names = dict(editor["hardwareOptions"])
+    selected = [rows[f"family-{i}"] for i in range(len(cases))]
+    assert [m["family"] for m in selected] == ["ES", "ESP", "ESP2nd", names[3], names[9], names[12]], selected
+    assert all(a["familyOrder"] < b["familyOrder"] for a, b in zip(selected[:3], selected[1:4])), selected
+    assert rows["fixture-cwii"]["family"] == names[5]
+
+
 def model_transfer_smoke(executable, use_classic_entry=True):
     with tempfile.TemporaryDirectory(prefix="casioemu-model-transfer-") as work:
         work = Path(work)
@@ -373,6 +398,7 @@ def model_transfer_smoke(executable, use_classic_entry=True):
 
         with service("model_transfer=0") as request:
             model_id = model(request, False)
+            check_launcher_families(models, request)
             # Replacing a ROM must refresh aliases without renaming the configuration.
             firmware = models / "fixture-svg" / "zero.bin"
             original = firmware.read_bytes()
