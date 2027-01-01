@@ -316,7 +316,7 @@ function finish(event:Event, [name,current,mask]:Register) {
 .panel-font select {min-width:5.5em;min-height:32px;font-variant-numeric:tabular-nums}
 .font-caption {display:flex;align-items:center;gap:4px}
 .font-caption .reset-font {display:grid;place-items:center;padding:4px;background:transparent;color:var(--accent)}
-.font-caption .reset-font:disabled {cursor:default;color:var(--muted)}
+.font-caption .reset-font:disabled {color:var(--muted)}
 .font-caption .reset-font:enabled:hover {background:var(--hover)}
 @container (max-width:440px) {
   .instance-settings .setting-row {grid-template-columns:minmax(0,1fr) auto;row-gap:2px}

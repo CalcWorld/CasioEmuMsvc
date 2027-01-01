@@ -477,7 +477,7 @@ onUnmounted(()=>{
   </Teleport>
   <ModelEditor v-if="editing" :key="editing" ref="editor"
     :id="editing" :rom-names="models.find(m=>m.id===editing)?.romNames"
-    :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh"/>
+    :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh" @reloaded="notify('Web.Editor.Reloaded',true)"/>
 </template>
 
 <style scoped>

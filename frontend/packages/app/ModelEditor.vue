@@ -2,24 +2,24 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import type { Rect } from '../sdk'
 import { normalizeBinding } from '../sdk/input'
-import { bindingName, kikoHex, loadEditorModel, ModelEditError, saveEditorModel, type EditorModel } from '../sdk/modelEditor'
+import { bindingName, kikoHex, loadEditorModel, reloadEditorJson, ModelEditError, saveEditorModel, type EditorModel } from '../sdk/modelEditor'
 import EditorRect from './EditorRect.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
 import { t } from './i18n'
 
 const props=defineProps<{id:string,running:boolean,romNames?:string[]}>()
-const emit=defineEmits<{back:[],saved:[]}>()
+const emit=defineEmits<{back:[],saved:[],reloaded:[]}>()
 type Tab='general'|'keys'|'sprites'|'status'
 const tab=ref<Tab>('general'), model=ref<EditorModel>(), original=shallowRef<EditorModel>()
 const loading=ref(true), saving=ref(false), saved=ref(false), problem=ref<ModelEditError>()
 const keyIndex=ref(-1), spriteName=ref(''), statusName=ref(''), query=ref(''), statusQuery=ref('')
 const capture=ref(false), captureField=ref<HTMLElement>(), binding=ref<HTMLInputElement>()
 const heading=ref<HTMLElement>(), tabs=ref<HTMLElement>(), confirmation=ref<HTMLDialogElement>()
-const confirmAction=ref<'back'|'revert'|'reload'>('back')
+const confirmAction=ref<'back'|'revert'|'reload'|'json'>('back')
 const keyText=ref('')
 const copy=(m:EditorModel):EditorModel=>JSON.parse(JSON.stringify(m))
 function fingerprint(m:EditorModel|undefined) {
-  return m && JSON.stringify([m.general,m.keys.map(k=>[k.kiko,k.keyname,k.rect]),
+  return m && JSON.stringify([m.general,m.boardPath,m.extra,m.keys.map(k=>[k.kiko,k.keyname,k.rect]),
     m.sprites.map(s=>[s.source,s.dest]),m.status.map(s=>s.index)])
 }
 const dirty=computed(()=>fingerprint(model.value)!==fingerprint(original.value))
@@ -28,9 +28,15 @@ const status=computed(()=>model.value?.status.find(s=>s.name===statusName.value)
 const statusChanged=computed(()=>status.value?.index!==original.value?.status.find(s=>s.name===statusName.value)?.index)
 const selectedSprite=computed(()=>model.value?.sprites.find(s=>s.name===(tab.value==='status'?
   (statusChanged.value?'':statusName.value):spriteName.value)))
+const extraKeys=['cycles_per_second','timer1_source_hz','timer_cycle_divisor','ice_timer_scheduling',
+  'limit_spd','is_unpacked_nibbles','ti_dram_banks','port_b_input_mask','port_b_input_value','port_c_input_mask','port_c_input_value']
+const invalidExtra=computed(()=>{
+  const keys=model.value?.extra.map(([key])=>key.trim())??[]
+  return keys.includes('') || new Set(keys).size!==keys.length
+})
 const valid=computed(()=>{
   const m=model.value
-  return !m || [m.general.hardware,m.general.csrMask,m.general.pdValue,...m.general.ink,
+  return !m || !invalidExtra.value && [m.general.hardware,m.general.csrMask,m.general.pdValue,...m.general.ink,
     ...m.keys.flatMap(k=>[k.kiko,...k.rect]),...m.sprites.flatMap(s=>[...s.source,...s.dest]),
     ...m.status.map(s=>s.index)].every(Number.isInteger)
 })
@@ -68,14 +74,18 @@ async function load() {
   catch (e) {problem.value=e instanceof ModelEditError?e:new ModelEditError('request')}
   finally {loading.value=false}
 }
-async function save() {
-  if (!model.value || !dirty.value || !valid.value || saving.value) return
+async function save(fromJson=false) {
+  if (!model.value || saving.value || (!fromJson && (!dirty.value || !valid.value))) return
   saving.value=true
   saved.value=false
   problem.value=undefined
   try {
-    setData(await saveEditorModel(props.id,model.value))
-    saved.value=true
+    setData(fromJson ? await reloadEditorJson(props.id) : await saveEditorModel(props.id,model.value))
+    if (fromJson) {
+      tab.value='general'
+      keyIndex.value=-1
+      emit('reloaded')
+    } else saved.value=true
     emit('saved')
   } catch (e) {problem.value=e instanceof ModelEditError?e:new ModelEditError('request')}
   finally {saving.value=false}
@@ -84,6 +94,7 @@ function confirm(action:typeof confirmAction.value) {
   if (saving.value) return
   if (!dirty.value) {
     if (action==='back') emit('back')
+    else if (action==='json') void save(true)
     else if (action==='reload') void load()
     return
   }
@@ -93,6 +104,7 @@ function confirm(action:typeof confirmAction.value) {
 function confirmProceed() {
   confirmation.value?.close()
   if (confirmAction.value==='back') emit('back')
+  else if (confirmAction.value==='json') void save(true)
   else if (confirmAction.value==='reload') void load()
   else if (original.value) {
     setData(original.value)
@@ -172,13 +184,14 @@ const errors:Record<string,string> = {
   'load':'LoadError','save':'SaveError','asset':'AssetError',
   'rom-format':'RomFormatError','flash-fx5800p':'Fx5800pFlashError','flash-eps':'EpsFlashError','screen':'ScreenFormatError',
   'integer':'RangeError','range':'RangeError','rectangle':'RectError',
+  'extra':'ExtraError','reload-json':'ReloadError',
   'kiko-conflict':'KeyConflict','board-readonly':'BoardKeys','missing-board':'MissingBoard'
 }
 const fieldLabel:Record<string,string> = {
   name:'ModelEditor.Name',hardware:'ModelEditor.HardwareType',kiko:'ModelEditor.KIKO',
   csrMask:'ModelEditor.CsrMask',pdValue:'ModelEditor.PdValue',keyRect:'Web.Editor.KeyRect',
   spriteDest:'Web.Editor.DestRect',spriteSource:'Web.Editor.SourceRect',statusIndex:'Web.Editor.Index',
-  interfacePath:'ModelEditor.InterfacePath',romPath:'ModelEditor.RomPath',flashPath:'ModelEditor.FlashDumpPath'
+  boardPath:'Web.Editor.BoardPath',interfacePath:'ModelEditor.InterfacePath',romPath:'ModelEditor.RomPath',flashPath:'ModelEditor.FlashDumpPath'
 }
 </script>
 
@@ -188,6 +201,9 @@ const fieldLabel:Record<string,string> = {
       <div class="editor-bar-inner">
         <button class="tool-action editor-back" :aria-label="t('Web.LocalModels')" type="button" @click="confirm('back')" :disabled="saving">
           <span aria-hidden="true">←</span><span>{{ t('Web.LocalModels') }}</span>
+        </button>
+        <button v-if="model?.hasJson" class="tool-action reload-json" type="button" :disabled="saving||loading" @click="confirm('json')">
+          {{ t('Web.Editor.ReloadJson') }}
         </button>
         <div class="editor-heading">
           <h1 ref="heading" tabindex="-1">{{ title }}</h1>
@@ -200,7 +216,7 @@ const fieldLabel:Record<string,string> = {
           <button class="tool-action revert" type="button" @click="confirm('revert')" :disabled="saving||!dirty">
             {{ t('Web.Editor.Revert') }}
           </button>
-          <button class="tool-action primary save" type="button" @click="save" :disabled="!dirty||!valid||saving||loading">
+          <button class="tool-action primary save" type="button" @click="save()" :disabled="!dirty||!valid||saving||loading">
             {{ t(saving?'Web.Editor.Saving':saved&&!dirty?'Web.Editor.Saved':'Button.Save') }}
           </button>
         </div>
@@ -234,7 +250,7 @@ const fieldLabel:Record<string,string> = {
           <p v-if="problem.detail" class="native-detail">{{ problem.detail }}</p>
           <button v-if="problem.code==='stale'" class="tool-action" type="button" @click="confirm('reload')">{{ t('Button.Refresh') }}</button>
         </div>
-        <p v-else-if="!valid" class="editor-alert" role="status">{{ t('Web.Editor.RangeError') }}</p>
+        <p v-else-if="!valid" class="editor-alert" role="status">{{ t(invalidExtra?'Web.Editor.ExtraError':'Web.Editor.RangeError') }}</p>
         <p v-if="running" class="editor-note running-note">{{ t('Web.Editor.NextLaunch') }}</p>
         <fieldset class="inspector-fields" :disabled="saving">
           <template v-if="tab==='general'">
@@ -265,9 +281,10 @@ const fieldLabel:Record<string,string> = {
               <p v-if="model.general.interfacePath!==original?.general.interfacePath" class="editor-note">
                 {{ t('Web.Editor.PanelAfterSave') }}
               </p>
-              <p v-if="model.board" class="editor-note path-note" :title="model.boardPath">
-                <code>{{ model.boardPath }}</code> <span v-if="!model.boardSource">· {{ t('Web.Editor.MissingBoard') }}</span>
-              </p>
+              <label v-if="model.board" class="field">{{ t('Web.Editor.BoardPath') }}
+                <input v-model="model.boardPath" class="path" type="text" autocomplete="off" spellcheck="false">
+              </label>
+              <p v-if="model.board && !model.boardSource && model.boardPath===original?.boardPath" class="editor-note">{{ t('Web.Editor.MissingBoard') }}</p>
             </fieldset>
             <details class="editor-details">
               <summary>{{ t('Web.Editor.Advanced') }}</summary>
@@ -279,7 +296,7 @@ const fieldLabel:Record<string,string> = {
                   <input v-model.number="model.general.pdValue" type="number" min="0" step="1">
                 </label>
                 <label class="field ink">{{ t('ModelEditor.InkColor') }}
-                  <input type="color" :value="color" @input="updateInk"><code>{{ color }}</code>
+                  <span><input type="color" :value="color" @input="updateInk"><code>{{ color }}</code></span>
                 </label>
               </div>
               <div class="flags">
@@ -287,6 +304,16 @@ const fieldLabel:Record<string,string> = {
                   <input v-model="model.general[field]" type="checkbox">{{ t('ModelEditor.'+key) }}
                 </label>
               </div>
+            </details>
+            <details class="editor-details">
+              <summary>{{ t('Web.Editor.Extra') }}</summary>
+              <datalist id="extra-keys"><option v-for="key in extraKeys" :key="key" :value="key"/></datalist>
+              <div v-for="(pair,i) in model.extra" :key="i" class="extra-row field">
+                <input v-model="pair[0]" list="extra-keys" :aria-label="t('Web.Editor.Param')" :placeholder="t('Web.Editor.Param')" spellcheck="false" autocomplete="off">
+                <input v-model="pair[1]" :aria-label="t('Web.Editor.ParamValue')" :placeholder="t('Web.Editor.ParamValue')" spellcheck="false">
+                <button type="button" class="tool-action" :aria-label="t('Rop.Remove')" @click="model.extra.splice(i,1)">×</button>
+              </div>
+              <button type="button" class="tool-action" @click="model.extra.push(['',''])">＋ {{ t('Web.Editor.AddParam') }}</button>
             </details>
           </template>
 
@@ -427,14 +454,15 @@ const fieldLabel:Record<string,string> = {
 .field input,.field select,.binding-row input { display:block; margin-top:5px; width:100%; min-width:0; min-height:41px; padding:7px 10px; border:1px solid var(--outline); border-radius:4px; background:var(--surface); font:inherit; color:var(--text); }
 .field input:focus-visible,.field select:focus-visible,.binding-row input:focus-visible,.check-field input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 .field .path { font:13px ui-monospace,monospace; }
-.field.ink { display:grid; grid-template-columns:42px 1fr; gap:4px 8px; align-items:center; font-weight:400; }
-.field.ink input { grid-column:1; width:42px; margin:0; padding:3px; cursor:pointer; }
-.field.ink code { grid-column:2; }
+.field.ink { grid-column:1/-1; }
+.ink span { display:flex; align-items:center; gap:8px; margin-top:5px; font-weight:400; }
+.field.ink input { width:42px; margin:0; padding:3px; cursor:pointer; }
+.field.extra-row { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr) auto; gap:8px; margin-bottom:8px; }
+.extra-row input { margin:0; font-weight:400; }
 .field.code-field { max-width:250px; }
 .asset-fields { border:0; border-top:1px solid var(--control); margin:2px 0 0; padding:9px 0 0; min-width:0; display:grid; gap:10px; }
 .asset-fields legend { padding:0 9px 0 0; font-weight:600; }
 .editor-note { margin:0; color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
-.editor-note.path-note { display:flex; flex-wrap:wrap; gap:5px; }
 .running-note { padding:9px 10px; background:var(--subtle); border-radius:4px; }
 .editor-details { border-top:1px solid var(--control); min-width:0; }
 .editor-details summary { padding:10px 0; cursor:pointer; font-weight:600; color:var(--secondary); }
@@ -462,6 +490,7 @@ const fieldLabel:Record<string,string> = {
 .editor-dialog>div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 @media (max-width:740px) {
   .editor-bar-inner { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:7px; min-height:58px; }
+  .reload-json { grid-area:2/1/3/4; justify-self:start; font-size:13px; }
   .editor-heading { grid-area:1/2; }
   .editor-heading h1 { font-size:16px; }
   .editor-heading p { display:none; }

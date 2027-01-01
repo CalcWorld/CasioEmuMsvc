@@ -154,6 +154,12 @@ Json readEditor(const fs::path& folder) {
 }
 
 ModelInfo saveEditor(const fs::path& folder, const Json& change) try {
+	// Explicit reload reads the current source, including edits made since the editor opened.
+	if (change.value("reloadJson",false)) {
+		try { return ReloadModelJson(folder,validateEditedResources); }
+		catch (const local_editor::Invalid&) { throw; }
+		catch (const std::exception& e) { throw ServiceError(Failure::rejected,"reload-json",{},e.what()); }
+	}
 	const auto before=readConfig(folder);
 	if (change.at("revision")!=local_editor::Revision(folder,before))
 		throw ServiceError(Failure::conflict,"stale");
@@ -242,7 +248,7 @@ void importFiles(const fs::path& root,const std::string& bytes,
 		binary.Read(input);
 		if (!input || input.rdbuf()->in_avail()!=0) throw ServiceError(Failure::invalid,"invalid-model");
 		check(binary);
-		if (!json) model=std::move(binary);
+		model=std::move(binary);
 	}
 	auto name=manifest.at("folder").get<std::string>();
 	publishImport(root,name.empty()?model.model_name:name,[&](const fs::path& folder){

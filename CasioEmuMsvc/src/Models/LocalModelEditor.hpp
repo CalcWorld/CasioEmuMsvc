@@ -89,6 +89,8 @@ namespace casioemu::local_editor {
 		return {
 			{"revision",Revision(folder,m)},{"folder",std::string(displayFolder.begin(),displayFolder.end())},
 			{"board",!m.board_path.empty()},{"boardSource",HasBoardSource(folder,m)},{"boardPath",m.board_path},
+			{"hasJson",fs::is_regular_file(folder / MODEL_CONFIG_JSON)},
+			{"extra",std::vector<std::pair<std::string,std::string>>(m.extra.begin(),m.extra.end())},
 			{"panelSvg",IsSvgInterface(m.interface_path)},
 			{"hardwareOptions",std::move(hardware)},{"keys",std::move(keys)},{"sprites",std::move(sprites)},
 			{"status",std::move(status)},{"defs",std::move(defs)},
@@ -139,6 +141,19 @@ namespace casioemu::local_editor {
 				throw Invalid("asset",field);
 			return value;
 		};
+		if (board && g.contains("boardPath")) m.board_path=file("boardPath",before.board_path,false);
+		if (change.contains("extra")) {
+			const auto& entries=change.at("extra");
+			if (!entries.is_array()) throw Invalid("extra","extra");
+			m.extra.clear();
+			for (const auto& pair:entries) {
+				if (!pair.is_array() || pair.size()!=2) throw Invalid("extra","extra");
+				auto key=pair.at(0).get<std::string>();
+				if (key.find_first_not_of(" \t\r\n")==std::string::npos ||
+					!m.extra.emplace(key,pair.at(1).get<std::string>()).second)
+					throw Invalid("extra","extra");
+			}
+		}
 		m.interface_path=file("interfacePath",before.interface_path,false);
 		m.rom_path=file("romPath",before.rom_path,false);
 		m.flash_path=file("flashPath",before.flash_path,true);

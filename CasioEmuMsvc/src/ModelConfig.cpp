@@ -521,22 +521,7 @@ namespace casioemu {
 		try {
 			const auto json_path = model_path / MODEL_CONFIG_JSON;
 			const auto bin_path = model_path / MODEL_CONFIG_BIN;
-			const bool has_json = FileExists(json_path);
-			bool has_fresh_bin = FileExists(bin_path) &&
-				(!has_json || std::filesystem::last_write_time(bin_path) >= std::filesystem::last_write_time(json_path));
-			if (has_fresh_bin && has_json) {
-				std::ifstream stream(json_path);
-				if (!stream)
-					throw std::runtime_error("Cannot open config.json.");
-				json value = json::parse(stream);
-				const std::string requested_board = ReadJsonString(value, {"board_path"});
-				if (!requested_board.empty()) {
-					const auto board_path = ResolveModelFilePath(model_path, requested_board);
-					if (FileExists(board_path))
-						has_fresh_bin = std::filesystem::last_write_time(bin_path) >= std::filesystem::last_write_time(board_path);
-				}
-			}
-			if (has_fresh_bin) {
+			if (FileExists(bin_path)) {
 				std::ifstream stream(bin_path, std::ios::binary);
 				if (!stream)
 					throw std::runtime_error("Cannot open config.bin.");
@@ -547,7 +532,7 @@ namespace casioemu {
 				return true;
 			}
 
-			if (has_json) {
+			if (FileExists(json_path)) {
 				std::ifstream stream(json_path);
 				if (!stream)
 					throw std::runtime_error("Cannot open config.json.");
@@ -672,6 +657,80 @@ namespace casioemu {
 		}
 	}
 
+	static void CommitModelConfig(const std::filesystem::path& model_path, const ModelInfo& candidate, const json* edited) {
+		namespace fs = std::filesystem;
+		const auto json_path = model_path / MODEL_CONFIG_JSON;
+		const auto bin_path = model_path / MODEL_CONFIG_BIN;
+		const bool has_bin = FileExists(bin_path);
+		std::random_device random;
+		const auto staging = model_path / (".model-edit-" + std::to_string(random()) + "-" + std::to_string(random()));
+		if (!fs::create_directory(staging))
+			throw std::runtime_error("Cannot stage model configuration.");
+		struct Cleanup {
+			fs::path path;
+			~Cleanup() { std::error_code error; fs::remove_all(path, error); }
+		} cleanup{staging};
+
+		const auto staged_bin = staging / MODEL_CONFIG_BIN;
+		const auto staged_json = staging / MODEL_CONFIG_JSON;
+		if (edited)
+			WriteCheckedFile(staged_json, [&](auto& output) { output << edited->dump(2) << '\n'; });
+		WriteCheckedFile(staged_bin, [&](auto& output) { candidate.Write(output); });
+		{
+			std::ifstream input(staged_bin, std::ios::binary);
+			ModelInfo reread;
+			reread.Read(input);
+			std::ostringstream expected, actual;
+			candidate.Write(expected);
+			reread.Write(actual);
+			if (input.bad() || expected.str() != actual.str())
+				throw std::runtime_error("Saved binary configuration did not round-trip.");
+		}
+		// Make a recoverable copy before replacing either original. A packaged
+		// board with no source is binary-authoritative; replace that file first.
+		// Without a source SVG, never convert a bin-only board into JSON.
+		auto backup = [&](const fs::path& file) {
+			const auto copy = staging / (file.filename().string() + ".bak");
+			CopyConfig(file, copy);
+			fs::rename(copy, file.string() + ".bak");
+		};
+		if (has_bin) backup(bin_path);
+		if (edited) backup(json_path);
+		auto restore = [&](const fs::path& file) {
+			const auto copy = staging / (file.filename().string() + ".restore");
+			CopyConfig(file.string() + ".bak", copy);
+			fs::rename(copy, file);
+		};
+		if (!edited) {
+			fs::rename(staged_bin, bin_path);
+		}
+		else if (!candidate.board_path.empty() && !FileExists(ResolveModelFilePath(model_path, candidate.board_path))) {
+			fs::rename(staged_bin, bin_path);
+			try { fs::rename(staged_json, json_path); }
+			catch (...) {
+				if (has_bin) restore(bin_path);
+				else fs::remove(bin_path);
+				throw;
+			}
+		}
+		else {
+			fs::rename(staged_json, json_path);
+			try { fs::rename(staged_bin, bin_path); }
+			catch (...) { restore(json_path); throw; }
+		}
+	}
+
+	ModelInfo ReloadModelJson(const std::filesystem::path& model_path, EditedModelCheck check) {
+		std::ifstream input(model_path / MODEL_CONFIG_JSON);
+		if (!input) throw std::runtime_error("Cannot open config.json.");
+		ModelInfo model{};
+		ReadFolderJsonModel(model_path, json::parse(input), model);
+		if (check) check(model_path, model);
+		// Rebuild only the binary. Keep the user's JSON byte-for-byte intact.
+		CommitModelConfig(model_path, model, nullptr);
+		return model;
+	}
+
 	void SaveEditedModelInfo(const std::filesystem::path& model_path, const ModelInfo& before, ModelInfo& candidate,
 		EditedModelCheck check) {
 		namespace fs = std::filesystem;
@@ -731,67 +790,7 @@ namespace casioemu {
 		ValidateStatusIndicators(candidate);
 		if (check) check(model_path, candidate);
 
-		std::random_device random;
-		const auto staging = model_path / (".model-edit-" + std::to_string(random()) + "-" + std::to_string(random()));
-		if (!fs::create_directory(staging))
-			throw std::runtime_error("Cannot stage model configuration.");
-		struct Cleanup {
-			fs::path path;
-			~Cleanup() { std::error_code error; fs::remove_all(path, error); }
-		} cleanup{staging};
-
-		const auto staged_bin = staging / MODEL_CONFIG_BIN;
-		const auto staged_json = staging / MODEL_CONFIG_JSON;
-		if (has_json)
-			WriteCheckedFile(staged_json, [&](auto& output) { output << edited.dump(2) << '\n'; });
-		WriteCheckedFile(staged_bin, [&](auto& output) { candidate.Write(output); });
-		{
-			std::ifstream input(staged_bin, std::ios::binary);
-			ModelInfo reread;
-			reread.Read(input);
-			std::ostringstream expected, actual;
-			candidate.Write(expected);
-			reread.Write(actual);
-			if (input.bad() || expected.str() != actual.str())
-				throw std::runtime_error("Saved binary configuration did not round-trip.");
-		}
-		auto stamp = fs::last_write_time(staged_bin);
-		if (has_json) stamp = std::max({stamp, fs::last_write_time(staged_json), fs::last_write_time(json_path)});
-		if (has_board) stamp = std::max(stamp, fs::last_write_time(board));
-		fs::last_write_time(staged_bin, stamp);
-
-		// Make a recoverable copy before replacing either original. A packaged
-		// board with no source is binary-authoritative; replace that file first.
-		// Without a source SVG, never convert a bin-only board into JSON.
-		auto backup = [&](const fs::path& file) {
-			const auto copy = staging / (file.filename().string() + ".bak");
-			CopyConfig(file, copy);
-			fs::rename(copy, file.string() + ".bak");
-		};
-		if (has_bin) backup(bin_path);
-		if (has_json) backup(json_path);
-		auto restore = [&](const fs::path& file) {
-			const auto copy = staging / (file.filename().string() + ".restore");
-			CopyConfig(file.string() + ".bak", copy);
-			fs::rename(copy, file);
-		};
-		if (!has_json) {
-			fs::rename(staged_bin, bin_path);
-		}
-		else if (!has_board && !candidate.board_path.empty()) {
-			fs::rename(staged_bin, bin_path);
-			try { fs::rename(staged_json, json_path); }
-			catch (...) {
-				if (has_bin) restore(bin_path);
-				else fs::remove(bin_path);
-				throw;
-			}
-		}
-		else {
-			fs::rename(staged_json, json_path);
-			try { fs::rename(staged_bin, bin_path); }
-			catch (...) { restore(json_path); throw; }
-		}
+		CommitModelConfig(model_path, candidate, has_json ? &edited : nullptr);
 	}
 
 	void SaveModelInfoJson(const std::filesystem::path& model_path, const ModelInfo& model) {

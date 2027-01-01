@@ -13,7 +13,7 @@
 .tools input[type=number]{width:80px}
 .tools input[type=range]{min-width:60px;max-width:240px;flex:1}
 .tools input{width:auto;accent-color:var(--accent)}
-.tools button:disabled {opacity:.45;cursor:default}
+.tools button:disabled {opacity:.45}
 .tools button:enabled:hover {filter:brightness(.94)}
 .tools button.primary {background:var(--primary);color:white}
 .tools .addr {color:var(--accent);font:600 13px Consolas,monospace}

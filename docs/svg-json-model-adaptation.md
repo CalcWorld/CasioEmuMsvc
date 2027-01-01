@@ -33,7 +33,7 @@
 3. 成功读取 `config.json` 后写出新的 `config.bin` 缓存。
 4. `config.bin` 和 `config.json` 都不存在时，模型加载失败。
 
-修改 `config.json` 后，需要删除同目录下的 `config.bin` 才会重新解析 JSON。
+启动时不比较文件修改时间。手动修改 `config.json` 或板图后，可在机型编辑器中选择「从 config.json 重载」来重建 `config.bin`。
 
 ## 模型类型
 
@@ -424,22 +424,22 @@ status 容器查找规则：
 
 ## 编辑器
 
-编辑器支持 JSON 和 `config.bin` 模型。
+编辑器支持 JSON 和 `config.bin` 模型。「额外参数」可编辑 `extra` 中的字符串键值对，参数名不能为空或重复。仅有二进制配置时，保存不会创建 JSON。
 
 SVG board 模型：
 
 - 预览使用 `interface_path` 和 `sprites.rsd_interface.src`。
 - SVG interface 会按 `rsd_interface.src.w/h` rasterize。
-- 按键几何由 board SVG 管理，编辑器只修改 `keyname` 和 `kiko`。
+- 「SVG 板图路径」可切换板图。按键几何和 `kiko` 来自板图，编辑器可修改 `keyname`。
 - Status 页可修改 `sprites.rsd_* .index`。
-- 保存时写出 `config.json` 并更新 `config.bin`。
+- 保存时更新 `config.bin`，并同步已有的 `config.json`。
 - 保存前校验所有按键 `kiko` 唯一。
 
 传统 sprite 模型：
 
 - 支持编辑按键矩形。
 - 支持编辑 sprite 的 `src` 和 `dest`。
-- 保存时写出 `config.json` 并更新 `config.bin`。
+- 保存时更新 `config.bin`，并同步已有的 `config.json`。
 
 ## 渲染
 
@@ -597,9 +597,9 @@ SVG board 模型目录应满足：
 
 修改 JSON 后重新加载：
 
-1. 删除模型目录中的 `config.bin`。
-2. 启动程序或重新打开模型。
-3. 程序读取 `config.json` 并生成新的 `config.bin`。
+1. 在机型编辑器中点击「从 config.json 重载」。仅在目录中有 JSON 时显示此按钮。
+2. 如有未保存的修改，确认放弃后继续。解析或校验失败时保留原配置。
+3. 重载成功后，重新启动已运行的实例以使用新配置。
 
 ## 相关文件
 

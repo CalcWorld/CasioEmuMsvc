@@ -123,6 +123,32 @@ def model_editor_smoke(base, parent):
     assert (cfg.parent / "config.json.bak").is_file()
     assert (cfg.parent / "config.bin.bak").is_file()
     assert call(route, original)[0] == 409
+    draft = dict(saved, extra=[["custom", "one"], ["custom", "two"]])
+    assert call(route, draft)[0] == 422
+    draft["extra"] = [["custom", "one"]]
+    code, saved = call(route, draft)
+    assert code == 200 and saved["extra"] == draft["extra"]
+    assert json.loads(cfg.read_bytes())["extra"] == {"custom": "one"}
+    saved["extra"] = []
+    assert call(route, saved)[0] == 200
+    assert "extra" not in json.loads(cfg.read_bytes())
+    cache = cfg.with_name("config.bin")
+    previous = cache.read_bytes()
+    data = json.loads(cfg.read_bytes())
+    data["model_name"] += " from JSON"
+    cfg.write_text(json.dumps(data))
+    os.utime(cfg, (time.time()+60, time.time()+60))
+    assert call(route)[1]["general"]["name"] != data["model_name"]
+    source = cfg.read_bytes()
+    cfg.write_bytes(b"{")
+    assert call(route)[0] == 200
+    assert call(route, {"reloadJson": True})[0] == 422
+    assert cache.read_bytes() == previous
+    cfg.write_bytes(source)
+    code, loaded = call(route, {"reloadJson": True})
+    assert code == 200 and loaded["general"]["name"] == data["model_name"]
+    assert cfg.read_bytes() == source and cache.read_bytes() != previous
+    assert call(route)[1]["general"]["name"] == data["model_name"]
     good_config = cfg.read_bytes()
 
     # Fault the second replacement while leaving the original source valid.
@@ -168,6 +194,16 @@ def model_editor_smoke(base, parent):
         print("PASS subsecond board timestamp invalidates old editor revision")
     _, result = call(board_route)
     assert result["keys"][0]["keyname"] == "F9"
+    alternate = face.with_name("alternate.svg")
+    alternate.write_bytes(source.replace(b'x="4" y="76"', b'x="12" y="76"'))
+    result["general"]["boardPath"] = "absent.svg"
+    assert call(board_route, result)[0] == 422
+    result["general"]["boardPath"] = alternate.name
+    code, updated = call(board_route, result)
+    assert code == 200 and updated["boardPath"] == alternate.name
+    assert updated["keys"][0]["rect"] != result["keys"][0]["rect"]
+    updated["general"]["boardPath"] = face.name
+    assert call(board_route, updated)[0] == 200
     _, instances = call("/api/instances")
     assert not instances["instances"], "Editing a model must not start an instance"
     print("PASS model editor: native reload, stale revision, rollback, SVG keys and source preservation")

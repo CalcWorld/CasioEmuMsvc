@@ -58,7 +58,7 @@ for(const native of [false,true]){
     const model={id:'1000',name,folder:'synthetic',hardware:5,real:false,state:'off',instanceId:null,activePresentation:null,
       width:face[2],height:face[3],source,face,board,panelSvg,panelRevision:'synthetic'}
     const shape=board?'<rect x="'+key[0]+'" y="'+key[1]+'" width="'+key[2]+'" height="'+key[3]+'"/>':''
-    const editor={revision:'fixture',panelRevision:model.panelRevision,folder:model.folder,board,panelSvg,boardSource:board,boardPath:board?'board.svg':'',
+    const editor={revision:'fixture',extra:[],hasJson:false,panelRevision:model.panelRevision,folder:model.folder,board,panelSvg,boardSource:board,boardPath:board?'board.svg':'',
       general:{name,hardware:5,interfacePath:svg?'face.SVG':'atlas.png',romPath:'zero.bin',flashPath:'',csrMask:15,pdValue:0,
         real:false,sampleRom:false,newScreen:false,legacyKo:false,ink:[0,0,0]},
       keys:[{kiko:17,keyname:'F8',rect:key,shape}],sprites:[{name:'rsd_interface',source,dest:face,shape:''},{name:'rsd_pixel',source:pixel,dest:pixel,shape:''}],
