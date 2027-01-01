@@ -25,7 +25,7 @@
 
 ## Upgrading
 
-Keep your models and saves. Desktop builds now open the WebView interface by default (WebView2 Runtime on Windows, WebKitGTK 4.1 on Linux). Use `imgui=1` for the previous interface. Install matching WebView plugins separately. Legacy ImGui plugins only work in ImGui mode.
+Keep your models and saves. Desktop builds now open the WebView interface by default (WebView2 Runtime on Windows, WebKitGTK 4.1 on Linux). Use `imgui=1` for the previous interface. Install plugins separately from the release packages for your platform and architecture.
 
 ## ✨ At a Glance
 

@@ -442,7 +442,7 @@ jobs:
           ${{ env.CHANGELOG }}
           
           ### Notes
-          - Desktop now defaults to WebView. Keep your models and saves. Use `imgui=1` for legacy plugins or install the new plugins for your platform.
+          - Desktop now defaults to WebView. Keep your models and saves. Use `imgui=1` for the previous interface. Install plugins separately for your platform and architecture.
           - This is an automated build from the latest commit on the stable branch
           - Use at your own risk - this is a development build
         files: release_assets/*
