@@ -490,7 +490,11 @@ const fieldLabel:Record<string,string> = {
 .editor-grid { width:min(94%,1240px); margin:20px auto 36px; display:grid; grid-template-columns:minmax(225px,.74fr) minmax(0,1fr);
   grid-template-areas:"preview tabs" "preview inspector"; grid-template-rows:auto minmax(0,1fr); gap:0 16px; align-items:start; }
 .editor-grid>.editor-preview { grid-area:preview; position:sticky; top:84px; }
-.model-operations { display:grid; gap:12px; }
+.model-operations {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,max(180px,calc(50% - 6px))),1fr));
+  gap:12px;
+}
 .editor-tabs { grid-area:tabs; overflow-x:auto; margin:0; padding:0 18px; border:1px solid var(--line); background:var(--surface); border-radius:6px 6px 0 0; gap:20px; }
 .editor-tabs button { padding:12px 2px; min-height:46px; }
 .editor-tabs button[aria-selected=true] { color:var(--accent); border-color:var(--primary); font-weight:600; }
