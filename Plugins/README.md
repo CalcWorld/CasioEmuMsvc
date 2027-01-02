@@ -65,7 +65,7 @@ The model-selection text is defined by `choosingModel` in the plugin's own `plug
 
 - Modules supporting Android must provide the existing ABI 1, id, scope, enabled, and other required fields. The id must match the directory name, and the version must use a numeric major.minor.patch format. The APK version, label, and package name are derived from the manifest (the label uses name, en_US.name, or the ID, in that order). The package name is `com.tele.u8emulator.plugin.<lowercase-id>`, with hyphens replaced by underscores.
 - CMakeLists uses the SDK's `server_plugin` helper to produce a self-contained `lib<id>.so`. Dependencies can be linked statically or use public Android system libraries, without embedding the host, SDL, ImGui, or other dynamic dependencies.
-- `./gradlew :Plugins:android:assembleRelease` generates one ARM64+ARMv7 APK per module. The build module source is in `Plugins/android/`. Restart the host after installing or uninstalling a plugin to rescan. Plugins have the same permissions as the host; install only plugins you trust. MCP is disabled by default and does not listen on a port automatically. See the [Android host documentation](../docs/native-frontend.zh-CN.md#android-webview-宿主).
+- `./gradlew :Plugins:android:assembleRelease` generates one ARM64+ARMv7 APK per module. The build module source is in `Plugins/android/`. Restart the host after installing or uninstalling a plugin to rescan. Plugins have the same permissions as the host; install only plugins you trust. MCP is disabled by default and does not listen on a port automatically. See the [Android host documentation](../docs/native-frontend.md#android-webview-host).
 
 ## Regression tests
 

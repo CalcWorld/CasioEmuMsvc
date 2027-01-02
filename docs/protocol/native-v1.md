@@ -1,112 +1,114 @@
-# 原生前端协议 v1
+# Native frontend protocol v1
 
-原生端的 [Protocol.hpp](../../CasioEmuMsvc/src/Server/Protocol.hpp) 定义消息、限制及编码，[HttpRoutes.hpp](../../CasioEmuMsvc/src/Server/HttpRoutes.hpp) 注册 HTTP 接口。客户端的 [protocol.ts](../../frontend/packages/sdk/protocol.ts) 定义路由、消息元组、限制与错误类型。修改协议后运行[一致性测试](../../frontend/test/protocol.mjs)。
+**English** | [简体中文](native-v1.zh-CN.md)
 
-## 机型与实例
+On the native side, [Protocol.hpp](../../CasioEmuMsvc/src/Server/Protocol.hpp) defines messages, limits, and encoding, and [HttpRoutes.hpp](../../CasioEmuMsvc/src/Server/HttpRoutes.hpp) registers HTTP endpoints. On the client side, [protocol.ts](../../frontend/packages/sdk/protocol.ts) defines routes, message tuples, limits, and error types. Run the [consistency tests](../../frontend/test/protocol.mjs) after changing the protocol.
 
-除在线机型外，服务不检查请求来源。部署方负责在请求进入服务前对所有 HTTP 路由和 WebSocket 握手执行身份认证与来源校验。
+## Models and instances
 
-默认入口为 http://127.0.0.1:8796/ 。机型 id 和运行实例 instanceId 都是不透明字符串，不能转成 JS Number。本地机型按目录标识，启动后 instanceId 与 id 相同。在线机型按提供方的 id 标识，启动后另分配 instanceId。同一来源的同一机型同时最多运行一个实例。
+Except for online models, the service does not check the request origin. Deployers are responsible for authenticating requests and validating their origins for all HTTP routes and WebSocket handshakes before they reach the service.
 
-| HTTP 请求 | 作用 |
+The default entry point is http://127.0.0.1:8796/. Both a model's id and a running instance's instanceId are opaque strings; do not convert them to a JS Number. Local models are identified by directory, and their instanceId equals the model id after launch. Online models are identified by their provider's id and receive a separate instanceId after launch. At most one instance of the same model from the same source can run at a time.
+
+| HTTP request | Purpose |
 | --- | --- |
-| GET `/api/service` | 当前服务在本进程内的 generation 序号 |
-| POST `/api/service/restart` | 仅 Headless 模式提供，桌面 IPC 不支持整体重启。202 返回重启前的 generation。所有实例结束，服务重新监听后 generation 递增。客户端轮询 GET /api/service 确认 |
-| POST `/api/instances/{id}/restart` | 使用同一 ID 重启已有实例，首帧就绪返回 204，原连接需重新连接 |
-| GET `/api/plugins` | 清单、schema 字段声明和 settings 实际值。服务级含 running、pending。可从 failure 获得实例加载及后台错误 |
-| PUT `/api/plugins/{id}` | JSON 为 enabled 和完整的 settings 值对象。按照 schema 校验 boolean、integer、number、string、enum。成功返回 204，无效值返回 400 |
-| GET `/api/settings/lcd/rates` | 返回内核支持的 LCD 帧率数组 |
-| GET / PUT `/api/settings/lcd` | GET 返回 `{"ghosting":true,"fps":60}` 形式的当前配置。PUT 提交完整配置，ghosting 为布尔值，fps 为 15、30、60、90、120 或 144。持久化并排队通知所有实例后返回 204，参数不合法返回 400 |
-| GET `/api/startup` | 返回 notice、licenses、tag、commit |
-| GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
-| GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、family（本地系列名称）、familyOrder（系列升序排序值）、board、real、state、instanceId、panelRevision、activePresentation、version、romNames、checksum |
-| GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
-| POST `/api/local/clone/{id}` | 复制本地机型。提交 `{"folder":"副本目录","name":"机型名","saves":false}`，返回新机型的 `{"id":"…"}`。同名目录不会被覆盖。 |
-| GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
-| POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
-| POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败或等待首帧超过 12 秒返回 503。超时时仅创建该实例的请求会发出正常停止命令，复用请求不会停止已有实例 |
-| POST `/api/local/import`、`/api/local/export/{id}` | 导入、导出本地机型包。以 `model_transfer=0` 启动服务后，modelTransfer 为 false，两个接口返回 403 forbidden |
-| GET `/api/online/status` | 返回 address、signedIn 和 sessionOnly |
-| POST `/api/online/address`、`/api/online/login`、`/api/online/logout` | 保存服务地址、获取授权链接、登出并停止全部在线实例。本地实例不受影响 |
-| GET `/api/online/models` | 只读缓存，返回 models，每项含 id、name、family、real、state、instanceId。已加载的实例还提供 width、height |
-| POST `/api/online/refresh` | 从提供方更新目录并返回与 GET 相同结构的列表 |
-| POST `/api/online/launch` | 请求体为在线机型 id 原文。首帧就绪后返回对应的完整机型记录。已有实例直接复用，正在关闭或达到服务全局实例上限返回 409 |
-| GET `/api/instances` | 返回 instances 数组，每项含 id（实例 ID）、modelId、online、name 和 state |
-| DELETE `/api/instances/{id}` | 停止实例。204 表示停止请求成功，202 表示仍在退出 |
-| GET `/api/instances/{id}/panel` | 返回面板资源。本地机型未启动时也可用机型 id 获取缩略图 |
+| GET `/api/service` | Current service generation number within this process |
+| POST `/api/service/restart` | Available only in Headless mode; desktop IPC does not support restarting the whole service. 202 returns the pre-restart generation. All instances stop, and generation increments once the service listens again. The client polls GET /api/service to confirm |
+| POST `/api/instances/{id}/restart` | Restart an existing instance with the same ID. Returns 204 once the first frame is ready; existing connections must reconnect |
+| GET `/api/plugins` | Manifests, schema field declarations, and actual settings values. Service plugins include running and pending. Instance load and background errors are available in failure |
+| PUT `/api/plugins/{id}` | JSON contains enabled and the complete settings value object. Validates boolean, integer, number, string, and enum according to schema. Returns 204 on success or 400 for invalid values |
+| GET `/api/settings/lcd/rates` | Returns the LCD frame rates supported by the core |
+| GET / PUT `/api/settings/lcd` | GET returns the current configuration in the form `{"ghosting":true,"fps":60}`. PUT submits the complete configuration, with ghosting a boolean and fps one of 15, 30, 60, 90, 120, or 144. Returns 204 after persisting it and queuing notifications for all instances, or 400 for invalid parameters |
+| GET `/api/startup` | Returns notice, licenses, tag, and commit |
+| GET `/api/startup/update` | Available when update checking is supported. 202 while waiting, 204 if there is no update, or 200 returning tag, url, title, and notes |
+| GET `/api/local/models` | Local models, the prestarted model selected, the local package import/export flag modelTransfer, and optional online feature flag onlineModels. Models contain id, name, folder, width, height, source, face, hardware, family (local series name), familyOrder (ascending series sort value), board, panelSvg, real, state, instanceId, panelRevision, activePresentation, version, romNames, and checksum |
+| GET `/api/local/models/{id}/panel` | Panel image for the saved configuration. The SDK uses panelRevision as query parameter v |
+| POST `/api/local/clone/{id}` | Clone a local model. Submit `{"folder":"copy-folder","name":"Model name","saves":false}`; returns the new model's `{"id":"…"}`. Does not overwrite an existing directory with the same name |
+| GET / PUT `/api/local/editor/{id}` | Get an editor snapshot, or save and return a new snapshot |
+| POST `/api/local/refresh` | Rescan local directories; returns 204 on success |
+| POST `/api/local/launch` | Request body is the raw local model id. Launch or reuse an instance; returns 204 once the first frame is ready, 404 if the model does not exist, or 503 if launch fails or waiting for the first frame exceeds 12 seconds. On timeout, only the request that created the instance issues a normal stop command; a request that reused it does not stop the existing instance |
+| POST `/api/local/import`, `/api/local/export/{id}` | Import or export a local model package. When the service starts with `model_transfer=0`, modelTransfer is false and both endpoints return 403 forbidden |
+| GET `/api/online/status` | Returns address, signedIn, and sessionOnly |
+| POST `/api/online/address`, `/api/online/login`, `/api/online/logout` | Save the service address, obtain an authorization link, or sign out and stop all online instances. Local instances are unaffected |
+| GET `/api/online/models` | Read-only cache; returns models, each containing id, name, family, real, state, and instanceId. Loaded instances also provide width and height |
+| POST `/api/online/refresh` | Update the catalog from the provider and return a list in the same format as GET |
+| POST `/api/online/launch` | Request body is the raw online model id. Returns the corresponding full model record when the first frame is ready. Existing instances are reused directly; returns 409 if the instance is closing or the service-wide instance limit has been reached |
+| GET `/api/instances` | Returns an instances array, each with id (instance ID), modelId, online, name, and state |
+| DELETE `/api/instances/{id}` | Stop an instance. 204 means the stop request succeeded, and 202 means the instance is still exiting |
+| GET `/api/instances/{id}/panel` | Returns the panel resource. A local model's id can also be used to obtain its thumbnail when the model is not running |
 
-本地和在线启动共用 `max_instances` 上限（默认 0，不限）。达到上限时新启动返回 HTTP 409 和 `{"error":"instance-limit"}`，仍可进入已有实例。
+Local and online launches share the `max_instances` limit (default 0, unlimited). When the limit is reached, a new launch returns HTTP 409 and `{"error":"instance-limit"}`. Existing instances remain accessible.
 
-列表状态为 off、starting、running、closing。未分配实例时 instanceId 为 null。启动器按机型 id 更新卡片，使用 instanceId 打开 `/emu/#?id={id}`、`/debugger/#?id={id}` 和 `/ws?id={id}`。命令行指定 model 时，/ws 可省略 id。
+List states are off, starting, running, and closing. instanceId is null when no instance has been allocated. The launcher updates model cards by model id and uses instanceId to open `/emu/#?id={id}`, `/debugger/#?id={id}`, and `/ws?id={id}`. When model is specified on the command line, /ws may omit id.
 
-在线机型要求构建支持，且对端为 127.0.0.1，Host 为 127.0.0.1 或 localhost 加监听端口，不带代理转发头。在线 POST 需同源 HTTP Origin 和 `X-CasioEmu-Local-Manager: 1`。登录无需请求体，授权回调固定为 `http://127.0.0.1:<port>/online-approval/<state>`。在线实例的停止、重启和 WebSocket 握手也要求同源 Origin。代理访问时 onlineModels 为 false，实例列表、插件诊断和 MCP 仅提供本地实例，在线接口和在线面板返回 403。
+Online models require build support, a peer address of 127.0.0.1, a Host of 127.0.0.1 or localhost with the listening port, and no proxy forwarding headers. Online POST requests require a same-origin HTTP Origin and `X-CasioEmu-Local-Manager: 1`. Login requires no request body; the fixed authorization callback is `http://127.0.0.1:<port>/online-approval/<state>`. Stopping or restarting online instances and their WebSocket handshakes also require a same-origin Origin. When accessed through a proxy, onlineModels is false, the instance list, plugin diagnostics, and MCP expose only local instances, and online endpoints and online panels return 403.
 
-### 本地编辑与包管理
+### Local editing and package management
 
-`name` 保留配置名称。`romNames` 是按 ROM 内部版本号前 6 字节匹配的候选机型名称数组，按数据库顺序去重。尚未识别或没有匹配时返回空数组。替换 ROM 后可调用 `POST /api/local/refresh` 重新识别。
+`name` preserves the configured name. `romNames` is an array of candidate model names matching the first six bytes of the ROM's internal version number, deduplicated in database order. It returns an empty array if the ROM has not been identified or no match exists. Call `POST /api/local/refresh` to identify a ROM again after replacing it.
 
-编辑快照 PUT 的 JSON 请求体上限 4 MiB。提交 revision、general、keys、sprites 和 status，字段参见 [EditorModel](../../frontend/packages/sdk/modelEditor.ts)。收到 409 stale 时重新读取并核对改动。保存不会替换正在运行的布局。activePresentation 提供启动时的 name、width、height、face、source、board 和 panelRevision。运行中的在线机型、实例列表也提供这组字段。编辑快照中的 revision 用于检查保存冲突，panelRevision 仅标识图片内容。
+The JSON body of an editor snapshot PUT request is limited to 4 MiB. Submit revision, general, keys, sprites, and status; see [EditorModel](../../frontend/packages/sdk/modelEditor.ts) for the fields. On 409 stale, read the snapshot again and review the changes. Saving does not replace a running layout. activePresentation provides the name, width, height, face, source, board, panelSvg, and panelRevision from startup. Running online models and the instance list also provide these fields. The editor snapshot's revision detects save conflicts; panelRevision identifies only image content.
 
-### 浏览器缓存与导航
+### Browser caching and navigation
 
-- 内嵌网页响应带有 `Vary: Accept-Encoding`。gzip 和原始内容使用各自的 SHA-256 ETag，均可通过 HEAD 获取长度。显式指定 `webroot` 时直接读取外部文件。
+- Embedded web page responses include `Vary: Accept-Encoding`. Gzip and original content have separate SHA-256 ETags, and their lengths can be obtained using HEAD. When `webroot` is explicitly specified, external files are read directly.
 
-- 本地列表、编辑器、模拟器和截图使用 `/api/local/models/{id}/panel?v={panelRevision}`。在线实例使用 `/api/instances/{id}/panel?v={panelRevision}`。panelRevision 为原始图片字节的 SHA-256 小写十六进制摘要。外部更换图片后需重新扫描。运行中的本地实例记录启动时的图片路径，不保存旧文件副本。
-- 匹配内容摘要的面板和 Vite 带哈希的构建资源使用 `private, max-age=31536000, immutable`。其他静态文件、HTML 和缺失或不匹配版本号的面板使用 `private, no-cache`。GET 和 HEAD 支持 ETag 与 If-None-Match，匹配时返回 304。动态接口使用 `no-store`。
-- 启动器将临时 attempt 放入 URL 片段，首帧成功或启动失败后清除。编辑器使用 `/#?edit={id}`。这些片段留在浏览器中，WebSocket 握手仍发送 id 查询参数。
+- The local model list, editor, emulator, and screenshots use `/api/local/models/{id}/panel?v={panelRevision}`. Online instances use `/api/instances/{id}/panel?v={panelRevision}`. panelRevision is the lowercase hexadecimal SHA-256 digest of the original image bytes. Rescan after replacing an image externally. Running local instances retain the image path from startup, not a copy of the old file.
+- Panels with a matching content digest and Vite build assets with hashed filenames use `private, max-age=31536000, immutable`. Other static files, HTML, and panels whose version is missing or mismatched use `private, no-cache`. GET and HEAD support ETag and If-None-Match, returning 304 on a match. Dynamic endpoints use `no-store`.
+- The launcher puts a temporary attempt in the URL fragment and clears it after the first frame succeeds or launch fails. The editor uses `/#?edit={id}`. These fragments stay in the browser; the WebSocket handshake still sends the id query parameter.
 
-导入请求体为非空的原始包数据，最大 256 MiB。可用 `X-CasioEmu-Package-Name` 指定目录名，成功返回 201。导出返回二进制包。两者都可设置 `X-CasioEmu-Package-Password`，值为密码的 UTF-8 字节。导出省略密码则不加密。
+An import request body contains nonempty raw package data and has a maximum size of 256 MiB. Use `X-CasioEmu-Package-Name` to specify the directory name; returns 201 on success. Export returns a binary package. For either operation, the HTTP browser SDK sends `X-CasioEmu-Package-Password-Base64` containing the Base64-encoded UTF-8 bytes of the password. The server also accepts raw UTF-8 bytes in `X-CasioEmu-Package-Password` when the Base64 header is absent. Omitting the password when exporting leaves the package unencrypted.
 
-### 错误返回
+### Error responses
 
-应用层的 HTTP API 失败时返回 JSON，例如 `{"error":"rom-format","field":"romPath"}`。error 是机器可读的错误码，field 和 detail 可选。SDK 抛出 ApiError，含 status、code、field 和 detail。按状态和错误码处理，不依赖详情文字。连接失败仍由 fetch 抛出网络异常。
+When an application-level HTTP API fails, it returns JSON such as `{"error":"rom-format","field":"romPath"}`. error is a machine-readable error code; field and detail are optional. The SDK throws ApiError with status, code, field, and detail. Handle status and error codes rather than relying on the detail text. Connection failures still cause fetch to throw a network exception.
 
-| HTTP | 示例 |
+| HTTP | Examples |
 | --- | --- |
-| 400 | invalid、invalid-package、invalid-address |
-| 401 / 403 | sign-in-required、expired / forbidden |
+| 400 | invalid, invalid-package, invalid-address |
+| 401 / 403 | sign-in-required, expired / forbidden |
 | 404 | not-found |
-| 409 | stale、starting、instance-busy、instance-limit |
-| 413 | payload-too-large，也用于空的导入或保存请求体 |
-| 422 | password-required、password-invalid、nonportable-path、rom-format |
-| 500 / 502 / 503 | internal、settings-write-failed / provider-failed / launch-failed |
+| 409 | stale, starting, instance-busy, instance-limit |
+| 413 | payload-too-large; also used for empty import or save request bodies |
+| 422 | password-required, password-invalid, nonportable-path, rom-format |
+| 500 / 502 / 503 | internal, settings-write-failed / provider-failed / launch-failed |
 
-WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求响应接口。
+WebSocket retains the error field in the v1 array. HTTP error objects are used only by request-response endpoints.
 
-## WebSocket 数据
+## WebSocket data
 
-服务端与客户端协商 permessage-deflate。仅在握手成功协商后，服务端对编码后长度大于或等于 1024 字节的消息请求压缩。小消息仍用未压缩的二进制帧。客户端未声明支持时整条连接均不压缩。浏览器负责协商与解压，客户端发送方向由客户端控制。无需在 MessagePack 中添加压缩字段。
+The server and client negotiate permessage-deflate. Only after successful negotiation during the handshake does the server request compression for messages whose encoded length is at least 1024 bytes. Small messages still use uncompressed binary frames. If the client does not declare support, the entire connection is uncompressed. Browsers handle negotiation and decompression; compression in the client-to-server direction is controlled by the client. There is no need to add a compression field to MessagePack.
 
-消息大小限制仍按解压后的数据计算。浏览器连接的限制不适用于内部管道。
+Message size limits still apply to decompressed data. Browser connection limits do not apply to internal pipes.
 
 
 
-实例启动后连接同源 `/ws?id={id}`。每条二进制 WebSocket 消息为一个完整的 MessagePack 数组。服务端先发送机型描述，再推送最新完整帧。客户端可以忽略数组末尾新增字段。
+Once the instance starts, connect to the same-origin `/ws?id={id}`. Each binary WebSocket message is one complete MessagePack array. The server sends the model description first, then pushes the latest complete frame. Clients may ignore newly added fields at the end of arrays.
 
 ```text
 ["model",1,name,source,face,keys,width,height,pitch,pixel,icons,board,defs,ink,features]
 ["frame",seq,paused,pixels,status,held,resetId,revision]
 ```
 
-- 矩形格式为 [x,y,w,h]。source、face 分别是面板图源矩形和逻辑目标矩形。keys 中每项为 [kiko,keyname,rect,shape]，shape 为空时回退到矩形，否则用 SVG 几何轮廓和共享 defs。坐标相对于逻辑面板。
-- width 和 height 是导出的点阵尺寸。board 为 true 时 pixel 代表 LCD 整体目标矩形。传统机型中 pixel 为首个像素矩形，步距由 pitch 的 w 和 h 给出。纯段码机型可以没有点阵。ink 是 RGB 墨色。
-- icons 中每项为 [src,dest,svg,name] 或 null。优先使用独立 SVG，缺失时从面板图按 src 裁剪，均绘于 dest。
-- pixels 为行优先的亮度字节，status 对应 icons 数组，均为 bin，每点 0 至 255，0 为透明。held 为原生端当前施加的按键码，resetId 在显式复位时递增。
-- revision 为实例级调试版本，旧服务缺少该字段时按 0 处理。执行控制、调试写入、断点配置及核心停止会使版本递增并触发帧。可以合并中间帧，收到新版本时重新获取当前页数据。命中记录由核心保留。
-- LCD 和状态栏按服务端配置采样（默认 60 Hz），按键、复位、LCD 设置和调试版本变化时提前采样。画面无变化且无输入或调试事件时不发送。暂停后允许 500 ms 的屏幕响应时间。慢连接允许跳帧，重连后用新的机型描述和完整帧恢复。
+- Rectangles use the format [x,y,w,h]. source and face are the panel image's source rectangle and the logical destination rectangle, respectively. Each item in keys is [kiko,keyname,rect,shape]. If shape is empty, fall back to the rectangle; otherwise use the SVG geometry and shared defs. Coordinates are relative to the logical panel.
+- width and height are the exported dot-matrix dimensions. When board is true, pixel represents the overall LCD destination rectangle. For traditional models, pixel is the first pixel's rectangle, and pitch's w and h specify spacing. Pure segment-display models may have no dot matrix. features.panelSvg indicates that the actual panel image is SVG, independently of board layout geometry. ink is the RGB ink color.
+- Each item in icons is [src,dest,svg,name] or null. Prefer the standalone SVG when available; otherwise crop src from the panel image. Both are drawn at dest.
+- pixels contains row-major brightness bytes, and status corresponds to the icons array. Both are bin; each point ranges from 0 to 255, with 0 transparent. held contains the key codes currently applied by the native backend. resetId increments on explicit reset.
+- revision is the instance-level debug revision; treat it as 0 if it is missing on an older service. Execution control, debug writes, breakpoint configuration, and core stops increment the revision and trigger a frame. Intermediate frames may be coalesced; fetch the current page's data again on receiving a new revision. Hit records are retained by the core.
+- LCD and status bar sampling follows the server configuration (default 60 Hz). Keypresses, resets, LCD settings, and debug revision changes trigger early sampling. No frame is sent if the image is unchanged and there are no input or debug events. Allow 500 ms for screen response after pausing. Slow connections may skip frames, and reconnection restores the state with a new model description and complete frame.
 
-| 客户端消息 | 作用 |
+| Client message | Purpose |
 | --- | --- |
-| `["key",kiko,true]` / `["key",kiko,false]` | 按下或释放一个无符号字节键码。仅第一次按下和最后一个来源释放会改变核心按键状态 |
-| `["release"]` | 释放本连接全部按键。断开时自动执行 |
-| `["pause",true]` / `["pause",false]` | 暂停或继续，以帧内的 paused 确认状态 |
-| `["reset"]` | 释放全部按键并复位芯片组，保留暂停状态 |
+| `["key",kiko,true]` / `["key",kiko,false]` | Press or release one unsigned-byte key code. Only the first press and the last source's release change the core's key state |
+| `["release"]` | Release all keys held by this connection. Executes automatically on disconnect |
+| `["pause",true]` / `["pause",false]` | Pause or resume, confirming the state with paused in the frame |
+| `["reset"]` | Release all keys and reset the chipset, preserving the paused state |
 
-普通命令按编码后的消息长度限制为 128 字节。snapshotSave 最多 1024 字节。plugin、snapshotChunk、writeBlock、ropInject、ropLoad、ropCustomLoad、ropCompilerCompile、ropCompilerDatabaseLoad 和 ropCompilerDatabaseLoadNamed 支持扩大到 256 KiB 加 128 字节，SDK 对 ropLoad 另限 2048 字节。上述控制操作通过显示帧确认。调试操作使用独立的请求和响应。
+Normal commands are limited to an encoded message length of 128 bytes. snapshotSave allows up to 1024 bytes. plugin, snapshotChunk, writeBlock, ropInject, ropLoad, ropCustomLoad, ropCompilerCompile, ropCompilerDatabaseLoad, and ropCompilerDatabaseLoadNamed allow up to 256 KiB plus 128 bytes; the SDK additionally limits ropLoad to 2048 bytes. The control operations above are confirmed through display frames. Debug operations use separate requests and responses.
 
-## 调试数据订阅
+## Debug data subscriptions
 
-机型描述末尾的 features.subscriptions 为 true 时支持下列消息。原有 debug 请求和应答仍可单独使用。
+The following messages are supported when features.subscriptions at the end of the model description is true. The existing debug request and response can still be used independently.
 
 ```text
 ["subscribe",slot,generation,hz,name,...args]
@@ -114,47 +116,47 @@ WebSocket 保留 v1 数组中的 error 字段。HTTP 错误对象只用于请求
 ["update",slot,generation,revision,error,data]
 ```
 
-- slot 为每条连接独立的 0–31 整数。同一 slot 再次订阅会覆盖原范围。generation 是客户端分配的 uint32，每次换区或复用 slot 时更新。客户端丢弃不匹配的迟到包。revision 与显示帧使用同一个调试版本号，多次常规采样可以有相同的 revision。快照列表和编译器独立检测变化，接收方不能按 revision 去重。
-- hz 为 1–60 的整数。订阅后立即返回完整快照，其后仅在数据变化时发送完整快照。error 成功时为空字符串。工具不支持或范围无效时返回 invalid 和 null，并移除该订阅。消息结构错误、slot 或频率越界会断开连接。
-- 在 CPU 批次之间采样。同一轮相同查询共享结果。暂停时停止周期采样，二维码、ROP 输入区、插件和蜂鸣器继续采样，调试版本变化时立即复核。ROM 仅在订阅、换区和调试版本变化时复核。实际频率受核心执行批次和数据变化影响。
-- 慢连接按 slot 合并待发快照，调试命令的独立应答不参与合并。取消订阅不撤回已经在途的消息。断开时回收连接的订阅，SDK 重连成功后重订仍有效的范围。浏览器隐藏或切走调试页时取消对应订阅。
+- slot is a per-connection integer from 0 to 31. Subscribing again to the same slot replaces the previous range. generation is a client-assigned uint32, updated whenever the range changes or the slot is reused. The client discards late packets with mismatched generations. revision uses the same debug revision as display frames, and multiple regular samples may have the same revision. Snapshot lists and the compiler detect changes independently, so receivers must not deduplicate them by revision.
+- hz is an integer from 1 to 60. A complete snapshot is returned immediately after subscribing; subsequent complete snapshots are sent only when the data changes. error is an empty string on success. If the tool is unsupported or the range is invalid, it returns invalid and null and removes the subscription. An invalid message structure, out-of-range slot, or out-of-range frequency results in disconnection.
+- Sampling takes place between CPU batches. Identical queries in the same cycle share the result. Periodic sampling stops while paused, except for QR codes, the ROP input area, plugins, and the buzzer, which continue sampling; a change in the debug revision triggers an immediate recheck. ROM is rechecked only on subscription, a range change, or a debug revision change. Actual frequency depends on core execution batches and data changes.
+- Slow connections coalesce pending snapshots by slot; separate responses to debug commands are not coalesced. Unsubscribing does not retract messages already in flight. Disconnecting reclaims the connection's subscriptions; after successful reconnection, the SDK resubscribes to the ranges that are still valid. Hiding the browser page or switching away from a debugger page unsubscribes the corresponding queries.
 
-| name | args | data | 网页默认 Hz |
+| name | args | data | Default web Hz |
 | --- | --- | --- | --- |
-| plugin | 插件 id、字符串 key | 已声明 stream 的实例插件的 sample 方法返回的变量对象。$error 表示该订阅已失败并停止。暂停时按订阅频率继续采样 | 由插件指定 |
-| cpu | 无 | architecture、paused、registers，格式见 CPU 调试 | 60（非活动分屏 30） |
-| position | 无 | pc，按机型附加 lr | 60（非活动分屏 30） |
-| memory | 空间名、显示地址、单元数 1–4096 | data 二进制，按机型附加 sp 和 cursor。PC、LR 单独订阅 position，避免重复发送未变化的内存 | 60（非活动分屏 30） |
-| watch | 无 | 同 watch 工具，含调用栈 | 60（非活动分屏 30） |
-| points | 无 | 同 points 工具。命中计数变化后按需读取 hits | 30 |
-| locks | 无 | 同 locks 工具 | 30 |
-| buzzer | 无 | `[sampleRate, period, high, tempo, audible, remainingMs]` | 60 |
-| hardware | 无 | 硬件参数，调试版本变化时复核 | 5 |
-| snapshots | 无 | 仅树节点元数据，保存、删除或导入后复核 | 2 |
-| rop | 无 | 同 rop 工具 | 10 |
-| ropCompiler | 无 | 同 ropCompiler 工具，编译、数据库变更或清空输出后复核 | 1 |
-| qr | 无 | 当前二维码和历史，按需轮询 REAL ROM | 15 |
-| variables | 无 | 同 variables 工具 | 60（非活动分屏 30） |
-| bitmap | 起始地址、字节数 | 同 bitmap 工具 | 30 |
-| files | 目录地址、条目数 | 同 files 工具 | 5 |
-| calls | 函数地址或 null、起始行号 | 同 calls 工具 | 10 |
-| trace | 起始行号 | 同 trace 工具，仅 ePS | 10 |
+| plugin | Plugin id, string key | Variable object returned by the sample method of an instance plugin that declares stream. $error indicates that the subscription failed and stopped. Sampling continues at the subscribed frequency while paused | Specified by the plugin |
+| cpu | None | architecture, paused, registers; see CPU debugging for the format | 60 (30 in inactive split panes) |
+| position | None | pc, with lr added according to the model | 60 (30 in inactive split panes) |
+| memory | Space name, display address, cell count 1–4096 | data is binary, with sp and cursor added according to the model. PC and LR use a separate position subscription to avoid resending unchanged memory | 60 (30 in inactive split panes) |
+| watch | None | Same as the watch tool, including the call stack | 60 (30 in inactive split panes) |
+| points | None | Same as the points tool. Read hits on demand when hit counts change | 30 |
+| locks | None | Same as the locks tool | 30 |
+| buzzer | None | `[sampleRate, period, high, tempo, audible, remainingMs]` | 60 |
+| hardware | None | Hardware parameters, rechecked when the debug revision changes | 5 |
+| snapshots | None | Tree node metadata only, rechecked after saving, deleting, or importing | 2 |
+| rop | None | Same as the rop tool | 10 |
+| ropCompiler | None | Same as the ropCompiler tool, rechecked after compilation, database changes, or clearing output | 1 |
+| qr | None | Current QR code and history, polling REAL ROM on demand | 15 |
+| variables | None | Same as the variables tool | 60 (30 in inactive split panes) |
+| bitmap | Start address, byte count | Same as the bitmap tool | 30 |
+| files | Directory address, entry count | Same as the files tool | 5 |
+| calls | Function address or null, starting row | Same as the calls tool | 10 |
+| trace | Starting row | Same as the trace tool, ePS only | 10 |
 
-仅支持蜂鸣器的机型声明 `features.buzzer`。模拟器页面在用户交互后发送 `["subscribe", slot, generation, 60, "buzzer"]`。核心只发送变化后的发声参数，前端本地生成方波，无需传输 PCM。
+`features.buzzer` is true only on models with buzzer support. The emulator page sends `["subscribe", slot, generation, 60, "buzzer"]` after user interaction. The core sends only changed sound parameters; the frontend generates the square wave locally, without transferring PCM.
 
-- `sampleRate` 为 44100 Hz，`period` 和 `high` 分别为周期和高电平的采样点数。频率为 `sampleRate / period`。当 `audible` 为假或周期为零时静音。
-- `tempo` 为 0 或 1 时由核心切换间歇发声状态，2 为单次发声（约 313 ms），3 为连续发声。单次发声按 `remainingMs` 在本地安排停止。暂停 CPU 时仍按单调时间推进。
-- 60 Hz 采样可能漏掉短于一次采样间隔的脉冲。断线时客户端应立即静音，重连后以新快照为准。
+- `sampleRate` is 44100 Hz. `period` and `high` are the number of samples in a period and in its high level, respectively. Frequency is `sampleRate / period`. Sound is muted when `audible` is false or the period is zero.
+- When `tempo` is 0 or 1, the core switches the intermittent sound state; 2 represents a one-shot tone (approximately 313 ms), and 3 represents continuous sound. The one-shot tone is scheduled to stop locally according to `remainingMs`. Monotonic time continues to advance while the CPU is paused.
+- Sampling at 60 Hz may miss pulses shorter than one sampling interval. The client should mute immediately on disconnect and use the new snapshot upon reconnection.
 
 ```ts
 const stop = client.subscribe('memory', 30, ['Ram', 0x9000, 1024],
   snapshot => drawBytes(snapshot.data))
-stop() // 离开内存页时调用
+stop() // Call when leaving the memory page
 ```
 
-## CPU 调试
+## CPU debugging
 
-每个连接自行分配 32 位无符号请求编号 rid，同一连接上尚未完成的请求使用不同编号。服务端限制每个连接最多 32 条未完成请求，超限或消息结构错误将断开连接。
+Each connection assigns its own 32-bit unsigned request ID, rid. Outstanding requests on the same connection use different IDs. The server limits each connection to 32 outstanding requests; exceeding the limit or using an invalid message structure results in disconnection.
 
 ```text
 ["debug",rid,"read"]
@@ -164,82 +166,83 @@ stop() // 离开内存页时调用
 ["debug",rid,error,paused,architecture,registers]
 ```
 
-前三行为请求，最后一行为响应。模拟线程按顺序执行命令并返回操作后的完整快照。响应只发到请求连接，独立排队，不参与显示帧合并。其他调试器可通过 read 获取新状态。SDK 对应接口为 `client.debug('read')`、`client.debug('step')` 和 `client.debug('write','R0',0x2a)`，返回 Promise。连接中断或超时后（普通操作 5 秒，快照操作 30 秒）请求失败，不自动重放写入或单步命令。
+The first three lines are requests and the last line is the response. The emulation thread executes commands in order and returns a complete snapshot after the operation. Responses go only to the requesting connection, are queued independently, and are not coalesced with display frames. Other debuggers can obtain the new state using read. The SDK provides `client.debug('read')`, `client.debug('step')`, and `client.debug('write','R0',0x2a)`, which return Promises. A request fails after disconnection or timeout (5 seconds for normal operations and 30 seconds for snapshot operations); write and step commands are not automatically replayed.
 
-- error 为空字符串表示成功。running 表示写入或单步时未暂停，invalid 表示寄存器不存在、只读或数值超出掩码，idle 表示未能完成单条指令。即使失败也返回当前状态。
-- registers 是 `[name,value,writableMask]` 的数组。name 区分大小写，数值和掩码均使用无符号整数。掩码为零表示只读，写入值在掩码之外的位必须全部为零。最终值以回读结果为准。
-- architecture 为 nX-U8、nX-U16、ePS 或 T4x。nX 的 PC 为偶数字节偏移，完整地址为 CSR × 65536 + PC。DSR 是指令内的临时段寄存器。ePS 和 T4x 的 PC 使用字地址。T4x 的 SP 从 R8、R9 导出。
-- 先发 `["pause",true]` 并等待暂停确认，再执行 step 或 write。单步后保持暂停。nX 在最多 65536 次芯片时钟内等待指令执行，期间外设和中断仍会推进。CPU 休眠时不强制解除待机。
+- An empty error string indicates success. running means the instance was not paused during a write or single step; invalid means the register does not exist, is read-only, or the value exceeds its mask; idle means a single instruction could not be completed. The current state is returned even on failure.
+- registers is an array of `[name,value,writableMask]`. name is case-sensitive, and both values and masks are unsigned integers. A zero mask indicates read-only. All bits of a written value outside the mask must be zero. The readback result determines the final value.
+- architecture is nX-U8, nX-U16, ePS, or T4x. On nX, PC is an even byte offset, and the full address is CSR × 65536 + PC. DSR is the temporary segment register within an instruction. ePS and T4x use word addresses for PC. On T4x, SP is derived from R8 and R9.
+- Send `["pause",true]` first and wait for pause confirmation, then execute step or write. The instance remains paused after single-stepping. nX waits for an instruction to execute for up to 65536 chip clock cycles, during which peripherals and interrupts continue advancing. CPU sleep is not forcibly interrupted.
 
-参见 [TypeScript SDK](../../frontend/packages/sdk/index.ts) 和 [调试联调测试](../../frontend/test/debug.mjs)。
+See the [TypeScript SDK](../../frontend/packages/sdk/index.ts) and the [debug integration tests](../../frontend/test/debug.mjs).
 
-## 实例调试工具
 
-请求为 `["debug",rid,"tool",op,...args]`，应答为 `["debug",rid,error,paused,"",[],data]`。错误时 data 为 null，非法参数、当前架构不支持的操作、无可用返回地址等返回 invalid。SDK 的 `client.tool(op,...args)` 成功时返回 data，失败时拒绝 Promise。下表中的地址、数量与数值均为无符号整数，开关均为布尔值，行号从 0 开始。完整结果类型见 SDK 的 DebugTools。
+## Instance debug tools
 
-|op|按顺序传入的参数|结果或行为|
+The request is `["debug",rid,"tool",op,...args]`, and the response is `["debug",rid,error,paused,"",[],data]`. On error, data is null. Returns invalid for illegal parameters, an operation unsupported by the current architecture, an unavailable return address, and similar errors. The SDK's `client.tool(op,...args)` returns data on success and rejects the Promise on failure. Addresses, counts, and values in the table below are unsigned integers, flags are booleans, and row numbers start at 0. See DebugTools in the SDK for the complete result types.
+
+|op|Arguments in order|Result or behavior|
 |---|---|---|
-|caps|无|spaces 为 [名称,显示基址,单元数,位宽,可监视] 列表。unit 为代码地址单位 byte 或 word。labels、locks、trace、advanced、variables、bitmap、files、calls、hardware、snapshots、qr、rop、ropCompiler 指示可用工具。liveMemory 表示运行时可写内存|
-|watch|无|完整 pc、停止原因 reason、栈、跟踪状态及各架构的计数或模式。栈从内到外，行格式为 [PC,LR 或 null,SP,类型,可选 ER0,可选 ER2]|
-|labels|无|[组,地址,长度,名称] 列表。Code 为代码地址，Ram 和 SFR 为数据地址|
-|code|位置,是否按地址定位,可选行数,可选是否附显示文本|返回 index、total、pc、reason、breaks 和rows（默认 96 行，最多 512 行），每行 [地址,机器码,原始指令,引用地址或 -1,符号,目标符号]。按地址定位时保留前六行上下文；请求显示文本时另有与 rows 对齐的 display 数组及 scope 数组 [首行之前的全局标签, 该作用域内最近的局部标签]，缺失的名称为空字符串，旧服务可能不返回 scope|
-|find|起始行号,搜索串,是否搜机器码,可选从地址之后继续|循环查找，返回匹配的代码地址或 null。第四个参数为 true 时，第一个参数是上次匹配的代码地址而不是行号|
-|export|起始行号|text 为最多 4096 条指令的文本，total 为总指令数|
-|run|动作,目标地址|暂停时执行 over 或 out。ePS/T4x 另支持 free、to，仅 to 使用目标，其余传 0。通过帧确认停止|
-|memory|空间名,显示地址,单元数|最多 4096 个单元，每单元占一个二进制字节，到区域末尾截断。返回 pc，按机型附加 sp、lr 和 cursor|
-|poke|空间名,显示地址,值|写单个单元。liveMemory 为假时须先暂停。T4x 支持运行中编辑 Registers、WRAM（0–15）、DRAM 和 Rom（0–255）。写入 R8、R9 或 WRAM 显示地址 0x180–0x1FF 会清空调试调用栈并重置调试运行模式。代码改写后重新生成反汇编|
-|points|无|exec 行为 [地址,启用,跳过次数,命中次数]，memory 行为 [地址,是否写,启用,命中暂停,比较数据,数据,掩码,跳过次数,命中次数]，另含 compare 和 target|
-|exec|代码地址,删除,启用,跳过次数|设置或移除执行断点|
-|break|数据地址,是否写,删除,启用,命中暂停,比较数据,数据,掩码,跳过次数|读写分别配置。仅 ePS/T4x 支持数据比较|
-|compare|模式,目标值|模式 0–6 依次为关闭、等于、不等于、大于、小于、大于等于、小于等于。nX 使用 SP，ePS 使用 STKPTR|
-|hits|数据地址,是否写|按时间倒序返回最近的记录。nX 最多返回 96 条并附栈和寄存器，读取前的值为 null。ePS/T4x 最多返回 512 条|
-|clear|无|清除全部内存命中记录，保留断点配置|
-|locks|无|[地址,当前值,是否锁定] 列表|
-|lock|数据地址,动作,值|add 添加监视且保留已有锁，track 添加监视或解锁，freeze 锁定，write 更改跟踪或锁定的值，delete 移除。无须值时传 0，操作后返回列表|
-|clearPoints|exec、memory 或 locks|清空执行断点、访存断点或监视与锁定项|
-|readCode|Code,字节地址,字数|向下对齐至偶数地址，返回 16 位指令字数组|
-|writeBlock|空间名,绝对地址,值数组|每次 1–65536 个单元，值须符合该空间的位宽，范围不得超出空间；返回写入单元数。Code 表示按低字节优先写逻辑代码。失败可能部分写入|
-|displaySettings|对象|空对象读取，nX 可提交部分显示及声音字段，参见 [MCP 工具定义](../../Plugins/modules/MCP/Tools.hpp)|
-|hardware|无|cps 为每秒周期数，reference 为 true 时显示相对 1 MHz 的倍率。battery_voltage 和 solar_voltage 为电池及太阳能电压（V）。nX 另有 threshold、brightness、buffer、pd|
-|configure|参数名,整数值|返回更新后的 hardware。hz 直接输入 1–268435456 Hz，cps 输入指数 1–28，实际频率为 2 的该次幂。threshold 取 0–63，brightness 输入百分数 100–800，读回 1–8 倍。buffer 取 0–2，pd 取 0–255，irq 取 5–63 并触发中断|
-|reload|无|重新读入本机型 ROM，复位并使反汇编缓存失效。成功后保留原暂停状态并递增 resetId|
-|qr|无|active、complete、version、data、current、pages、partial、lengths、history。current 为当前页码，pages 为总页数，partial 是当前页内容，lengths 为各页字节数。历史项为 [ID,版本,内容]，内容和 data、partial 均为二进制|
-|rop|无|仅 nX 且有输入区的机型可用。返回 base、size、input 和 custom。input 是输入区前 1024 字节，custom 是 [名称,[[绝对地址,二进制数据],...]] 列表|
-|ropInputAn|输入区长度|以 X "an" 模式填充输入区并写入结束标记。长度范围为 0 至输入区上限减 2|
-|ropLoad|二进制数据|将数据写入输入区起始地址，最多覆盖输入区范围|
-|ropInject|绝对地址,二进制数据|将至多 65536 字节写入映射内存。地址和长度必须完全落在可用范围内|
-|ropTemplate|无|返回带注释的多条目配置模板|
-|ropCustomLoad|配置文本|解析 `name = { address = "AA BB" }`，条目和地址间可用逗号分隔。成功返回 true，空文件返回 `{empty:true}`，语法错误返回 `{line,expected}`。仅完整且非空的列表替换当前配置|
-|ropCustomApply|从 0 开始的序号或配置名称|按序号区分同名配置。序号后可传 `rop` 返回的 `customRevision`，列表更新后拒绝过期操作。传名称时应用第一个匹配项|
-|ropCompiler|无|返回源码、编译输出、实际基址、请求基址、成功状态、结构化诊断、数据库状态、文件名以及命令/数据标签数量|
-|ropCompilerCompile|源码文本,可选基地址|编译 Rop Compiler DSL；未指定基地址时使用 `0x8154`。源码上限 256 KiB，`home:` 指令仍可覆盖请求基地址|
-|ropCompilerDatabaseLoad|数据库文本|加载地址和名称列表，支持命令行及 `d_` 数据标签。文本上限 256 KiB|
-|ropCompilerDatabaseLoadNamed|数据库文本,文件名|加载数据库并记录前端提供的文件名（仅文件名，不含本机路径）|
-|ropCompilerDatabaseUnload|无|卸载当前 Rop Compiler 数据库，同时使已有编译输出失效，不影响源码草稿|
-|ropCompilerClearOutput|无|清空编译输出和编译状态，不影响源码和数据库|
-|ropCompilerInject|无|将最近一次成功编译的输出写入编译基址|
-|snapshots|无|返回 [ID,父 ID,标签,Unix 秒,原始字节数,压缩字节数,预览字节数] 的数组|
-|snapshotSave|父 ID,标签|保存并返回新节点 ID。父 ID 为 0 时保存到根目录|
-|snapshotPreview|节点 ID|二进制预览。旧版为 BMP，新版以 4C 43 44 01 开头，后接与 frame 相同的 LCD 像素和状态图标透明度。长度为 0 时无预览|
-|snapshotLoad|节点 ID|载入芯片和外设，释放按键，递增 resetId，保留成功加载前的运行或暂停状态|
-|snapshotDelete|节点 ID|删除整棵子树。发命令之前由客户端确认|
-|snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
-|snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
-|plugins|无|当前连接可见的实例标签数组，每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
-|plugin|插件 id、JSON 字符串|发送 action 和 values。可恢复失败返回 error 字符串。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../Plugins/README.zh-CN.md#divkit-调试器标签页)|
-|snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
-|snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
-|variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|
-|bitmap|起始地址,字节数|返回二进制数据，按 20 位地址回绕，最多 131073 字节。前端从高位到低位连续排列，行尾不补齐|
-|files|目录地址,条目数|仅 fx-5800P。根目录传 0,0，子目录使用上级返回的地址和计数。返回 at、rows，每行 [名称字节串,绝对地址,长度或条目数,是否目录,地址有效]|
-|callControl|动作,可选过滤参数|start 后跟调用者返回地址 LR 和被调用地址 PC，各自传 null 表示不限。start 清空旧记录。stop 停止并保留记录，clear 清空并保持当前录制状态。返回 true|
-|calls|函数地址或 null,起始行号|返回 epoch、active、full、caller、callee、total、count、rows。total 为所有调用次数，count 为当前列表行数。最多 256 行，从第 0 行起。null 查询按首次出现顺序返回 [PC,次数]，指定 PC 按发生顺序返回 [LR,参数]。nX 和 T4x 从低到高每字节存 R0 至 R3，ePS 存 ACC|
-|callStack|epoch,函数地址,该函数内的调用序号|返回调用时的栈文本。序号从 0 起。重新开始或清空会改变 epoch，旧请求返回 invalid|
-|record|启用,容量,清空|配置 ePS 跟踪缓冲区|
-|trace|倒序偏移|total 和最多 256 行 rows，每行 [指令计数,周期,PC,指令,下一 PC,A,STATUS]|
+|caps|None|spaces is a list of [name,display base,cell count,bit width,watchable]. unit is the code address unit byte or word. labels, locks, trace, advanced, variables, bitmap, files, calls, hardware, snapshots, qr, rop, and ropCompiler indicate available tools. liveMemory indicates that memory can be written while running|
+|watch|None|Full pc, stop reason, stack, trace status, and architecture-specific counts or modes. The stack is ordered from innermost to outermost, with rows [PC,LR or null,SP,type,optional ER0,optional ER2]|
+|labels|None|List of [group,address,length,name]. Code uses code addresses; Ram and SFR use data addresses|
+|code|Position, whether to locate by address, optional row count, optional inclusion of display text|Returns index, total, pc, reason, breaks, and rows (96 rows by default, up to 512), each [address,machine code,raw instruction,reference address or -1,symbol,target symbol]. Locating by address keeps the previous six rows of context. When display text is requested, the result also includes a display array aligned with rows and a scope array [global label preceding the first row, most recent local label in that scope]. Missing names are empty strings; older services may not return scope|
+|find|Starting row, search string, whether to search machine code, optional continuation after an address|Wraparound search returning the matching code address or null. If the fourth argument is true, the first argument is the previous matching code address rather than a row number|
+|export|Starting row|text contains up to 4096 instructions, and total is the total instruction count|
+|run|Action, target address|Run over or out while paused. ePS/T4x also support free and to; only to uses the target, pass 0 for the others. Confirm stopping through frames|
+|memory|Space name, display address, cell count|Up to 4096 cells, each represented by one binary byte, truncated at the end of the region. Returns pc, plus sp, lr, and cursor according to the model|
+|poke|Space name, display address, value|Write one cell. If liveMemory is false, pause first. T4x supports editing Registers, WRAM (0–15), DRAM, and Rom (0–255) while running. Writing R8, R9, or WRAM display addresses 0x180–0x1FF clears the debug call stack and resets the debug execution mode. Disassembly is regenerated after code changes|
+|points|None|exec rows are [address,enabled,skip count,hit count]; memory rows are [address,is write,enabled,pause on hit,compare data,data,mask,skip count,hit count]. Also includes compare and target|
+|exec|Code address, delete, enabled, skip count|Set or remove an execution breakpoint|
+|break|Data address, is write, delete, enabled, pause on hit, compare data, data, mask, skip count|Configure reads and writes separately. Data comparison is supported only on ePS/T4x|
+|compare|Mode, target value|Modes 0–6 respectively mean disabled, equal, not equal, greater than, less than, greater than or equal to, less than or equal to. nX uses SP; ePS uses STKPTR|
+|hits|Data address, is write|Return the most recent records in reverse chronological order. nX returns up to 96 entries with stacks and registers; the value before a read is null. ePS/T4x return up to 512 entries|
+|clear|None|Clear all memory hit records while retaining breakpoint configuration|
+|locks|None|List of [address,current value,locked]|
+|lock|Data address, action, value|add adds a watch while retaining existing locks, track adds a watch or unlocks, freeze locks, write changes a tracked or locked value, and delete removes it. Pass 0 when no value is required. Returns the list after the operation|
+|clearPoints|exec, memory, or locks|Clear execution breakpoints, memory-access breakpoints, or watches and locks|
+|readCode|Code, byte address, word count|Align the address down to an even address and return an array of 16-bit instruction words|
+|writeBlock|Space name, absolute address, array of values|1–65536 cells per request. Values must fit the bit width of the space, and the range must not exceed the space. Returns the number of cells written. Code writes logical code low-byte first. A failed write may be partial|
+|displaySettings|Object|An empty object reads the settings. nX may submit a subset of display and sound fields; see [MCP tool definitions](../../Plugins/modules/MCP/Tools.hpp)|
+|hardware|None|cps is the number of cycles per second. When reference is true, display the multiplier relative to 1 MHz. battery_voltage and solar_voltage are battery and solar voltages (V). nX also provides threshold, brightness, buffer, and pd|
+|configure|Parameter name, integer value|Returns updated hardware. hz directly accepts 1–268435456 Hz; cps accepts an exponent from 1 to 28, with the actual frequency equal to 2 raised to that power. threshold ranges from 0 to 63; brightness accepts a percentage from 100 to 800 and reads back a multiplier from 1 to 8. buffer ranges from 0 to 2, pd from 0 to 255, and irq from 5 to 63 and triggers an interrupt|
+|reload|None|Reload the current model's ROM, reset, and invalidate the disassembly cache. On success, retains the previous pause state and increments resetId|
+|qr|None|active, complete, version, data, current, pages, partial, lengths, and history. current is the current page number, pages is the total page count, partial is the current page's content, and lengths contains each page's byte count. History items are [ID,version,content]. Content, data, and partial are binary|
+|rop|None|Available only on nX models with an input area. Returns base, size, input, and custom. input is the first 1024 bytes of the input area, and custom is a list of [name,[[absolute address,binary data],...]]|
+|ropInputAn|Input area length|Fill the input area in X "an" mode and write the end marker. Length ranges from 0 to the input area limit minus 2|
+|ropLoad|Binary data|Write data starting at the input area's base address, covering no more than the input area|
+|ropInject|Absolute address, binary data|Write up to 65536 bytes to mapped memory. The address and length must lie entirely within the available range|
+|ropTemplate|None|Returns a commented configuration template with multiple entries|
+|ropCustomLoad|Configuration text|Parse `name = { address = "AA BB" }`. Entries and addresses may be separated by commas. Returns true on success, `{empty:true}` for an empty file, and `{line,expected}` for a syntax error. Only a complete, nonempty list replaces the current configuration|
+|ropCustomApply|Zero-based index or configuration name|An index distinguishes configurations with the same name. The index may be followed by the `customRevision` returned by `rop`; outdated operations are rejected after a list update. Passing a name applies the first matching entry|
+|ropCompiler|None|Returns source code, compiler output, actual base, requested base, success state, structured diagnostics, database status, filename, and command/data label counts|
+|ropCompilerCompile|Source text, optional base address|Compile the Rop Compiler DSL. If no base address is specified, use `0x8154`. Source is limited to 256 KiB, and a `home:` directive may still override the requested base address|
+|ropCompilerDatabaseLoad|Database text|Load the address and name list, supporting command lines and `d_` data labels. Text is limited to 256 KiB|
+|ropCompilerDatabaseLoadNamed|Database text, filename|Load the database and record the filename provided by the frontend (filename only, no local path)|
+|ropCompilerDatabaseUnload|None|Unload the current Rop Compiler database and invalidate existing compiler output, without affecting the source draft|
+|ropCompilerClearOutput|None|Clear compiler output and compilation status without affecting source or database|
+|ropCompilerInject|None|Write the most recent successful compilation output to the compilation base address|
+|snapshots|None|Returns an array of [ID,parent ID,label,Unix seconds,original byte count,compressed byte count,preview byte count]|
+|snapshotSave|Parent ID, label|Save and return the new node ID. Parent ID 0 saves at the root|
+|snapshotPreview|Node ID|Binary preview. The old format is BMP; the new format starts with 4C 43 44 01, followed by LCD pixels and status icon opacities in the same format as frame. A length of 0 means there is no preview|
+|snapshotLoad|Node ID|Load the chipset and peripherals, release keys, increment resetId, and retain the running or paused state from before the successful load|
+|snapshotDelete|Node ID|Delete the entire subtree. The client confirms before sending the command|
+|snapshotExport|Node ID, include descendants|Prepare a file and return its total byte count. ID 0 exports all nodes|
+|snapshotRead|Byte offset|Read up to 256 KiB of binary data. Release the export buffer at the end of the file|
+|plugins|None|Array of instance tabs visible to the current connection. Each contains id, title, renderer (currently divkit), an optional stream boolean, and a locales language dictionary (language ID → translation key → text)|
+|plugin|Plugin id, JSON string|Send action and values. A recoverable failure returns an error string. open returns document and optional variables and strings; subsequent operations return variable increments. A stream object (hz, key) can be attached to start or replace a subscription, and null stops it. See [DivKit debugger tabs](../../Plugins/README.md#divkit-debugger-tabs)|
+|snapshotChunk|Byte offset, binary data|Upload sequentially starting at offset 0, with 1–262144 bytes per chunk. Returns the accumulated byte count|
+|snapshotImport|Total byte count|Check upload length and file integrity, reassign IDs, preserve branch structure, and merge into the current tree|
+|variables|None|complex and rows. Each row is [name,real part,imaginary part], with each part [address,BCD-decoded text,raw hexadecimal]. Theta's imaginary part is null. Complex mode hides PreAns|
+|bitmap|Start address, byte count|Returns binary data, wrapping at the 20-bit address boundary, up to 131073 bytes. The frontend arranges bits continuously from high to low without padding at row ends|
+|files|Directory address, entry count|fx-5800P only. Pass 0,0 for the root directory; subdirectories use the address and count returned by the parent. Returns at and rows, each [filename byte string,absolute address,length or entry count,is directory,address valid]|
+|callControl|Action, optional filter parameters|start is followed by the caller's return address LR and callee address PC; pass null for either to leave it unrestricted. start clears old records. stop stops and retains records, while clear clears records and preserves the current recording state. Returns true|
+|calls|Function address or null, starting row|Returns epoch, active, full, caller, callee, total, count, and rows. total is the total number of calls; count is the row count of the current list. At most 256 rows, starting from row 0. A null query returns [PC,count] in order of first occurrence; a specified PC returns [LR,arguments] in chronological order. nX and T4x store R0 through R3 in bytes from low to high; ePS stores ACC|
+|callStack|epoch, function address, call index within that function|Returns the stack text at the time of the call. The index starts at 0. Restarting or clearing changes epoch; old requests return invalid|
+|record|Enabled, capacity, clear|Configure the ePS trace buffer|
+|trace|Reverse-order offset|total and up to 256 rows, each [instruction count,cycles,PC,instruction,next PC,A,STATUS]|
 
-快照树由原生实例持有，自动写入机型目录的 `snapshots.snapshot`。保存、加载、删除只发送命令，选中节点时单独取预览。显式导入导出才传输 .snapshot 文件。同一连接一次只处理一个文件，最大 128 MiB，断开时丢弃传输缓冲区。SDK 提供 `client.exportSnapshots(root,descendants)` 和 `client.importSnapshots(bytes)`。文件格式沿用桌面版，使用相同机型和 ROM 的快照。
+The native instance owns the snapshot tree and automatically writes it to `snapshots.snapshot` in the model directory. Save, load, and delete send commands only, and a preview is fetched separately when a node is selected. Only explicit import and export transfer .snapshot files. Each connection handles one file at a time, with a maximum size of 128 MiB; disconnecting discards transfer buffers. The SDK provides `client.exportSnapshots(root,descendants)` and `client.importSnapshots(bytes)`. The file format follows the desktop version; use snapshots for the same model and ROM.
 
-函数记录由实例持有，所有客户端共享。切页、取消订阅和断开连接都不会停止录制。最多保存 65536 条记录，调用栈文本合计上限为 32 MiB。下一条记录超限时保留已有记录并停止录制，full 变为 true。
+Function call records are owned by the instance and shared by all clients. Switching pages, unsubscribing, and disconnecting do not stop recording. Up to 65536 records and a total of 32 MiB of call stack text are retained. When the next record would exceed a limit, existing records are retained and recording stops, setting full to true.
 
-调试配置归实例所有。断开连接不移除断点、不解锁、不停止跟踪。重连后先查询能力及当前状态。代码地址与内存显示地址分开处理，例如 ePS 与 T4x 的 ROM 单元地址为代码字地址乘 2。请按空间基址和大小限制读写范围。
+Debug configuration belongs to the instance. Disconnecting does not remove breakpoints, unlock addresses, or stop tracing. After reconnecting, query capabilities and current state first. Code addresses and memory display addresses are handled separately: for example, an ePS or T4x ROM cell address is the code word address multiplied by 2. Limit reads and writes to the base and size of the space.

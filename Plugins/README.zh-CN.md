@@ -140,7 +140,7 @@ min、max 为可选闭区间边界，枚举值是字符串。字段标签使用 
 - 服务插件在 `init` 或 `tick` 中调用 `host.request("activity")`，可按启动顺序读取正在运行的本地和在线机型摘要。返回数组，每项包含 `name` 和 Unix 秒数 `startedAt`。不含面板资源或调试数据。
 - 服务插件在 `init` 或 `tick` 中调用 `host.request("locale")` 获取启动器语言，例如 `zh_CN`。桌面 WebView、Android 和 Headless 浏览器启动器通过 `PUT /api/settings/locale` 同步语言代码。首次连接、切换语言或从机型列表或在线状态响应中检测到 `serviceId` 变化时，启动器同步一次当前语言。同一服务的多个客户端共用最近一次同步的语言，服务启动后首次同步前使用 `en_US`。
 - 插件可以在初始化时调用 `host.request("locales")` 读取自身清单中的翻译字典。未声明 `locales` 时返回空对象。
-- 服务插件可声明单段 `endpoint`，接受 HTTP POST。提供端点时，必须用 `listener.portSetting` 指定监听端口设置键，取值范围为 1～65535 的整数。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.md)，通过工作进程管道获取定向响应。
+- 服务插件可声明单段 `endpoint`，接受 HTTP POST。提供端点时，必须用 `listener.portSetting` 指定监听端口设置键，取值范围为 1～65535 的整数。宿主以 `post` 传入原始请求体字符串，限制 64 KiB，插件返回 status 和可选 JSON body。宿主提供 instances、models、launch（modelId）、stop（instanceId）、debug（instanceId 和 command）。command 沿用[调试协议](../docs/protocol/native-v1.zh-CN.md)，通过工作进程管道获取定向响应。
 
 服务插件还可按 instanceId 请求 `keyboard`（op 为 tap、hold 或 release）、`display`（op 为 status、keys、screenshot 或 record）和 `snapshot`。按键和 LCD 帧由实例宿主管理。插件自行选择图片编码、文件名和保存位置。
 

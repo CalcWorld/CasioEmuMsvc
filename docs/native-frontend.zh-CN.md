@@ -1,6 +1,8 @@
 # CasioEmuMsvc 原生核心与自定义前端
 
-浏览器、桌面 WebView 和 Android WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，WebView 通过 IPC 连接宿主。模拟由原生 C++ 工作进程执行。参见[启动与操作](../frontend/README.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.md)。
+[English](native-frontend.md) | **简体中文**
+
+浏览器、桌面 WebView 和 Android WebView 共用启动器、模拟器和调试器。浏览器通过 HTTP 和 WebSocket 连接原生服务，WebView 通过 IPC 连接宿主。模拟由原生 C++ 工作进程执行。参见[启动与操作](../frontend/README.zh-CN.md)、[构建矩阵](native-build-matrix.zh-CN.md)和[协议 v1](protocol/native-v1.zh-CN.md)。
 
 ## 一个原生程序，多种启动方式
 
@@ -25,7 +27,7 @@
 
 ## 无窗口运行与共享数据
 
-- [平台时钟](../CasioEmuMsvc/src/Platform/Clock.hpp)提供单调毫秒计数。原生服务队列负责最短按压时间，工作进程使用机型键码。桌面和 WASM 适配器先将平台输入映射为机型键码，物理键矩阵与延迟释放由核心处理。
+- [平台时钟](../CasioEmuMsvc/src/Platform/Clock.hpp)提供单调毫秒计数。原生服务使用机型键码转发输入，桌面和 WASM 适配器也将平台输入映射为机型键码。物理键矩阵、各按键触点的最短按压时间和延迟释放由核心处理。
 - [蜂鸣器状态](../CasioEmuMsvc/src/Peripheral/BuzzerState.hpp)依据单调时间在读写寄存器时结算单次发声状态。桌面 SDL 和无界面服务共用周期、占空比、节奏及单次发声截止时间。复位清除发声状态。
 - 无界面服务无需音频设备。[模拟器页面](../frontend/packages/app/Device.vue)收到用户按键或指针操作后订阅蜂鸣器，通过 [Web Audio](../frontend/packages/renderer/buzzer.ts) 本地播放。离线或断开时静音，恢复时重新订阅。独立调试窗口不播放声音。多个已解锁音频的模拟器页面连接同一实例时会各自播放。
 - [浏览器音频测试](../frontend/test/buzzer-ui.mjs)使用 Playwright 和两个空闲的 ClassWiz 机型，检查音频采样、断线恢复和复位静音。
@@ -74,14 +76,14 @@ MCP 的逻辑 Code 空间按低字节优先写入 ePS 字节，ImGui 和 HTML �
 
 启动器统一管理服务级和实例级插件。服务级插件由宿主加载，可单独重载，重载时保留模拟器实例。实例级插件由各工作进程加载，修改配置后，新启动或重启的实例使用新配置。插件声明的调试页随实例提供给前端。
 
-服务级插件可以声明 HTTP 端点。Headless 模式下，插件端口与主服务相同时共用主监听，端点也沿用主服务的绑定地址。端口不同或使用桌面 WebView 时，宿主在本机回环地址独立监听插件端点。具体配置见[插件文档](../Plugins/README.md)。
+服务级插件可以声明 HTTP 端点。Headless 模式下，插件端口与主服务相同时共用主监听，端点也沿用主服务的绑定地址。端口不同或使用桌面 WebView 时，宿主在本机回环地址独立监听插件端点。具体配置见[插件文档](../Plugins/README.zh-CN.md)。
 
 ## 工作进程与网络
 
 - 服务进程默认监听 `127.0.0.1:8796`，使用 `host` 和 `port` 设置地址与端口。µWebSockets 负责 HTTP 和浏览器 WebSocket。工作进程无需访问监听端口。
 - 每个工作进程继承命令管道的读端和数据管道的写端。每条记录以四字节小端长度开头。首条命令携带本地目录或在线机型包，之后沿用 MessagePack 和内部回复通道标识。管道不压缩。工作进程在收到停止命令或读到 EOF 后退出。
 - 管道读写分别在独立线程中运行，浏览器连接只由 uWS 事件循环操作。HTTP 请求交给后台线程处理，响应通过事件循环发回。连接提前关闭时丢弃未发出的响应。
-- 对外连接的压缩和阈值见[协议说明](protocol/native-v1.md#websocket-数据)。网页和 SDK 仍处理普通的 MessagePack 消息。
+- 对外连接的压缩和阈值见[协议说明](protocol/native-v1.zh-CN.md#websocket-数据)。网页和 SDK 仍处理普通的 MessagePack 消息。
 
 ## Android WebView 宿主
 
