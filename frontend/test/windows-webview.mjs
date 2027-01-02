@@ -198,6 +198,17 @@ try{
   const id=await emu.evaluate(()=>new URLSearchParams(location.hash.slice(2)).get('id'))
   assert.ok(id)
   assert.ok(await emu.evaluate(()=>window.opener?.location.origin===location.origin))
+  // The host-driven first document must preserve the precise attempt/hash and
+  // WindowProxy: the launcher only records a ready model after accepting its
+  // original popup's postMessage. Then ordinary reload must still load in-place.
+  const launchHome=pages.find(root)
+  await until(()=>launchHome.evaluate(id=>JSON.parse(localStorage.getItem('recentModels')||'[]').includes(id),id),'popup launch result')
+  await until(()=>emu.evaluate(()=>!new URLSearchParams(location.hash.slice(2)).has('attempt')),'popup launch settled')
+  await emu.reload({waitUntil:'domcontentloaded'})
+  await emu.locator('.lcd').waitFor()
+  assert.equal(await emu.evaluate(()=>new URLSearchParams(location.hash.slice(2)).get('id')),id)
+  assert.ok(await emu.evaluate(()=>window.opener?.location.origin===location.origin))
+  assert.deepEqual((await list(launchHome)).map(i=>i.id),[id])
   if(await emu.evaluate(()=>typeof window.chrome.webview.releaseBuffer==='function')){
     await emu.evaluate(()=>new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error('No shared packet')),5000)
@@ -271,6 +282,8 @@ try{
   pages=await attach(p=>p.url.startsWith(base+'/debugger/'))
   const debug=pages.find(p=>p.url().startsWith(base+'/debugger/'))
   await debug.locator('#tab-hardware').click()
+  assert.ok(await debug.evaluate(()=>window.opener?.location.pathname==='/emu/' &&
+    new URLSearchParams(window.opener.location.hash.slice(2)).get('id')===new URLSearchParams(location.hash.slice(2)).get('id')))
   await until(()=>debug.evaluate(()=>!document.hidden),'new debugger should be visible')
   const debugTitle=await debug.title()
   const height=native(debugTitle,'height')
@@ -290,6 +303,7 @@ try{
     for(const p of pages)if((await p.title()).endsWith(' · LCD'))return p
   },'LCD popup')
   await lcd.locator('canvas').waitFor()
+  assert.equal(await lcd.evaluate(()=>location.href),'about:blank')
   const lcdCanvas=()=>lcd.locator('canvas').evaluate(c=>c.toDataURL())
   const live=pages.find(p=>p.url().startsWith(base+'/debugger/'))
   await until(async()=> (await lcdCanvas())===await live.locator('#panel-hardware canvas').evaluate(c=>c.toDataURL()),'LCD mirror frame')

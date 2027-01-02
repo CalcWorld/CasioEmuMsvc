@@ -62,6 +62,16 @@ int environmentError(HRESULT status) {
 
 using namespace casioemu::desktop;
 
+const char* windowKind(WindowKind kind) {
+    switch (kind) {
+    case WindowKind::Launcher: return "launcher";
+    case WindowKind::Emulator: return "emulator";
+    case WindowKind::Debugger: return "debugger";
+    case WindowKind::Child: return "child";
+    }
+    return "unknown";
+}
+
 std::string utf8(std::wstring_view value) {
     if (value.empty()) return {};
     const auto size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,value.data(),int(value.size()),nullptr,0,nullptr,nullptr);
@@ -134,6 +144,13 @@ struct Window : WindowState {
     HWND parent{};
     bool checkingClose=false;
     bool minimized=false;
+    // The first app navigation of an adopted popup can miss interception.
+    // Retain the original URL (including its private fragment) until the
+    // browser's pending navigation is cancelled and popup setup is complete.
+    std::wstring popupUrl;
+    bool popupCancelled=false;
+    bool popupReady=false;
+    const char* navigationRoute="unknown";
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> view;
     std::shared_ptr<Bridge> bridge;
@@ -263,6 +280,43 @@ struct Desktop : WindowManager<HWND,Window> {
         if (!local(url)) return false;
         return applicationPath(utf8(url.substr(origin.size())));
     }
+    const char* route(std::wstring_view url) const {
+        if (url==L"about:blank") return "about:blank";
+        if (!local(url)) return "other";
+        auto path=url.substr(origin.size());
+        path=path.substr(0,path.find_first_of(L"?#"));
+        if (path==L"/" || path==L"/index.html") return "/";
+        if (path==L"/emu" || path==L"/emu/") return "/emu/";
+        if (path==L"/debugger" || path==L"/debugger/") return "/debugger/";
+        return "local resource";
+    }
+
+    bool active(const std::shared_ptr<Window>& w) const {
+        auto it=windows.find(w->hwnd);
+        return it!=windows.end() && it->second==w;
+    }
+
+    void failPopupNavigation(const std::shared_ptr<Window>& w,HRESULT status) {
+        casioemu::logger::Error("WebView","WebView2 popup navigation failed (%s, %s, HRESULT 0x%08lX)",
+            windowKind(w->target.kind),w->navigationRoute,static_cast<unsigned long>(status));
+        close(w,CloseReason::Failure);
+        error(L"WebView2 window navigation failed ("+std::to_wstring(status)+L").");
+    }
+
+    void navigatePopup(const std::shared_ptr<Window>& w) {
+        if (!w->popupReady || !w->popupCancelled || w->popupUrl.empty()) return;
+        // Defer until the current WebView2 callback has returned. In particular,
+        // never Navigate while put_NewWindow or its deferral is still pending.
+        auto url=std::exchange(w->popupUrl,{});
+        tasks->schedule([this,weak=std::weak_ptr(w),url=std::move(url)] {
+            auto win=weak.lock();
+            if (!win || !active(win)) return;
+            casioemu::logger::Info("WebView","WebView2 starting local popup navigation (%s, %s)",
+                windowKind(win->target.kind),route(url));
+            auto status=win->view->Navigate(url.c_str());
+            if (FAILED(status)) failPopupNavigation(win,status);
+        });
+    }
 
     static bool external(HWND hwnd,const std::wstring& url) {
         if (url.starts_with(L"https://") || url.starts_with(L"http://"))
@@ -295,7 +349,9 @@ struct Desktop : WindowManager<HWND,Window> {
 
     HRESULT attach(const std::shared_ptr<Window>& w,ICoreWebView2Controller* controller) {
         w->controller=controller;
-        if (FAILED(controller->get_CoreWebView2(&w->view))) return E_FAIL;
+        const auto viewStatus=controller->get_CoreWebView2(&w->view);
+        if (FAILED(viewStatus)) return viewStatus;
+        if (!w->view) return E_FAIL;
         w->resize();
         w->bridge=bridge(w);
         ComPtr<ICoreWebView2Settings> settings;
@@ -373,15 +429,21 @@ struct Desktop : WindowManager<HWND,Window> {
                 PostMessageW(hwnd,WM_CLOSE,0,0);
                 return S_OK;
             }).Get(),&token);
-        w->view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
-            [](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+        auto status=w->view->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
+            [weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
                 BOOL ok=FALSE;
                 COREWEBVIEW2_WEB_ERROR_STATUS code{};
-                if (SUCCEEDED(args->get_IsSuccess(&ok)) && !ok && SUCCEEDED(args->get_WebErrorStatus(&code))
-                    && code!=COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
-                    casioemu::logger::Warn("WebView","WebView2 navigation failed (WebErrorStatus %d)",int(code));
+                if (win && SUCCEEDED(args->get_IsSuccess(&ok)) && !ok && SUCCEEDED(args->get_WebErrorStatus(&code))
+                    && code!=COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) {
+                    UINT64 navigationId=0;
+                    args->get_NavigationId(&navigationId);
+                    casioemu::logger::Warn("WebView","WebView2 navigation failed (%s, %s, navigation %llu, WebErrorStatus %d)",
+                        windowKind(win->target.kind),win->navigationRoute,static_cast<unsigned long long>(navigationId),int(code));
+                }
                 return S_OK;
             }).Get(),&token);
+        if (FAILED(status)) return status;
         w->view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
             [weak=std::weak_ptr(w)](ICoreWebView2* view,ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
                 auto win=weak.lock();
@@ -399,36 +461,7 @@ struct Desktop : WindowManager<HWND,Window> {
                     PostMessageW(win->hwnd,browserFailedMessage,0,0);
                 return S_OK;
             }).Get(),&token);
-        w->view->AddWebResourceRequestedFilter((origin+L"/*").c_str(),COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-        w->view->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
-            [this,weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
-                auto win=weak.lock();
-                ComPtr<ICoreWebView2WebResourceRequest> resource;
-                Text url,method;
-                if (!win || FAILED(args->get_Request(&resource)) || FAILED(resource->get_Uri(&url.value)) ||
-                    FAILED(resource->get_Method(&method.value)) || !local(url.str())) return S_OK;
-                ComPtr<ICoreWebView2Deferral> deferral;
-                if (FAILED(args->GetDeferral(&deferral))) return E_FAIL;
-                ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request(args);
-                auto send=[env=environment,request,deferral,head=method.str()==L"HEAD"](casioemu::net::Response res) {
-                    ComPtr<IStream> stream;
-                    if (!head && !res.body.empty() && res.body.size()<=UINT_MAX)
-                        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(res.body.data()),UINT(res.body.size())));
-                    std::wstring headers;
-                    for (const auto& [key,value]:res.headers)
-                        headers+=wide(key)+L": "+wide(value)+L"\r\n";
-                    ComPtr<ICoreWebView2WebResourceResponse> reply;
-                    if (SUCCEEDED(env->CreateWebResourceResponse(stream.Get(),res.status,res.status==200?L"OK":L"Local resource",
-                            headers.c_str(),&reply)))
-                        request->put_Response(reply.Get());
-                    deferral->Complete();
-                };
-                if (method.str()==L"GET" || method.str()==L"HEAD")
-                    win->bridge->resource(utf8(std::wstring_view(url.str()).substr(origin.size())),std::move(send));
-                else { casioemu::net::Response res;res.status=405;send(std::move(res)); }
-                return S_OK;
-            }).Get(),&token);
-        w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+        status=w->view->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
             [this,weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
                 auto win=weak.lock();
                 Text command,source;
@@ -445,23 +478,51 @@ struct Desktop : WindowManager<HWND,Window> {
                 }
                 return S_OK;
             }).Get(),&token);
-        w->view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
+        if (FAILED(status)) return status;
+        status=w->view->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>(
             [this,weak=std::weak_ptr(w),hwnd](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args) -> HRESULT {
                 auto win=weak.lock();
                 if (!win) return S_OK;
                 Text uri;
-                args->get_Uri(&uri.value);
+                if (FAILED(args->get_Uri(&uri.value))) return E_FAIL;
                 auto url=uri.str();
+                win->navigationRoute=route(url);
                 if (!application(url) && url!=L"about:blank" && !url.starts_with(L"blob:"+origin+L"/")) {
                     args->put_Cancel(TRUE);
                     BOOL user=FALSE;
                     if (SUCCEEDED(args->get_IsUserInitiated(&user)) && user) external(hwnd,url);
                 } else if (application(url)) {
+                    // put_NewWindow replaces the underlying contents and the
+                    // pending first document can bypass WebResourceRequested,
+                    // even if registration follows the documented order.
+                    // Cancel only that initial app navigation, then explicitly
+                    // Navigate the same adopted view once interception is ready.
+                    if (!win->popupUrl.empty() && !win->popupCancelled) {
+                        // Some runtimes may report a navigation URI without
+                        // its fragment. Always preserve the original attempt/id.
+                        auto initial=std::wstring_view(win->popupUrl);
+                        if (url==initial || url==initial.substr(0,initial.find(L'#'))) {
+                            const auto cancel=args->put_Cancel(TRUE);
+                            if (FAILED(cancel)) {
+                                win->popupUrl.clear();
+                                tasks->schedule([this,weak,cancel] {
+                                    if (auto current=weak.lock();current && active(current))
+                                        failPopupNavigation(current,cancel);
+                                });
+                                return cancel;
+                            }
+                            win->popupCancelled=true;
+                            navigatePopup(win);
+                            return S_OK;
+                        }
+                        win->popupUrl.clear(); // A different navigation superseded the request.
+                    }
                     if (win->bridge) win->bridge->close();
                     win->bridge=bridge(win);
                 }
                 return S_OK;
             }).Get(),&token);
+        if (FAILED(status)) return status;
         return w->view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
             [this,hwnd](ICoreWebView2*,ICoreWebView2NewWindowRequestedEventArgs* args) -> HRESULT {
                 Text uri;
@@ -490,13 +551,71 @@ struct Desktop : WindowManager<HWND,Window> {
                 if (FAILED(args->GetDeferral(&deferred))) {
                     return E_FAIL;
                 }
-                open(hwnd,target,args,deferred);
+                open(hwnd,target,args,deferred,application(url)?std::move(url):std::wstring{});
                 return S_OK;
             }).Get(),&token);
     }
 
+    HRESULT attachResources(const std::shared_ptr<Window>& w) {
+        EventRegistrationToken token{};
+        auto status=w->view->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>(
+            [this,weak=std::weak_ptr(w)](ICoreWebView2*,ICoreWebView2WebResourceRequestedEventArgs* args) -> HRESULT {
+                auto win=weak.lock();
+                ComPtr<ICoreWebView2WebResourceRequest> resource;
+                Text url,method;
+                if (!win || FAILED(args->get_Request(&resource)) || FAILED(resource->get_Uri(&url.value)) ||
+                    FAILED(resource->get_Method(&method.value)) || !local(url.str())) return S_OK;
+                ComPtr<ICoreWebView2Deferral> deferral;
+                if (FAILED(args->GetDeferral(&deferral))) return E_FAIL;
+                ComPtr<ICoreWebView2WebResourceRequestedEventArgs> request(args);
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT context{};
+                const bool document=SUCCEEDED(args->get_ResourceContext(&context)) &&
+                    context==COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT;
+                auto send=[env=environment,request,deferral,head=method.str()==L"HEAD",document,
+                    kind=windowKind(win->target.kind),path=route(url.str())](casioemu::net::Response res) {
+                    ComPtr<IStream> stream;
+                    if (!head && !res.body.empty() && res.body.size()<=UINT_MAX)
+                        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(res.body.data()),UINT(res.body.size())));
+                    std::wstring headers;
+                    for (const auto& [key,value]:res.headers)
+                        headers+=wide(key)+L": "+wide(value)+L"\r\n";
+                    ComPtr<ICoreWebView2WebResourceResponse> reply;
+                    auto status=env->CreateWebResourceResponse(stream.Get(),res.status,res.status==200?L"OK":L"Local resource",
+                        headers.c_str(),&reply);
+                    if (SUCCEEDED(status)) status=request->put_Response(reply.Get());
+                    if (FAILED(status))
+                        casioemu::logger::Error("WebView","WebView2 local response failed (%s, %s, HRESULT 0x%08lX)",
+                            kind,path,static_cast<unsigned long>(status));
+                    else if (document)
+                        casioemu::logger::Info("WebView","WebView2 local document served (%s, %s, status %d)",kind,path,res.status);
+                    const auto complete=deferral->Complete();
+                    if (FAILED(complete))
+                        casioemu::logger::Warn("WebView","WebView2 resource deferral failed (HRESULT 0x%08lX)",
+                            static_cast<unsigned long>(complete));
+                };
+                if (method.str()==L"GET" || method.str()==L"HEAD")
+                    win->bridge->resource(utf8(std::wstring_view(url.str()).substr(origin.size())),std::move(send));
+                else { casioemu::net::Response res;res.status=405;send(std::move(res)); }
+                return S_OK;
+            }).Get(),&token);
+        if (FAILED(status)) return status;
+        const auto filter=(origin+L"/*");
+        ComPtr<ICoreWebView2_22> sourceKinds;
+        const auto queried=w->view.As(&sourceKinds);
+        if (SUCCEEDED(queried))
+            status=sourceKinds->AddWebResourceRequestedFilterWithRequestSourceKinds(filter.c_str(),
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT);
+        else if (queried==E_NOINTERFACE)
+            status=w->view->AddWebResourceRequestedFilter(filter.c_str(),COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        else status=queried;
+        if (SUCCEEDED(status))
+            casioemu::logger::Info("WebView","WebView2 resource interception ready (%s, %s filter)",
+                windowKind(w->target.kind),SUCCEEDED(queried)?"document source":"legacy");
+        return status;
+    }
+
     void open(HWND opener,WindowTarget target,ComPtr<ICoreWebView2NewWindowRequestedEventArgs> request={},
-              ComPtr<ICoreWebView2Deferral> deferred={}) {
+              ComPtr<ICoreWebView2Deferral> deferred={},std::wstring popupUrl={}) {
         UINT width=1180, height=820;
         if (!request && target.kind==WindowKind::Emulator && selected.height>0 && selected.width>0) {
             width=selected.width;
@@ -520,6 +639,7 @@ struct Desktop : WindowManager<HWND,Window> {
         }
         auto w=std::make_shared<Window>();
         w->target=target;
+        w->popupUrl=std::move(popupUrl);
         w->parent=target.followsOpener()?opener:nullptr;
         auto hwnd=w->hwnd=CreateWindowExW(0,windowClass,L"CasioEmu",WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,nullptr,nullptr,GetModuleHandleW(nullptr),this);
@@ -570,26 +690,47 @@ struct Desktop : WindowManager<HWND,Window> {
         SetWindowPos(hwnd,nullptr,std::clamp(x,work.left,work.right-cx),std::clamp(y,work.top,work.bottom-cy),
                      cx,cy,SWP_NOZORDER|SWP_NOACTIVATE);
         auto finish=[this,w,request,deferred](HRESULT status,ICoreWebView2Controller* controller) -> HRESULT {
-            auto it=windows.find(w->hwnd);
-            bool active=it!=windows.end() && it->second==w;
-            if (!active || !controller) status=E_FAIL;
-            if (SUCCEEDED(status)) status=attach(w,controller);
+            const bool alive=active(w);
+            const char* stage="controller";
+            if ((!alive || !controller) && SUCCEEDED(status)) status=E_FAIL;
             if (SUCCEEDED(status)) {
-                if (request) status=request->put_NewWindow(w->view.Get());
-                else {
-                    auto url=origin+L"/";
-                    if (w->target.kind==WindowKind::Emulator) url+=L"emu/#?id="+std::wstring(w->target.instance.begin(),w->target.instance.end());
-                    status=w->view->Navigate(url.c_str());
+                stage="event handlers";
+                status=attach(w,controller);
+            }
+            if (SUCCEEDED(status) && request) {
+                stage="adopt popup";
+                status=request->put_NewWindow(w->view.Get());
+            }
+            if (SUCCEEDED(status)) {
+                // Microsoft requires WebResourceRequested registration on the
+                // new web contents AFTER put_NewWindow (unlike settings).
+                stage="resource interception";
+                status=attachResources(w);
+            }
+            if (SUCCEEDED(status) && !request) {
+                stage="navigate";
+                auto url=origin+L"/";
+                if (w->target.kind==WindowKind::Emulator) url+=L"emu/#?id="+std::wstring(w->target.instance.begin(),w->target.instance.end());
+                status=w->view->Navigate(url.c_str());
+            }
+            if (deferred) {
+                const auto complete=deferred->Complete();
+                if (SUCCEEDED(status) && FAILED(complete)) {
+                    stage="popup deferral";
+                    status=complete;
                 }
             }
-            if (deferred) deferred->Complete();
-            if (!active) {
+            if (!alive || !active(w)) {
                 if (controller) controller->Close();
             } else if (FAILED(status)) {
+                casioemu::logger::Error("WebView","WebView2 window creation failed (%s, %s, HRESULT 0x%08lX)",
+                    windowKind(w->target.kind),stage,static_cast<unsigned long>(status));
                 if (!request) result=1;
                 close(w,CloseReason::Failure);
                 error(L"WebView2 window creation failed ("+std::to_wstring(status)+L").");
             } else {
+                w->popupReady=true;
+                navigatePopup(w);
                 activate(w->hwnd);
             }
             return S_OK;
@@ -638,7 +779,16 @@ struct Desktop : WindowManager<HWND,Window> {
                     if (FAILED(status) || !env) {
                         environmentStatus=FAILED(status)?status:E_FAIL;
                         PostQuitMessage(1);
-                    } else { environment=env; open(nullptr,{selected.id.empty()?WindowKind::Launcher:WindowKind::Emulator,selected.id}); }
+                    } else {
+                        environment=env;
+                        Text version;
+                        const auto versionStatus=env->get_BrowserVersionString(&version.value);
+                        if (SUCCEEDED(versionStatus) && version.value)
+                            casioemu::logger::Info("WebView","WebView2 runtime version: %s",utf8(version.str()).c_str());
+                        else casioemu::logger::Warn("WebView","Cannot read WebView2 runtime version (HRESULT 0x%08lX)",
+                            static_cast<unsigned long>(versionStatus));
+                        open(nullptr,{selected.id.empty()?WindowKind::Launcher:WindowKind::Emulator,selected.id});
+                    }
                     return S_OK;
                 }).Get());
         if (FAILED(hr)) return environmentError(hr);
