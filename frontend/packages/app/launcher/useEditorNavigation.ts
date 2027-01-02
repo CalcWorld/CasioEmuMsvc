@@ -47,16 +47,17 @@ export function useEditorNavigation(isDirty:()=>boolean|undefined) {
     if (next) editorScroll=history.state?.editorScroll??window.scrollY
     setEditor(next)
   }
+  function replaceEditor(id:string|null) {
+    history.replaceState(history.state,'',editorUrl(id))
+    setEditor(id)
+  }
   function closeEditor() {
     if (history.state?.casioLocalEditor) {
       skipLeaveConfirmation=true
       history.back()
-    } else {
-      history.replaceState(history.state,'',editorUrl(null))
-      setEditor(null)
-    }
+    } else replaceEditor(null)
   }
   onMounted(()=>window.addEventListener('popstate',editorNavigation))
   onUnmounted(()=>window.removeEventListener('popstate',editorNavigation))
-  return {editing,showEditor,closeEditor}
+  return {editing,showEditor,closeEditor,replaceEditor}
 }

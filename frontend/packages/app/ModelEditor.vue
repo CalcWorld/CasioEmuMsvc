@@ -8,16 +8,16 @@ import ExtraKeyInput from './ExtraKeyInput.vue'
 import ModelEditorPreview from './ModelEditorPreview.vue'
 import { t } from './i18n'
 
-const props=defineProps<{id:string,running:boolean,romNames?:string[]}>()
-const emit=defineEmits<{back:[],saved:[],reloaded:[]}>()
-type Tab='general'|'keys'|'sprites'|'status'
+const props=defineProps<{id:string,actions:string[],running:boolean,romNames?:string[]}>()
+const emit=defineEmits<{back:[],saved:[],reloaded:[],reveal:[],remove:[],clone:[]}>()
+type Tab='options'|'general'|'keys'|'sprites'|'status'
 const tab=ref<Tab>('general'), model=ref<EditorModel>(), original=shallowRef<EditorModel>()
 const loading=ref(true), saving=ref(false), saved=ref(false), problem=ref<ModelEditError>()
 const keyIndex=ref(-1), spriteName=ref(''), statusName=ref(''), query=ref(''), statusQuery=ref('')
 const capture=ref(false), captureField=ref<HTMLElement>(), binding=ref<HTMLInputElement>()
 const heading=ref<HTMLElement>(), tabs=ref<HTMLElement>(), confirmation=ref<HTMLDialogElement>()
 const extraDetails=ref<HTMLDetailsElement>()
-const confirmAction=ref<'back'|'revert'|'reload'|'json'>('back')
+const confirmAction=ref<'back'|'revert'|'reload'|'json'|'clone'>('back')
 const keyText=ref('')
 const copy=(m:EditorModel):EditorModel=>JSON.parse(JSON.stringify(m))
 function fingerprint(m:EditorModel|undefined) {
@@ -92,7 +92,7 @@ const duplicateBinding=computed(()=>{
 })
 const title=computed(()=>model.value?.general.name||original.value?.general.name||t('Web.Editor.Title'))
 const hardware=computed(()=>model.value?.hardwareOptions.find(([id])=>id===model.value?.general.hardware)?.[1])
-const sections=computed<Tab[]>(()=>['general','keys',model.value?.board?'status':'sprites'])
+const sections=computed<Tab[]>(()=>['general','keys',model.value?.board?'status':'sprites','options'])
 const filteredKeys=computed(()=>model.value?.keys.map((key,index)=>({key,index}))
   .filter(({key})=>(key.keyname+' '+kikoHex(key.kiko)).toLowerCase().includes(query.value.trim().toLowerCase())))
 const filteredStatus=computed(()=>model.value?.status.filter(s=>s.name.toLowerCase().includes(statusQuery.value.trim().toLowerCase())))
@@ -143,6 +143,7 @@ function confirm(action:typeof confirmAction.value) {
   if (saving.value) return
   if (!dirty.value) {
     if (action==='back') emit('back')
+    else if (action==='clone') emit('clone')
     else if (action==='json') void save(true)
     else if (action==='reload') void load()
     return
@@ -157,6 +158,7 @@ function confirmProceed() {
   else if (confirmAction.value==='reload') void load()
   else if (original.value) {
     setData(original.value)
+    if (confirmAction.value==='clone') emit('clone')
     problem.value=undefined
     saved.value=false
   }
@@ -251,9 +253,6 @@ const fieldLabel:Record<string,string> = {
         <button class="tool-action editor-back" :aria-label="t('Web.LocalModels')" type="button" @click="confirm('back')" :disabled="saving">
           <span aria-hidden="true">←</span><span>{{ t('Web.LocalModels') }}</span>
         </button>
-        <button v-if="model?.hasJson" class="tool-action reload-json" type="button" :disabled="saving||loading" @click="confirm('json')">
-          {{ t('Web.Editor.ReloadJson') }}
-        </button>
         <div class="editor-heading">
           <h1 ref="heading" tabindex="-1">{{ title }}</h1>
           <p v-if="model" :title="model.folder">{{ model.folder }} <span v-if="hardware">· {{ hardware }}</span></p>
@@ -286,7 +285,7 @@ const fieldLabel:Record<string,string> = {
         <button v-for="item in sections" :id="'model-editor-tab-'+item" :key="item" type="button" role="tab"
           :tabindex="item===tab?0:-1" aria-controls="model-editor-panel" :aria-selected="item===tab"
           @click="chooseTab(item)">
-          {{ t('Web.Editor.Tab.'+item) }}
+          {{ t(item==='options'?'HexEditor.Options':'Web.Editor.Tab.'+item) }}
         </button>
       </nav>
 
@@ -302,7 +301,13 @@ const fieldLabel:Record<string,string> = {
         <p v-else-if="!validNumbers" class="editor-alert" role="status">{{ t('Web.Editor.RangeError') }}</p>
         <p v-if="running" class="editor-note running-note">{{ t('Web.Editor.NextLaunch') }}</p>
         <fieldset class="inspector-fields" :disabled="saving">
-          <template v-if="tab==='general'">
+          <div v-if="tab==='options'" class="model-operations">
+            <button v-if="model.hasJson" class="tool-action reload-json" type="button" @click="confirm('json')">{{ t('Web.Editor.ReloadJson') }}</button>
+            <button v-if="actions.includes('reveal')" class="tool-action" type="button" @click="emit('reveal')">{{ t('StartupUI.Reveal') }}</button>
+            <button class="tool-action clone-model" type="button" @click="confirm('clone')">{{ t('Web.CloneModel') }}</button>
+            <button class="tool-action stop" type="button" @click="emit('remove')">{{ t('Web.DeleteModel') }}</button>
+          </div>
+          <template v-else-if="tab==='general'">
             <div class="panel-intro">
               <h2>{{ t('Web.Editor.Tab.general') }}</h2>
               <span class="type-note">{{ t(model.board?'Web.Editor.Board':'Web.Editor.Raster') }}</span>
@@ -485,7 +490,8 @@ const fieldLabel:Record<string,string> = {
 .editor-grid { width:min(94%,1240px); margin:20px auto 36px; display:grid; grid-template-columns:minmax(225px,.74fr) minmax(0,1fr);
   grid-template-areas:"preview tabs" "preview inspector"; grid-template-rows:auto minmax(0,1fr); gap:0 16px; align-items:start; }
 .editor-grid>.editor-preview { grid-area:preview; position:sticky; top:84px; }
-.editor-tabs { grid-area:tabs; margin:0; padding:0 18px; border:1px solid var(--line); background:var(--surface); border-radius:6px 6px 0 0; gap:20px; }
+.model-operations { display:grid; gap:12px; }
+.editor-tabs { grid-area:tabs; overflow-x:auto; margin:0; padding:0 18px; border:1px solid var(--line); background:var(--surface); border-radius:6px 6px 0 0; gap:20px; }
 .editor-tabs button { padding:12px 2px; min-height:46px; }
 .editor-tabs button[aria-selected=true] { color:var(--accent); border-color:var(--primary); font-weight:600; }
 .editor-tabs button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -541,7 +547,6 @@ const fieldLabel:Record<string,string> = {
 .editor-dialog>div { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 @media (max-width:740px) {
   .editor-bar-inner { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:7px; min-height:58px; }
-  .reload-json { grid-area:2/1/3/4; justify-self:start; font-size:13px; }
   .editor-heading { grid-area:1/2; }
   .editor-heading h1 { font-size:16px; }
   .editor-heading p { display:none; }

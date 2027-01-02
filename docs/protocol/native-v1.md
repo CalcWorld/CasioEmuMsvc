@@ -21,6 +21,7 @@
 | GET `/api/startup/update` | 支持更新检查时可用。202 等待，204 无更新，200 返回 tag、url、title、notes |
 | GET `/api/local/models` | 本地 models、预启动机型 selected、本地包导入导出标志 modelTransfer 和可选的在线功能标志 onlineModels。机型含 id、name、folder、width、height、source、face、hardware、family（本地系列名称）、familyOrder（系列升序排序值）、board、real、state、instanceId、panelRevision、activePresentation、version、romNames、checksum |
 | GET `/api/local/models/{id}/panel` | 已保存配置对应的面板图。SDK 使用 panelRevision 作为查询参数 v |
+| POST `/api/local/clone/{id}` | 复制本地机型。提交 `{"folder":"副本目录","name":"机型名","saves":false}`，返回新机型的 `{"id":"…"}`。同名目录不会被覆盖。 |
 | GET / PUT `/api/local/editor/{id}` | 获取编辑快照或保存并返回新快照 |
 | POST `/api/local/refresh` | 重新扫描本地目录，成功返回 204 |
 | POST `/api/local/launch` | 请求体为本地机型 id 原文。启动或复用实例，首帧就绪后返回 204，机型不存在返回 404，启动失败或等待首帧超过 12 秒返回 503。超时时仅创建该实例的请求会发出正常停止命令，复用请求不会停止已有实例 |

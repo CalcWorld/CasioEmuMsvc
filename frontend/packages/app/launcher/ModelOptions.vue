@@ -2,7 +2,7 @@
 import { t } from '../i18n'
 import ActionMenu from './ActionMenu.vue'
 
-defineProps<{transfer:boolean,actions:string[],running:boolean}>()
+defineProps<{transfer:boolean,actions:string[]}>()
 const emit=defineEmits<{edit:[trigger:HTMLElement],export:[],shortcut:[],reveal:[],remove:[]}>()
 </script>
 
@@ -12,6 +12,6 @@ const emit=defineEmits<{edit:[trigger:HTMLElement],export:[],shortcut:[],reveal:
     <button v-if="transfer" @click="emit('export')">{{t('Web.Export')}}</button>
     <button v-if="actions.includes('shortcut')" data-shortcut @click="emit('shortcut')">{{t('StartupUI.CreateShortcut')}}</button>
     <button v-if="actions.includes('reveal')" @click="emit('reveal')">{{t('StartupUI.Reveal')}}</button>
-    <button class="remove" :disabled="running" @click="emit('remove')">{{t('Web.DeleteModel')}}</button>
+    <button class="remove" @click="emit('remove')">{{t('Web.DeleteModel')}}</button>
   </ActionMenu>
 </template>

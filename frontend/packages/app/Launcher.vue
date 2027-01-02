@@ -68,7 +68,7 @@ onUnmounted(()=>{
 const PluginManager=import.meta.env.MODE==='wasm'?null:defineAsyncComponent(()=>import('./PluginManager.vue'))
 const ModelEditor=defineAsyncComponent(()=>import('./ModelEditor.vue'))
 const editor=ref<InstanceType<typeof ModelEditor>>()
-const {editing,showEditor,closeEditor}=useEditorNavigation(()=>editor.value?.isDirty())
+const {editing,showEditor,closeEditor,replaceEditor}=useEditorNavigation(()=>editor.value?.isDirty())
 // Android Chrome can miss native overflow scrolling while the keyboard pans
 // a resizes-visual viewport. Only the visible editor needs layout resizing;
 // the retained launcher and emulator must keep their normal viewport policy.
@@ -102,7 +102,7 @@ const deleteTarget=ref<Entry>()
 const canDelete=computed(()=>{
   const target=deleteTarget.value
   return target && !deleting.value && !!target.folder && confirmation.value===target.folder &&
-    models.value.some(m=>m.id===target.id && m.folder===target.folder && local.state(m)==='off' && !windows.isOpening(m.id))
+    models.value.some(m=>m.id===target.id && m.folder===target.folder)
 })
 function askDelete(m:Entry){
   confirmation.value=''
@@ -114,12 +114,49 @@ async function deleteModel(){
   if(!target || !canDelete.value)return
   deleting.value=true
   try{
+    if(!await local.stopForDelete(target)){
+      deleteDialog.value?.close()
+      notify('Web.StopFailed')
+      return
+    }
     await apiFetch(routes.deleteModel(target.id),{method:'DELETE'})
     recent.value=forgetRecent(target.id)
+    if(editing.value===target.id)replaceEditor(null)
     deleteDialog.value?.close()
     notify('Web.ModelDeleted',true)
   }catch{deleteDialog.value?.close();notify('Web.DeleteFailed')}
   finally{deleting.value=false;await refresh()}
+}
+
+const currentModel=computed(()=>models.value.find(m=>m.id===editing.value))
+const cloneDialog=ref<HTMLDialogElement>()
+const cloning=ref(false),cloneFailed=ref(false)
+const clone=ref({folder:'',name:'',saves:false})
+const taken=(name:string)=>models.value.some(m=>m.folder.toLowerCase()===name.toLowerCase())
+function askClone(){
+  const source=currentModel.value
+  if(!source)return
+  const base=source.folder+' '+t('Web.CopySuffix')
+  let folder=base
+  for(let i=2;taken(folder);i++)folder=base+' '+i
+  clone.value={folder,name:source.name,saves:false}
+  cloneFailed.value=false
+  cloneDialog.value?.showModal()
+}
+async function cloneModel(){
+  const source=currentModel.value
+  if(!source || cloning.value)return
+  cloning.value=true
+  try{
+    const result=await apiFetch(routes.cloneModel(source.id),{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(clone.value)
+    })
+    const {id}=await result.json()
+    await refresh()
+    cloneDialog.value?.close()
+    replaceEditor(id)
+  }catch{cloneFailed.value=true}
+  finally{cloning.value=false}
 }
 
 const filter=ref<LauncherTab>('all')
@@ -425,7 +462,7 @@ onUnmounted(()=>{
             </span>
           </div>
           <div class="card-actions">
-            <ModelOptions :running="local.state(m)!=='off'||windows.isOpening(m.id)" @remove="askDelete(m)" :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
+            <ModelOptions @remove="askDelete(m)" :transfer="modelTransferEnabled" :actions="actions" @edit="showEditor(m.id,$event)"
               @export="openExport(m)" @shortcut="openShortcut(m)" @reveal="reveal(m.id)"/>
             <ModelActions :state="local.state(m)" :opening="windows.isOpening(m.id)"
               @launch="local.open(m)" @enter="local.open(m)" @stop="local.stop(m)"/>
@@ -453,20 +490,6 @@ onUnmounted(()=>{
         </div>
       </form>
     </dialog>
-    <dialog ref="deleteDialog" class="model-dialog launcher-dialog export-dialog" aria-labelledby="delete-title"
-      @cancel="deleting && $event.preventDefault()" @close="deleteTarget=undefined">
-      <form @submit.prevent="deleteModel">
-        <h2 id="delete-title">{{t('Web.DeleteModel')}}</h2>
-        <label>{{t(localBackend?'Web.DeleteStoredHint':'Web.DeleteFolderHint')}}
-          <strong class="package-name confirm-folder">{{deleteTarget?.folder}}</strong>
-          <input v-model="confirmation" name="confirmFolder" autofocus autocomplete="off" spellcheck="false" :disabled="deleting">
-        </label>
-        <div>
-          <button class="tool-action" type="button" :disabled="deleting" @click="deleteDialog?.close()">{{t('Button.Negative')}}</button>
-          <button class="tool-action stop" type="submit" :disabled="!canDelete">{{t('SnapshotWindow.Delete')}}</button>
-        </div>
-      </form>
-    </dialog>
     <dialog v-if="modelTransferEnabled" ref="exportDialog" class="model-dialog export-dialog launcher-dialog" aria-labelledby="export-title"
       @cancel="exporting && $event.preventDefault()" @close="clearExport">
       <form @submit.prevent="exportPackage">
@@ -486,13 +509,46 @@ onUnmounted(()=>{
     <StartupNotices :inactive="inactive||!!editing"/>
   </main>
   <Teleport to="body">
+    <dialog ref="deleteDialog" class="model-dialog launcher-dialog export-dialog" aria-labelledby="delete-title"
+      @cancel="deleting && $event.preventDefault()" @close="deleteTarget=undefined">
+      <form @submit.prevent="deleteModel">
+        <h2 id="delete-title">{{t('Web.DeleteModel')}}</h2>
+        <label>{{t(localBackend?'Web.DeleteStoredHint':'Web.DeleteFolderHint')}}
+          <strong class="package-name confirm-folder">{{deleteTarget?.folder}}</strong>
+          <input v-model="confirmation" name="confirmFolder" autofocus autocomplete="off" spellcheck="false" :disabled="deleting">
+        </label>
+        <div>
+          <button class="tool-action" type="button" :disabled="deleting" @click="deleteDialog?.close()">{{t('Button.Negative')}}</button>
+          <button class="tool-action stop" type="submit" :disabled="!canDelete">{{t('SnapshotWindow.Delete')}}</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog ref="cloneDialog" class="model-dialog launcher-dialog" aria-labelledby="clone-title"
+      @cancel="cloning && $event.preventDefault()">
+      <form @submit.prevent="cloneModel" @input="cloneFailed=false">
+        <h2 id="clone-title">{{t('Web.CloneModel')}}</h2>
+        <label>{{t('Web.FolderName')}}
+          <input v-model="clone.folder" name="folder" required autofocus autocomplete="off" :disabled="cloning">
+        </label>
+        <label>{{t('ModelEditor.Name')}}
+          <input v-model="clone.name" name="name" required autocomplete="off" :disabled="cloning">
+        </label>
+        <label class="copy-saves"><input type="checkbox" v-model="clone.saves" :disabled="cloning">{{t('Web.CloneSaves')}}</label>
+        <p v-if="cloneFailed" role="alert">{{t('Web.CloneFailed')}}</p>
+        <div>
+          <button class="tool-action" type="button" :disabled="cloning" @click="cloneDialog?.close()">{{t('Button.Negative')}}</button>
+          <button class="tool-action primary" type="submit" :disabled="cloning||!clone.name.trim()||!clone.folder.trim()||taken(clone.folder)">{{t('Web.CloneModel')}}</button>
+        </div>
+      </form>
+    </dialog>
     <aside v-if="toast" class="operation-toast" :class="{success:toast.success}" :key="toast.id">
       <span :role="toast.success?'status':'alert'">{{ t(toast.key) }}{{toast.status?' ('+toast.status+')':''}}</span>
       <button type="button" class="tool-action" :aria-label="t('CallAnalysis.Close')" @click="dismissToast">×</button>
     </aside>
   </Teleport>
   <ModelEditor v-if="editing" :key="editing" ref="editor"
-    :id="editing" :rom-names="models.find(m=>m.id===editing)?.romNames"
+    :id="editing" :rom-names="currentModel?.romNames" :actions="actions"
+    @remove="currentModel && askDelete(currentModel)" @reveal="reveal(editing)" @clone="askClone"
     :running="models.some(model=>model.id===editing&&model.state!=='off')" @back="closeEditor" @saved="refresh" @reloaded="notify('Web.Editor.Reloaded',true)"/>
 </template>
 
@@ -559,6 +615,9 @@ onUnmounted(()=>{
 .package-status { flex: 1 1 100%; color: var(--muted); margin: 0; overflow-wrap: anywhere; }
 .model-dialog label { display: block; width: 100%; padding: 0; margin: 20px 0; border: 0; color: var(--secondary); }
 .model-dialog input { display: block; padding: 9px 10px; border: 1px solid var(--outline); border-radius: 4px; margin-top: 6px; }
+.model-dialog .copy-saves { display:flex; gap:8px; align-items:center; }
+.model-dialog .copy-saves input { width:auto; margin:0; }
+.model-dialog [role=alert] { color:var(--danger); margin-bottom:12px; }
 .model-dialog input:focus { outline: 2px solid var(--accent); }
 .model-dialog form > div { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .shortcut-dialog label[for] { margin-bottom:6px; }

@@ -356,11 +356,13 @@ try {
       // Reload the actual source JSON with a dirty draft, keep the original
       // user confirmation and restore a persisted value and the core list.
       await value(n).fill('discard this')
+      await act(page.locator('#model-editor-tab-options'))
       await act(page.locator('.reload-json'))
       await act(page.locator('.editor-dialog[open] button.primary'))
       await page.waitForFunction(i=>document.querySelectorAll('.extra-row')[i]?.querySelectorAll('input')[1]?.value==='opaque custom' &&
         document.querySelector('button.save')?.disabled,n)
       assert.equal(await value(n).inputValue(),'opaque custom')
+      await act(page.getByText('Extra parameters',{exact:true}))
       // Restore the native fixture before the next viewport; WASM gets a new
       // isolated browser context and IndexedDB on each iteration.
       while(await row.count())await act(row.first().getByRole('button'))

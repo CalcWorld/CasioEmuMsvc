@@ -167,6 +167,70 @@ def shared_import_lcd_rules(base, parent):
     print("PASS authoritative LCD rates, validation and unchanged persisted state")
 
 
+def model_clone_smoke(base, parent):
+    def call(path, options=None, method="GET"):
+        req = urllib.request.Request(base + "/api/local/" + path,
+            data=json.dumps(options).encode() if options else None, method=method,
+            headers={"Origin": base, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=6) as response:
+                return response.status, json.load(response) if response.status != 204 else None
+        except urllib.error.HTTPError as exc:
+            return exc.code, None
+
+    index = {m["folder"]: m["id"] for m in call("models")[1]["models"]}
+    def clone(source, folder, saves=False, name="Cloned"):
+        return call("clone/" + index[source], {"folder": folder, "name": name, "saves": saves}, "POST")
+
+    before = set(parent.iterdir())
+    for invalid in ["../escape", "bad/name", "bad\\name", ".hidden", "fixture-cwii", "NUL"]:
+        assert clone("fixture-cwii", invalid)[0] in (400, 409), invalid
+    assert set(parent.iterdir()) == before
+    status, result = clone("fixture-5800p", "clone-flash")
+    assert status == 200, status
+    assert (parent/"clone-flash"/"flash.dmp").read_bytes() == (parent/"fixture-5800p"/"flash.dmp").read_bytes()
+    assert call("models/" + result["id"], method="DELETE")[0] == 204
+
+    status, result = clone("fixture-cwii", "source-copy")
+    assert status == 200
+    index["source-copy"] = result["id"]
+    source = parent / "source-copy"
+    (source / "extras").mkdir()
+    (source / "extras" / "labels.txt").write_bytes(b"extra")
+    (source/".casioemu-snapshot-123").mkdir()
+    (source/".casioemu-snapshot-123"/"pending").write_bytes(b"temporary")
+    sessions = ["ram.dmp", "pram.dmp", "flash.dmp", "snapshots.snapshot"]
+    for item in sessions + ["config.bin.bak", "test.tmp"]:
+        (source/item).write_bytes(b"state")
+    try:
+        (source/"external").symlink_to(parent/"fixture-cwii", target_is_directory=True)
+    except OSError:
+        pass
+    for saves in (False, True):
+        if saves:
+            (source/"config.json").unlink()
+        status, result = clone("source-copy", "model 副本", saves, "New name")
+        assert status == 200, status
+        dest = parent/"model 副本"
+        assert (dest/"extras"/"labels.txt").read_bytes() == b"extra"
+        assert not (dest/"external").exists()
+        assert not (dest/".casioemu-snapshot-123").exists()
+        assert not (dest/"test.tmp").exists() and not (dest/"config.bin.bak").exists()
+        assert (dest/"config.json").exists() != saves
+        assert call("editor/" + result["id"])[1]["general"]["name"] == "New name"
+        if not saves:
+            assert json.loads((dest/"config.json").read_text(encoding="utf8"))["model_name"] == "New name"
+        for item in sessions:
+            assert (dest/item).exists() == saves
+        assert call("models/" + result["id"], method="DELETE")[0] == 204
+    (source/"config.bin").write_bytes(b"corrupt")
+    assert clone("source-copy", "failed")[0] >= 400
+    assert set(parent.iterdir()) == before | {source}
+    assert call("models/" + index["source-copy"], method="DELETE")[0] == 204
+    assert set(parent.iterdir()) == before
+    print("PASS native folder clone, required flash, independent saves, binary-only, path and collision checks")
+
+
 def model_editor_smoke(base, parent):
     headers = {"Origin": "https://emu.example", "X-Forwarded-Proto": "https", "Content-Type": "application/json"}
 
@@ -622,6 +686,7 @@ def run(executable, webroot, use_classic_entry=True, browser=False, api_only=Fal
                 subprocess.run(["node", "--experimental-strip-types", "--test", "frontend/test/protocol.mjs"],
                                env=env, cwd=REPO, timeout=20, check=True)
                 shared_import_lcd_rules(env["EMU_URL"], model_dir)
+                model_clone_smoke(env["EMU_URL"], model_dir)
                 model_editor_smoke(env["EMU_URL"], model_dir)
                 model_asset_path_smoke(env["EMU_URL"], model_dir)
                 editor_hardware_smoke(env["EMU_URL"], model_dir)
@@ -630,6 +695,8 @@ def run(executable, webroot, use_classic_entry=True, browser=False, api_only=Fal
                     # harness, to deterministically test a late graceful exit.
                     env["CASIOEMU_TEST_SERVER_PID"] = str(server.pid)
                     env["CASIOEMU_TEST_PAUSED_PID"] = str(work / "paused-worker.pid")
+                    subprocess.run(["node", "frontend/test/model-options.mjs"],
+                                   env=env, cwd=REPO, timeout=45, check=True)
                     subprocess.run(["node", "frontend/test/model-editor-native.mjs"],
                                    env=env, cwd=REPO, timeout=65, check=True)
                     subprocess.run(["node", "frontend/test/model-editor-extra.mjs"],

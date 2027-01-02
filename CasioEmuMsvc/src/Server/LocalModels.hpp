@@ -45,6 +45,20 @@ public:
 		});
 	}
 
+	Json cloneModel(const std::string& id,const Json& options) {
+		std::lock_guard topology(importMutex);
+		auto entry=local(id);
+		std::lock_guard operation(entry->operationMutex);
+		if (entry->retired || entry->folder.parent_path()!=fs::canonical(models) || fs::canonical(entry->folder)!=entry->folder)
+			throw ServiceError(Failure::missing,"not-found");
+		std::string copy;
+		library::cloneModel(entry->folder,options,[&](const fs::path& dest) {
+			copy=catalog.add(dest,false);
+			if (copy.empty()) throw ServiceError(Failure::invalid,"invalid-model");
+		});
+		return {{"id",copy}};
+	}
+
 	void deleteModel(const std::string& id) {
 		std::lock_guard topology(importMutex);
 		auto entry=local(id);

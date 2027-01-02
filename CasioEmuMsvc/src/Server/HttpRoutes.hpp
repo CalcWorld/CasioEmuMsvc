@@ -226,6 +226,12 @@ private:
 				packagePassword(req));
 			res.status=201;
 		});
+		route("POST","/api/local/clone/([0-9]{1,20})", [this](const Request& req,Response& res) {
+			auto options=Json::parse(req.body,nullptr,false);
+			if (!options.is_object() || !options["folder"].is_string() || !options["name"].is_string() ||
+				!options["saves"].is_boolean()) {res.status=400;return;}
+			reply(res,local.cloneModel(req.parameter,options));
+		});
 		route("DELETE","/api/local/models/([0-9]{1,20})", [this](const Request& req,Response& res) {
 			local.deleteModel(req.parameter);
 			res.status=204;

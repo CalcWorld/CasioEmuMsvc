@@ -1007,6 +1007,10 @@ namespace {
 				return {{"folder",manifest.folder},{"files",manifest.files}};
 			}
 			if (action == "startup") return Json{{"notice",startup_copyright_warn},{"licenses",licenses_str},{"tag",""},{"commit",""}};
+			if (action == "clone") {
+				library::copyModel(path,cmd.at(3).get<std::string>(),cmd.at(4));
+				return true;
+			}
 			if (action == "editor") return library::readEditor(path);
 			if (action == "save") {
 				std::ifstream input("/tmp/editor.json");

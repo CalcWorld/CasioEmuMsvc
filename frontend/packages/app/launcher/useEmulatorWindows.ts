@@ -41,7 +41,8 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
       if(localBackend)popup.dispatchEvent(new Event('emu-launcher-close'))
       popup.close()
     }
-    popups.delete(id)
+    // Keep ownership until the browser confirms the window has closed.
+    if(!popup || popup.closed)popups.delete(id)
   }
   if(localBackend){
     localBackend.modelWindow=id=>owned(id)?.popup
@@ -51,7 +52,10 @@ export function useEmulatorWindows(notify:(key:string)=>void) {
   }
   async function save(id:string){
     const popup=owned(id)?.popup as (Window & {casioEmuCoreTools?:{save?():Promise<void>}})|undefined
-    await popup?.casioEmuCoreTools?.save?.()
+    if(popup){
+      if(!popup.casioEmuCoreTools?.save)throw Error('Instance not ready')
+      await popup.casioEmuCoreTools.save()
+    }
   }
   function poll() {
     const count=popups.size

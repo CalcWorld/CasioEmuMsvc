@@ -112,8 +112,8 @@ function removeIndex(id){
   }
 }
 
-async function importModel(files,packageInfo,manifest){
-  const size=packageInfo?packageInfo.bytes.byteLength:files.reduce((sum,file)=>sum+file.size,0)
+async function importModel(files,packageInfo,manifest,clone){
+  const size=clone?0:packageInfo?packageInfo.bytes.byteLength:files.reduce((sum,file)=>sum+file.size,0)
   if(size>maxModelBytes)throw Error('Model too large')
   const id=crypto.getRandomValues(new Uint32Array(2)).join('-')
   const root=library(id)
@@ -121,7 +121,18 @@ async function importModel(files,packageInfo,manifest){
   mount(root)
   try{
     let folder
-    if(packageInfo){
+    if(clone){
+      const {id:source,options}=clone
+      if(!models.has(source))throw Error('not-found')
+      folder=options.folder
+      if([...models.values()].some(m=>m.folder.toLowerCase()===folder.toLowerCase()))throw Error('name-collision')
+      const path=library(source)
+      mount(path)
+      try{
+        await sync(path,true)
+        command('library','clone',path,root,options)
+      }finally{release(path)}
+    }else if(packageInfo){
       const {name,password,bytes}=packageInfo
       fs.writeFile('/tmp/import.package',bytes)
       try{
@@ -149,6 +160,7 @@ async function importModel(files,packageInfo,manifest){
     writing=true
     await sync(root,false)
     await sync('/models',false)
+    return {id}
   }catch(error){
     models.delete(id)
     removeIndex(id)

@@ -95,6 +95,11 @@ export function install(){
     const id=path.match(/\/(\d+-\d+)$/)?.[1]
     if(!id)return new Response(null,{status:404})
     const owner=localBackend?.modelWindow?.(id) as Peer|undefined
+    if(path===routes.cloneModel(id) && options?.method==='POST'){
+      const optionsBody=JSON.parse(String(options.body))
+      if(owner && optionsBody.saves)await owner.casioEmuCoreTools!.save!()
+      return Response.json(await call('import',null,null,null,{id,options:optionsBody}))
+    }
     if(path===routes.deleteModel(id) && options?.method==='DELETE'){
       if(owner)return Response.json({error:'running'},{status:409})
       await call('remove',id)

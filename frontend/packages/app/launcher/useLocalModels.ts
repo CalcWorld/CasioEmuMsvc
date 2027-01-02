@@ -72,8 +72,8 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
       online:false,ready:ready.value.has(m.id),onReadyFocus:()=>{recent.value=rememberRecent(m.id)}
     })
   }
-  async function stop(m:Entry) {
-    if(state(m)!=='running') return
+  async function stop(m:Entry,reportFailure=true) {
+    if(state(m)!=='running') return false
     stopRequests.value.add(m.id)
     windows.cancelAttempt(m.id)
     try {
@@ -83,8 +83,37 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
       }else if(await stopInstance(m.id)) finishStop(m.id)
       else stopping.value.add(m.id)
       await refresh()
-    } catch { notify('Web.StopFailed') }
+      return true
+    } catch { if(reportFailure)notify('Web.StopFailed');return false }
     finally { stopRequests.value.delete(m.id) }
+  }
+  async function stopForDelete(target:Entry) {
+    const timeout=15000, deadline=Date.now()+timeout
+    let requested=false
+    async function waitForStop(){
+      while(Date.now()<deadline){
+        await refresh()
+        const current=models.value.find(m=>m.id===target.id && m.folder===target.folder)
+        if(unavailable.value || !current || Date.now()>=deadline)return false
+        if(!windows.isOpening(target.id)){
+          if(state(current)==='off'){
+            if(!windows.isOpen(target.id))return true
+            windows.close(target.id)
+          }else if(!requested && state(current)==='running'){
+            requested=true
+            if(!await stop(current,false))return false
+          }
+        }
+        await new Promise(resolve=>setTimeout(resolve,100))
+      }
+      return false
+    }
+    let timer=0
+    try{
+      return await Promise.race([waitForStop(),new Promise<boolean>(resolve=>{
+        timer=window.setTimeout(()=>resolve(false),timeout)
+      })])
+    }finally{clearTimeout(timer)}
   }
   function confirmReady(id:string) {
     ready.value.add(id)
@@ -93,5 +122,5 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
   function restoreRecent() { recent.value=readRecent() }
 
   return {models,recent,selected,ready,onlineEnabled,modelTransferEnabled,loaded,unavailable,hasStopping,
-    state,open,stop,refresh,poll,rescan,confirmReady,restoreRecent}
+    state,open,stop,stopForDelete,refresh,poll,rescan,confirmReady,restoreRecent}
 }

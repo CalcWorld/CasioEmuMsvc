@@ -12,6 +12,9 @@
 #include <sstream>
 #include <random>
 #include <fstream>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace casioemu::library {
 static void validateEditedResources(const fs::path& folder, const ModelInfo& m) {
@@ -185,12 +188,17 @@ static bool safeRelative(const std::string& n,bool asset=true) {
 }
 
 static void publishImport(const fs::path& root,std::string name,
-	const std::function<void(const fs::path&)>& write,const std::function<void(const fs::path&)>& publish) {
-	for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
-	if (name.size()>80) name.resize(80);
-	if (name.empty()) name="model";
-	auto dest=root/name;
-	for (unsigned i=2;fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
+	const std::function<void(const fs::path&)>& write,const std::function<void(const fs::path&)>& publish,
+	bool exactName=false) {
+	if (!exactName) {
+		for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
+		if (name.size()>80) name.resize(80);
+		if (name.empty()) name="model";
+	}
+	auto dest=root/fs::u8path(name);
+	if (exactName && fs::symlink_status(dest).type()!=fs::file_type::not_found)
+		throw ServiceError(Failure::conflict,"name-collision");
+	for (unsigned i=2;!exactName && fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
 	std::random_device random;
 	auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
 	if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage model");
@@ -205,6 +213,111 @@ static void publishImport(const fs::path& root,std::string name,
 	fs::rename(stage/"model",dest);
 	try { publish(dest); }
 	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
+}
+
+static std::string cloneFolder(const Json& options) {
+	const auto name=options.at("folder").get<std::string>();
+	if (name.empty() || name.front()=='.' || name.back()=='.' || name.back()==' ' ||
+		name.find_first_of("\\/:*?\"<>|")!=std::string::npos ||
+		std::any_of(name.begin(),name.end(),[](unsigned char c){return c<32;}))
+		throw ServiceError(Failure::invalid,"folder");
+	auto base=name.substr(0,name.find('.'));
+	std::transform(base.begin(),base.end(),base.begin(),[](unsigned char c){return char(std::tolower(c));});
+	if (base=="con" || base=="nul" || base=="aux" || base=="prn" ||
+		(base.size()==4 && (base.starts_with("com") || base.starts_with("lpt")) && std::isdigit(base.back())))
+		throw ServiceError(Failure::invalid,"folder");
+	return name;
+}
+
+static bool linked(const fs::path& path) {
+#ifdef _WIN32
+	const auto attributes=GetFileAttributesW(path.c_str());
+	if (attributes==INVALID_FILE_ATTRIBUTES) throw ServiceError(Failure::rejected,"clone");
+	return (attributes & FILE_ATTRIBUTE_REPARSE_POINT)!=0;
+#else
+	return fs::is_symlink(path);
+#endif
+}
+
+// The destination is a fresh staging folder or a private IDBFS mount.
+void copyModel(const fs::path& source,const fs::path& dest,const Json& options) {
+	cloneFolder(options);
+	const auto name=options.at("name").get<std::string>();
+	const auto saves=options.at("saves").get<bool>();
+	if (name.find_first_not_of(" \t\r\n")==std::string::npos || name.find('\0')!=std::string::npos ||
+		linked(source) || !fs::is_empty(dest)) throw ServiceError(Failure::invalid,"invalid-model");
+	// Defer save files until the independent copy's config can be read.
+	// A JSON-only model may need its board SVG even to read the config.
+	std::vector<fs::path> deferred;
+	for (fs::recursive_directory_iterator it(source),end;it!=end;++it) {
+		const auto& path=it->path();
+		const auto relative=path.lexically_relative(source);
+		const auto bytes=path.filename().u8string();
+		std::string file(bytes.begin(),bytes.end());
+		std::transform(file.begin(),file.end(),file.begin(),[](unsigned char c){return char(std::tolower(c));});
+		const bool root=!relative.has_parent_path();
+		if (linked(path) || file.starts_with(".model-edit-") || file.starts_with(".casioemu-snapshot-") ||
+			file.ends_with(".tmp") || file.ends_with(".bak") || file.ends_with("~") ||
+			(root && (file==".folder" || file==".casioemu-session.lock"))) {
+			it.disable_recursion_pending();
+			continue;
+		}
+		if (it->is_directory()) fs::create_directory(dest/relative);
+		else if (it->is_regular_file()) {
+			if (root && !saves && (file=="ram.dmp" || file=="pram.dmp" || file=="flash.dmp" ||
+				file.ends_with(".snapshot"))) {
+				deferred.push_back(relative);
+				continue;
+			}
+			fs::copy_file(path,dest/relative);
+		}
+	}
+	std::set<fs::path> resources;
+	auto addResource=[&](const std::string& file){
+		if (file.empty()) return;
+		auto relative=fs::path(file).generic_string();
+		if (!safeRelative(relative)) throw ServiceError(Failure::invalid,"invalid-model");
+		resources.insert(fs::path(relative));
+	};
+	// A JSON-only board is opened while decoding the configuration. Reject
+	// external references before the loader can access them.
+	Json json;
+	if (fs::exists(dest/"config.json")) {
+		json=Json::parse(std::ifstream(dest/"config.json"),nullptr,false);
+		for (const auto field:{"interface_path","rom_path","flash_path","board_path"}) {
+			const auto value=json.find(field);
+			if (value!=json.end() && value->is_string()) addResource(value->get<std::string>());
+		}
+	}
+	auto model=readConfig(dest);
+	for (const auto& file:{model.interface_path,model.rom_path,model.flash_path,model.board_path})
+		addResource(file);
+	for (const auto& file:deferred) {
+		// Some 5800P models use flash.dmp as the required flash image.
+		if (resources.contains(file)) fs::copy_file(source/file,dest/file);
+	}
+	// Keep the cache authoritative even if the JSON source has diverged.
+	if (model.model_name!=name) {
+		model.model_name=name;
+		std::ofstream bin(dest/"config.bin",std::ios::binary);
+		bin.exceptions(std::ios::badbit|std::ios::failbit);
+		model.Write(bin);
+		bin.close();
+		if (fs::exists(dest/"config.json")) {
+			if (!json.is_object()) throw ServiceError(Failure::invalid,"invalid-model");
+			json["model_name"]=name;
+			std::ofstream out(dest/"config.json",std::ios::binary);
+			out.exceptions(std::ios::badbit|std::ios::failbit);
+			out<<json.dump(2)<<'\n';
+			out.close();
+		}
+	}
+}
+
+void cloneModel(const fs::path& source,const Json& options,const std::function<void(const fs::path&)>& publish) {
+	publishImport(source.parent_path(),cloneFolder(options),[&](const fs::path& dest){
+		copyModel(source,dest,options);
+	},publish,true);
 }
 
 ImportManifest parseImportManifest(std::string_view text) try {

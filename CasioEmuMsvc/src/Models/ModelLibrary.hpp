@@ -20,6 +20,8 @@ struct ServiceError : std::runtime_error {
 		: std::runtime_error(code), kind(kind), field(std::move(field)), detail(std::move(detail)) {}
 };
 
+void copyModel(const fs::path& source,const fs::path& dest,const Json& options);
+void cloneModel(const fs::path& source,const Json& options,const std::function<void(const fs::path&)>& publish);
 Json pendingFirmware(const ModelInfo& model);
 Json inspectFirmware(const fs::path& folder, const ModelInfo& model);
 Json readEditor(const fs::path& folder);
