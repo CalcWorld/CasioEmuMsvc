@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { apiFetch, routes, modelPanelUrl, type Entry } from '../sdk'
+import { ApiError, apiFetch, routes, modelPanelUrl, importNativeModelFolder, type Entry } from '../sdk'
 import { isVectorPanel, position } from '../renderer'
 import { locale, t } from './i18n'
 import SettingsPage from './SettingsPage.vue'
@@ -19,7 +19,7 @@ import { useLocalModels } from './launcher/useLocalModels'
 import { useOnlineModels } from './launcher/useOnlineModels'
 import { useEditorNavigation } from './launcher/useEditorNavigation'
 import { usePackageManagement } from './launcher/usePackageManagement'
-import { localBackend, nativeBridge, nativeFileRequest } from '../sdk/transport'
+import { localBackend, nativeBridge } from '../sdk/transport'
 import icon from '../../../CasioEmuMsvc/icon.ico'
 
 const props=defineProps<{inactive?:boolean}>()
@@ -219,13 +219,11 @@ async function chooseFolder(){
   if(managementBusy.value)return
   managementBusy.value=true
   try{
-    const reply=await nativeFileRequest('file-folder')
-    if(reply.status===204)return
-    if(!reply.ok)throw Error('Import failed')
+    if(!await importNativeModelFolder())return
     cancelPackage()
     await refresh()
     notify('Web.ImportComplete',true)
-  }catch{notify('Web.ImportFailed')}
+  }catch(error){notify(error instanceof ApiError && error.code==='model-storage-unavailable'?'Web.ModelStorageUnavailable':'Web.ImportFailed')}
   finally{managementBusy.value=false}
 }
 async function importFolder(event:Event) {
@@ -239,7 +237,7 @@ async function importFolder(event:Event) {
     await importModelFiles(files,input===folderInput.value?directoryPaths:[])
     await refresh()
     notify('Web.ImportComplete',true)
-  } catch(error) {console.error(error);notify('Web.ImportFailed')}
+  } catch(error) {console.error(error);notify(error instanceof ApiError && error.code==='model-storage-unavailable'?'Web.ModelStorageUnavailable':'Web.ImportFailed')}
   finally {managementBusy.value=false}
 }
 function notify(key:string,success=false,status?:number) {

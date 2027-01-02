@@ -617,6 +617,7 @@ Web.ImportComplete=모델을 가져왔습니다
 Web.PasswordRequired=암호가 필요합니다
 Web.PackagePasswordInvalid=암호가 잘못되었거나 패키지가 손상되었습니다
 Web.ImportFailed=가져오기에 실패했습니다
+Web.ModelStorageUnavailable=모델 디렉터리를 사용할 수 없거나 쓸 수 없습니다. 경로와 권한을 확인하세요.
 Web.ImportUnchanged=가져오기에 실패했습니다 (모델 폴더는 변경되지 않음)
 Web.ExportFailed=이 모델을 내보낼 수 없습니다
 Web.ExportNonportablePath=패키지에는 절대 경로나 “..”가 포함된 경로를 넣을 수 없습니다. 내보내기 전에 상대 경로로 바꾸세요.

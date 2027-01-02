@@ -617,6 +617,7 @@ Web.ImportComplete=Model imported
 Web.PasswordRequired=Password required
 Web.PackagePasswordInvalid=Wrong password or damaged package
 Web.ImportFailed=Import failed
+Web.ModelStorageUnavailable=The model directory is unavailable or cannot be written. Check its path and permissions.
 Web.ImportUnchanged=Import failed (model folder unchanged)
 Web.ExportFailed=Cannot export this model
 Web.ExportNonportablePath=A package cannot contain absolute paths or paths with “..”. Use portable relative names before exporting.

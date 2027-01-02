@@ -483,7 +483,6 @@ int RunMacWebView(std::map<std::string,std::string> args,const char* executable)
             // Match ImGui's working directory, including relative model paths.
             auto exe=fs::absolute(executable);
             fs::current_path(exe.parent_path());
-            if (!args.contains("models")) fs::create_directory("models");
             CEWebHost* host=[CEWebHost new];
             host->backend=std::make_unique<Backend>(args,exe.c_str());
             host->selected=host->backend->selected();

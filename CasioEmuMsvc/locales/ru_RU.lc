@@ -617,6 +617,7 @@ Web.ImportComplete=Модель импортирована
 Web.PasswordRequired=Требуется пароль
 Web.PackagePasswordInvalid=Неверный пароль или повреждённый пакет
 Web.ImportFailed=Ошибка импорта
+Web.ModelStorageUnavailable=Каталог моделей недоступен или недоступен для записи. Проверьте путь и права доступа.
 Web.ImportUnchanged=Ошибка импорта (папка модели не изменена)
 Web.ExportFailed=Не удалось экспортировать эту модель
 Web.ExportNonportablePath=В пакет нельзя включать абсолютные пути или пути с «..». Перед экспортом используйте относительные пути.

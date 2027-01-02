@@ -617,6 +617,7 @@ Web.ImportComplete=导入完成
 Web.PasswordRequired=请输入密码
 Web.PackagePasswordInvalid=密码错误或包校验失败
 Web.ImportFailed=导入失败
+Web.ModelStorageUnavailable=模型目录不可用或无法写入，请检查目录路径和权限。
 Web.ImportUnchanged=导入失败（模型目录未修改）
 Web.ExportFailed=无法导出这个模型
 Web.ExportNonportablePath=绝对路径和包含“..”的路径不能写入 .package。请先改用可随包携带的相对路径。

@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { catalog, refreshModels, stopInstance, type Entry } from '../../sdk'
+import { ApiError, catalog, refreshModels, stopInstance, type Entry } from '../../sdk'
 import { readRecent, rememberRecent } from '../launch'
 import { localBackend } from '../../sdk/transport'
 import type { EmulatorWindows } from './useEmulatorWindows'
@@ -64,7 +64,7 @@ export function useLocalModels(windows:EmulatorWindows,notify:(key:string)=>void
     try {
       await refreshModels()
       await refresh()
-    } catch { notify('Web.RescanFailed') }
+    } catch(error) { notify(error instanceof ApiError && error.code==='model-storage-unavailable'?'Web.ModelStorageUnavailable':'Web.RescanFailed') }
   }
   function open(m:Entry) {
     if(windows.isOpening(m.id)||state(m)==='closing') return

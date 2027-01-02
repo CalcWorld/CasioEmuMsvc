@@ -208,6 +208,10 @@ export type PackageSelection=File|NativePackageSelection
 export function isNativePackage(file:PackageSelection):file is NativePackageSelection {
   return 'kind' in file && file.kind==='native-package'
 }
+export async function importNativeModelFolder(signal?:AbortSignal):Promise<boolean>{
+  const res=await checkedResponse(await nativeFileRequest('file-folder',{},signal))
+  return res.status!==204
+}
 export async function pickNativePackage(signal?:AbortSignal):Promise<NativePackageSelection|undefined>{
   const res=await checkedResponse(await nativeFileRequest('file-pick',{},signal))
   if(res.status===204)return

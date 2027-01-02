@@ -619,6 +619,7 @@ Web.ImportComplete=機種をインポートしました
 Web.PasswordRequired=パスワードが必要です
 Web.PackagePasswordInvalid=パスワードが違うか、パッケージが壊れています
 Web.ImportFailed=インポートに失敗しました
+Web.ModelStorageUnavailable=モデルディレクトリが利用できないか、書き込めません。パスとアクセス権を確認してください。
 Web.ImportUnchanged=インポートに失敗しました（機種フォルダーは変更されていません）
 Web.ExportFailed=この機種をエクスポートできません
 Web.ExportNonportablePath=パッケージには絶対パスや「..」を含むパスを保存できません。エクスポート前に相対パスへ変更してください。

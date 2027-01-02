@@ -187,30 +187,68 @@ static bool safeRelative(const std::string& n,bool asset=true) {
 	return true;
 }
 
-static void publishImport(const fs::path& root,std::string name,
+static ServiceError unavailableModelStorage() {
+	return ServiceError(Failure::unavailable,"model-storage-unavailable");
+}
+
+// A directory removed during runtime can be recreated by a valid import.
+// Reach this only after preliminary content/password validation.
+static fs::path prepareImportRoot(const fs::path& configured) {
+	if (configured.empty()) throw unavailableModelStorage();
+	std::error_code error;
+	const auto status=fs::status(configured,error);
+	if (!fs::is_directory(status)) {
+		if (status.type()!=fs::file_type::not_found ||
+			(error && error!=std::errc::no_such_file_or_directory))
+			throw unavailableModelStorage();
+		error.clear();
+		fs::create_directories(configured,error);
+	}
+	if (error) throw unavailableModelStorage();
+	auto root=fs::canonical(configured,error);
+	if (error || !fs::is_directory(root,error)) throw unavailableModelStorage();
+	return root;
+}
+
+static bool occupiedImportPath(const fs::path& path) {
+	std::error_code error;
+	const auto status=fs::symlink_status(path,error);
+	if (status.type()==fs::file_type::not_found &&
+		(!error || error==std::errc::no_such_file_or_directory)) return false;
+	if (error) throw unavailableModelStorage();
+	return true;
+}
+
+static void publishImport(const fs::path& configuredRoot,std::string name,
 	const std::function<void(const fs::path&)>& write,const std::function<void(const fs::path&)>& publish,
 	bool exactName=false) {
+	const auto root=prepareImportRoot(configuredRoot);
 	if (!exactName) {
 		for (char& c:name) if (!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_')) c='_';
 		if (name.size()>80) name.resize(80);
 		if (name.empty()) name="model";
 	}
 	auto dest=root/fs::u8path(name);
-	if (exactName && fs::symlink_status(dest).type()!=fs::file_type::not_found)
+	if (exactName && occupiedImportPath(dest))
 		throw ServiceError(Failure::conflict,"name-collision");
-	for (unsigned i=2;!exactName && fs::symlink_status(dest).type()!=fs::file_type::not_found;++i) dest=root/(name+"-"+std::to_string(i));
+	for (unsigned i=2;!exactName && occupiedImportPath(dest);++i) dest=root/(name+"-"+std::to_string(i));
 	std::random_device random;
 	auto stage=root/(".import-"+std::to_string(random())+"-"+std::to_string(random()));
-	if (!fs::create_directory(stage)) throw std::runtime_error("Cannot stage model");
+	std::error_code error;
+	if (!fs::create_directory(stage,error)) throw unavailableModelStorage();
 	struct Cleanup {fs::path p; ~Cleanup(){std::error_code e; fs::remove_all(p,e);}} cleanup{stage};
 	const auto stagedModel=stage/"model";
-	fs::create_directory(stagedModel);
+	if (!fs::create_directory(stagedModel,error)) throw unavailableModelStorage();
 	write(stagedModel);
 	ModelInfo checked;
 	if (!LoadModelInfoFromFolder(stage/"model",checked) || !checked.sprites.count("rsd_interface") ||
 		(!checked.sprites.count("rsd_pixel") && checked.hardware_id!=HW_SOLARII)) { throw ServiceError(Failure::invalid,"invalid-model"); }
-	if (fs::exists(dest)) { throw ServiceError(Failure::conflict,"name-collision"); }
-	fs::rename(stage/"model",dest);
+	if (occupiedImportPath(dest)) throw ServiceError(Failure::conflict,"name-collision");
+	fs::rename(stagedModel,dest,error);
+	if (error) {
+		if (occupiedImportPath(dest)) throw ServiceError(Failure::conflict,"name-collision");
+		throw unavailableModelStorage();
+	}
 	try { publish(dest); }
 	catch (...) { std::error_code e; fs::remove_all(dest,e); throw; }
 }

@@ -617,6 +617,7 @@ Web.ImportComplete=Modelo importado
 Web.PasswordRequired=Se requiere una contraseña
 Web.PackagePasswordInvalid=Contraseña incorrecta o paquete dañado
 Web.ImportFailed=Error de importación
+Web.ModelStorageUnavailable=La carpeta de modelos no está disponible o no permite escritura. Compruebe la ruta y los permisos.
 Web.ImportUnchanged=Error de importación (carpeta sin cambios)
 Web.ExportFailed=No se puede exportar este modelo
 Web.ExportNonportablePath=Un paquete no admite rutas absolutas ni rutas con «..». Usa rutas relativas portátiles antes de exportar.

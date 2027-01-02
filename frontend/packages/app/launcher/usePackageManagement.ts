@@ -75,7 +75,7 @@ export function usePackageManagement(refresh:()=>Promise<void>,notify:(key:strin
       } else {
         void discardNativePackage(file).catch(()=>{})
         cancelPackage()
-        notify(code?'Web.ImportUnchanged':'Web.ImportFailed')
+        notify(code==='model-storage-unavailable'?'Web.ModelStorageUnavailable':code?'Web.ImportUnchanged':'Web.ImportFailed')
       }
     }
     finally { password.value=''; managementBusy.value=false }

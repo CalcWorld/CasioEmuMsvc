@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import socket
 import struct
 import subprocess
@@ -517,7 +518,7 @@ def model_transfer_smoke(executable, use_classic_entry=True):
         entry = ["headless=1"] if use_classic_entry else []
 
         @contextmanager
-        def service(*args):
+        def service(*args, root=models):
             with socket.socket() as pick:
                 pick.bind(("127.0.0.1", 0))
                 port = pick.getsockname()[1]
@@ -532,7 +533,7 @@ def model_transfer_smoke(executable, use_classic_entry=True):
                 except urllib.error.HTTPError as error:
                     return error.code, error.read()
 
-            command = [str(executable), *entry, f"port={port}", f"models={models}", *args]
+            command = [str(executable), *entry, f"port={port}", f"models={root}", *args]
             with (work / "service.log").open("w+") as log:
                 process = subprocess.Popen(command, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
                 try:
@@ -570,9 +571,11 @@ def model_transfer_smoke(executable, use_classic_entry=True):
             return {p.relative_to(models): p.read_bytes() if p.is_file() else None
                     for p in models.rglob("*")}
 
-        def import_package(request, package, name):
-            return request("/api/local/import", "POST", package,
-                           **{"X-CasioEmu-Package-Name": name, "Content-Type": "application/octet-stream"})
+        def import_package(request, package, name, password=""):
+            headers = {"X-CasioEmu-Package-Name": name, "Content-Type": "application/octet-stream"}
+            if password:
+                headers["X-CasioEmu-Package-Password"] = password
+            return request("/api/local/import", "POST", package, **headers)
 
         for setting, name in (([], "transfer-default"), (["model_transfer=1"], "transfer-explicit")):
             with service(*setting) as request:
@@ -628,6 +631,141 @@ def model_transfer_smoke(executable, use_classic_entry=True):
             assert request("/api/local/export/" + model_id, "POST", b"")[0] == 403
             assert import_package(request, package, "transfer-blocked")[0] == 403
             assert not (models / "transfer-blocked").exists()
+
+        # New installations usually start with no models directory. Check
+        # independent missing roots for each importer, using the same valid
+        # files/package as the existing positive controls above.
+        source = models / "fixture-cwii"
+        files = [(name, (source / name).read_bytes()) for name in ("config.json", "face.svg", "zero.bin")]
+        files.append(("nested/note.txt", b"synthetic"))
+        def raw(request, name="fresh-raw", payload=files):
+            header = json.dumps({"folder": name, "files": [[n, len(v)] for n,v in payload]}).encode()
+            return request("/api/local/import-files", "POST", header+b"\n"+b"".join(v for _,v in payload),
+                           **{"Content-Type": "application/octet-stream"})
+        def empty(request):
+            assert json.loads(request("/api/local/models")[1])["models"] == []
+        def storage_error(result):
+            assert result[0] == 503 and json.loads(result[1])["error"] == "model-storage-unavailable", result
+
+        fresh = work / "custom" / "nested" / "models"
+        assert not fresh.parent.exists()
+        with service(root=fresh) as request:
+            empty(request)
+            assert fresh.is_dir() and not list(fresh.iterdir()), "startup did not create an empty model directory"
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            assert request("/api/local/import-files", "POST", b"invalid")[0] == 400
+            assert not list(fresh.iterdir())
+            # A directory removed while the host is running is not recreated
+            # by refresh or malformed import, but a valid import can recover.
+            fresh.rmdir()
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            assert request("/api/local/import-files", "POST", b"invalid")[0] == 400
+            assert not fresh.exists()
+            assert raw(request)[0] == 201
+            for name, value in files:
+                assert (fresh / "fresh-raw" / name).read_bytes() == value
+            (fresh / "occupied").write_bytes(b"keep")
+            assert raw(request, "occupied")[0] == 201
+            assert (fresh / "occupied").read_bytes() == b"keep"
+            assert (fresh / "occupied-2" / "zero.bin").read_bytes() == (source / "zero.bin").read_bytes()
+            assert len(json.loads(request("/api/local/models")[1])["models"]) == 2
+            assert not list(fresh.glob(".import-*"))
+            moved = fresh.with_name("moved")
+            fresh.rename(moved)
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            empty(request)
+            assert not fresh.exists() and (moved / "fresh-raw" / "zero.bin").is_file()
+
+        with service() as request:
+            model_id = model(request, True)
+            code, encrypted = request("/api/local/export/" + model_id, "POST", b"",
+                                      **{"X-CasioEmu-Package-Password": "storage-fixture"})
+            assert code == 200 and encrypted
+        fresh_package = work / "package-parent" / "models"
+        assert not fresh_package.parent.exists()
+        with service(root=fresh_package) as request:
+            empty(request)
+            assert fresh_package.is_dir() and not list(fresh_package.iterdir())
+            fresh_package.rmdir()
+            assert import_package(request, b"invalid", "bad")[0] == 400
+            for password, expected in (("", "password-required"), ("wrong", "password-invalid")):
+                code, body = import_package(request, encrypted, "fresh-package", password)
+                assert code == 422 and json.loads(body)["error"] == expected, (code,body)
+            assert not fresh_package.exists(), "invalid archive/password recreated a directory"
+            assert import_package(request, encrypted, "fresh-package", "storage-fixture")[0] == 201
+            assert (fresh_package / "fresh-package" / "zero.bin").read_bytes() == (source / "zero.bin").read_bytes()
+            assert len(json.loads(request("/api/local/models")[1])["models"]) == 1
+
+        denied = work / "disabled" / "models"
+        assert not denied.parent.exists()
+        with service("model_transfer=0", root=denied) as request:
+            empty(request)
+            assert denied.is_dir() and not list(denied.iterdir())
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            assert raw(request)[0] == 403 and import_package(request, package, "blocked")[0] == 403
+            assert not list(denied.iterdir()), "disabled transfer wrote a model"
+            denied.rmdir()
+            assert request("/api/local/refresh", "POST", b"")[0] == 204
+            assert raw(request)[0] == 403 and import_package(request, package, "blocked")[0] == 403
+            assert not denied.exists()
+
+        conflict = work / "not-a-directory"
+        conflict.write_bytes(b"unchanged")
+        for root in (conflict, conflict / "models"):
+            with service(root=root) as request:
+                empty(request)
+                storage_error(request("/api/local/refresh", "POST", b""))
+                storage_error(raw(request))
+                storage_error(import_package(request, package, "blocked"))
+                assert conflict.read_bytes() == b"unchanged"
+
+        if os.name != "nt":
+            # A configured root symlink to a real directory is supported;
+            # removing that link must not recreate it or retain idle entries.
+            real_root = work / "real-models"
+            real_root.mkdir()
+            link = work / "linked-models"
+            link.symlink_to(real_root, target_is_directory=True)
+            with service(root=link) as request:
+                assert raw(request)[0] == 201
+                assert (real_root / "fresh-raw" / "zero.bin").is_file()
+                link.unlink()
+                assert request("/api/local/refresh", "POST", b"")[0] == 204
+                empty(request)
+                assert not link.exists() and (real_root / "fresh-raw" / "zero.bin").is_file()
+
+            # POSIX permission checks are meaningful when the test runner is
+            # unprivileged. Restore permissions before its tempfile cleanup.
+            readonly = work / "readonly-models"
+            copied = readonly / "fixture-cwii"
+            shutil.copytree(source, copied)
+            (copied / "config.bin").unlink(missing_ok=True)
+            readonly.chmod(0o555)
+            copied.chmod(0o555)
+            try:
+                with service(root=readonly) as request:
+                    assert model(request, True)
+                    assert request("/api/local/refresh", "POST", b"")[0] == 204
+                    if not os.access(readonly, os.W_OK):
+                        storage_error(raw(request))
+                        storage_error(import_package(request, package, "blocked"))
+                        assert not (copied / "config.bin").exists()
+            finally:
+                readonly.chmod(0o755)
+                copied.chmod(0o755)
+            parent = work / "readonly-parent"
+            parent.mkdir()
+            parent.chmod(0o555)
+            try:
+                if not os.access(parent, os.W_OK):
+                    with service(root=parent/"nested"/"models") as request:
+                        empty(request)
+                        storage_error(raw(request))
+                        storage_error(import_package(request, package, "blocked"))
+                        assert not list(parent.iterdir())
+            finally:
+                parent.chmod(0o755)
+        print("PASS model storage: startup creates missing roots; raw/package runtime recovery, password and invalid no-write, refresh retirement, disabled, storage conflicts, linked/readonly roots")
 
         invalid = subprocess.run([str(executable), *entry, "model_transfer=2"], cwd=work, env=env,
                                  capture_output=True, text=True, timeout=8)

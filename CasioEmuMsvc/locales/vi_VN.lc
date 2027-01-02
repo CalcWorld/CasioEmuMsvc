@@ -619,6 +619,7 @@ Web.ImportComplete=Đã nhập mẫu
 Web.PasswordRequired=Cần mật khẩu
 Web.PackagePasswordInvalid=Sai mật khẩu hoặc gói bị hỏng
 Web.ImportFailed=Nhập thất bại
+Web.ModelStorageUnavailable=Thư mục mô hình không khả dụng hoặc không thể ghi. Hãy kiểm tra đường dẫn và quyền truy cập.
 Web.ImportUnchanged=Nhập thất bại (thư mục mẫu không thay đổi)
 Web.ExportFailed=Không thể xuất mẫu này
 Web.ExportNonportablePath=Gói không thể chứa đường dẫn tuyệt đối hoặc đường dẫn có “..”. Hãy dùng đường dẫn tương đối trước khi xuất.

@@ -62,7 +62,7 @@ struct AppRuntime::State {
                     }),
           routes(local,instances,listeners,options.port,generation,options.modelTransfer,options.desktop),
           modelTransfer(options.modelTransfer) {
-        if (fs::is_directory(options.models)) local.scan(true);
+        local.scan(true);
         if (options.model) catalog.add(*options.model,true,true);
         routes.configure(options.webroot);
         firmware=std::thread([this]{catalog.inspectWaiting(firmwareStop);});

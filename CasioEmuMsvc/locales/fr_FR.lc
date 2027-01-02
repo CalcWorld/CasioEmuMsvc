@@ -617,6 +617,7 @@ Web.ImportComplete=Modèle importé
 Web.PasswordRequired=Mot de passe requis
 Web.PackagePasswordInvalid=Mot de passe incorrect ou paquet endommagé
 Web.ImportFailed=Échec de l’importation
+Web.ModelStorageUnavailable=Le dossier des modèles n'est pas disponible ou n'est pas accessible en écriture. Vérifiez son chemin et ses autorisations.
 Web.ImportUnchanged=Échec de l’importation (dossier inchangé)
 Web.ExportFailed=Impossible d’exporter ce modèle
 Web.ExportNonportablePath=Un paquet ne peut pas contenir de chemins absolus ni de chemins avec « .. ». Utilisez des chemins relatifs avant d’exporter.

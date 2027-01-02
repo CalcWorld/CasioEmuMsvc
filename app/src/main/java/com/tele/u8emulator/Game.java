@@ -331,8 +331,6 @@ public class Game extends Activity {
                     if(dataDirectory==null)dataDirectory=getFilesDir();
                     internalDirectory=getFilesDir();
                     if(!dataDirectory.isDirectory()&&!dataDirectory.mkdirs())throw new IOException("Storage unavailable");
-                    File models=new File(dataDirectory,"models");
-                    if(!models.isDirectory()&&!models.mkdirs())throw new IOException("Models unavailable");
                     pluginDirectory=PluginPackages.discover(appContext);
                     android.system.Os.setenv("TMPDIR",getCacheDir().getAbsolutePath(),true);
                     nativeRunning=nativeCreate(utf8(dataDirectory.getAbsolutePath()),utf8(internalDirectory.getAbsolutePath()),
