@@ -226,7 +226,7 @@ stop() // 离开内存页时调用
 |snapshotExport|节点 ID,包含后代|准备文件并返回总字节数。ID 为 0 时导出全部|
 |snapshotRead|字节偏移|读取至多 256 KiB 二进制数据。读到末尾释放导出缓冲区|
 |plugins|无|当前连接可见的实例标签数组，每项含 id、title、renderer（当前为 divkit）、可选的 stream 布尔标志和 locales 语言字典（语言 ID → 词条 → 文本）|
-|plugin|插件 id、JSON 字符串|发送 action 和 values。可恢复失败返回 error 字符串。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../Plugins/README.md#divkit-调试器标签页)|
+|plugin|插件 id、JSON 字符串|发送 action 和 values。可恢复失败返回 error 字符串。open 返回 document 及可选 variables、strings，后续操作返回 variables 增量。可附带 stream 对象（hz、key）启动或更换订阅，null 停止。见 [DivKit 标签页](../../Plugins/README.zh-CN.md#divkit-调试器标签页)|
 |snapshotChunk|字节偏移,二进制数据|从偏移 0 开始顺序上传，每块 1–262144 字节，返回累计字节数|
 |snapshotImport|总字节数|检查上传长度和文件完整性，重新分配 ID，保留分支结构并合入当前树|
 |variables|无|complex 和 rows。每行 [名称,实部,虚部]，每个部分为 [地址,BCD 解码文本,原始十六进制]。Theta 的虚部为 null。复数模式隐藏 PreAns|
