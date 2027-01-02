@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.ClipboardManager;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.content.res.Configuration;
@@ -23,6 +24,7 @@ import android.os.Looper;
 import android.os.Vibrator;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -30,7 +32,9 @@ import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.*;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -349,13 +353,42 @@ public class Game extends Activity {
             }catch(Exception failure){MAIN.post(()->showFatal(RuntimeText.get(this,"StartupUI.RuntimeFailed")));}
         });
     }
-    private void showFatal(String message) {
+    private void showFatal(String message) {showFatal(message,null);}
+    private void showFatal(String message,Runnable settings) {
         if(destroyed)return;
         container.removeAllViews();
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(android.view.Gravity.CENTER);
+        int padding=Math.round(24*getResources().getDisplayMetrics().density);
+        content.setPadding(padding,padding,padding,padding);
         TextView explanation=new TextView(this);
         explanation.setText(message);explanation.setGravity(android.view.Gravity.CENTER);
         explanation.setTextColor(darkAppearance()?0xffffffff:0xff172624);
-        container.addView(explanation,new FrameLayout.LayoutParams(-1,-1));
+        content.addView(explanation,new LinearLayout.LayoutParams(-1,-2));
+        if(settings!=null){
+            Button action=new Button(this);
+            action.setText(RuntimeText.get(this,"Web.Settings"));
+            action.setOnClickListener(view->settings.run());
+            content.addView(action,new LinearLayout.LayoutParams(-2,-2));
+        }
+        container.addView(content,new FrameLayout.LayoutParams(-1,-1));
+    }
+    private void openWebViewSettings(String provider) {
+        // Do not assume Google Play, Chrome, or any specific provider package.
+        // Open only system settings, and only in response to the user's button.
+        if(provider!=null)try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",provider,null)));
+            return;
+        }catch(android.content.ActivityNotFoundException | SecurityException ignored){}
+        try {startActivity(new Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS));}
+        catch(android.content.ActivityNotFoundException | SecurityException ignored) {
+            try {startActivity(new Intent(Settings.ACTION_SETTINGS));}
+            catch(android.content.ActivityNotFoundException | SecurityException unavailable){}
+        }
+    }
+    private void showWebViewProblem(String message,String provider) {
+        showFatal(message,()->openWebViewSettings(provider));
     }
     private boolean systemDark() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
@@ -445,9 +478,29 @@ public class Game extends Activity {
         nativeDocument(document);
     }
     private void createWebView(String url) {
-        if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            showFatal(RuntimeText.get(this,"Android.WebViewUpdate"));return;
+        String provider=null;
+        try {
+            PackageInfo installed=WebViewCompat.getCurrentWebViewPackage(this);
+            if(installed!=null)provider=installed.packageName;
+            if(installed==null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                Log.w(TAG,"No compatible Android WebView provider");
+                showWebViewProblem(RuntimeText.get(this,"Android.WebViewUpdate"),provider);return;
+            }
+            initializeWebView(url);
+        }catch(RuntimeException | LinkageError failure){
+            // WebView construction and AndroidX provider/bridge setup run on
+            // MAIN, not on the HOST thread's native startup exception handler.
+            Log.e(TAG,"Android WebView initialization failed",failure);
+            if(web!=null){
+                WebView failed=web;web=null;
+                invalidateDocument();
+                container.removeView(failed);
+                try {failed.destroy();}catch(RuntimeException | LinkageError cleanup){Log.w(TAG,"Failed to dispose WebView",cleanup);}
+            }
+            showWebViewProblem(RuntimeText.get(this,"Android.WebViewFailed"),provider);
         }
+    }
+    private void initializeWebView(String url) {
         container.removeAllViews();
         web=new WebView(this);
         binaryMessages=WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER);

@@ -25,7 +25,22 @@
 
 ## Upgrading
 
-Keep your models and saves. Desktop builds now open the WebView interface by default (WebView2 Runtime on Windows, WebKitGTK 4.1 on Linux). Use `imgui=1` for the previous interface. Install plugins separately from the release packages for your platform and architecture.
+Keep your models and saves. Desktop builds now open the WebView interface by default. Use `imgui=1` for the previous interface. Install plugins separately from the release packages for your platform and architecture.
+
+### WebView runtime requirements
+
+- **Windows:** Install the [Microsoft Edge WebView2 Evergreen Runtime](https://go.microsoft.com/fwlink/p/?LinkId=2124703) if the app reports that it is missing. Run the official bootstrapper yourself; CasioEmu does not install it automatically.
+- **macOS:** The WebView interface requires macOS 11.3 or later (the system WKDownload API).
+- **Android:** Enable or update your device's WebView provider (Android System WebView, Chrome, or the manufacturer's supported implementation) in system settings, the device's app store, or a system update. Restart CasioEmu afterwards.
+- **Linux:** Install GTK 3 and WebKitGTK 4.1 (2.40 or later) using your distribution's package manager. The runtime package pulls in GTK 3 and its dependencies:
+
+  | Distribution | Command |
+  | --- | --- |
+  | Debian/Ubuntu | `sudo apt install libwebkit2gtk-4.1-0` |
+  | Fedora | `sudo dnf install webkit2gtk4.1` |
+  | Arch Linux | `sudo pacman -S webkit2gtk-4.1` |
+
+  Pure headless builds do not require desktop WebView libraries. See [frontend build requirements](frontend/README.md) when building from source.
 
 ## ✨ At a Glance
 

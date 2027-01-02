@@ -620,13 +620,14 @@ public class AndroidRuntimeSmoke {
             for(String file:target.getAssets().list("locales")) {
                 if(!file.endsWith(".lc"))continue;
                 RuntimeText.setLocale(target,file.substring(0,file.length()-3));
-                String key="StartupUI.ShortcutCreated";
-                try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
-                        target.getAssets().open("locales/"+file),StandardCharsets.UTF_8))) {
-                    String line;
-                    while((line=reader.readLine())!=null && !line.startsWith(key+"=")){}
-                    assertNotNull(file,line);
-                    assertEquals(file,line.substring(key.length()+1),RuntimeText.get(target,key));
+                for(String key:new String[]{"StartupUI.ShortcutCreated","Android.WebViewUpdate","Android.WebViewFailed","Web.Settings"}) {
+                    try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                            target.getAssets().open("locales/"+file),StandardCharsets.UTF_8))) {
+                        String line;
+                        while((line=reader.readLine())!=null && !line.startsWith(key+"=")){}
+                        assertNotNull(file,line);
+                        assertEquals(file,line.substring(key.length()+1),RuntimeText.get(target,key));
+                    }
                 }
             }
             String key="StartupUI.ModelUnavailable";

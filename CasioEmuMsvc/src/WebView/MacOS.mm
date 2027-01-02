@@ -494,6 +494,15 @@ int RunMacWebView(std::map<std::string,std::string> args,const char* executable)
             return 0;
         }
         casioemu::logger::Error("WebView","WebView requires macOS 11.3 or later.");
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert* alert=[NSAlert new];
+        alert.alertStyle=NSAlertStyleWarning;
+        alert.messageText=@"CasioEmu requires macOS 11.3 or later for the WebView interface.";
+        alert.informativeText=@"Update macOS and try again.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
         return 1;
     }
 } catch (const std::exception& e) {

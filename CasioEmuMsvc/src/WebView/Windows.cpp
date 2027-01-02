@@ -38,6 +38,28 @@ int error(const std::wstring& message) {
     return 1;
 }
 
+int environmentError(HRESULT status) {
+    Text version;
+    const auto available=GetAvailableCoreWebView2BrowserVersionString(nullptr,&version.value);
+    casioemu::logger::Error("WebView","WebView2 environment initialization failed (HRESULT 0x%08lX; runtime probe 0x%08lX)",
+        static_cast<unsigned long>(status),static_cast<unsigned long>(available));
+    // Only offer installation when both the failure and the SDK runtime probe
+    // indicate absence. A present runtime can fail for unrelated reasons.
+    const auto missing=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    if (available==missing && (status==missing || status==HRESULT_FROM_WIN32(ERROR_PRODUCT_UNINSTALLED))) {
+        constexpr wchar_t bootstrapper[]=L"https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+        if (MessageBoxW(nullptr,L"Microsoft Edge WebView2 Runtime was not found.\n\n"
+            L"Open Microsoft's official Evergreen Runtime download? Install it, then restart CasioEmu.",
+            L"CasioEmu",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES) {
+            if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr,L"open",bootstrapper,nullptr,nullptr,SW_SHOWNORMAL))<=32)
+                MessageBoxW(nullptr,(std::wstring(L"Cannot open the browser. Download the runtime from:\n")+bootstrapper).c_str(),
+                    L"CasioEmu",MB_OK|MB_ICONERROR);
+        }
+        return 1;
+    }
+    return error(L"Cannot initialize WebView2 (HRESULT "+std::to_wstring(status)+L"). Restart CasioEmu. If the problem persists, check the diagnostic log.");
+}
+
 using namespace casioemu::desktop;
 
 std::string utf8(std::wstring_view value) {
@@ -128,6 +150,7 @@ struct Desktop : WindowManager<HWND,Window> {
     ComPtr<ICoreWebView2Environment> environment;
     const std::wstring origin{appOrigin};
     int result = 0;
+    HRESULT environmentStatus=E_FAIL;
 
     static LRESULT CALLBACK procedure(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         if (msg==WM_NCCREATE) {
@@ -612,11 +635,13 @@ struct Desktop : WindowManager<HWND,Window> {
         auto hr=CreateCoreWebView2EnvironmentWithOptions(nullptr,data.c_str(),options.Get(),
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                 [this](HRESULT status,ICoreWebView2Environment* env) -> HRESULT {
-                    if (FAILED(status) || !env) PostQuitMessage(1);
-                    else { environment=env; open(nullptr,{selected.id.empty()?WindowKind::Launcher:WindowKind::Emulator,selected.id}); }
+                    if (FAILED(status) || !env) {
+                        environmentStatus=FAILED(status)?status:E_FAIL;
+                        PostQuitMessage(1);
+                    } else { environment=env; open(nullptr,{selected.id.empty()?WindowKind::Launcher:WindowKind::Emulator,selected.id}); }
                     return S_OK;
                 }).Get());
-        if (FAILED(hr)) return error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
+        if (FAILED(hr)) return environmentError(hr);
         while (GetMessageW(&msg,nullptr,0,0)>0) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -625,7 +650,7 @@ struct Desktop : WindowManager<HWND,Window> {
         while (!windows.empty()) close(windows.begin()->second,CloseReason::Shutdown);
         backend.reset();
         { std::lock_guard lock(tasks->mutex);tasks->closed=true;tasks->tasks.clear(); }
-        if (result && !environment) error(L"Cannot initialize WebView2. Please install Microsoft Edge WebView2 Runtime.");
+        if (result && !environment) return environmentError(environmentStatus);
         return result;
     }
 };
