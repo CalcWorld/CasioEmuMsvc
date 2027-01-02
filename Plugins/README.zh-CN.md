@@ -33,7 +33,7 @@ cmake --build build-plugins --config Release --target MCP
 cmake --install build-plugins --config Release --component MCP --prefix build/CasioEmuMsvc/Release
 ```
 
-第三方作者可使用[独立插件模板及 SDK](template/README.md)。模板和测试插件不会随正常构建安装。
+第三方作者可使用[独立插件模板及 SDK](template/README.zh-CN.md)。模板和测试插件不会随正常构建安装。
 
 服务插件的目标名和组件名均为插件 ID。重新构建宿主不会删除已安装的插件。
 
@@ -51,7 +51,7 @@ cmake --install build-plugins --config Release --component MCP --prefix build/Ca
 
 本地使用 Visual Studio 或 Xcode 的 CMake 工程时，新增/删除模块或修改其 platforms 后，先重新配置 CMake 并加载新生成的工程，再构建；IDE 可能在构建开始时已读取旧的目标列表。CI 每次都会先配置，不需要改 workflow 或手工维护插件清单。
 
-ExamplePlugin 和 MCP 支持以上四个平台，PythonPlugin 和 DiscordRPC 目前支持 Windows、Linux、macOS。模板和 SDK 测试不在 modules 中，不参与常规发行。第三方作者也可[独立使用 SDK 开发插件](template/README.md)。
+ExamplePlugin 和 MCP 支持以上四个平台，PythonPlugin 和 DiscordRPC 目前支持 Windows、Linux、macOS。模板和 SDK 测试不在 modules 中，不参与常规发行。第三方作者也可[独立使用 SDK 开发插件](template/README.zh-CN.md)。
 
 ## Discord Rich Presence
 
@@ -95,7 +95,7 @@ node frontend/test/server-plugins.mjs "fx-991CN X_emu" "ti30xb-svg"
 
 ### 设置升级与校验
 
-[独立模板](template/README.md) 演示以下字段。settings 中每项声明 type、default。布尔值可直接简写为 true 或 false。
+[独立模板](template/README.zh-CN.md) 演示以下字段。settings 中每项声明 type、default。布尔值可直接简写为 true 或 false。
 
 ```json
 {
